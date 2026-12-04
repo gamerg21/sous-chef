@@ -10,7 +10,14 @@ struct ShoppingView: View {
     @State private var editing: ShoppingItem?
     @State private var stocking = false
     @State private var sorting = false
-    @State private var confirmClear = false
+    /// The bulk removal waiting for the person to confirm it.
+    @State private var clearing: Clearing?
+    /// Picking rows to delete together; the add bar becomes a Delete bar.
+    @State private var editMode = EditMode.inactive
+    @State private var selection = Set<ShoppingItem.ID>()
+    private var selecting: Bool { editMode.isEditing }
+    /// Still on the list: a selected item can be deleted on another device.
+    private var selected: [ShoppingItem] { items.filter { selection.contains($0.id) } }
     @AppStorage(Kitchen.shakeToUndoKey) private var shakeToUndo = false
     @State private var error: String?
     @FocusState private var addFocused: Bool
@@ -45,11 +52,13 @@ struct ShoppingView: View {
         .onChange(of: open.map(\.category)) {
             if let aisle, !open.contains(where: { ($0.category ?? "Other") == aisle }) { self.aisle = nil }
         }
+        // Nothing left to pick from.
+        .onChange(of: items.isEmpty) { if items.isEmpty { stopSelecting() } }
     }
 
     private var list: some View {
         NavigationStack {
-            List {
+            List(selection: $selection) {
                 if let aisle {
                     Section {
                         AdaptiveStack(verticalSpacing: 6) {
@@ -82,55 +91,84 @@ struct ShoppingView: View {
                 if !inCart.isEmpty {
                     Section {
                         ForEach(inCart) { row($0) }
-                        Button {
-                            stocking = true
-                        } label: {
-                            Label("Put \(inCart.count) away in the pantry", systemImage: "cabinet")
-                                .font(.body.weight(.semibold))
+                        if !selecting {
+                            Button {
+                                stocking = true
+                            } label: {
+                                Label("Put \(inCart.count) away in the pantry", systemImage: "cabinet")
+                                    .font(.body.weight(.semibold))
+                            }
+                            .accessibilityIdentifier("stockPurchases")
                         }
-                        .accessibilityIdentifier("stockPurchases")
                     } header: {
                         Eyebrow("In the cart · \(inCart.count)", systemImage: "checkmark.circle")
                     }
                 }
             }
             .listStyle(.insetGrouped)
+            .environment(\.editMode, $editMode)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Shopping")
             // Inline on the lower half of an upright Duo, which is short.
             .paneTitleDisplayMode(layout == .stacked)
             .animation(.snappy, value: items.map(\.checked))
             .toolbar {
-                SettingsToolbarButton(showSettings: $showSettings)
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        if kitchen.ai.isAvailable {
-                            Button { Task { await sortIntoAisles() } } label: { Label("Sort into aisles", systemImage: "apple.intelligence") }
-                                .disabled(open.isEmpty || sorting)
+                if selecting {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(selection.count == items.count ? "Deselect All" : "Select All") {
+                            withAnimation(.snappy) {
+                                selection = selection.count == items.count ? [] : Set(items.map(\.id))
+                            }
                         }
-                        Button { stocking = true } label: { Label("Put purchases away", systemImage: "cabinet") }
-                            .disabled(inCart.isEmpty)
-                        ShareLink(item: shareText) { Label("Share list", systemImage: "square.and.arrow.up") }
-                            .disabled(open.isEmpty)
-                        Divider()
-                        Button(role: .destructive) { confirmClear = true } label: { Label("Clear checked", systemImage: "trash") }
-                            .disabled(inCart.isEmpty)
-                    } label: {
-                        if sorting { ProgressView() } else { Label("More", systemImage: "ellipsis") }
+                        .accessibilityIdentifier("selectAllShopping")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Done", role: .confirm) { stopSelecting() }
+                            .accessibilityIdentifier("doneSelectingShopping")
+                    }
+                } else {
+                    SettingsToolbarButton(showSettings: $showSettings)
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            if kitchen.ai.isAvailable {
+                                Button { Task { await sortIntoAisles() } } label: { Label("Sort into aisles", systemImage: "apple.intelligence") }
+                                    .disabled(open.isEmpty || sorting)
+                            }
+                            Button { stocking = true } label: { Label("Put purchases away", systemImage: "cabinet") }
+                                .disabled(inCart.isEmpty)
+                            ShareLink(item: shareText) { Label("Share list", systemImage: "square.and.arrow.up") }
+                                .disabled(open.isEmpty)
+                            Button { startSelecting() } label: { Label("Select items", systemImage: "checkmark.circle") }
+                                .disabled(items.isEmpty)
+                                .accessibilityIdentifier("selectShoppingItems")
+                            Divider()
+                            Button(role: .destructive) { clearing = .checked } label: { Label("Clear checked", systemImage: "trash") }
+                                .disabled(inCart.isEmpty)
+                                .tint(.red)
+                            Button(role: .destructive) { clearing = .all } label: { Label("Clear list", systemImage: "trash.slash") }
+                                .disabled(items.isEmpty)
+                                .accessibilityIdentifier("clearShoppingList")
+                                .tint(.red)
+                        } label: {
+                            if sorting { ProgressView() } else { Label("More", systemImage: "ellipsis") }
+                        }
                     }
                 }
             }
-            .safeAreaInset(edge: .bottom) { addBar }
+            .safeAreaInset(edge: .bottom) {
+                if selecting { deleteBar } else { addBar }
+            }
             .refreshable { await kitchen.server.syncNow() }
             .sheet(item: $editing) { ShoppingItemEditor(item: $0).kitchenEnvironment(kitchen) }
             .sheet(isPresented: $stocking) { StockPurchasesView(items: inCart).kitchenEnvironment(kitchen) }
-            .sheet(isPresented: $confirmClear) {
-                ConfirmSheet(systemImage: "checklist.checked", title: "Remove \(inCart.count) checked item\(inCart.count == 1 ? "" : "s")?",
+            .sheet(item: $clearing) { clearing in
+                let count = count(clearing)
+                ConfirmSheet(systemImage: clearing.systemImage, title: clearing.title(count),
                              message: shakeToUndo && UIAccessibility.isShakeToUndoEnabled
-                                 ? "They come off your list. Shake your phone right after to bring them back."
-                                 : "They come off your list.",
-                             action: "Clear checked", actionIdentifier: "confirmClearChecked") {
-                    kitchen.clearChecked()
+                                 ? "\(count == 1 ? "It comes" : "They come") off your list. Shake your phone right after to bring \(count == 1 ? "it" : "them") back."
+                                 : "\(count == 1 ? "It comes" : "They come") off your list.",
+                             action: clearing.action, actionIdentifier: clearing.actionIdentifier) {
+                    remove(clearing)
                 }
             }
         }
@@ -155,19 +193,107 @@ struct ShoppingView: View {
         .padding(.bottom, 8)
     }
 
+    private var deleteBar: some View {
+        Button(role: .destructive) {
+            clearing = .selected
+        } label: {
+            Label(selected.isEmpty ? "Select items to delete" : "Delete \(selected.count) item\(selected.count == 1 ? "" : "s")",
+                  systemImage: "trash")
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+        }
+        .tint(.red)
+        .disabled(selected.isEmpty)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+        .accessibilityIdentifier("deleteSelectedShopping")
+    }
+
+    enum Clearing: Identifiable {
+        case checked, all, selected
+        var id: Self { self }
+
+        var systemImage: String {
+            switch self {
+            case .checked: "checklist.checked"
+            case .all: "cart.badge.minus"
+            case .selected: "checklist"
+            }
+        }
+
+        func title(_ count: Int) -> String {
+            switch self {
+            case .checked: "Remove \(count) checked item\(count == 1 ? "" : "s")?"
+            case .all: count == 1 ? "Clear your shopping list?" : "Clear all \(count) items from your list?"
+            case .selected: "Delete \(count) item\(count == 1 ? "" : "s")?"
+            }
+        }
+
+        var action: String {
+            switch self {
+            case .checked: "Clear checked"
+            case .all: "Clear list"
+            case .selected: "Delete"
+            }
+        }
+
+        var actionIdentifier: String {
+            switch self {
+            case .checked: "confirmClearChecked"
+            case .all: "confirmClearList"
+            case .selected: "confirmDeleteSelected"
+            }
+        }
+    }
+
+    private func count(_ clearing: Clearing) -> Int {
+        switch clearing {
+        case .checked: inCart.count
+        case .all: items.count
+        case .selected: selected.count
+        }
+    }
+
+    private func remove(_ clearing: Clearing) {
+        withAnimation(.snappy) {
+            switch clearing {
+            case .checked: kitchen.clearChecked()
+            case .all: kitchen.clearShoppingList()
+            case .selected: kitchen.removeShopping(selected)
+            }
+        }
+        if clearing != .checked { stopSelecting() }
+    }
+
+    private func startSelecting() {
+        addFocused = false
+        selection = []
+        withAnimation(.snappy) { editMode = .active }
+    }
+
+    private func stopSelecting() {
+        selection = []
+        withAnimation(.snappy) { editMode = .inactive }
+    }
+
     private func row(_ item: ShoppingItem) -> some View {
         // Tall rows at accessibility sizes keep the checkbox by the name.
         HStack(alignment: typeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
-            Button {
-                withAnimation(.snappy) { kitchen.toggle(item) }
-            } label: {
-                Image(systemName: item.checked ? "checkmark.circle.fill" : "circle")
-                    .font(.title2)
-                    .foregroundStyle(item.checked ? Color.brand : .secondary)
-                    .contentTransition(.symbolEffect(.replace))
+            // Selecting, the list draws its own circle.
+            if !selecting {
+                Button {
+                    withAnimation(.snappy) { kitchen.toggle(item) }
+                } label: {
+                    Image(systemName: item.checked ? "checkmark.circle.fill" : "circle")
+                        .font(.title2)
+                        .foregroundStyle(item.checked ? Color.brand : .secondary)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.checked ? "Uncheck \(item.name)" : "Check \(item.name)")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(item.checked ? "Uncheck \(item.name)" : "Check \(item.name)")
             Button { editing = item } label: {
                 // With large text the amount drops below rather than
                 // squeezing the name.
@@ -191,6 +317,8 @@ struct ShoppingView: View {
             }
             .buttonStyle(.plain)
         }
+        // Selecting, a tap picks the row instead of opening the item.
+        .allowsHitTesting(!selecting)
         .swipeActions {
             Button(role: .destructive) {
                 kitchen.delete(item, undoable: true)
