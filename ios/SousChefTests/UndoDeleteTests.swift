@@ -56,6 +56,40 @@ import Testing
         #expect(Set(kitchen.fetch(ShoppingItem.self).map(\.name)) == ["Milk", "Eggs", "Bread"])
     }
 
+    @Test func clearingTheWholeListUndoesTogether() throws {
+        let (kitchen, undo) = kitchenWithUndo()
+        let milk = ShoppingItem(name: "Milk")
+        milk.checked = true
+        kitchen.context.insert(milk)
+        kitchen.context.insert(ShoppingItem(name: "Bread"))
+        try kitchen.context.save()
+
+        undo.beginUndoGrouping()
+        kitchen.clearShoppingList()
+        undo.endUndoGrouping()
+        #expect(kitchen.fetch(ShoppingItem.self).isEmpty)
+        #expect(undo.undoActionName == "the shopping list")
+
+        undo.undo()
+        #expect(Set(kitchen.fetch(ShoppingItem.self).map(\.name)) == ["Milk", "Bread"])
+    }
+
+    @Test func removingSelectedItemsLeavesTheRest() throws {
+        let (kitchen, undo) = kitchenWithUndo()
+        let items = ["Milk", "Eggs", "Bread"].map { ShoppingItem(name: $0) }
+        for item in items { kitchen.context.insert(item) }
+        try kitchen.context.save()
+
+        undo.beginUndoGrouping()
+        kitchen.removeShopping([items[0], items[2]])
+        undo.endUndoGrouping()
+        #expect(kitchen.fetch(ShoppingItem.self).map(\.name) == ["Eggs"])
+        #expect(undo.undoActionName == "2 items")
+
+        undo.undo()
+        #expect(Set(kitchen.fetch(ShoppingItem.self).map(\.name)) == ["Milk", "Eggs", "Bread"])
+    }
+
     @Test func deletesFromSyncAreNotUndoable() throws {
         let (kitchen, undo) = kitchenWithUndo()
         let item = PantryItem(name: "Rice")

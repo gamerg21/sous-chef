@@ -277,8 +277,20 @@ final class Kitchen {
 
     func clearChecked() {
         let checked = fetch(ShoppingItem.self).filter(\.checked)
-        registerUndoDelete(checked, name: checked.count == 1 ? checked[0].name : "\(checked.count) checked items")
-        for item in checked { delete(item) }
+        removeShopping(checked, name: checked.count == 1 ? checked[0].name : "\(checked.count) checked items")
+    }
+
+    /// Empties the list, for one left stale since the last shop.
+    func clearShoppingList() {
+        let all = fetch(ShoppingItem.self)
+        removeShopping(all, name: all.count == 1 ? all[0].name : "the shopping list")
+    }
+
+    /// Takes items off the list together, so one undo brings them all back.
+    func removeShopping(_ items: [ShoppingItem], name: String? = nil) {
+        guard !items.isEmpty else { return }
+        registerUndoDelete(items, name: name ?? (items.count == 1 ? items[0].name : "\(items.count) items"))
+        for item in items { delete(item) }
         changed()
     }
 

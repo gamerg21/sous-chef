@@ -20,6 +20,7 @@ implementation detail; that belongs in [CHANGELOG.md](../CHANGELOG.md).
 Pick up where you left off. Close cook mode, or the app, in the middle of a recipe, and a bar above the tabs takes you back to your step with your timers still running.
 
 Also in 1.3.1:
+• Clear the whole shopping list at once, or select a few items and delete them together.
 • After you add the week's shortages, the plan shows what's already on your shopping list.
 • No more "Carrot" next to "Carrots" on the list.
 • More items land in the right aisle.
@@ -29,6 +30,7 @@ Also in 1.3.1:
 - **Resume cooking**: Close cook mode, or the app, in the middle of a recipe and pick up where you left off. A bar above the tabs shows your step and next timer, and your timers keep running.
 
 ### Improved
+- **Clear the list**: Start fresh with Clear list in the shopping menu, or tap Select items to pick a few and delete them together. Undo brings them all back in one go.
 - **Week's shopping**: After you add the week's shortages, the plan shows what's already on your list and adds only the rest.
 - **Shopping aisles**: More items land in the right aisle, like chilies under Produce and garlic powder under Spices.
 
