@@ -10,9 +10,9 @@ companion to a self-hosted Sous Chef server.
 | --- | --- | --- |
 | Pantry | Inventory | Pantry, fridge and freezer with brand, amounts, expiry (quick durations or a calendar) and nutrition; VisionKit barcode scanning with Open Food Facts lookup, and label scanning for products it doesn't know. |
 | Recipes | Recipes | Library, editor, import from a link (schema.org JSON-LD), pasted text, or photos and screenshots of cookbook pages, pantry readiness, nutrition, sharing. |
-| Cook | Cooking, Plan | Recipes ranked by what you have, cook mode with timers, and pantry deduction. "This week's plan" plans recipes by day and meal, shows their readiness, and adds the week's combined shortages to the shopping list. |
-| Shopping | Shopping list | Aisle grouping, AI aisle sorting, and putting purchases away into the pantry. |
-| Community | Community | Browse and save community recipes; publish with Sign in with Apple or through a server. |
+| Cook | Cooking, Plan | Recipes ranked by what you have, cook mode with timers, and pantry deduction. "This week's plan" plans recipes by day and meal, shows their readiness, and adds the week's combined shortages to the shopping list, one row per food, showing what's already on it. |
+| Shopping | Shopping list | Aisle grouping, AI aisle sorting, putting purchases away into the pantry, and clearing the list or deleting selected items together. |
+| Community | Community | Browse new, trending, top and pantry-matched recipes, like, rate, leave tips and follow cooks; save recipes and take their updates; publish with Sign in with Apple or through a server. |
 
 Settings (the toolbar button on every tab) covers iCloud, the companion server,
 Apple Intelligence, Open Food Facts, expiry reminders, and recipe import/export
@@ -325,13 +325,36 @@ reminders' `expiry-reminder` and cook timers' `SOUSCHEF_COOK_TIMER`), since
 `setNotificationCategories` replaces the whole set. Expiry reminder taps are
 routed as described under Expiry reminders.
 
+**Resuming a recipe.** Cook mode's state (the page, the ingredients ticked
+off, the timers and the planned meal) lives in a `CookSession` kept by
+`CookSessionStore` (`Features/Cook/CookSession.swift`), not in the screen.
+Every "Cook" button calls `CookSessionStore.start`, and `RootView` presents
+cook mode from the store (`hostsCookMode()` in `Features/Cook/CookResume.swift`).
+Closing cook mode sets the recipe aside: a bar above the tab bar
+(`CookResumeBar`, a `tabViewBottomAccessory`; a floating bar on iOS 26.0 and
+on a Mac) shows the recipe, the step and the next timer, and reopens cook mode
+where it was. "Finish", "Finish without updating" and the bar's Stop button end
+the session and its timers; so does closing cook mode after the pantry update.
+A recipe that was only opened, with nothing ticked, no timer and no step past
+the first, isn't kept. One recipe is in flight at a time: starting another asks
+before replacing it. The session is saved in `UserDefaults` (`cook.session`,
+not with `-uiTesting`), so quitting the app keeps it; a relaunch returns to cook
+mode if the app quit there. It's dropped at launch or on returning to the app
+once the recipe is gone or 12 hours have passed since it was touched or its
+last timer finished. Covered by `CookSessionTests` and the `ResumeCookingTests`
+UI tests.
+
 **Cook timers.** Starting a timer in cook mode starts one Live Activity for the
 recipe (`NSSupportsLiveActivities` is in `SousChef-Info.plist`). It lists every
 timer, counts down the next to finish in the Dynamic Island, and uses
 `Text(timerInterval:)` and `ProgressView(timerInterval:)` so it ticks without
-updates from the app. Removing timers updates it, and closing cook mode ends it;
-activities left over from a previous launch end when the app starts
-(`Features/Cook/CookTimerAlerts.swift`). Each timer also schedules a local
+updates from the app. Removing timers updates it, and ending the recipe ends it;
+closing cook mode leaves it and the timers running. After a relaunch the
+restored session's timers take back their activity, notifications and alarms
+(`adopt`), and any that belong to no timer are cleared (`clearLeftovers`, in
+`Features/Cook/CookTimerAlerts.swift`). Tapping the activity, a timer's
+notification or the alarm's Open button goes back into cook mode
+(`souschef://cook/now`). Each timer also schedules a local
 notification with sound (identifiers `souschef.cook-timer.<id>`, category
 `SOUSCHEF_COOK_TIMER`), so it's heard with the app in the background or the phone
 locked. Notification permission is asked the first time a timer starts. With
@@ -341,8 +364,9 @@ the cook may be on another screen, alongside the in-app timer strip and haptic.
 The activity's stale date is the next timer's end, so the system re-renders it
 then and the next timer reads "Done" without the app. A ringing alarm's Stop
 (`StopCookTimerAlarmIntent`) and Open buttons re-sort the activity from its own
-state (`CookTimerAlerts.refreshActivity()`), and cook mode re-syncs when it
-returns to the foreground. The Lock Screen fits two timers under the next one;
+state (`CookTimerAlerts.refreshActivity()`), and `CookSessionStore` re-syncs
+when a timer finishes with the app open and when the app returns to the
+foreground. The Lock Screen fits two timers under the next one;
 from four timers it shows one and "+N more". Smaller rows show timers with an
 hour or more to go as "2h 59m" (`Text(.durationOffset(to:), format:)`, which
 also ticks on its own). A timer without an alarm gets a Time Sensitive
@@ -412,10 +436,82 @@ With iCloud on and several devices connected to the same server, each device
 syncs with both. Brief duplicates are possible if two devices create the same
 item before either syncs.
 
+## Community
+
+The Community tab talks to the recipe community through `Server/CommunityClient.swift`
+([API v2](../docs/COMMUNITY_API.md)): directly, or through a connected Sous
+Chef server. Screens live in `Features/Community`.
+
+- **Feed** (`CommunityFeedView`, `CommunityFeedModel`): New, Trending, Top,
+  From your pantry (best pantry match first, "You have 5 of 7" and what's
+  missing) and Following, tag chips, search as you type, pull to refresh, and
+  paging through `CommunityFeedPager`. Photos load through `CommunityPhoto`.
+- **Recipe** (`CommunityRecipeView`, `CommunityRecipeModel`): cook and Follow,
+  like, rating summary, pantry match, ingredients and steps, Share (when the
+  community gives the recipe a share link), Save to my recipes, "I made this"
+  (stars and a tip of up to 280 characters) and tips from other cooks.
+- **Cook profile** (`CookProfileView`): bio, counts, Follow, Block and recipes.
+- **Likes, follows and saves** are kept by `CommunitySocial`, so every screen
+  agrees. Changes show at once and roll back if the community refuses them.
+  Without an account they open `CommunityAccountPromptSheet`: Sign in with
+  Apple, or with a server connected, a note that the account is connected on
+  the server's web app.
+- **Updates to saved recipes**: `CommunityUpdateChecker` asks when Community
+  appears and when the app comes to the foreground, at most every 15 minutes.
+  Community shows a banner, `CommunityUpdatesView` lists the recipes with
+  Update and Not now, and `CommunityUpdateNotice` sits on the saved recipe's
+  page. Updating replaces the copy's title, description, photo, ingredients
+  and steps; notes, favorites and cooking history stay.
+- **Share links**: `https://souschefkitchen.app/r/<id>` opens the recipe
+  (`CommunityLink`, `AppNavigator.open(communityLink:)`), after the guidelines
+  if they haven't been agreed to, with "Recipe not found" when it's gone. The
+  link reaches the app through `applinks:souschefkitchen.app`; the website's
+  `/.well-known/apple-app-site-association` must list `/r/*` beside `/join`.
+- **Older communities and servers** (no API v2, `client.capabilities`): the tab
+  lists and searches, recipes can be saved, reports go by email, and nothing
+  social is shown.
+
+`CommunityTests` (UI tests) run against a development community, never
+production. They skip unless the test runner gets its address, and the
+signed-in ones a throwaway publisher token:
+
+```sh
+TEST_RUNNER_COMMUNITY_TEST_URL=https://<deployment>.convex.site \
+TEST_RUNNER_COMMUNITY_TEST_TOKEN=<token> \
+xcodebuild -scheme SousChef -destination 'platform=iOS Simulator,name=iPhone 17' \
+  -parallel-testing-enabled NO -only-testing:SousChefUITests/CommunityTests test
+```
+
+Debug builds take a few launch arguments for this (`App/CommunityTestSession.swift`,
+compiled out of Release): `-community.url <address>` picks the community,
+`-communityTestToken <token>` signs in without Sign in with Apple (which the
+simulator can't run), `-resetCommunityState` forgets the guidelines agreement,
+hidden recipes, blocked cooks and saved copies, `-communityStaleSaves` makes a
+recipe saved in that launch offer an update, and `-whatsNewVersion 1.3.0`
+previews a release's What's New.
+
+`CompanionCommunityTests` cover the same screens through a connected server.
+They need a running Sous Chef 1.3.0 server linked to a development community,
+and an account on it whose community account is connected and whose kitchen
+has something in stock; without all three variables they skip:
+
+```sh
+TEST_RUNNER_COMPANION_TEST_URL=http://localhost:3000 \
+TEST_RUNNER_COMPANION_TEST_EMAIL=<email> \
+TEST_RUNNER_COMPANION_TEST_PASSWORD=<password> \
+xcodebuild -scheme SousChef -destination 'platform=iOS Simulator,name=iPhone 17' \
+  -parallel-testing-enabled NO -only-testing:SousChefUITests/CompanionCommunityTests test
+```
+
+They connect in Settings as a person would and leave the simulator's app
+connected to that server; delete the app from the simulator before running
+`CommunityTests` there.
+
 ## Community account
 
-Browsing, saving and reporting community recipes need no account. Publishing
-without a connected server uses a community account from Sign in with Apple
+Browsing, saving and reporting community recipes need no account. Liking,
+following, rating and publishing without a connected server use a community
+account from Sign in with Apple
 (`Server/CommunityAccount.swift`, `Features/Community/CommunityAccountViews.swift`).
 
 - The community address defaults to `SousChefCommunityURL` in
@@ -428,9 +524,12 @@ without a connected server uses a community account from Sign in with Apple
 - The app checks the Apple ID credential state at launch and when it becomes
   active, and listens for credential revocation; a revoked or missing credential
   signs out locally.
-- Settings → Community account shows the name, an optional display name editor,
-  Sign out, and Delete community account, which removes the account and its
-  recipes on the server and revokes the Apple sign-in.
+- Settings → Community account shows the name, Profile (display name and bio,
+  `CommunityProfileEditor`), My shared recipes (public, unlisted, not shared,
+  under review or removed by a moderator), Sign out, and Delete community
+  account, which removes the account and what it shared on the server and
+  revokes the Apple sign-in. With a server connected, the profile and shared
+  recipes are those of the account connected on the server.
 - Unsigned simulator builds lack the entitlement: sign-in shows an error
   instead of crashing.
 
@@ -446,20 +545,25 @@ without a connected server uses a community account from Sign in with Apple
   warns before sending a password over HTTP to a public host.
 - **User-generated content (1.2):** community recipes are hidden until the person
   agrees to the community guidelines (zero tolerance for objectionable content and
-  abusive users; versioned, stored on the device). Every community recipe has
-  **Report recipe** (reason plus optional note, emailed to community@souschefkitchen.app
-  through Mail, a `mailto:` link, or copyable text) and **Block <cook>** in its
-  detail menu and long-press menu. Reported recipes and blocked cooks disappear
-  at once and can be restored in Settings → Blocked cooks and hidden recipes. A
-  built-in whole-word profanity and slur filter hides matching recipes. Publishing
+  abusive users; versioned, stored on the device), including a recipe opened
+  from a share link. Every community recipe has **Report recipe**, **Hide
+  recipe** and **Block <cook>** in its detail menu and long-press menu, and
+  every tip has **Report tip** and **Block <cook>** in its own menu. Reports
+  (reason plus optional note) go to the community's moderators from inside the
+  app; a community that can't take them gets the report by email to
+  community@souschefkitchen.app through Mail, a `mailto:` link, or copyable text.
+  Reported and hidden recipes, reported tips and blocked cooks (their recipes
+  and tips) disappear at once and can be restored in Settings → Blocked cooks
+  and hidden recipes. A built-in whole-word profanity and slur filter hides
+  matching recipes and tips, and the community refuses such text when it's posted. Publishing
   also requires accepting the guidelines. Reports are reviewed within 24 hours;
   Settings links the guidelines and the contact address. Code:
   `Domain/CommunityModeration.swift`, `Features/Community/CommunitySafety.swift`.
-- **Sign in with Apple (4.8, 5.1.1(v)):** sign-in is only needed to publish
-  recipes; browsing, saving and reporting work without an account. The app uses
+- **Sign in with Apple (4.8, 5.1.1(v)):** sign-in is only needed to like, follow,
+  rate and publish; browsing, saving and reporting work without an account. The app uses
   the system Sign in with Apple button, requests only the name, and never asks for
   a name or email afterwards (the name comes from Apple, or "Community cook"). A
-  display name can optionally be changed in Settings. Settings → Community account
+  display name and bio can optionally be changed in Settings. Settings → Community account
   → **Delete community account** deletes the account and everything it published
   on the server and revokes the Apple tokens through Apple's REST API.
 - **Privacy:** barcode lookups send only the barcode to Open Food Facts. Kitchen

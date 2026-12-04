@@ -223,7 +223,7 @@ final class Kitchen {
         var grouped: [String: CookingPlan.Missing] = [:]
         var order: [String] = []
         for item in missing {
-            let key = normalizeName(item.name) + "|" + (item.unit ?? "")
+            let key = FoodWords.key(item.name) + "|" + (item.unit ?? "")
             if let previous = grouped[key] {
                 grouped[key]?.quantity = previous.quantity == nil || item.quantity == nil ? nil : previous.quantity! + item.quantity!
             } else {
@@ -235,7 +235,7 @@ final class Kitchen {
         var added = 0
         for key in order {
             guard let item = grouped[key] else { continue }
-            let matches = existing.filter { !$0.checked && $0.recipeUUID == recipe.uuid && normalizeName($0.name) == normalizeName(item.name) && ($0.unit ?? "") == (item.unit ?? "") }
+            let matches = existing.filter { !$0.checked && $0.recipeUUID == recipe.uuid && FoodWords.key($0.name) == FoodWords.key(item.name) && ($0.unit ?? "") == (item.unit ?? "") }
             if let first = matches.first {
                 let amount = matches.reduce(0) { $0 + ($1.quantity ?? 0) }
                 if let quantity = item.quantity, amount < quantity {
@@ -277,8 +277,20 @@ final class Kitchen {
 
     func clearChecked() {
         let checked = fetch(ShoppingItem.self).filter(\.checked)
-        registerUndoDelete(checked, name: checked.count == 1 ? checked[0].name : "\(checked.count) checked items")
-        for item in checked { delete(item) }
+        removeShopping(checked, name: checked.count == 1 ? checked[0].name : "\(checked.count) checked items")
+    }
+
+    /// Empties the list, for one left stale since the last shop.
+    func clearShoppingList() {
+        let all = fetch(ShoppingItem.self)
+        removeShopping(all, name: all.count == 1 ? all[0].name : "the shopping list")
+    }
+
+    /// Takes items off the list together, so one undo brings them all back.
+    func removeShopping(_ items: [ShoppingItem], name: String? = nil) {
+        guard !items.isEmpty else { return }
+        registerUndoDelete(items, name: name ?? (items.count == 1 ? items[0].name : "\(items.count) items"))
+        for item in items { delete(item) }
         changed()
     }
 
@@ -292,12 +304,17 @@ final class Kitchen {
     }
 
     /// Moves bought items into the pantry. An empty placeholder of the same
-    /// food and unit is filled in place; otherwise each purchase is a batch.
+    /// food (`RefillMatch.sameFood`, so "eggs" fills "Egg") and unit is filled
+    /// in place, the newest first; otherwise each purchase is a batch.
     func stock(_ purchases: [Purchase]) {
         let pantry = fetch(PantryItem.self)
         for purchase in purchases where purchase.quantity > 0 {
             let unit = purchase.unit.trimmingCharacters(in: .whitespaces)
-            if let placeholder = pantry.first(where: { normalizeName($0.name) == normalizeName(purchase.item.name) && $0.quantity <= 0 && normalizeName($0.unit) == normalizeName(unit) }) {
+            let placeholders = pantry.filter {
+                $0.quantity <= 0 && normalizeName($0.unit) == normalizeName(unit)
+                    && RefillMatch.sameFood(purchase.item.name, as: $0.name, otherBrand: $0.brand)
+            }
+            if let placeholder = placeholders.max(by: { $0.createdAt < $1.createdAt }) {
                 placeholder.quantity = purchase.quantity
                 placeholder.unit = unit
                 placeholder.location = purchase.location
@@ -308,7 +325,8 @@ final class Kitchen {
                 let item = PantryItem(name: purchase.item.name, location: purchase.location, quantity: purchase.quantity, unit: unit)
                 item.expiresOn = purchase.expiresOn
                 item.category = purchase.item.category
-                item.notes = purchase.item.note
+                // What the week's meals added to the row is about shopping, not the food.
+                item.notes = MealPlanner.withoutPlanNote(purchase.item.note)
                 context.insert(item)
             }
             delete(purchase.item)
@@ -318,22 +336,7 @@ final class Kitchen {
 
     /// Store-aisle guess used until Apple Intelligence categorizes the list.
     func categoryGuess(for name: String) -> String? {
-        let text = name.lowercased()
-        let rules: [(String, String)] = [
-            (#"apple|banana|lettuce|tomato|onion|garlic|pepper|carrot|potato|lemon|lime|herb|spinach|berry|avocado|cucumber|celery|mushroom|ginger|cilantro|parsley|basil|fruit|vegetable"#, "Produce"),
-            (#"milk|cheese|yogurt|yoghurt|butter|cream|egg"#, "Dairy"),
-            (#"chicken|beef|pork|lamb|turkey|bacon|sausage|fish|salmon|tuna|shrimp|meat"#, "Meat & Seafood"),
-            (#"frozen|ice cream"#, "Frozen"),
-            (#"bread|bun|roll|bagel|tortilla|pastry"#, "Bakery"),
-            (#"juice|soda|coffee|tea|water|wine|beer"#, "Beverages"),
-            (#"canned|can of|beans"#, "Canned Goods"),
-            (#"rice|oat|quinoa|flour|cereal|grain"#, "Grains & Rice"),
-            (#"pasta|noodle|spaghetti|macaroni"#, "Pasta & Noodles"),
-            (#"salt|cumin|paprika|cinnamon|oregano|thyme|spice|seasoning"#, "Spices & Seasonings"),
-            (#"sauce|ketchup|mustard|mayo|vinegar|oil|dressing|soy"#, "Condiments & Sauces"),
-            (#"chip|cracker|cookie|chocolate|snack|candy"#, "Snacks"),
-        ]
-        return rules.first { text.range(of: $0.0, options: .regularExpression) != nil }?.1
+        AisleGuess.category(for: name)
     }
 
     // MARK: Recipes

@@ -14,6 +14,61 @@ highlights the release, printed as-is in place of the list of titles. Include
 recognizable bug fixes, but never architecture, frameworks, vendors or other
 implementation detail; that belongs in [CHANGELOG.md](../CHANGELOG.md).
 
+## 1.3.1
+
+### App Store
+Pick up where you left off. Close cook mode, or the app, in the middle of a recipe, and a bar above the tabs takes you back to your step with your timers still running.
+
+Also in 1.3.1:
+• Clear the whole shopping list at once, or select a few items and delete them together.
+• After you add the week's shortages, the plan shows what's already on your shopping list.
+• No more "Carrot" next to "Carrots" on the list.
+• More items land in the right aisle.
+• Cook timers keep a steady tick when you change steps.
+
+### New
+- **Resume cooking**: Close cook mode, or the app, in the middle of a recipe and pick up where you left off. A bar above the tabs shows your step and next timer, and your timers keep running.
+
+### Improved
+- **Clear the list**: Start fresh with Clear list in the shopping menu, or tap Select items to pick a few and delete them together. Undo brings them all back in one go.
+- **Week's shopping**: After you add the week's shortages, the plan shows what's already on your list and adds only the rest.
+- **Shopping aisles**: More items land in the right aisle, like chilies under Produce and garlic powder under Spices.
+
+### Fixed
+- **Duplicate list items**: Adding the week's shortages tops up "Carrots" instead of adding "Carrot" beside it.
+- **Cook timers**: Countdowns keep a steady tick when you change steps.
+
+## 1.3.0
+
+### App Store
+A livelier Community! Browse what's new, trending and most liked, or see which recipes you can cook with what's already in your pantry. Like recipes, rate the ones you've made, leave a tip for the next cook and follow the cooks you love.
+
+Also new in 1.3:
+• Smarter pantry: new items go to the fridge, freezer or pantry on their own, and restocking something you ran out of refills it instead of adding a copy.
+• Saved recipes stay current: when a cook improves a recipe you saved, choose whether to update your copy.
+• Share a recipe link with anyone. It opens right in Sous Chef.
+• On iPhone Duo held upright, Pantry is one screen with At a Glance tiles on top. Tap one to filter the list.
+
+### New
+- **Community feed**: Browse New, Trending, Top and From your pantry, filter by tag, search, and keep scrolling for more. Every recipe shows its photo, rating and likes.
+- **Cook from your pantry**: Community recipes sorted by how much you already have, with what's missing.
+- **Likes, ratings and tips**: Like recipes, and after cooking one, give it stars and leave a tip for the next cook.
+- **Follow cooks**: Open a cook's profile to see their recipes, and follow them to get their newest in Following.
+- **Updates to saved recipes**: When a cook improves a recipe you saved, choose whether to update your copy.
+- **Share a recipe link**: Send a community recipe to anyone; the link opens in Sous Chef.
+- **Pantry placement**: New items go to the fridge, freezer or pantry on their own, with the reason shown, and follow the location you're filtering by.
+- **Refill instead of duplicate**: Adding or scanning something you ran out of offers to refill it instead of adding a new item.
+
+### Improved
+- **Pantry on iPhone Duo**: Unfolded and held upright, Pantry is one screen with At a Glance tiles on top that filter the list.
+- **Out of stock**: Items you ran out of sit in their own section after the storage locations.
+- **Your community profile**: Add a bio, see My shared recipes, and unpublish a recipe from its menu.
+- **Reporting**: Report a recipe or a tip from inside the app, or hide a recipe without reporting it.
+- **Close buttons**: Settings, Ask Sous Chef and other sheets close with an X.
+
+### Fixed
+- **Recipe ideas**: Stopping a draft or cancelling the editor takes you back to your prompt with your text still there.
+
 ## 1.2.1
 
 ### App Store

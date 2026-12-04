@@ -20,6 +20,93 @@ feedback ask at the end, so don't write either. Bold and code formatting are
 dropped, and the whole note must stay under 4,000 characters. App Store
 "What's New" copy comes from [RELEASE_NOTES.md](RELEASE_NOTES.md) instead.
 
+## 1.3.1 (39)
+
+### What to Test
+
+What to test (please focus here)
+- Clear the list: in Shopping, open the ⋯ menu and tap Clear list. After you confirm, the list is empty.
+- Select and delete: from the same menu, tap Select items, pick a few rows (or Select All), and tap Delete at the bottom. Only those items go, and the list returns to normal. Done leaves without deleting.
+- Undo: with the Undo bar or shake to undo on in Settings, clearing or deleting several items brings them all back in one undo.
+
+## 1.3.1 (38)
+
+### What to Test
+
+What to test (please focus here)
+- Resume cooking: start a recipe, go a few steps in and start a timer, then close cook mode. A bar above the tabs shows the recipe, your step and the timer; tap it to go back to where you were. Then force-quit the app and reopen it: you should be back in the recipe with the timer still counting.
+- Resume from elsewhere: with a recipe set aside, tap the timer on the Lock Screen or its notification, or the recipe's "Resume cooking" button. Starting a different recipe asks before replacing it, and the X on the bar stops cooking.
+- Week's shortages: in Cook > This week's plan, tap "Add week's shortages to list". The card should then say everything for the week is on your list, and the confirmation appears at the bottom without covering the card.
+
+Fixes to verify
+- Shopping list duplicates: with "Carrots" already on your list, adding a week that needs a carrot tops up or notes that row instead of adding "Carrot" beside it.
+- Aisles: add "red chili", "garlic powder" and "tomato sauce" to the list. They should land under Produce, Spices and Condiments.
+- Cook timers: start a timer and change steps. The countdown should keep ticking once a second without a hitch.
+
+## 1.3.0 (37)
+
+### What to Test
+
+What to test (please focus here)
+- What's New: after updating from 1.2, the 1.3 screen now lists "A smarter pantry" in place of "Updates to saved recipes".
+
+## 1.3.0 (36)
+
+### What to Test
+
+What to test (please focus here)
+- New pantry items go to the right place: filter Pantry to Fridge, then scan or add something. The form should open on Fridge. With no filter, typing a name like "milk" or "frozen peas" picks the location for you and says why under the picker.
+- Refill instead of duplicate: mark an item Out, then scan or add it again. You should see "Refill this instead of adding a new item", already switched on, and saving restocks the old item.
+- iPhone Duo, unfolded and held upright: Pantry is now one screen, with At a Glance tiles at the top. Tap a location or "use soon" tile to filter the list, and tap it again to clear the filter.
+
+Fixes to verify
+- Out-of-stock items now sit in their own section after the storage locations, so each location's list matches the count on its tile.
+- Tapping a location tile on the Duo no longer crashes.
+
+## 1.3.0 (35)
+
+### What to Test
+
+Fixes to verify
+- My shared recipes: a recipe you unpublish leaves the list, and ones unpublished earlier no longer show as "Not shared".
+
+## 1.3.0 (34)
+
+### What to Test
+
+Fixes to verify
+- Unpublish: the menu item on your own recipe's page is now "Unpublish" and fits on one line. It's the same word in My shared recipes and the share sheet.
+
+## 1.3.0 (33)
+
+### What to Test
+
+What to test (please focus here)
+- Recipe ideas: type a prompt and tap Suggest a recipe. While it's drafting, tap Stop on the Drafting button; you should stay on the prompt with your text still there.
+- Let a draft finish, then tap Cancel in the editor and discard it. You should land back on your prompt, not the recipe list. Pasting text and importing a link work the same way.
+- The top-left Cancel on these screens is now an X that closes the sheet.
+
+## 1.3.0 (32)
+
+### What to Test
+
+What to test (please focus here)
+- Community account button: tap the person icon at the top of Community; it should open your community profile and settings.
+- Remove a shared recipe: open one of your own recipes in Community and use the menu, or swipe it in My shared recipes, then confirm it's gone from the feed.
+- Report: scroll to the end of someone else's recipe and tap Report this recipe. Your own recipes shouldn't offer it.
+- Close buttons: Settings, Ask Sous Chef and the share-to-community sheet now close with an X instead of Done.
+
+## 1.3.0 (31)
+
+### What to Test
+
+What to test (please focus here)
+- Community feed: browse New, Trending, Top and From your pantry, filter by a tag, search, and keep scrolling for more.
+- Likes, ratings and follows: sign in, like a recipe, tap I made this to rate it and leave a tip, then follow its cook and check Following.
+- Saved recipes: save a community recipe, find it in Recipes, and watch for an update notice when its cook changes it.
+- Reporting: report a recipe or a tip from its menu; it should disappear for you without opening Mail.
+- Your profile: in Settings > Community, add a bio and open My shared recipes.
+
 ## 1.2.1 (30)
 
 ### What to Test
