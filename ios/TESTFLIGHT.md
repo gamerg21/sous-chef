@@ -20,6 +20,15 @@ feedback ask at the end, so don't write either. Bold and code formatting are
 dropped, and the whole note must stay under 4,000 characters. App Store
 "What's New" copy comes from [RELEASE_NOTES.md](RELEASE_NOTES.md) instead.
 
+## 1.3.1 (39)
+
+### What to Test
+
+What to test (please focus here)
+- Clear the list: in Shopping, open the ⋯ menu and tap Clear list. After you confirm, the list is empty.
+- Select and delete: from the same menu, tap Select items, pick a few rows (or Select All), and tap Delete at the bottom. Only those items go, and the list returns to normal. Done leaves without deleting.
+- Undo: with the Undo bar or shake to undo on in Settings, clearing or deleting several items brings them all back in one undo.
+
 ## 1.3.1 (38)
 
 ### What to Test
