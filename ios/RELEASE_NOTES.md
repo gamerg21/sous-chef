@@ -14,6 +14,15 @@ highlights the release, printed as-is in place of the list of titles. Include
 recognizable bug fixes, but never architecture, frameworks, vendors or other
 implementation detail; that belongs in [CHANGELOG.md](../CHANGELOG.md).
 
+## 1.3.2
+
+### App Store
+Recipes now recognize what's in your pantry by its full store name. Scan "Pasture Raised Brown Eggs" and your flan knows you have eggs, while egg noodles or garlic salt still don't count. Recipes that use yolks and whites also take the right number of eggs when you cook.
+
+### Fixed
+- **Pantry matching**: A recipe's "eggs" now counts the eggs you scanned, like "Pasture Raised Brown Eggs, 12 ct", and the same goes for other foods with longer store names. Ingredients that are a different food, like egg noodles, garlic salt or canned chicken, still don't count.
+- **Separated eggs**: Recipes that use yolks and whites crack each egg once, so cooking takes the right number of eggs from your pantry.
+
 ## 1.3.1
 
 ### App Store
