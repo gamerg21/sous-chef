@@ -31,7 +31,8 @@ enum CookingPlanner {
     /// where factors and recipes round.
     private static let conversionTolerance = 0.02
 
-    static func plan(ingredients: [Ingredient], stock: [StockLine]) -> CookingPlan {
+    /// `mealStarts`: where each meal after the first begins, when several are planned together.
+    static func plan(ingredients: [Ingredient], stock: [StockLine], mealStarts: Set<Int> = []) -> CookingPlan {
         struct Remaining { var line: StockLine; var quantity: Double; let original: Double }
         var remaining = stock
             .map { Remaining(line: $0, quantity: $0.quantity, original: $0.quantity) }
@@ -41,7 +42,12 @@ enum CookingPlanner {
             plan.checks.append(.init(name: "Recipe", reason: "This recipe has no ingredients. Add them before tracking inventory automatically."))
         }
 
-        for ingredient in ingredients {
+        // Whites left from eggs cracked for yolks, and the other way round, within one meal, with the
+        // pantry item they came from. `same` is the spare of the part used: 1.5 yolks cracks 2 eggs.
+        var cracked: [(name: String, part: String, same: Bool, unit: String?, count: Double)] = []
+
+        for (position, ingredient) in ingredients.enumerated() {
+            if mealStarts.contains(position) { cracked.removeAll() }
             let note = ingredient.note ?? ""
             let unit = ingredient.unit ?? ""
             if note.range(of: #"\boptional\b|to taste"#, options: [.regularExpression, .caseInsensitive]) != nil
@@ -50,7 +56,48 @@ enum CookingPlanner {
                 continue
             }
             let wanted = normalizeName(ingredient.pantryName)
-            let matchIndexes = remaining.indices.filter { normalizeName(remaining[$0].line.name) == wanted }
+            // The same name first. When that's short, a fuller name for the same food too
+            // ("Pasture Raised Brown Eggs" for "Eggs"); a pantry link the person chose stays exact.
+            let linked = ingredient.mappingLabel?.isEmpty == false
+            // An exact name still has to fit what the note asks for, unless the person linked it.
+            let exact = remaining.indices.filter {
+                normalizeName(remaining[$0].line.name) == wanted
+                    && (linked || IngredientMatch.note(note, allows: remaining[$0].line.name, for: ingredient.pantryName))
+            }
+            let measured = ingredient.quantity.map { $0.isFinite && $0 > 0 } ?? false
+            // A whole egg is one white and one yolk, but its weight isn't theirs.
+            let counted = (ingredient.unit ?? "").isEmpty || Units.find(ingredient.unit)?.kind == .count
+            let part = measured && counted ? IngredientMatch.part(of: ingredient.name) : nil
+            var fromCracked = 0.0
+            if let part, let quantity = ingredient.quantity {
+                // The other part, from eggs this line could have used itself ("kosher egg white" needs kosher eggs),
+                // or from the very item a linked line names.
+                for index in cracked.indices where (cracked[index].part == part) == cracked[index].same
+                    && Units.convert(1, from: cracked[index].unit, to: ingredient.unit) != nil
+                    && (linked ? normalizeName(cracked[index].name) == normalizeName(ingredient.mappingLabel)
+                               : IngredientMatch.isWholeFood(cracked[index].name, for: ingredient.name, note: note)) {
+                    let use = min(Units.convert(cracked[index].count, from: cracked[index].unit, to: ingredient.unit)!, quantity - fromCracked)
+                    cracked[index].count -= Units.convert(use, from: ingredient.unit, to: cracked[index].unit)!
+                    fromCracked += use
+                }
+            }
+            let onHand = exact.reduce(0.0) { $0 + (Units.convert(remaining[$1].quantity, from: remaining[$1].line.unit, to: ingredient.unit) ?? 0) }
+            let short = if measured, let quantity = ingredient.quantity {
+                onHand < quantity - fromCracked - epsilon
+            } else {
+                !exact.contains { remaining[$0].quantity > epsilon }
+            }
+            var loose: [Int] = []
+            // Eggs a yolk line is linked to leave their whites too.
+            var wholeFood = part != nil && linked ? exact.filter { IngredientMatch.isLinkedWholeFood(remaining[$0].line.name, for: ingredient.name) } : []
+            if short, !linked {
+                let found = IngredientMatch.loose(ingredient.pantryName, note: note,
+                                                  among: remaining.indices.filter { remaining[$0].quantity > epsilon && !exact.contains($0) },
+                                                  name: { remaining[$0].line.name })
+                wholeFood = counted ? found.wholeFood : []
+                loose = found.asWritten + wholeFood
+            }
+            let matchIndexes = exact + loose
             func addMissing(_ quantity: Double?) {
                 plan.missingIngredients.append(.init(name: ingredient.name, quantity: quantity, unit: ingredient.unit))
             }
@@ -59,12 +106,33 @@ enum CookingPlanner {
                 if !matchIndexes.contains(where: { remaining[$0].quantity > epsilon }) { addMissing(nil) }
                 continue
             }
-            var needed = quantity
+            var needed = quantity - fromCracked
+            // Eggs cracked for this line, by pantry item in the order drawn: shells opened, and how much of this part is spare.
+            var wholeTaken: [(name: String, shells: Double, spare: Double)] = []
+            func took(_ index: Int, shells: Double, spare: Double) {
+                let name = remaining[index].line.name
+                if let known = wholeTaken.firstIndex(where: { $0.name == name }) {
+                    wholeTaken[known].shells += shells
+                    wholeTaken[known].spare += spare
+                } else {
+                    wholeTaken.append((name, shells, spare))
+                }
+            }
             let compatible = matchIndexes.filter { Units.convert(1, from: ingredient.unit, to: remaining[$0].line.unit) != nil }
             var drawnFrom: [Int] = []
             for index in compatible {
                 if needed <= epsilon { break }
                 if remaining[index].quantity > epsilon { drawnFrom.append(index) }
+                if wholeFood.contains(index) {
+                    // Eggs cracked for a yolk or white are whole shells, from the whole ones on hand: 1.5 yolks takes 2 eggs.
+                    let intact = (Units.convert(remaining[index].quantity, from: remaining[index].line.unit, to: ingredient.unit)! + epsilon).rounded(.down)
+                    let shells = min((needed - epsilon).rounded(.up), intact)
+                    if shells <= 0 { continue }
+                    remaining[index].quantity = max(0, remaining[index].quantity - Units.convert(shells, from: ingredient.unit, to: remaining[index].line.unit)!)
+                    took(index, shells: shells, spare: max(0, shells - needed))
+                    needed = max(0, needed - shells)
+                    continue
+                }
                 let wanted = Units.convert(needed, from: ingredient.unit, to: remaining[index].line.unit)!
                 if Units.find(ingredient.unit) != Units.find(remaining[index].line.unit),
                    abs(wanted - remaining[index].quantity) <= remaining[index].quantity * conversionTolerance {
@@ -75,6 +143,12 @@ enum CookingPlanner {
                 let taken = min(wanted, remaining[index].quantity)
                 remaining[index].quantity -= taken
                 needed -= Units.convert(taken, from: remaining[index].line.unit, to: ingredient.unit)!
+            }
+            if let part {
+                for taken in wholeTaken {
+                    cracked.append((taken.name, part, false, ingredient.unit, taken.shells))
+                    if taken.spare > epsilon { cracked.append((taken.name, part, true, ingredient.unit, taken.spare)) }
+                }
             }
             if needed > epsilon {
                 let uncertain = matchIndexes.contains { remaining[$0].quantity > epsilon && Units.convert(1, from: ingredient.unit, to: remaining[$0].line.unit) == nil }

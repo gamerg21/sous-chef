@@ -1,0 +1,140 @@
+{
+  "descriptors": [
+    "organic", "fresh", "natural", "all natural", "original", "classic", "plain", "pure", "premium", "select", "small",
+    "medium", "large", "extra large", "extra", "jumbo", "ripe", "lowfat", "nonfat", "lite", "light", "whole", "salted",
+    "unsalted", "unbleached", "bleached", "all purpose", "extra virgin", "virgin", "kosher", "sea", "fine", "coarse",
+    "grade", "grade a", "grade aa", "grade aaa", "boneless", "skinless", "bone in", "skin on", "pasture raised",
+    "free range", "cage free", "grass fed", "farm fresh", "wild caught", "non gmo", "local", "homestyle", "0%", "1%", "2%",
+    "lactose free", "raw"
+  ],
+  "packaging": [
+    "ct", "count", "pack", "pk", "pkg", "package", "dozen", "doz", "each", "ea", "bag", "box", "bottle", "jar", "carton",
+    "tub", "container", "value", "family size", "club size", "bulk", "can", "tin", "pouch"
+  ],
+  "measures": [
+    "x", "piece", "pc", "oz", "ounce", "fl", "lb", "pound", "g", "gram", "kg", "ml", "l", "liter", "litre", "gal",
+    "gallon", "qt", "quart", "pt", "pint", "stick", "half"
+  ],
+  "prep": [
+    "chopped", "minced", "diced", "sliced", "cubed", "grated", "shredded", "crushed", "julienned", "torn", "melted",
+    "softened", "beaten", "whisked", "lightly beaten", "separated", "sifted", "packed", "lightly packed", "firmly packed",
+    "peeled", "pitted", "seeded", "cored", "trimmed", "deveined", "hulled", "stemmed", "rinsed", "drained", "scrubbed",
+    "halved", "quartered", "cut", "thinly", "finely", "roughly", "coarsely", "freshly", "squeezed", "freshly squeezed",
+    "divided", "cold", "chilled", "warm", "warmed", "thawed", "room temperature", "at room temperature"
+  ],
+  "sameAs": {
+    "scallion": ["green onion", "spring onion"],
+    "chickpea": ["garbanzo bean", "garbanzo", "chick pea"],
+    "cilantro": ["fresh coriander", "coriander leaf", "coriander leaves"],
+    "zucchini": ["courgette"],
+    "eggplant": ["aubergine"],
+    "arugula": ["rocket"],
+    "shrimp": ["prawn"],
+    "bell pepper": ["capsicum", "sweet pepper"],
+    "powdered sugar": ["confectioners sugar", "icing sugar"],
+    "baking soda": ["bicarbonate of soda", "bicarb soda", "sodium bicarbonate"],
+    "cornstarch": ["corn starch", "cornflour"],
+    "heavy cream": ["heavy whipping cream", "whipping cream", "double cream"],
+    "ground beef": ["minced beef", "beef mince"],
+    "leaf": ["leaves"],
+    "nonfat": ["fat free", "non fat", "skim", "skimmed", "0%", "0 %"],
+    "lowfat": ["partly skimmed", "partially skimmed", "part skimmed", "part skim", "semi skimmed", "semi skim"],
+    "2%": ["2 percent", "2 %", "reduced fat"],
+    "1%": ["1 percent", "1 %", "low fat", "lowfat"],
+    "whole": ["3.25%", "3.25 %"],
+    "salted butter": ["sea salt butter", "sea salted butter"],
+    "cooked": ["fully cooked", "precooked", "pre cooked"],
+    "raw": ["uncooked"],
+    "instant": ["rapid rise", "quick rise", "bread machine"]
+  },
+  "partOf": {
+    "egg": ["egg yolk", "egg white", "yolk"]
+  },
+  "kinds": {
+    "egg": ["brown", "white", "omega", "hen", "chicken"],
+    "sugar": ["white", "granulated", "cane", "pure cane"],
+    "rice": ["white", "long grain"],
+    "onion": ["yellow", "white", "spanish"],
+    "potato": ["russet", "yukon gold", "gold"],
+    "butter": ["sweet cream", "stick", "sticks"],
+    "corn": ["sweet", "whole kernel", "kernel"],
+    "ham": ["cooked", "smoked", "hardwood smoked", "cured", "honey", "spiral", "spiral sliced", "sliced"],
+    "bacon": ["cooked", "smoked", "hardwood smoked", "applewood smoked", "cured", "thick cut", "center cut", "sliced"],
+    "shrimp": ["cooked", "easy peel", "peeled and deveined", "peeled", "deveined", "tail on", "tail off"],
+    "mozzarella": ["whole milk", "milk", "low moisture"],
+    "ricotta": ["whole milk", "milk"],
+    "yogurt": ["whole milk", "milk"],
+    "yeast": ["instant", "active dry", "active", "dry", "rapid rise", "quick rise", "bread machine"]
+  },
+  "conflicts": [
+    ["salted", "unsalted"],
+    ["whole", "nonfat", "lowfat", "1%", "2%"],
+    ["fresh", "ground", "dried"],
+    ["kosher", "sea", "table"],
+    ["iodized", "non iodized"],
+    ["all purpose", "00"],
+    ["bone in", "boneless"],
+    ["skin on", "skinless"],
+    ["cooked", "raw"],
+    ["cooked", "fresh"],
+    ["smoked", "fresh"],
+    ["smoked", "raw"],
+    ["cured", "fresh"],
+    ["cured", "raw"],
+    ["low moisture", "fresh"],
+    ["instant", "active dry"],
+    ["instant", "fresh"],
+    ["active dry", "fresh"],
+    ["whole", "ground"],
+    ["ground", "cubed"],
+    ["ground", "diced"],
+    ["ground", "sliced"],
+    ["ground", "shredded"],
+    ["ground", "grated"],
+    ["ground", "minced"],
+    ["ground", "chopped"],
+    ["uncured", "fresh"],
+    ["uncured", "raw"],
+    ["uncured", "cured"],
+    ["whole", "crushed"],
+    ["whole", "diced"],
+    ["whole", "sliced"],
+    ["whole", "chopped"],
+    ["whole", "cubed"],
+    ["diced", "crushed"],
+    ["long grain", "short grain"]
+  ],
+  "oneWay": {
+    "fresh": ["canned", "tinned", "frozen", "syrup", "dry", "shredded", "can", "diced", "crushed", "stewed", "water", "oil", "juice", "brine"]
+  },
+  "required": ["lactose free", "kosher", "sea", "gluten free", "dairy free"],
+  "requiredInName": ["cooked"],
+  "needsSeparable": ["separated"],
+  "notSeparable": ["liquid", "cooked", "hard", "boiled", "hardboiled", "scrambled", "frozen", "brine", "brined"],
+  "notFor": {
+    "egg": ["brine", "brined", "pickled", "peeled", "scotch", "kinder"],
+    "chicken": ["chunk", "canned", "roast", "pulled", "baked", "shredded", "water"],
+    "turkey": ["chunk", "canned", "roast", "pulled", "baked", "shredded", "water"]
+  },
+  "processed": ["cooked", "hard", "boiled", "hardboiled", "scrambled", "pickled", "deviled", "fried", "smoked"],
+  "dishes": [
+    "soup", "sauce", "stew", "casserole", "dinner", "meal", "bowl", "salad", "pie", "bake", "skillet", "entree", "pasta",
+    "noodles", "sandwich", "wrap", "burrito"
+  ],
+  "differentFoods": [
+    "oat", "almond", "soy", "coconut", "cashew", "rice", "hemp", "pea", "goat", "sheep", "hazelnut", "peanut", "nut",
+    "sunflower", "chocolate", "strawberry", "vanilla", "apple", "sour", "ice", "sweet", "condensed", "evaporated",
+    "powdered", "powder", "dried", "milk", "cream", "butter", "cheese", "sauce", "broth", "stock", "soup", "juice", "oil",
+    "flour", "paste", "bread", "chips", "crackers", "noodles", "vinegar", "syrup", "sugar", "garlic", "onion", "scallion",
+    "chive", "celery", "brown", "bell", "jalapeno", "chili", "chile", "cayenne", "poblano", "serrano", "chipotle",
+    "habanero", "lemon", "cake", "self", "rising", "wheat", "rye", "pastry", "corn", "baking", "gluten", "dairy", "vegan",
+    "plant", "substitute", "not", "just", "cauliflower", "coffee", "jelly", "cookie", "cocoa", "shea", "chickpea",
+    "tapioca", "sesame", "truffle", "walnut", "banana", "quail", "duck", "goose", "boiled", "hard", "deviled", "pickled",
+    "creme", "mini", "seasoned", "curing", "mashed", "sparkling", "wild", "free", "and", "dry", "white", "corned", "crab",
+    "fish", "cottage", "pumpkin", "cinnamon", "scrambled", "poached", "fried", "refried", "breaded", "popcorn",
+    "scalloped", "roasted", "smoked", "balsamic", "malt", "semolina", "buckwheat", "spelt", "cassava", "potato", "tonic",
+    "rose", "cooked", "hardboiled", "flax", "chia", "salmon", "candy", "kettle", "creamed", "caramelized", "instant",
+    "honey", "herb", "cocktail", "spanish", "tea", "cured", "easy", "sunny", "jammy", "turkey", "caramel", "nutritional",
+    "rotisserie", "grilled"
+  ]
+}

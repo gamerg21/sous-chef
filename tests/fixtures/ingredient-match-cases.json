@@ -1,0 +1,1347 @@
+[
+  {
+    "about": "Scanned names with descriptions, counts and packaging",
+    "cases": [
+      {
+        "pantry": "Pasture Raised Brown Eggs",
+        "recipe": "Eggs",
+        "matches": true
+      },
+      {
+        "pantry": "Eggs, 12 ct",
+        "recipe": "Eggs",
+        "matches": true
+      },
+      {
+        "pantry": "Large Brown Eggs Dozen",
+        "recipe": "Eggs",
+        "matches": true
+      },
+      {
+        "pantry": "Grade A Large Eggs 18 count",
+        "recipe": "eggs",
+        "matches": true
+      },
+      {
+        "pantry": "Vital Farms Pasture-Raised Eggs",
+        "recipe": "large eggs",
+        "matches": true
+      },
+      {
+        "pantry": "Organic Whole Milk, 1 gal",
+        "recipe": "milk",
+        "matches": true
+      },
+      {
+        "pantry": "2% Reduced Fat Milk 1 gal",
+        "recipe": "milk",
+        "matches": true
+      },
+      {
+        "pantry": "King Arthur Unbleached All-Purpose Flour 5 lb",
+        "recipe": "all-purpose flour",
+        "matches": true
+      },
+      {
+        "pantry": "Sweet Cream Salted Butter",
+        "recipe": "butter",
+        "matches": true
+      },
+      {
+        "pantry": "Kirkland Signature Extra Virgin Olive Oil",
+        "recipe": "olive oil",
+        "matches": true
+      },
+      {
+        "pantry": "Frozen broccoli florets 12 oz",
+        "recipe": "broccoli florets",
+        "matches": true
+      },
+      {
+        "pantry": "Whole Kernel Sweet Corn",
+        "recipe": "corn",
+        "matches": true
+      },
+      {
+        "pantry": "Pound cake",
+        "recipe": "cake",
+        "matches": true
+      },
+      {
+        "pantry": "Eggs 12",
+        "recipe": "eggs",
+        "matches": true
+      },
+      {
+        "pantry": "Happy Egg Free Range Eggs",
+        "recipe": "eggs",
+        "matches": true
+      },
+      {
+        "pantry": "Nellie's Free Range Eggs",
+        "recipe": "eggs",
+        "matches": true
+      },
+      {
+        "pantry": "Tipo 00 Flour, 1 kg",
+        "recipe": "00 flour",
+        "matches": true
+      },
+      {
+        "pantry": "Chunk light tuna in water",
+        "recipe": "tuna in water",
+        "matches": true
+      },
+      {
+        "pantry": "Bone-in chicken thighs",
+        "recipe": "chicken thighs",
+        "matches": true
+      },
+      {
+        "pantry": "Organic Half & Half",
+        "recipe": "half and half",
+        "matches": true
+      },
+      {
+        "pantry": "Tuna in Water 5 oz",
+        "recipe": "tuna in water",
+        "matches": true
+      },
+      {
+        "pantry": "Whole Milk 1/2 Gallon",
+        "recipe": "milk",
+        "matches": true
+      },
+      {
+        "pantry": "Milk, Half Gallon",
+        "recipe": "milk",
+        "matches": true
+      },
+      {
+        "pantry": "Eggs 1.5 dozen",
+        "recipe": "eggs",
+        "matches": true
+      },
+      {
+        "pantry": "Ground Beef 80/20 1 lb",
+        "recipe": "ground beef",
+        "matches": true
+      },
+      {
+        "pantry": "Butter 4 sticks",
+        "recipe": "butter",
+        "matches": true
+      },
+      {
+        "pantry": "Milk 2% 1 gal",
+        "recipe": "milk",
+        "matches": true
+      },
+      {
+        "pantry": "Lactose Free 2% Milk",
+        "recipe": "2% milk",
+        "matches": true
+      },
+      {
+        "pantry": "Organic Half and Half",
+        "recipe": "half and half",
+        "matches": true
+      },
+      {
+        "pantry": "Bone-in Skin-on Chicken Thighs",
+        "recipe": "chicken thighs",
+        "matches": true
+      },
+      {
+        "pantry": "Peaches in Heavy Syrup",
+        "recipe": "peaches",
+        "matches": true
+      },
+      {
+        "pantry": "Fully Cooked Bacon",
+        "recipe": "bacon",
+        "matches": true
+      },
+      {
+        "pantry": "Cooked Shrimp",
+        "recipe": "shrimp",
+        "matches": true
+      },
+      {
+        "pantry": "Beef for Stew",
+        "recipe": "beef",
+        "matches": true
+      },
+      {
+        "pantry": "Mozzarella for Pasta and Pizza",
+        "recipe": "mozzarella",
+        "matches": true
+      },
+      {
+        "pantry": "Whole Milk Mozzarella",
+        "recipe": "mozzarella",
+        "matches": true
+      },
+      {
+        "pantry": "Whole Milk Ricotta",
+        "recipe": "ricotta",
+        "matches": true
+      },
+      {
+        "pantry": "Spanish Onion",
+        "recipe": "onion",
+        "matches": true
+      },
+      {
+        "pantry": "Large Easy Peel Shrimp",
+        "recipe": "shrimp",
+        "matches": true
+      },
+      {
+        "pantry": "Peeled and Deveined Shrimp",
+        "recipe": "shrimp",
+        "matches": true
+      },
+      {
+        "pantry": "Active Dry Yeast",
+        "recipe": "yeast",
+        "matches": true
+      },
+      {
+        "pantry": "Hardwood Smoked Bacon",
+        "recipe": "bacon",
+        "matches": true
+      },
+      {
+        "pantry": "Fully Cooked Smoked Ham",
+        "recipe": "ham",
+        "matches": true
+      }
+    ]
+  },
+  {
+    "about": "Recipe names with descriptions, preparation and parts of a food",
+    "cases": [
+      {
+        "pantry": "Eggs",
+        "recipe": "large brown eggs",
+        "matches": true
+      },
+      {
+        "pantry": "Eggs",
+        "recipe": "egg yolks",
+        "matches": true
+      },
+      {
+        "pantry": "Eggs",
+        "recipe": "egg whites",
+        "matches": true
+      },
+      {
+        "pantry": "Liquid egg whites",
+        "recipe": "egg whites",
+        "matches": true
+      },
+      {
+        "pantry": "Garlic",
+        "recipe": "minced garlic",
+        "matches": true
+      },
+      {
+        "pantry": "Organic Garlic Cloves",
+        "recipe": "garlic cloves",
+        "matches": true
+      },
+      {
+        "pantry": "Yellow onion",
+        "recipe": "chopped onion",
+        "matches": true
+      },
+      {
+        "pantry": "Olive oil",
+        "recipe": "extra virgin olive oil",
+        "matches": true
+      },
+      {
+        "pantry": "Flour",
+        "recipe": "all-purpose flour",
+        "matches": true
+      },
+      {
+        "pantry": "Chicken breast",
+        "recipe": "boneless skinless chicken breasts",
+        "matches": true
+      },
+      {
+        "pantry": "Butter",
+        "recipe": "unsalted butter, melted",
+        "matches": true
+      },
+      {
+        "pantry": "Sugar",
+        "recipe": "granulated sugar",
+        "matches": true
+      },
+      {
+        "pantry": "Bay leaves",
+        "recipe": "bay leaf",
+        "matches": true
+      },
+      {
+        "pantry": "Bay leaf",
+        "recipe": "bay leaves",
+        "matches": true
+      },
+      {
+        "pantry": "Kerrygold Butter",
+        "recipe": "butter for greasing",
+        "matches": true
+      },
+      {
+        "pantry": "Brown Egg Whites",
+        "recipe": "egg whites",
+        "matches": true
+      }
+    ]
+  },
+  {
+    "about": "The same food by another name",
+    "cases": [
+      {
+        "pantry": "Green onions",
+        "recipe": "scallions",
+        "matches": true
+      },
+      {
+        "pantry": "Chickpeas",
+        "recipe": "garbanzo beans",
+        "matches": true
+      },
+      {
+        "pantry": "Cilantro",
+        "recipe": "fresh coriander",
+        "matches": true
+      },
+      {
+        "pantry": "Powdered sugar",
+        "recipe": "confectioners' sugar",
+        "matches": true
+      },
+      {
+        "pantry": "Heavy whipping cream",
+        "recipe": "heavy cream",
+        "matches": true
+      },
+      {
+        "pantry": "Ground beef",
+        "recipe": "minced beef",
+        "matches": true
+      }
+    ]
+  },
+  {
+    "about": "Another food that shares a word",
+    "cases": [
+      {
+        "pantry": "Egg noodles",
+        "recipe": "Eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Egg yolks",
+        "recipe": "eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Quail eggs",
+        "recipe": "eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Hard boiled eggs",
+        "recipe": "eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Duck eggs",
+        "recipe": "eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Just Egg",
+        "recipe": "eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Garlic salt",
+        "recipe": "salt",
+        "matches": false
+      },
+      {
+        "pantry": "Seasoned salt",
+        "recipe": "salt",
+        "matches": false
+      },
+      {
+        "pantry": "Curing salt",
+        "recipe": "salt",
+        "matches": false
+      },
+      {
+        "pantry": "Garlic powder",
+        "recipe": "garlic",
+        "matches": false
+      },
+      {
+        "pantry": "Brown sugar",
+        "recipe": "sugar",
+        "matches": false
+      },
+      {
+        "pantry": "Powdered sugar",
+        "recipe": "sugar",
+        "matches": false
+      },
+      {
+        "pantry": "Sugar",
+        "recipe": "brown sugar",
+        "matches": false
+      },
+      {
+        "pantry": "Sugar free syrup",
+        "recipe": "syrup",
+        "matches": false
+      },
+      {
+        "pantry": "Sweet potatoes",
+        "recipe": "potatoes",
+        "matches": false
+      },
+      {
+        "pantry": "Mashed potatoes",
+        "recipe": "potatoes",
+        "matches": false
+      },
+      {
+        "pantry": "Red bell pepper",
+        "recipe": "pepper",
+        "matches": false
+      },
+      {
+        "pantry": "Lemon pepper",
+        "recipe": "pepper",
+        "matches": false
+      },
+      {
+        "pantry": "Cream cheese",
+        "recipe": "cheese",
+        "matches": false
+      },
+      {
+        "pantry": "Green onion cream cheese",
+        "recipe": "cream cheese",
+        "matches": false
+      },
+      {
+        "pantry": "Dairy free cheese",
+        "recipe": "cheese",
+        "matches": false
+      },
+      {
+        "pantry": "Peanut butter",
+        "recipe": "butter",
+        "matches": false
+      },
+      {
+        "pantry": "Cocoa butter",
+        "recipe": "butter",
+        "matches": false
+      },
+      {
+        "pantry": "Cookie butter",
+        "recipe": "butter",
+        "matches": false
+      },
+      {
+        "pantry": "I Can't Believe It's Not Butter",
+        "recipe": "butter",
+        "matches": false
+      },
+      {
+        "pantry": "Chicken broth",
+        "recipe": "chicken",
+        "matches": false
+      },
+      {
+        "pantry": "Corned beef",
+        "recipe": "minced beef",
+        "matches": false
+      },
+      {
+        "pantry": "Beef fat",
+        "recipe": "beef",
+        "matches": false
+      },
+      {
+        "pantry": "Oat milk",
+        "recipe": "milk",
+        "matches": false
+      },
+      {
+        "pantry": "Sour cream",
+        "recipe": "heavy cream",
+        "matches": false
+      },
+      {
+        "pantry": "Whole wheat flour",
+        "recipe": "flour",
+        "matches": false
+      },
+      {
+        "pantry": "Gluten free flour",
+        "recipe": "flour",
+        "matches": false
+      },
+      {
+        "pantry": "Wheat flour",
+        "recipe": "wheat-free flour",
+        "matches": false
+      },
+      {
+        "pantry": "Tapioca flour",
+        "recipe": "flour",
+        "matches": false
+      },
+      {
+        "pantry": "Bread flour",
+        "recipe": "all-purpose flour",
+        "matches": false
+      },
+      {
+        "pantry": "Flour",
+        "recipe": "bread flour",
+        "matches": false
+      },
+      {
+        "pantry": "All-purpose flour",
+        "recipe": "00 flour",
+        "matches": false
+      },
+      {
+        "pantry": "Crab cakes",
+        "recipe": "pound cake",
+        "matches": false
+      },
+      {
+        "pantry": "Brown rice",
+        "recipe": "rice",
+        "matches": false
+      },
+      {
+        "pantry": "Wild rice",
+        "recipe": "rice",
+        "matches": false
+      },
+      {
+        "pantry": "Cauliflower rice",
+        "recipe": "rice",
+        "matches": false
+      },
+      {
+        "pantry": "Coffee beans",
+        "recipe": "beans",
+        "matches": false
+      },
+      {
+        "pantry": "Jelly beans",
+        "recipe": "beans",
+        "matches": false
+      },
+      {
+        "pantry": "Ground coriander",
+        "recipe": "fresh coriander",
+        "matches": false
+      },
+      {
+        "pantry": "Sesame oil",
+        "recipe": "olive oil",
+        "matches": false
+      },
+      {
+        "pantry": "Bone-in pork chops",
+        "recipe": "bone-in chicken thighs",
+        "matches": false
+      },
+      {
+        "pantry": "Wheat-free flour",
+        "recipe": "wheat flour",
+        "matches": false
+      },
+      {
+        "pantry": "Kraft Mac and Cheese",
+        "recipe": "shredded cheese",
+        "matches": false
+      },
+      {
+        "pantry": "Pork and beans",
+        "recipe": "beans",
+        "matches": false
+      },
+      {
+        "pantry": "Corned beef",
+        "recipe": "beef",
+        "matches": false
+      },
+      {
+        "pantry": "White chocolate",
+        "recipe": "chocolate",
+        "matches": false
+      },
+      {
+        "pantry": "Cottage cheese",
+        "recipe": "cheese",
+        "matches": false
+      },
+      {
+        "pantry": "Pumpkin butter",
+        "recipe": "butter",
+        "matches": false
+      },
+      {
+        "pantry": "Dry milk",
+        "recipe": "milk",
+        "matches": false
+      },
+      {
+        "pantry": "Scrambled eggs",
+        "recipe": "eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Buckwheat Flour",
+        "recipe": "all-purpose flour",
+        "matches": false
+      },
+      {
+        "pantry": "Balsamic Vinegar",
+        "recipe": "vinegar",
+        "matches": false
+      },
+      {
+        "pantry": "Smoked Salmon",
+        "recipe": "salmon",
+        "matches": false
+      },
+      {
+        "pantry": "French Fried Onions",
+        "recipe": "onion",
+        "matches": false
+      },
+      {
+        "pantry": "Breaded Chicken Breast",
+        "recipe": "chicken breasts",
+        "matches": false
+      },
+      {
+        "pantry": "Scalloped Potatoes",
+        "recipe": "potatoes",
+        "matches": false
+      },
+      {
+        "pantry": "Bob's Red Mill Potato Flour",
+        "recipe": "all-purpose flour",
+        "matches": false
+      },
+      {
+        "pantry": "Fever-Tree Tonic Water",
+        "recipe": "water",
+        "matches": false
+      },
+      {
+        "pantry": "Rose water",
+        "recipe": "water",
+        "matches": false
+      },
+      {
+        "pantry": "Ready-to-Eat Cooked Eggs",
+        "recipe": "eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Flax Eggs",
+        "recipe": "eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Salmon Eggs",
+        "recipe": "eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Hardboiled Eggs",
+        "recipe": "eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Creamed Corn",
+        "recipe": "corn",
+        "matches": false
+      },
+      {
+        "pantry": "Honey Butter",
+        "recipe": "butter",
+        "matches": false
+      },
+      {
+        "pantry": "Instant Rice",
+        "recipe": "rice",
+        "matches": false
+      },
+      {
+        "pantry": "Over-Easy Eggs",
+        "recipe": "eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Liquid Eggs",
+        "recipe": "egg whites",
+        "matches": false
+      },
+      {
+        "pantry": "Turkey Bacon",
+        "recipe": "bacon",
+        "matches": false
+      },
+      {
+        "pantry": "Caramel Corn",
+        "recipe": "corn",
+        "matches": false
+      },
+      {
+        "pantry": "Whole Milk Mozzarella",
+        "recipe": "part-skim mozzarella",
+        "matches": false
+      },
+      {
+        "pantry": "Nutritional Yeast",
+        "recipe": "instant yeast",
+        "matches": false
+      },
+      {
+        "pantry": "Food for Life Brown Rice Pasta",
+        "recipe": "Food for Life Brown Rice Bread",
+        "matches": false
+      },
+      {
+        "pantry": "Eggs in Brine",
+        "recipe": "eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Brined Eggs",
+        "recipe": "large eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Peeled Eggs",
+        "recipe": "eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Rotisserie Chicken",
+        "recipe": "chicken",
+        "matches": false
+      },
+      {
+        "pantry": "Grilled chicken breast",
+        "recipe": "chicken breasts",
+        "matches": false
+      },
+      {
+        "pantry": "Kirkland Signature Premium Chunk Chicken Breast in Water",
+        "recipe": "chicken breast",
+        "matches": false
+      },
+      {
+        "pantry": "Canned chicken breast",
+        "recipe": "chicken breast",
+        "matches": false
+      },
+      {
+        "pantry": "Roast chicken",
+        "recipe": "chicken",
+        "matches": false
+      },
+      {
+        "pantry": "Pulled chicken",
+        "recipe": "chicken",
+        "matches": false
+      },
+      {
+        "pantry": "Roast turkey breast",
+        "recipe": "turkey breast",
+        "matches": false
+      },
+      {
+        "pantry": "Chunk light tuna in water",
+        "recipe": "tuna in water",
+        "matches": true
+      },
+      {
+        "pantry": "Chicken breast in water",
+        "recipe": "chicken breast",
+        "matches": false
+      },
+      {
+        "pantry": "Shredded Chicken Breast",
+        "recipe": "chicken breast",
+        "matches": false
+      },
+      {
+        "pantry": "Canned chicken breast",
+        "recipe": "canned chicken breast",
+        "matches": true
+      },
+      {
+        "pantry": "Fully Cooked Shredded Chicken",
+        "recipe": "cooked shredded chicken",
+        "matches": true
+      },
+      {
+        "pantry": "Pickled Eggs",
+        "recipe": "pickled eggs",
+        "matches": true
+      }
+    ]
+  },
+  {
+    "about": "An accompaniment or packing liquid isn't the food",
+    "cases": [
+      {
+        "pantry": "Tuna in water",
+        "recipe": "water",
+        "matches": false
+      },
+      {
+        "pantry": "Tuna in olive oil",
+        "recipe": "olive oil",
+        "matches": false
+      },
+      {
+        "pantry": "Yogurt with granola",
+        "recipe": "granola",
+        "matches": false
+      },
+      {
+        "pantry": "Chicken with rice",
+        "recipe": "rice",
+        "matches": false
+      },
+      {
+        "pantry": "Chicken with Rice Soup",
+        "recipe": "chicken",
+        "matches": false
+      },
+      {
+        "pantry": "Tuna in olive oil",
+        "recipe": "tuna in water",
+        "matches": false
+      },
+      {
+        "pantry": "Chicken with Rice Soup, 10.5 oz",
+        "recipe": "chicken",
+        "matches": false
+      },
+      {
+        "pantry": "Diced Tomatoes with Green Chilies",
+        "recipe": "diced tomatoes",
+        "matches": false
+      },
+      {
+        "pantry": "Greek Yogurt with Honey",
+        "recipe": "greek yogurt",
+        "matches": false
+      },
+      {
+        "pantry": "Chicken in Mushroom Sauce, 15 oz Can",
+        "recipe": "chicken",
+        "matches": false
+      },
+      {
+        "pantry": "Chicken Breast in Mushroom Sauce, Ready to Serve, 15 oz Can",
+        "recipe": "chicken breast",
+        "matches": false
+      },
+      {
+        "pantry": "Eggs in Brine, Hard-Boiled",
+        "recipe": "eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Eggs in Water, Cooked",
+        "recipe": "eggs",
+        "matches": false
+      },
+      {
+        "pantry": "Eggs in Brine",
+        "recipe": "egg whites",
+        "matches": false
+      },
+      {
+        "pantry": "Feta in Brine",
+        "recipe": "feta",
+        "matches": true
+      },
+      {
+        "pantry": "Capers in Brine",
+        "recipe": "capers",
+        "matches": true
+      },
+      {
+        "pantry": "Kalamata Olives in Brine",
+        "recipe": "kalamata olives",
+        "matches": true
+      }
+    ]
+  },
+  {
+    "about": "A recipe word the pantry name contradicts",
+    "cases": [
+      {
+        "pantry": "Salted butter",
+        "recipe": "unsalted butter",
+        "matches": false
+      },
+      {
+        "pantry": "Skim milk",
+        "recipe": "whole milk",
+        "matches": false
+      },
+      {
+        "pantry": "2% milk",
+        "recipe": "whole milk",
+        "matches": false
+      },
+      {
+        "pantry": "Ground ginger",
+        "recipe": "fresh ginger",
+        "matches": false
+      },
+      {
+        "pantry": "Dried basil",
+        "recipe": "fresh basil",
+        "matches": false
+      },
+      {
+        "pantry": "Unsalted butter",
+        "recipe": "butter",
+        "matches": true
+      },
+      {
+        "pantry": "Farm fresh eggs",
+        "recipe": "eggs",
+        "matches": true
+      },
+      {
+        "pantry": "Fat free milk",
+        "recipe": "whole milk",
+        "matches": false
+      },
+      {
+        "pantry": "Organic Reduced Fat Milk",
+        "recipe": "whole milk",
+        "matches": false
+      },
+      {
+        "pantry": "Low-Fat Milk",
+        "recipe": "skim milk",
+        "matches": false
+      },
+      {
+        "pantry": "Non-Fat Milk",
+        "recipe": "whole milk",
+        "matches": false
+      },
+      {
+        "pantry": "2 percent milk",
+        "recipe": "whole milk",
+        "matches": false
+      },
+      {
+        "pantry": "2 percent milk",
+        "recipe": "2% milk",
+        "matches": true
+      },
+      {
+        "pantry": "2% Reduced Fat Milk",
+        "recipe": "2% milk",
+        "matches": true
+      },
+      {
+        "pantry": "Fat free milk",
+        "recipe": "milk",
+        "matches": true
+      },
+      {
+        "pantry": "Minced beef",
+        "recipe": "fresh beef",
+        "matches": false
+      },
+      {
+        "pantry": "Table salt",
+        "recipe": "kosher salt",
+        "matches": false
+      },
+      {
+        "pantry": "Caputo 00 Flour",
+        "recipe": "all-purpose flour",
+        "matches": false
+      },
+      {
+        "pantry": "Boneless Skinless Chicken Thighs",
+        "recipe": "bone-in skin-on chicken thighs",
+        "matches": false
+      },
+      {
+        "pantry": "Bone-in Skin-on Chicken Thighs",
+        "recipe": "boneless skinless chicken thighs",
+        "matches": false
+      },
+      {
+        "pantry": "0% milk",
+        "recipe": "whole milk",
+        "matches": false
+      },
+      {
+        "pantry": "Organic 3.25% Milk",
+        "recipe": "skim milk",
+        "matches": false
+      },
+      {
+        "pantry": "Organic 2 % Milk",
+        "recipe": "whole milk",
+        "matches": false
+      },
+      {
+        "pantry": "Non-iodized salt",
+        "recipe": "iodized salt",
+        "matches": false
+      },
+      {
+        "pantry": "Beatrice 2 % Partly Skimmed Milk",
+        "recipe": "skim milk",
+        "matches": false
+      },
+      {
+        "pantry": "Semi-skimmed milk",
+        "recipe": "skim milk",
+        "matches": false
+      },
+      {
+        "pantry": "Semi-skimmed milk",
+        "recipe": "milk",
+        "matches": true
+      },
+      {
+        "pantry": "2% Milk",
+        "recipe": "lactose-free 2% milk",
+        "matches": false
+      },
+      {
+        "pantry": "Lactose Free Whole Milk",
+        "recipe": "lactose-free milk",
+        "matches": true
+      },
+      {
+        "pantry": "Non-Iodized Sea Salt",
+        "recipe": "iodized sea salt",
+        "matches": false
+      },
+      {
+        "pantry": "Iodized Sea Salt",
+        "recipe": "sea salt",
+        "matches": true
+      },
+      {
+        "pantry": "Iodized Salt",
+        "recipe": "kosher salt",
+        "matches": false
+      },
+      {
+        "pantry": "Salt",
+        "recipe": "kosher salt",
+        "matches": false
+      },
+      {
+        "pantry": "Non-iodized salt",
+        "recipe": "sea salt",
+        "matches": false
+      },
+      {
+        "pantry": "Diamond Crystal Kosher Salt 3 lb",
+        "recipe": "kosher salt",
+        "matches": true
+      },
+      {
+        "pantry": "Partially Skimmed Milk 2%",
+        "recipe": "skim milk",
+        "matches": false
+      },
+      {
+        "pantry": "2% Partly Skimmed Milk",
+        "recipe": "1% partly skimmed milk",
+        "matches": false
+      },
+      {
+        "pantry": "Sea Salt Butter",
+        "recipe": "unsalted butter",
+        "matches": false
+      },
+      {
+        "pantry": "Part-Skim Mozzarella",
+        "recipe": "fat-free mozzarella",
+        "matches": false
+      },
+      {
+        "pantry": "Part-Skim Mozzarella",
+        "recipe": "mozzarella",
+        "matches": true
+      },
+      {
+        "pantry": "Partially Skimmed Milk 2%",
+        "recipe": "2% milk",
+        "matches": true
+      },
+      {
+        "pantry": "Raw Shrimp",
+        "recipe": "cooked shrimp",
+        "matches": false
+      },
+      {
+        "pantry": "Fresh Ham",
+        "recipe": "fully cooked ham",
+        "matches": false
+      },
+      {
+        "pantry": "Cooked Shrimp",
+        "recipe": "shrimp",
+        "matches": true
+      },
+      {
+        "pantry": "2% Reduced Fat Milk",
+        "recipe": "reduced-fat milk",
+        "matches": true
+      },
+      {
+        "pantry": "1% Low Fat Milk",
+        "recipe": "low-fat milk",
+        "matches": true
+      },
+      {
+        "pantry": "1% Low Fat Milk",
+        "recipe": "2% milk",
+        "matches": false
+      },
+      {
+        "pantry": "Ready-to-Cook Shrimp",
+        "recipe": "cooked shrimp",
+        "matches": false
+      },
+      {
+        "pantry": "Frozen Peeled and Deveined Shrimp",
+        "recipe": "cooked shrimp",
+        "matches": false
+      },
+      {
+        "pantry": "Uncooked Shrimp",
+        "recipe": "raw shrimp",
+        "matches": true
+      },
+      {
+        "pantry": "Raw Shrimp",
+        "recipe": "fresh shrimp",
+        "matches": true
+      },
+      {
+        "pantry": "Hardwood Smoked Ham",
+        "recipe": "fresh ham",
+        "matches": false
+      },
+      {
+        "pantry": "Fresh Ham",
+        "recipe": "smoked ham",
+        "matches": false
+      },
+      {
+        "pantry": "Instant Yeast",
+        "recipe": "active dry yeast",
+        "matches": false
+      },
+      {
+        "pantry": "Yeast",
+        "recipe": "active dry yeast",
+        "matches": true
+      },
+      {
+        "pantry": "Low Moisture Mozzarella",
+        "recipe": "fresh mozzarella",
+        "matches": false
+      },
+      {
+        "pantry": "1% Low Fat Milk",
+        "recipe": "reduced-fat milk",
+        "matches": false
+      },
+      {
+        "pantry": "2% Milk",
+        "recipe": "reduced-fat milk",
+        "matches": true
+      },
+      {
+        "pantry": "Fully Cooked Ham",
+        "recipe": "fresh ham",
+        "matches": false
+      },
+      {
+        "pantry": "Cooked Shrimp",
+        "recipe": "fresh shrimp",
+        "matches": false
+      },
+      {
+        "pantry": "Smoked Ham",
+        "recipe": "raw ham",
+        "matches": false
+      },
+      {
+        "pantry": "Cooked Ham",
+        "recipe": "smoked ham",
+        "matches": true
+      },
+      {
+        "pantry": "Instant Yeast",
+        "recipe": "fresh yeast",
+        "matches": false
+      },
+      {
+        "pantry": "Ground Beef",
+        "recipe": "cubed beef",
+        "matches": false
+      },
+      {
+        "pantry": "Ground Cloves",
+        "recipe": "whole cloves",
+        "matches": false
+      },
+      {
+        "pantry": "Ground Ginger",
+        "recipe": "grated ginger",
+        "matches": false
+      },
+      {
+        "pantry": "Liquid Whole Eggs",
+        "recipe": "eggs, separated",
+        "matches": false
+      },
+      {
+        "pantry": "Eggs",
+        "recipe": "eggs, separated",
+        "matches": true
+      },
+      {
+        "pantry": "Crushed Tomatoes",
+        "recipe": "whole peeled tomatoes",
+        "matches": false
+      },
+      {
+        "pantry": "Canned Pineapple in Syrup",
+        "recipe": "fresh pineapple",
+        "matches": false
+      },
+      {
+        "pantry": "Canned Diced Tomatoes",
+        "recipe": "fresh tomatoes",
+        "matches": false
+      },
+      {
+        "pantry": "Dry Yeast",
+        "recipe": "fresh yeast",
+        "matches": false
+      },
+      {
+        "pantry": "Shredded Mozzarella",
+        "recipe": "fresh mozzarella",
+        "matches": false
+      },
+      {
+        "pantry": "Fresh Cooked Shrimp",
+        "recipe": "fresh shrimp",
+        "matches": false
+      },
+      {
+        "pantry": "Farm Fresh Smoked Ham",
+        "recipe": "fresh ham",
+        "matches": false
+      },
+      {
+        "pantry": "Applegate Naturals Uncured Ham",
+        "recipe": "fresh ham",
+        "matches": false
+      },
+      {
+        "pantry": "Uncured Ham",
+        "recipe": "cured ham",
+        "matches": false
+      },
+      {
+        "pantry": "Uncured Ham",
+        "recipe": "ham",
+        "matches": true
+      },
+      {
+        "pantry": "Crushed Tomatoes",
+        "recipe": "diced tomatoes",
+        "matches": false
+      },
+      {
+        "pantry": "Short Grain Rice",
+        "recipe": "long grain rice",
+        "matches": false
+      },
+      {
+        "pantry": "Diced Tomatoes, 14.5 oz Can",
+        "recipe": "fresh tomatoes",
+        "matches": false
+      },
+      {
+        "pantry": "Diced Tomatoes",
+        "recipe": "fresh tomatoes",
+        "matches": false
+      },
+      {
+        "pantry": "Tuna in Water",
+        "recipe": "fresh tuna",
+        "matches": false
+      },
+      {
+        "pantry": "Dole Sliced Pineapple in 100% Pineapple Juice",
+        "recipe": "fresh pineapple",
+        "matches": false
+      },
+      {
+        "pantry": "Tomatoes",
+        "recipe": "fresh tomatoes",
+        "matches": true
+      },
+      {
+        "pantry": "Fresh Orange Juice",
+        "recipe": "orange juice",
+        "matches": true
+      },
+      {
+        "pantry": "Fresh Diced Tomatoes",
+        "recipe": "fresh tomatoes",
+        "matches": true
+      }
+    ]
+  }
+]
