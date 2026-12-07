@@ -65,6 +65,163 @@ struct CookingPlannerTests {
         #expect(plan.missingIngredients.isEmpty)
     }
 
+    @Test func aFullerPantryNameCountsAsTheIngredient() {
+        let eggs = stock("Pasture Raised Brown Eggs", 12, "each")
+        let plan = CookingPlanner.plan(ingredients: [Ingredient(name: "Eggs", quantity: 4, unit: "each")], stock: [eggs])
+        #expect(plan.isReady)
+        #expect(plan.deductions == [.init(id: eggs.id, name: eggs.name, quantity: 4, unit: "each", remaining: 8)])
+        // Another food that shares a word isn't a match.
+        let noodles = CookingPlanner.plan(ingredients: [Ingredient(name: "Eggs", quantity: 2, unit: "each")], stock: [stock("Egg noodles", 1, "each")])
+        #expect(noodles.missingIngredients.map(\.name) == ["Eggs"])
+    }
+
+    @Test func usesTheExactNameFirstThenAFullerOneEvenWhenTheExactOneIsOut() {
+        let brown = stock("Pasture Raised Brown Eggs", 12, "each", expires: 1)
+        let out = CookingPlanner.plan(ingredients: [Ingredient(name: "Eggs", quantity: 4, unit: "each")], stock: [stock("Eggs", 0, "each"), brown])
+        #expect(out.isReady)
+        #expect(out.deductions.map(\.id) == [brown.id])
+        let plain = stock("Eggs", 2, "each", expires: 30)
+        let some = CookingPlanner.plan(ingredients: [Ingredient(name: "Eggs", quantity: 4, unit: "each")], stock: [brown, plain])
+        #expect(Set(some.deductions.map { "\($0.name) \($0.quantity)" }) == ["Eggs 2.0", "Pasture Raised Brown Eggs 2.0"])
+    }
+
+    @Test func poolsFullerNamesOfTheSameFoodPartStockFirst() {
+        let happy = stock("Happy Egg Free Range Eggs", 2, "each", expires: 1)
+        let vital = stock("Vital Farms Pasture-Raised Eggs", 12, "each", expires: 30)
+        let plan = CookingPlanner.plan(ingredients: [Ingredient(name: "Eggs", quantity: 4, unit: "each")], stock: [happy, vital])
+        #expect(plan.isReady)
+        #expect(Set(plan.deductions.map { "\($0.name) \($0.quantity)" }) == ["Happy Egg Free Range Eggs 2.0", "Vital Farms Pasture-Raised Eggs 2.0"])
+        let whites = stock("Liquid egg whites", 1, "each", expires: 60)
+        let whole = stock("Eggs", 12, "each", expires: 1)
+        let fromWhites = CookingPlanner.plan(ingredients: [Ingredient(name: "egg whites", quantity: 4, unit: "each")], stock: [whole, whites])
+        #expect(fromWhites.isReady)
+        #expect(Set(fromWhites.deductions.map { "\($0.name) \($0.quantity)" }) == ["Liquid egg whites 1.0", "Eggs 3.0"])
+    }
+
+    @Test func cracksEachEggOnceForItsYolkAndWhite() {
+        let parts = [Ingredient(name: "egg yolks", quantity: 3, unit: "each"), Ingredient(name: "egg whites", quantity: 2, unit: "each")]
+        let plenty = CookingPlanner.plan(ingredients: parts, stock: [stock("Pasture Raised Brown Eggs", 12, "each")])
+        #expect(plenty.isReady)
+        #expect(plenty.deductions.map(\.quantity) == [3])
+        let justEnough = CookingPlanner.plan(ingredients: parts, stock: [stock("Eggs", 3, "each")])
+        #expect(justEnough.isReady)
+        #expect(justEnough.availableCount == 2)
+        // Flan: whole eggs and extra yolks.
+        let flan = CookingPlanner.plan(ingredients: [Ingredient(name: "Eggs", quantity: 3, unit: "each"), Ingredient(name: "egg yolks", quantity: 2, unit: "each")],
+                                       stock: [stock("Pasture Raised Brown Eggs", 12, "each")])
+        #expect(flan.isReady)
+        #expect(flan.deductions.map(\.quantity) == [5])
+    }
+
+    @Test func keepsTheOtherPartOfACrackedEggForTheSameFoodWithinOneMeal() {
+        let egg = [stock("Eggs", 1, "each")]
+        let duck = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolk", quantity: 1, unit: "each"), Ingredient(name: "duck egg white", quantity: 1, unit: "each")], stock: egg)
+        #expect(duck.missingIngredients.map(\.name) == ["duck egg white"])
+        let noodles = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolk", quantity: 1, unit: "each"), Ingredient(name: "egg yolk noodles", quantity: 1, unit: "each")], stock: egg)
+        #expect(noodles.missingIngredients.map(\.name) == ["egg yolk noodles"])
+        // Only a yolk or white is a part, a leftover keeps its unit, and liquid egg can't be separated.
+        let ravioli = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolk ravioli", quantity: 2, unit: "each"), Ingredient(name: "egg whites", quantity: 2, unit: "each")],
+                                          stock: [stock("Egg Ravioli", 10, "each"), stock("Eggs", 12, "each")])
+        #expect(ravioli.deductions.first { $0.name == "Eggs" }?.quantity == 2)
+        let slices = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolk", quantity: 1, unit: "each"), Ingredient(name: "egg whites", quantity: 1, unit: "slice")], stock: egg)
+        #expect(slices.missingIngredients.map(\.name) == ["egg whites"])
+        let liquid = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolk", quantity: 1, unit: "each")], stock: [stock("Liquid Whole Eggs", 1, "each")])
+        #expect(liquid.missingIngredients.map(\.name) == ["egg yolk"])
+        // Yolks linked to a carton of eggs leave its whites too.
+        let vital = stock("Vital Farms Eggs", 12, "each", expires: 30)
+        let linked = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolks", quantity: 3, unit: "each", mappingLabel: "Vital Farms Eggs"), Ingredient(name: "egg whites", quantity: 2, unit: "each")],
+                                         stock: [stock("Happy Egg Eggs", 12, "each", expires: 1), vital])
+        #expect(linked.isReady)
+        #expect(linked.deductions.map { [$0.name: $0.quantity] } == [["Vital Farms Eggs": 3]])
+        // A leftover only goes to a plain, unlinked line, and processed eggs aren't split.
+        let linkedWhite = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolk", quantity: 1, unit: "each"), Ingredient(name: "egg white", quantity: 1, unit: "each", mappingLabel: "Carton Egg Whites")], stock: egg)
+        #expect(linkedWhite.missingIngredients.map(\.name) == ["egg white"])
+        let kosher = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolk", quantity: 1, unit: "each"), Ingredient(name: "kosher egg white", quantity: 1, unit: "each")], stock: egg)
+        #expect(kosher.missingIngredients.map(\.name) == ["kosher egg white"])
+        let brine = CookingPlanner.plan(ingredients: [Ingredient(name: "egg white", quantity: 1, unit: "each")], stock: [stock("Eggs in Brine, Hard-Boiled", 1, "each")])
+        #expect(brine.missingIngredients.map(\.name) == ["egg white"])
+        // A leftover goes to any line its eggs could have filled.
+        let fresh = CookingPlanner.plan(ingredients: [Ingredient(name: "fresh egg yolks", quantity: 3, unit: "each"), Ingredient(name: "egg whites", quantity: 2, unit: "each")],
+                                        stock: [stock("Farm Fresh Eggs", 12, "each")])
+        #expect(fresh.deductions.map(\.quantity) == [3])
+        let kosherEggs = CookingPlanner.plan(ingredients: [Ingredient(name: "kosher egg yolks", quantity: 3, unit: "each"), Ingredient(name: "kosher egg whites", quantity: 2, unit: "each")],
+                                             stock: [stock("Kosher Eggs", 3, "each")])
+        #expect(kosherEggs.missingIngredients.isEmpty)
+        // Both parts linked to the same carton crack each egg once.
+        let bothLinked = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolks", quantity: 2, unit: "each", mappingLabel: "Eggs"), Ingredient(name: "egg whites", quantity: 2, unit: "each", mappingLabel: "Eggs")],
+                                             stock: [stock("Eggs", 2, "each")])
+        #expect(bothLinked.missingIngredients.isEmpty)
+        let kosherLinked = CookingPlanner.plan(ingredients: [Ingredient(name: "kosher egg yolks", quantity: 3, unit: "each", mappingLabel: "Eggs"), Ingredient(name: "egg whites", quantity: 2, unit: "each")],
+                                               stock: [stock("Eggs", 12, "each")])
+        #expect(kosherLinked.deductions.map(\.quantity) == [3])
+        // Leftovers go out in the order the eggs were drawn, every time.
+        for _ in 0..<5 {
+            let mixed = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolks", quantity: 2, unit: "each"), Ingredient(name: "egg white", quantity: 1, unit: "each"), Ingredient(name: "kosher egg white", quantity: 1, unit: "each")],
+                                            stock: [stock("Farm Fresh Eggs", 1, "each", expires: 1), stock("Kosher Eggs", 1, "each", expires: 30)])
+            #expect(mixed.missingIngredients.isEmpty)
+        }
+        // Half a yolk still takes a whole egg, and JUST Egg can't be separated.
+        let half = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolks", quantity: 1.5, unit: "each")], stock: [stock("Eggs", 2, "each")])
+        #expect(half.deductions.map(\.quantity) == [2])
+        let just = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolk", quantity: 1, unit: "each", mappingLabel: "JUST Egg"), Ingredient(name: "egg white", quantity: 1, unit: "each", mappingLabel: "JUST Egg")],
+                                       stock: [stock("JUST Egg", 1, "each")])
+        #expect(just.missingIngredients.map(\.name) == ["egg white"])
+        // A rounded-up egg's spare part fills a later line of that part, and only intact shells are cracked.
+        let spare = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolks", quantity: 1.5, unit: "each"), Ingredient(name: "egg yolks", quantity: 0.5, unit: "each")], stock: [stock("Eggs", 12, "each")])
+        #expect(spare.deductions.map(\.quantity) == [2])
+        let halfShell = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolk", quantity: 0.5, unit: "each")], stock: [stock("Eggs", 0.5, "each")])
+        #expect(halfShell.missingIngredients.map(\.name) == ["egg yolk"])
+        // Linked lines don't crack eggs that aren't for baking.
+        let scotch = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolks", quantity: 2, unit: "each", mappingLabel: "Scotch Eggs"), Ingredient(name: "egg whites", quantity: 2, unit: "each", mappingLabel: "Scotch Eggs")],
+                                         stock: [stock("Scotch Eggs", 2, "each")])
+        #expect(scotch.missingIngredients.map(\.name) == ["egg whites"])
+        // What an imported note asks for counts too.
+        let beef = CookingPlanner.plan(ingredients: [Ingredient(name: "beef", quantity: 1, unit: "lb", note: "cubed")], stock: [stock("Ground Beef", 2, "lb")])
+        #expect(beef.deductions.isEmpty)
+        let separated = CookingPlanner.plan(ingredients: [Ingredient(name: "eggs", quantity: 4, unit: "each", note: "large; separated")], stock: [stock("Liquid Whole Eggs", 12, "each")])
+        #expect(separated.deductions.isEmpty)
+        // An exact name has to fit the note too, and a "not" in the note rules a word out.
+        let cooked = stock("Cooked Shrimp", 2, "lb")
+        // In a note, "cooked and crumbled" is a step: an exact name still counts, but stock labelled raw doesn't.
+        #expect(!CookingPlanner.plan(ingredients: [Ingredient(name: "bacon", quantity: 1, unit: "lb", note: "cooked and crumbled")], stock: [stock("Bacon", 2, "lb")]).deductions.isEmpty)
+        #expect(CookingPlanner.plan(ingredients: [Ingredient(name: "shrimp", quantity: 1, unit: "lb", note: "cooked")], stock: [stock("Large Raw Shrimp", 2, "lb")]).deductions.isEmpty)
+        // An exact name is checked only against what the note adds.
+        #expect(CookingPlanner.plan(ingredients: [Ingredient(name: "pickled eggs", quantity: 2, unit: "each", note: "sliced")], stock: [stock("Pickled Eggs", 6, "each")]).isReady)
+        #expect(CookingPlanner.plan(ingredients: [Ingredient(name: "tomatoes", quantity: 2, unit: "each", note: "diced")], stock: [stock("Fresh Tomatoes", 6, "each")]).missingIngredients.isEmpty)
+        #expect(CookingPlanner.plan(ingredients: [Ingredient(name: "raw shrimp", quantity: 1, unit: "lb", note: "not pre-cooked")], stock: [stock("Raw Shrimp", 2, "lb")]).missingIngredients.isEmpty)
+        #expect(!CookingPlanner.plan(ingredients: [Ingredient(name: "canned chicken", quantity: 1, unit: "lb", note: "in water, drained")], stock: [stock("Canned chicken", 2, "lb")]).deductions.isEmpty)
+        // An exact name's own words don't clash with its note, "or" offers alternatives, and a negated note never lets stock in.
+        #expect(CookingPlanner.plan(ingredients: [Ingredient(name: "fresh spinach", quantity: 1, unit: "lb", note: "cooked and drained")], stock: [stock("Fresh spinach", 2, "lb")]).missingIngredients.isEmpty)
+        #expect(CookingPlanner.plan(ingredients: [Ingredient(name: "blueberries", quantity: 1, unit: "lb", note: "fresh or frozen")], stock: [stock("Frozen blueberries", 2, "lb")]).missingIngredients.isEmpty)
+        #expect(CookingPlanner.plan(ingredients: [Ingredient(name: "chicken breast", quantity: 1, unit: "lb", note: "not packed in water")], stock: [stock("Chicken Breast in Water", 2, "lb")]).deductions.isEmpty)
+        #expect(CookingPlanner.plan(ingredients: [Ingredient(name: "milk", quantity: 1, unit: "cup", note: "lactose-free")], stock: [stock("Milk", 4, "cup")]).deductions.isEmpty)
+        #expect(CookingPlanner.plan(ingredients: [Ingredient(name: "raw shrimp", quantity: 1, unit: "lb", note: "not cooked")], stock: [cooked]).deductions.isEmpty)
+        // Monday's yolks don't leave whites for Tuesday: cooking Monday uses the eggs up.
+        let week = MealPlanner.shortages(for: [[Ingredient(name: "egg yolks", quantity: 3, unit: "each")], [Ingredient(name: "egg whites", quantity: 2, unit: "each")]],
+                                         stock: [stock("Eggs", 3, "each")])
+        #expect(week.missingIngredients.map(\.name) == ["egg whites"])
+    }
+
+    @Test func usesWholeEggsForWeighedYolksOnlyByHand() {
+        let plan = CookingPlanner.plan(ingredients: [Ingredient(name: "egg yolks", quantity: 100, unit: "g")], stock: [stock("Eggs", 100, "g")])
+        #expect(plan.deductions.isEmpty)
+        #expect(plan.missingIngredients.map(\.name) == ["egg yolks"])
+    }
+
+    @Test func looksNoFurtherWhenTheExactNameHasEnough() {
+        let eggs = stock("Eggs", 12, "each", expires: 14)
+        let plan = CookingPlanner.plan(ingredients: [Ingredient(name: "Eggs", quantity: 2, unit: "each")], stock: [stock("Liquid eggs", 16, "oz", expires: 4), eggs])
+        #expect(plan.isReady)
+        #expect(plan.deductions.map(\.id) == [eggs.id])
+    }
+
+    @Test func keepsAChosenPantryLinkExact() {
+        let plan = CookingPlanner.plan(ingredients: [Ingredient(name: "Eggs", quantity: 2, unit: "each", mappingLabel: "Chicken eggs")],
+                                       stock: [stock("Pasture Raised Eggs", 12, "each")])
+        #expect(plan.deductions.isEmpty)
+        #expect(plan.missingIngredients.map(\.name) == ["Eggs"])
+    }
+
     @Test func honorsIngredientMapping() {
         let plan = CookingPlanner.plan(ingredients: [Ingredient(name: "cheese", quantity: 50, unit: "g", mappingLabel: "Cheddar")],
                                        stock: [stock("Cheddar", 200, "g")])

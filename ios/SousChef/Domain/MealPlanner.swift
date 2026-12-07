@@ -78,7 +78,8 @@ enum MealPlanner {
     static func shortages(for recipes: [[Ingredient]], stock: [StockLine]) -> Shortages {
         let ingredients = recipes.flatMap(\.self)
         guard !ingredients.isEmpty else { return Shortages(meals: recipes.count) }
-        let plan = CookingPlanner.plan(ingredients: ingredients, stock: stock)
+        let starts = Set(recipes.dropLast().indices.map { index in recipes[...index].reduce(0) { $0 + $1.count } })
+        let plan = CookingPlanner.plan(ingredients: ingredients, stock: stock, mealStarts: starts)
         return Shortages(missingIngredients: combine(plan.missingIngredients), checks: plan.checks, meals: recipes.count)
     }
 

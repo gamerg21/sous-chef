@@ -1,3 +1,4 @@
+import { isLinkedWholeFood, isWholeFood, looseStock, noteAllows, partOf } from './ingredient-match';
 /** One deterministic allocation shared by the preview and inventory mutation. */
 export interface CookingPlan {
   missingIngredients: { name: string; quantity?: number; unit?: string }[];
@@ -35,16 +36,51 @@ export function unitConverter(catalog: Unit[]) {
   return { units, convert };
 }
 
-export function planCooking(ingredients: Ingredient[], stock: Stock[], catalog: Unit[]): CookingPlan {
+/** `mealStarts`: where each meal after the first begins, when several are planned together. */
+export function planCooking(ingredients: Ingredient[], stock: Stock[], catalog: Unit[], mealStarts: number[] = []): CookingPlan {
   const { units, convert } = unitConverter(catalog);
   const remaining = stock.map(item => ({ ...item, quantity: item.quantity ?? 0, original: item.quantity ?? 0 }))
     .sort((a, b) => (a.expiresOn || '9999').localeCompare(b.expiresOn || '9999'));
   const plan: CookingPlan = { missingIngredients: [], checks: [], deductions: [], availableCount: 0 };
   const uses = new Set<string>();
+  // Whites left from eggs cracked for yolks, and the other way round, within one meal, with the
+  // pantry item they came from. `same` is the spare of the part used: 1.5 yolks cracks 2 eggs.
+  const cracked: { name: string; part: string; same: boolean; unit?: string; count: number }[] = [];
   if (!ingredients.length) plan.checks.push({ name: 'Recipe', reason: 'This recipe has no ingredients. Add them before tracking inventory automatically.' });
-  for (const ingredient of ingredients) {
+  for (const [index, ingredient] of ingredients.entries()) {
+    if (mealStarts.includes(index)) cracked.length = 0;
     if (/\boptional\b|to taste/i.test(ingredient.note ?? '') || units.get(normalize(ingredient.unit))?.type === 'qualitative' || /^(to taste|as needed)$/i.test(ingredient.unit ?? '')) continue;
-    const matches = remaining.filter(item => normalize(item.name) === normalize(ingredient.mappingLabel || ingredient.name));
+    // The same name first. When that's short, a fuller name for the same food too
+    // ("Pasture Raised Brown Eggs" for "Eggs"); a pantry link the person chose stays exact.
+    const wanted = ingredient.mappingLabel || ingredient.name;
+    const note = ingredient.note ?? '';
+    // An exact name still has to fit what the note asks for, unless the person linked it.
+    const exact = remaining.filter(item => normalize(item.name) === normalize(wanted) && (!!ingredient.mappingLabel || noteAllows(item.name, wanted, note)));
+    const measured = ingredient.quantity != null && Number.isFinite(ingredient.quantity) && ingredient.quantity > 0;
+    // A whole egg is one white and one yolk, but its weight isn't theirs.
+    const counted = !ingredient.unit || units.get(normalize(ingredient.unit))?.type === 'count';
+    const part = measured && counted ? partOf(ingredient.name) : undefined;
+    let fromCracked = 0;
+    for (const leftover of part ? cracked : []) {
+      // The other part, from eggs this line could have used itself ("kosher egg white" needs kosher eggs),
+      // or from the very item a linked line names.
+      const source = ingredient.mappingLabel ? normalize(leftover.name) === normalize(ingredient.mappingLabel) : isWholeFood(leftover.name, ingredient.name, note);
+      if ((leftover.part === part) !== leftover.same || convert(1, leftover.unit, ingredient.unit) === null || !source) continue;
+      const use = Math.min(convert(leftover.count, leftover.unit, ingredient.unit)!, ingredient.quantity! - fromCracked);
+      leftover.count -= convert(use, ingredient.unit, leftover.unit)!;
+      fromCracked += use;
+    }
+    const onHand = exact.reduce((total, item) => total + (convert(item.quantity, item.unit, ingredient.unit) ?? 0), 0);
+    const short = measured ? onHand < ingredient.quantity! - fromCracked - epsilon : !exact.some(item => item.quantity > epsilon);
+    let loose: typeof remaining = [];
+    // Eggs a yolk line is linked to leave their whites too.
+    let wholeFood = part && ingredient.mappingLabel ? exact.filter(item => isLinkedWholeFood(item.name, ingredient.name)) : [];
+    if (short && !ingredient.mappingLabel) {
+      const found = looseStock(wanted, remaining.filter(item => item.quantity > epsilon && !exact.includes(item)), note);
+      wholeFood = counted ? found.wholeFood : [];
+      loose = [...found.asWritten, ...wholeFood];
+    }
+    const matches = [...exact, ...loose];
     for (const item of matches) if (item.original > epsilon) uses.add(item.id);
     const missing = (quantity?: number) => plan.missingIngredients.push({ name: ingredient.name, quantity, unit: ingredient.unit });
     if (ingredient.quantity == null || !Number.isFinite(ingredient.quantity) || ingredient.quantity <= 0) {
@@ -52,12 +88,28 @@ export function planCooking(ingredients: Ingredient[], stock: Stock[], catalog: 
       if (!matches.some(item => item.quantity > epsilon)) missing();
       continue;
     }
-    let needed = ingredient.quantity;
+    let needed = ingredient.quantity - fromCracked;
+    // Eggs cracked for this line, by pantry item: shells opened, and how much of this part is spare.
+    const wholeTaken = new Map<string, { shells: number; spare: number }>();
+    const took = (item: { name: string }, shells: number, spare: number) => {
+      const known = wholeTaken.get(item.name) ?? { shells: 0, spare: 0 };
+      wholeTaken.set(item.name, { shells: known.shells + shells, spare: known.spare + spare });
+    };
     const compatible = matches.filter(item => convert(1, ingredient.unit, item.unit) !== null);
     const drawnFrom: typeof remaining = [];
     for (const item of compatible) {
       if (needed <= epsilon) break;
       if (item.quantity > epsilon) drawnFrom.push(item);
+      if (wholeFood.includes(item)) {
+        // Eggs cracked for a yolk or white are whole shells, from the whole ones on hand: 1.5 yolks takes 2 eggs.
+        const intact = Math.floor(convert(item.quantity, item.unit, ingredient.unit)! + epsilon);
+        const shells = Math.min(Math.ceil(needed - epsilon), intact);
+        if (shells <= 0) continue;
+        item.quantity = Math.max(0, item.quantity - convert(shells, ingredient.unit, item.unit)!);
+        took(item, shells, Math.max(0, shells - needed));
+        needed = Math.max(0, needed - shells);
+        continue;
+      }
       const wanted = convert(needed, ingredient.unit, item.unit)!;
       if (units.get(normalize(ingredient.unit)) !== units.get(normalize(item.unit)) && Math.abs(wanted - item.quantity) <= item.quantity * conversionTolerance) {
         item.quantity = 0;
@@ -67,6 +119,10 @@ export function planCooking(ingredients: Ingredient[], stock: Stock[], catalog: 
       const taken = Math.min(wanted, item.quantity);
       item.quantity -= taken;
       needed -= convert(taken, item.unit, ingredient.unit)!;
+    }
+    for (const [name, { shells, spare }] of part ? wholeTaken : []) {
+      cracked.push({ name, part: part!, same: false, unit: ingredient.unit, count: shells });
+      if (spare > epsilon) cracked.push({ name, part: part!, same: true, unit: ingredient.unit, count: spare });
     }
     if (needed > epsilon) {
       const uncertain = matches.some(item => item.quantity > epsilon && convert(1, ingredient.unit, item.unit) === null);
@@ -125,6 +181,7 @@ export function combineShortages(missing: CookingPlan['missingIngredients'], cat
 export function planShortages(recipes: Ingredient[][], stock: Stock[], catalog: Unit[]) {
   const ingredients = recipes.flat();
   if (!ingredients.length) return { missingIngredients: [], checks: [] };
-  const plan = planCooking(ingredients, stock, catalog);
+  const starts = recipes.slice(0, -1).map((_, index) => recipes.slice(0, index + 1).flat().length);
+  const plan = planCooking(ingredients, stock, catalog, starts);
   return { missingIngredients: combineShortages(plan.missingIngredients, catalog), checks: plan.checks };
 }

@@ -20,6 +20,15 @@ feedback ask at the end, so don't write either. Bold and code formatting are
 dropped, and the whole note must stay under 4,000 characters. App Store
 "What's New" copy comes from [RELEASE_NOTES.md](RELEASE_NOTES.md) instead.
 
+## 1.3.2 (40)
+
+### What to Test
+
+Fixes to verify
+- Scanned names count: scan eggs (or add "Pasture Raised Brown Eggs, 12 ct") and open a recipe that lists "Eggs", like Flan. It should show you have them, and cooking it takes eggs from that carton.
+- Different foods don't count: with only "Egg noodles", "Garlic salt" or "Canned chicken" in the pantry, recipes needing eggs, salt or chicken breasts still show them as missing.
+- Yolks and whites: a recipe with "3 egg yolks" and "2 egg whites" uses 3 eggs when you cook it, not 5.
+
 ## 1.3.1 (39)
 
 ### What to Test
