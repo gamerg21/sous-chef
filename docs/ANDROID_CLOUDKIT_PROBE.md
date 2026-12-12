@@ -19,8 +19,10 @@ kitchen write is creation of a new test shopping item in that share.
 - On a Mac, the same development token restricted to `https://localhost:8794`
   returned `AUTHENTICATION_FAILED` on HTTP and reached the Apple sign-in
   prompt on HTTPS. Chrome on a physical Pixel 9 Pro XL running Android 16
-  also displayed the Apple sign-in button using the HTTPS probe over USB.
-  This verifies the token setup only.
+  completed Apple sign-in over USB and reached the invitation step. The
+  tester reported that this account had never used iCloud on an Apple device.
+- A development-signed Mac test host created an isolated zone and verified
+  the pantry marker, test recipe and photo by reading them back from CloudKit.
 - With simulated Apple responses, mobile Chromium passed the sign-in popup,
   invitation, zone read, photo decode, offline queue, create, readback,
   owner check-off and removal scenario. The fixture checks the requests
@@ -29,6 +31,22 @@ kitchen write is creation of a new test shopping item in that share.
   test. No real invitation was accepted. Web-only eligibility, the metadata
   shape of a live zone-wide share, photo delivery, device timing and
   revocation all remain unverified.
+
+## Isolated Mac owner test
+
+When the owner already has a kitchen, keep that zone private. For the Mac
+owner experiment, use a separate development zone named `SousChefAndroidTest`
+with its own private zone-wide share and the two fixtures in step 1. The
+normal app only manages `Kitchen`. A test host must create the separate
+zone and manage its participants. Never invite the test account to the
+owner’s existing zone.
+
+Open [the isolated probe](https://localhost:8794/#isolated) in a fresh tab.
+Look for **Isolated Android test**. This mode accepts only
+`SousChefAndroidTest`. The ordinary test page accepts only `Kitchen`.
+The page picks its mode at load time and checks the zone again before
+joining. To run the simulated browser test in this mode, set
+`PROBE_ISOLATED=1` in addition to `NODE_PATH`.
 
 ## Live test
 

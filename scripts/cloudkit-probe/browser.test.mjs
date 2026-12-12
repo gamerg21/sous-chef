@@ -13,7 +13,8 @@ test("mobile Chromium: CloudKit JS through the shared database with simulated Ap
   page.setDefaultTimeout(6000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  const zoneID = { zoneName: "Kitchen", ownerRecordName: "test-owner" };
+  const isolated = process.env.PROBE_ISOLATED === "1";
+  const zoneID = { zoneName: isolated ? "SousChefAndroidTest" : "Kitchen", ownerRecordName: "test-owner" };
   const share = {
     zoneID,
     containerIdentifier,
@@ -126,7 +127,8 @@ test("mobile Chromium: CloudKit JS through the shared database with simulated Ap
     return route.fulfill({ json, headers });
   });
   try {
-    await page.goto("http://localhost:8794/");
+    await page.goto("http://localhost:8794/" + (isolated ? "#isolated" : ""));
+    if (isolated) assert.equal(await page.innerText("header small"), "Isolated Android test");
     await page.fill("#token", "fixture-only");
     await page.click("#start");
     await page.click("#apple-sign-in-button .apple-auth-button");

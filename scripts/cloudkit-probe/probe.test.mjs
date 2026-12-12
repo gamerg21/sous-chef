@@ -122,3 +122,26 @@ test("retry after a lost response reads back the same UUID without recreating or
   records[1].fields.name = { value: "different record" };
   await assert.rejects(sendItem(db, zoneID, item), /READBACK_FAILED/);
 });
+
+test("isolated test and regular kitchen invitations cannot cross between modes", async () => {
+  const isolatedZone = { ...zoneID, zoneName: "SousChefAndroidTest" };
+  let current = isolatedZone;
+  let accepted = 0;
+  const container = {
+    fetchRecordInfos: async () => ({ results: [{ ...valid, zoneID: current }] }),
+    acceptShares: async () => {
+      accepted++;
+      return {};
+    },
+  };
+  await assert.rejects(inspect(container, "code"), /NOT_DEVELOPMENT_KITCHEN/);
+  const zone = await inspect(container, "code", true);
+  assert.deepEqual(zone, isolatedZone);
+  current = zoneID;
+  await assert.rejects(inspect(container, "code", true), /NOT_DEVELOPMENT_KITCHEN/);
+  await assert.rejects(join(container, "code", zone, true), /NOT_DEVELOPMENT_KITCHEN/);
+  assert.equal(accepted, 0);
+  current = isolatedZone;
+  await join(container, "code", zone, true);
+  assert.equal(accepted, 1);
+});

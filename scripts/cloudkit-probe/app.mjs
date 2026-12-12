@@ -11,6 +11,9 @@ import {
 } from "./probe.mjs";
 
 const el = (id) => document.getElementById(id);
+// Pin the mode for the lifetime of this page, including the second check before joining.
+const isolated = location.hash === "#isolated";
+if (isolated) document.querySelector("header small").textContent = "Isolated Android test";
 let container, code, zone, pending;
 let busy = false;
 const db = () => container.sharedCloudDatabase;
@@ -128,13 +131,13 @@ action("inspect", async () => {
   const link = el("invite").value;
   discard();
   code = inviteCode(link);
-  zone = await inspect(container, code);
+  zone = await inspect(container, code, isolated);
   el("verified").hidden = false;
   report("Development share verified.");
 });
 
 async function openKitchen(accept) {
-  if (accept) await join(container, code, zone);
+  if (accept) await join(container, code, zone, isolated);
   code = undefined;
   el("invitation").hidden = true;
   el("kitchen").hidden = false;

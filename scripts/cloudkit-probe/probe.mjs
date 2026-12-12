@@ -19,7 +19,7 @@ function check(response) {
 }
 
 // Resolve before accepting. Never infer the owner from a list of shared kitchens.
-export async function inspect(container, code) {
+export async function inspect(container, code, isolated = false) {
   const results = check(await container.fetchRecordInfos([code])).results;
   const info = results[0];
   const zone = info?.zoneID;
@@ -29,7 +29,7 @@ export async function inspect(container, code) {
     info.environment !== "development" ||
     info.databaseScope !== "SHARED" ||
     info.share?.recordName !== "cloudkit.zoneshare" ||
-    zone?.zoneName !== "Kitchen" ||
+    zone?.zoneName !== (isolated ? "SousChefAndroidTest" : "Kitchen") ||
     !zone.ownerRecordName ||
     zone.ownerRecordName === "_defaultOwner"
   ) {
@@ -42,8 +42,8 @@ function sameZone(a, b) {
   return a?.zoneName === b.zoneName && a.ownerRecordName === b.ownerRecordName;
 }
 
-export async function join(container, code, zone) {
-  const fresh = await inspect(container, code);
+export async function join(container, code, zone, isolated = false) {
+  const fresh = await inspect(container, code, isolated);
   if (!sameZone(fresh, zone)) throw new Error("INVITATION_CHANGED");
   check(await container.acceptShares([code]));
   // The caller must also read the exact shared zone before enabling edits.
