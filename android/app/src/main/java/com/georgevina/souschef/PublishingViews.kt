@@ -175,36 +175,41 @@ internal fun ShareRecipeForm(account: CommunityAccount, recipe: Recipe, selected
     }
 }
 
+private data class SharedList(
+    val rows: List<OwnedRecipe> = emptyList(), val more: String? = null,
+    val loading: Boolean = true, val error: String? = null,
+)
+
 @Composable
 internal fun MySharedRecipes(account: CommunityAccount, owner: Publisher, close: () -> Unit) {
     val state by account.state.collectAsStateWithLifecycle()
     val event by account.share.collectAsStateWithLifecycle()
     var cursor by remember { mutableStateOf<String?>(null) }
-    var more by remember { mutableStateOf<String?>(null) }
-    var rows by remember { mutableStateOf(emptyList<OwnedRecipe>()) }
-    var loading by remember { mutableStateOf(true) }
+    var list by remember(owner) { mutableStateOf(SharedList()) }
     var retry by remember { mutableIntStateOf(0) }
-    var error by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<OwnedRecipe?>(null) }
     var operation by rememberSaveable { mutableStateOf("") }
     if (state.publisher != owner) return
     LaunchedEffect(owner, cursor, retry) {
-        loading = true
-        error = null
+        list = list.copy(loading = true, error = null)
         try {
             val page = account.myRecipes(owner, cursor)
-            rows = (if (cursor == null) page.rows else rows + page.rows).distinctBy { it.listing.id }
-            more = page.cursor
+            val combined = if (cursor == null) page.rows else list.rows + page.rows
+            list = SharedList(combined.distinctBy { it.listing.id }, page.cursor, loading = false)
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { error = "Couldn’t load shared recipes. Check your connection." }
-        finally { loading = false }
+        catch (_: Exception) {
+            list = list.copy(loading = false, error = "Couldn’t load shared recipes. Check your connection.")
+        }
     }
     LaunchedEffect(event) {
         val result = event
         if (result?.operation == operation && result.visibility == null) {
-            rows = rows.filterNot { it.listing.id == result.id }
+            list = list.copy(rows = list.rows.filterNot { it.listing.id == result.id })
         }
     }
+    // The lazy item count, cards and footer must describe one response,
+    // even when the request finishes during the dialog's first measure.
+    val (rows, more, loading, error) = list
     ShareDialog("My shared recipes", state.busy, close, secure = true) {
         if (operation.isNotBlank()) state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -214,7 +219,7 @@ internal fun MySharedRecipes(account: CommunityAccount, owner: Publisher, close:
             }
             if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             else if (error != null) item {
-                Text(error.orEmpty())
+                Text(error)
                 TextButton({ retry++ }) { Text("Try again") }
             } else {
                 if (rows.isEmpty() && more == null) item {

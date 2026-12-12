@@ -50,6 +50,7 @@ class PublishingFlowTest {
             notes = "Secret", ingredients = listOf(Ingredient("Fennel")), steps = listOf(RecipeStep("Boil.")))
         val source = ShareSource("local", recipe.id)
         val requests = mutableListOf<JSONObject>()
+        var reads = 0
         var deleted = false
         val account = CommunityAccount(config, store, scope) { request ->
             val bytes = Buffer()
@@ -60,9 +61,12 @@ class PublishingFlowTest {
                     requests.add(body)
                     JSONObject().put("id", "publication").put("revision", requests.size)
                 }
-                "/api/v2/me/recipes" -> JSONObject("""{"recipes":[{"id":"publication","revision":2,"title":"Fennel soup",
+                "/api/v2/me/recipes" -> {
+                    reads++
+                    JSONObject("""{"recipes":[{"id":"publication","revision":2,"title":"Fennel soup $reads",
                     "author":{"id":"cook","name":"Baker"},"visibility":"unlisted","removed":false,"underReview":false,
                     "shareUrl":"https://example.com/shared/publication"}]}""")
+                }
                 "/api/v1/unpublish" -> {
                     deleted = true
                     JSONObject().put("success", true)
@@ -106,6 +110,13 @@ class PublishingFlowTest {
                 println(ui.onAllNodes(isRoot())[root].printToString())
             throw e
         }
+        repeat(3) {
+            tap("Refresh shared recipes")
+            await("Refresh shared recipes")
+            await("Fennel soup ${it + 2}")
+            await("Share link")
+        }
+        assertEquals(4, reads)
         tap("Unpublish")
         tap("Cancel")
         assertFalse(deleted)
