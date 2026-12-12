@@ -1,7 +1,13 @@
 # Android CloudKit household experiment
 
-**Open question** — Can a person who has never activated iCloud on an Apple
-device join an iPhone owner's Sous Chef kitchen from Chrome on Android?
+**Live result, December 12, 2026.** Chrome on a Pixel 9 Pro XL running
+Android 16 joined a private CloudKit development share owned by a different
+Apple Account on a Mac. Both sides read and wrote the same shopping item.
+The owner then removed the guest and the Pixel lost access.
+
+The Android app still uses local SQLite. This browser test required manual
+refresh. The guest's previous iCloud activation history was uncertain, so
+a newly created web-only account still needs a separate test.
 
 The [probe](../scripts/cloudkit-probe/index.html) uses Apple's CloudKit JS
 directly. It runs separately from the app and has no kitchen server, community
@@ -18,19 +24,28 @@ kitchen write is creation of a new test shopping item in that share.
   `users/caller` endpoint. A deliberately invalid token returned HTTP 401.
 - On a Mac, the same development token restricted to `https://localhost:8794`
   returned `AUTHENTICATION_FAILED` on HTTP and reached the Apple sign-in
-  prompt on HTTPS. Chrome on a physical Pixel 9 Pro XL running Android 16
-  completed Apple sign-in over USB and reached the invitation step. The
-  Pixel and Mac used the same Apple Account. This confirms browser sign-in
-  for an existing account. Web-only eligibility is still unknown.
-- A development-signed Mac test host created an isolated zone and verified
-  the pantry marker, test recipe and photo by reading them back from CloudKit.
+  prompt on HTTPS. The live run used a one-use local HTTPS page forwarded
+  over USB, with the development token and invitation supplied in memory.
+  The server shut down and the port forward was removed before sign-in.
+- The Pixel first received `ZONE_NOT_FOUND` in owner mode. A temporary
+  comparison of salted CloudKit user record identifiers showed that the
+  Mac and Pixel were using different identities. The guest needed a share.
+- A development-signed Mac test host shared only `SousChefAndroidTest`.
+  It verified a private zone-wide share, public access disabled, one owner
+  and one read/write guest. The Pixel verified and accepted the invitation
+  in `#isolated` mode. The Mac confirmed the change from pending to accepted.
+- The Pixel read the pantry marker, recipe title and photo. It queued one
+  shopping item online, sent it and verified it by record ID. Native CloudKit
+  on the Mac found that item, checked it off and read the change back. The
+  Pixel showed the checkmark next to the same item on manual refresh.
+- With a second item queued but unsent, the Mac removed the guest. Refresh
+  returned `ZONE_NOT_FOUND` and cleared the displayed records, photo and
+  queue. Resolving the old invitation again returned `NOT_FOUND`.
 - With simulated Apple responses, mobile Chromium passed the sign-in popup,
   invitation, zone read, photo decode, offline queue, create, readback,
   owner check-off and removal scenario. The fixture checks the requests
-  that the real SDK sends. It cannot establish what Apple will accept.
-- No real invitation was accepted. Web-only eligibility, the metadata
-  shape of a live zone-wide share, photo delivery, device timing and
-  revocation all remain unverified.
+  that the real SDK sends. Offline delivery, automatic updates, session
+  restoration and production access remain unverified on a real device.
 
 ## Same-account Mac and Android test
 
