@@ -1,0 +1,103 @@
+/// <reference types="vite/client" />
+import { createServer } from 'node:net';
+import { generateKeyPairSync, verify } from 'node:crypto';
+import { convexTest } from 'convex-test';
+import { test, vi, expect } from 'vitest';
+import { api, internal } from '../../convex/_generated/api';
+import schema from '../../convex/schema';
+
+const modules = import.meta.glob('../../convex/**/*.ts');
+
+// Standalone device fixture. Never proxy requests to the network. Only expose
+// the account and social operations exercised with fictional cooks.
+test('Android signs up, edits, reconnects and deletes its test profile', async () => {
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  vi.stubEnv('JWT_PRIVATE_KEY', keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
+  vi.stubEnv('CONVEX_SITE_URL', 'https://android-test.convex.site');
+  const backend = convexTest(schema, modules);
+  const author = await backend.run(ctx => ctx.db.insert('users', { name: 'Orchard' }));
+  const { id } = await backend.mutation(internal.hub.publish, {
+    userId: author, visibility: 'public', snapshot: { version: 1, title: 'Pear jam', tags: [],
+      ingredients: [{ name: 'Pears' }], steps: [{ text: 'Simmer.' }] },
+  });
+  const recipe = '/api/v2/recipes/' + id;
+  const reads = ['/api/v2/recipes?limit=20&sort=new', recipe + '?photo=inline', recipe + '/tips?limit=50'];
+  const writes = ['/api/v2/me', '/api/v2/me/profile', '/api/v1/account/delete', '/api/v2/follow',
+    '/api/v2/feed/following', '/api/v2/like', '/api/v2/made', '/api/v2/made/delete'];
+  const calls: string[] = [];
+  type Frame = { method: string; path: string; body: string; authorization?: string };
+  async function handle({ method, path, body, authorization }: Frame) {
+    if (method === 'POST' && path === '/api/action') {
+      const { path: name, format, args } = JSON.parse(body);
+      if (format !== 'convex_encoded_json' || args.length !== 1) throw new Error();
+      calls.push(name);
+      if (name === 'auth:signIn') {
+        const params = args[0].params;
+        if (authorization || args[0].provider !== 'password' || params.email !== 'fixture@example.invalid'
+            || !['signIn', 'signUp'].includes(params.flow)) throw new Error();
+        const value = await backend.action(api.auth.signIn, { provider: 'password', params });
+        return { status: 200, data: { status: 'success', value } };
+      }
+      if (!authorization?.startsWith('Bearer ')) throw new Error();
+      const [header, payload, signature] = authorization.slice(7).split('.');
+      if (!verify('RSA-SHA256', Buffer.from(header + '.' + payload), keys.publicKey, Buffer.from(signature, 'base64url')))
+        throw new Error();
+      const { sub, iss, aud, exp } = JSON.parse(Buffer.from(payload, 'base64url').toString());
+      if (aud !== 'convex' || iss !== process.env.CONVEX_SITE_URL || exp * 1000 <= Date.now()) throw new Error();
+      const login = backend.withIdentity({ subject: sub, issuer: iss });
+      if (name === 'hub:issueToken') {
+        const value = await login.action(api.hub.issueToken, {});
+        return { status: 200, data: { status: 'success', value } };
+      }
+      if (name !== 'auth:signOut') throw new Error();
+      await login.action(api.auth.signOut, {});
+      return { status: 200, data: { status: 'success', value: null } };
+    }
+    if (!authorization || !(method === 'GET' ? reads.includes(path) : method === 'POST' && writes.includes(path)))
+      throw new Error();
+    calls.push(path);
+    const response = await backend.fetch(path, {
+      method, headers: { Authorization: authorization, 'Content-Type': 'application/json' },
+      body: method === 'GET' ? undefined : body,
+    });
+    return { status: response.status, data: await response.json() };
+  }
+  const server = createServer();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.on('error', reject);
+      server.on('connection', socket => {
+        let buffer = '';
+        socket.setEncoding('utf8');
+        socket.setTimeout(10_000, () => socket.destroy());
+        socket.on('error', reject);
+        socket.on('data', chunk => {
+          buffer += chunk;
+          if (buffer.length > 32000) return socket.destroy();
+          if (!buffer.includes('\n')) return;
+          socket.pause();
+          void (async () => {
+            const reply = await handle(JSON.parse(buffer));
+            socket.end(JSON.stringify(reply) + '\n');
+            if (calls.at(-1) === '/api/v1/account/delete') resolve();
+          })().catch(() => { socket.destroy(); reject(new Error('Invalid device exchange at step ' + calls.length)); });
+        });
+      });
+      server.listen(23594, '127.0.0.1', () => console.log('Isolated Community fixture ready'));
+    });
+    expect(calls).toEqual(['auth:signIn', 'hub:issueToken', 'auth:signOut', '/api/v2/me',
+      '/api/v2/me/profile', '/api/v2/me', 'auth:signIn', 'hub:issueToken', 'auth:signOut',
+      '/api/v2/me', reads[0], '/api/v2/follow', '/api/v2/feed/following', '/api/v2/like', reads[1],
+      '/api/v2/made', reads[2], '/api/v2/made', reads[1], '/api/v2/made/delete', '/api/v2/like',
+      '/api/v2/follow', '/api/v2/feed/following', '/api/v1/account/delete']);
+    const users = await backend.run(ctx => ctx.db.query('users').collect());
+    expect(users.map(user => user._id)).toEqual([author]);
+    expect(await backend.run(ctx => ctx.db.query('hubMade').first())).toBeNull();
+    expect(await backend.run(ctx => ctx.db.query('hubFollows').first())).toBeNull();
+    expect(await backend.run(ctx => ctx.db.query('hubLikes').first())).toBeNull();
+    expect(await backend.run(ctx => ctx.db.query('hubTokens').first())).toBeNull();
+  } finally {
+    server.close();
+    vi.unstubAllEnvs();
+  }
+});

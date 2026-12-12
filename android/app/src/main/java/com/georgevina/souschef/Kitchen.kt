@@ -202,6 +202,9 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     // accepted, the kitchen's SQLite inbox owns the text until review.
     internal val incomingRecipes = androidx.compose.runtime.mutableStateListOf<String>()
     internal val setup = FirstLaunch(application)
+    internal val community by lazy {
+        CommunityAccount(CommunityConfig(application), CommunityVault(application), viewModelScope)
+    }
     internal val undo = UndoPreferences(application)
     private val selection = KitchenSelection(application)
     private var store = KitchenStore(application, runCatching { selection.current() }.getOrNull())

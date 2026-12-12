@@ -43,6 +43,151 @@ class CommunityFlowTest {
         assertFalse(PantrySettings(app).remind)
     }
 
+    @Test fun accountSignupEditConfirmationAndLocalSignOut() {
+        val app = ui.activity.application
+        val config = CommunityConfig(app)
+        val key = javax.crypto.KeyGenerator.getInstance("AES").generateKey()
+        val store = CommunityVault(app, newId()) { key }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+        var deleted = false
+        val account = CommunityAccount(config, store, scope) { request ->
+            val data = JSONObject().put("id", "cook").put("name", "Baker").put("moderator", false)
+            val json = when (request.url.encodedPath) {
+                "/api/action" -> {
+                    val bytes = okio.Buffer()
+                    requireNotNull(request.body).writeTo(bytes)
+                    val value = when (JSONObject(bytes.readUtf8()).getString("path")) {
+                        "auth:signIn" -> JSONObject().put("tokens", JSONObject().put("token", "ephemeral"))
+                        "hub:issueToken" -> "a".repeat(64)
+                        else -> JSONObject.NULL
+                    }
+                    JSONObject().put("status", "success").put("value", value)
+                }
+                "/api/v2/me" -> data
+                "/api/v2/me/profile" -> data.put("bio", "Making bread")
+                "/api/v1/account/delete" -> { deleted = true; JSONObject().put("success", true) }
+                else -> error("Unexpected call")
+            }
+            CommunityReply(200, json)
+        }
+        ui.setContent { MaterialTheme { AccountButton(account) } }
+        tap("Sign in")
+        tap("Create an account")
+        ui.onNodeWithText("Display name").performTextInput("Baker")
+        ui.onNodeWithText("Community email").performTextInput("baker@example.invalid")
+        ui.onNodeWithText("Create Community account").assertIsNotEnabled()
+        ui.onNodeWithText("Community password").performTextInput(newId())
+        tap("Create Community account")
+        tap("Edit profile")
+        ui.onNodeWithText("About me").performTextInput("Making bread")
+        tap("Save profile")
+        tap("Delete Community account")
+        tap("Cancel")
+        assertFalse(deleted)
+        ui.onNodeWithText("Making bread").assertExists()
+        tap("Sign out")
+        tap("Done")
+        ui.waitUntil(10_000) { !account.state.value.busy }
+        assertNull(store.load())
+        assertNull(account.state.value.profile)
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test fun followingLikeFailedPostRetryRatingRemovalAndOwnRecipe() {
+        val app = ui.activity.application
+        val model = ui.runOnIdle {
+            ViewModelProvider(ui.activity, ViewModelProvider.AndroidViewModelFactory(app))[Kitchen::class.java]
+        }
+        ui.waitUntil(10_000) { ui.waitForIdle(); !model.state.value.busy }
+        var followed = false
+        var liked = false
+        var fail = true
+        var made: JSONObject? = null
+        fun recipe(own: Boolean = false): JSONObject {
+            val author = if (own) "me" else "cook"
+            val title = if (own) "My soup" else "Pear jam"
+            return JSONObject("""{"id":"$author","revision":1,"title":"$title","author":{"id":"$author","name":"Baker"},
+                "snapshot":{"title":"$title","version":1,"ingredients":[{"name":"Pears"}],"steps":[{"text":"Simmer."}]}}""")
+                .put("liked", liked).put("likeCount", if (liked) 1 else 0)
+                .put("viewer", JSONObject().put("following", followed).put("own", own)
+                    .put("liked", liked).put("made", made))
+        }
+        val social = CommunitySocial("me") { path, args ->
+            when (path) {
+                "v2/feed/following" -> JSONObject().put("recipes", org.json.JSONArray().apply { if (followed) put(recipe()) })
+                "v2/follow" -> {
+                    followed = args.getBoolean("following")
+                    JSONObject().put("following", followed).put("followerCount", if (followed) 1 else 0)
+                }
+                "v2/like" -> {
+                    liked = args.getBoolean("liked")
+                    JSONObject().put("liked", liked).put("likeCount", if (liked) 1 else 0)
+                }
+                "v2/made" -> {
+                    if (fail) { fail = false; throw CommunityProblem("Try another tip") }
+                    made = args
+                    JSONObject().put("rating", args.getInt("rating")).put("madeCount", 1)
+                }
+                "v2/made/delete" -> {
+                    made = null
+                    JSONObject().put("madeCount", 0)
+                }
+                else -> error("Unexpected write")
+            }
+        }
+        val client = CommunityClient(COMMUNITY, app.cacheDir, social) { url ->
+            when (url.pathSegments.last()) {
+                "recipes" -> JSONObject().put("recipes", org.json.JSONArray().put(recipe()).put(recipe(true)))
+                "tags" -> JSONObject("""{"tags":[]}""")
+                "tips" -> JSONObject("""{"tips":[]}""")
+                "cook" -> recipe()
+                "me" -> recipe(true)
+                else -> error("Unexpected read")
+            }
+        }
+        val config = CommunityConfig(app)
+        ui.setContent {
+            val state by model.state.collectAsState()
+            MaterialTheme {
+                androidx.compose.foundation.layout.Column {
+                    CommunityBrowser(state, model, client, config) {}
+                }
+            }
+        }
+        tap("Pear jam")
+        tap("Like")
+        tap("Follow")
+        ui.onNodeWithText("Unlike").assertExists()
+        tap("I made this")
+        ui.onNodeWithText("Post rating").assertIsNotEnabled()
+        ui.onNodeWithContentDescription("4 of 5 stars").performClick()
+        ui.onNodeWithText("Share a tip (optional)").performTextInput("Ginger")
+        tap("Post rating")
+        ui.onNodeWithText("Try another tip").assertExists()
+        ui.onNode(hasText("Ginger") and hasSetTextAction()).assertExists()
+        tap("Post rating")
+        tap("Edit your rating")
+        ui.onNode(hasText("Ginger") and hasSetTextAction()).assertExists()
+        tap("Remove my rating")
+        tap("Keep rating")
+        assertNotNull(made)
+        tap("Remove my rating")
+        tap("Remove rating")
+        ui.waitForIdle()
+        assertNull(made)
+        tap("Back to recipes")
+        tap("Following")
+        tap("Pear jam")
+        tap("Unfollow")
+        tap("Back to recipes")
+        ui.onNodeWithText("No recipes yet").assertExists()
+        tap("New")
+        tap("My soup")
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("Simmer.", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("I made this").assertDoesNotExist()
+        ui.onNodeWithText("Follow").assertDoesNotExist()
+    }
+
     @Test fun simulatedOutageRetrySaveAndReopen() {
         val app = ui.activity.application
         val model = ui.runOnIdle {

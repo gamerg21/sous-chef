@@ -29,7 +29,19 @@ Uninstalling deletes the local kitchen.
   custom public HTTPS service. Clear the address to restore the default.
   Requests include searches and public content identifiers. Photos can
   load from a separate public image host. Pantry matching runs locally.
-  This build sends no likes, save counts, posts or reports.
+  Sign out before switching services.
+- **Community → Sign in** uses an optional Community email and password.
+  You can create a profile, request a password reset link, edit your
+  public name and bio, or delete your Community account. Check the
+  service address before entering credentials. Sign-in requires the
+  standard paired Convex site and cloud addresses. An Apple-only iOS
+  Community account has no Android sign-in route yet.
+- Signed-in cooks can like recipes, follow cooks and browse **Following**.
+  Open another cook’s recipe and tap **I made this** to post one to five
+  stars and an optional public tip. Edit or remove it from the same page.
+  These actions require a connection. The app never queues posts offline.
+  Deleting a Community account also deletes its shared recipes and social
+  activity. Your private kitchen and saved copies stay on the device.
 - Add, edit, search and remove pantry items. Choose a storage location or
   accept the suggestion from the same food vocabulary as iOS and the web.
   Tap a row to edit brand, category, barcode, notes or expiry. Open its
@@ -183,6 +195,34 @@ data and debug web assets directly from the repository.
 The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. It uses the
 package `com.georgevina.souschef.debug`. The debug signing key is local to the
 build machine. Keep it for future updates that preserve the device database.
+
+## Isolated Community device test
+
+Use a test phone with an unlocked screen and authorized USB debugging.
+In the Android directory, run `./gradlew :app:installDebug :app:installDebugAndroidTest`.
+From the repository root start the in-memory service with
+`corepack pnpm exec vitest run --config scripts/android-account/vitest.config.mts`.
+It creates temporary signing keys and fictional cooks, listens only on
+loopback and times out after two minutes. No deployment or account is
+needed. In another terminal on the same host, run the following once
+the fixture is ready. Use a single connected test device.
+
+```sh
+(
+  set -e
+  adb reverse --no-rebind tcp:23594 tcp:23594
+  trap 'adb reverse --remove tcp:23594' EXIT
+  adb shell am instrument -w -e accountFixture 23594 \
+    -e class com.georgevina.souschef.CommunityDeviceTest \
+    com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+)
+```
+
+Check both the two device tests and the fixture result. The test APK
+routes requests to the isolated service and uses a unique Android
+Keystore alias and preferences file. The test checks sign-in, social
+actions, reopening and deletion. It skips the remote exchange when
+`accountFixture` is absent. It does not test public HTTPS or email delivery.
 
 ## CloudKit on a test phone
 

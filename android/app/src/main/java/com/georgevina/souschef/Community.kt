@@ -20,8 +20,8 @@ internal fun communityOrigin(raw: String): String? {
     return url.toString().trimEnd('/')
 }
 
-internal class CommunityConfig(context: Context) {
-    private val prefs = context.getSharedPreferences("community", Context.MODE_PRIVATE)
+internal class CommunityConfig(context: Context, preferences: String = "community") {
+    private val prefs = context.getSharedPreferences(preferences, Context.MODE_PRIVATE)
     val origin get() = prefs.getString("origin", COMMUNITY) ?: COMMUNITY
     fun select(value: String) {
         prefs.edit { putString("origin", requireNotNull(communityOrigin(value))) }
@@ -38,19 +38,23 @@ internal class CommunityConfig(context: Context) {
 }
 
 internal data class PublicCook(val id: String, val name: String, val bio: String = "",
-                               val recipes: Int = 0, val followers: Int = 0)
+                               val recipes: Int = 0, val followers: Int = 0, val follows: Int = 0,
+                               val followed: Boolean = false, val own: Boolean = false)
 internal data class Publication(val id: String, val revision: Int, val author: PublicCook, val title: String,
     val description: String, val tags: List<String>, val ingredients: List<String>, val photo: String,
-    val likes: Int, val saves: Int, val made: Int, val minutes: Int?, val rating: Double?)
-internal data class PublicTip(val author: PublicCook, val rating: Int, val text: String)
+    val likes: Int, val saves: Int, val made: Int, val minutes: Int?, val rating: Double?, val liked: Boolean = false)
+internal data class PublicTip(val author: PublicCook, val rating: Int, val text: String, val id: String = "")
 internal data class PublishedRecipe(val origin: String, val listing: Publication, val recipe: Recipe,
-                                    val image: ByteArray?, val tips: List<PublicTip>)
+                                    val image: ByteArray?, val tips: List<PublicTip>, val viewer: RecipeViewer? = null)
+internal data class RecipeViewer(val following: Boolean, val own: Boolean, val made: Made?)
+internal data class Made(val rating: Int, val tip: String)
+internal data class TipPage(val tips: List<PublicTip>, val cursor: String?)
 internal data class CommunityPage(val rows: List<Publication>, val cursor: String?)
 internal data class Feed(val sort: String = "new", val search: String = "", val author: String = "", val tag: String = "")
 
 private fun JSONObject.text(key: String, limit: Int = 4096) =
     (opt(key) as? String).orEmpty().trim().also { require(it.length <= limit && '\u0000' !in it) }
-private fun JSONObject.required(key: String, limit: Int = 256) = text(key, limit).also { require(it.isNotEmpty()) }
+internal fun JSONObject.required(key: String, limit: Int = 256) = text(key, limit).also { require(it.isNotEmpty()) }
 private fun JSONObject.number(key: String) = if (isNull(key)) null else getDouble(key).also {
     require(it.isFinite() && it > 0 && it <= 1e9)
 }
@@ -65,15 +69,58 @@ private fun <T> JSONObject.rows(key: String, limit: Int, decode: (JSONObject) ->
     require(a.length() <= limit)
     return List(a.length()) { decode(a.getJSONObject(it)) }
 }
-private fun JSONObject.cook() = PublicCook(id(), required("name"), text("bio"), optInt("recipeCount"), optInt("followerCount"))
+internal fun JSONObject.cook() = PublicCook(id(), required("name"), text("bio"), optInt("recipeCount"),
+    optInt("followerCount"), optInt("followingCount"), optJSONObject("viewer")?.optBoolean("following") == true,
+    optJSONObject("viewer")?.optBoolean("own") == true)
 private fun JSONObject.listing() = Publication(id(), getInt("revision"), getJSONObject("author").cook(),
     required("title", 500), text("description", 10000), strings("tags"), strings("ingredientNames"), text("photoUrl"),
     optInt("likeCount"), optInt("saveCount"), optInt("madeCount"), number("totalTimeMinutes")?.roundToInt(),
-    optDouble("rating").takeIf { it in 1.0..5.0 })
+    optDouble("rating").takeIf { it in 1.0..5.0 },
+    optJSONObject("viewer")?.optBoolean("liked") ?: optBoolean("liked"))
 
-// Anonymous reads only. No account, household data or local matching results
-// are part of a request. Encode every search term and cursor as a query value.
-internal class CommunityClient(val origin: String, private val cache: File,
+private fun JSONObject.tipRows() = rows("tips", 50) {
+    PublicTip(it.getJSONObject("author").cook(), it.getInt("rating").also { n -> require(n in 1..5) },
+        it.text("tip"), it.text("id", 256))
+}
+private fun JSONObject.nextCursor(previous: String?) = text("cursor", 16384).takeIf { it.isNotEmpty() && it != previous }
+private fun JSONObject.page(cursor: String?) = CommunityPage(rows("recipes", 50) { it.listing() }, nextCursor(cursor))
+
+internal class CommunitySocial(val viewer: String, private val post: suspend (String, JSONObject) -> JSONObject) {
+    suspend fun following(cursor: String?) = post("v2/feed/following", JSONObject().put("limit", 20)
+        .apply { if (cursor != null) put("cursor", cursor) }).page(cursor)
+
+    suspend fun follow(cook: PublicCook, following: Boolean): PublicCook {
+        require(!cook.own && cook.id != viewer)
+        val result = post("v2/follow", JSONObject().put("userId", cook.id).put("following", following))
+        return cook.copy(followed = result.getBoolean("following"), followers = result.getInt("followerCount"))
+    }
+
+    suspend fun like(listing: Publication): Publication {
+        val result = post("v2/like", JSONObject().put("id", listing.id).put("liked", !listing.liked))
+        return listing.copy(liked = result.getBoolean("liked"), likes = result.getInt("likeCount"))
+    }
+
+    suspend fun rate(data: PublishedRecipe, made: Made?): PublishedRecipe {
+        val current = requireNotNull(data.viewer)
+        require(!current.own && data.listing.author.id != viewer)
+        val body = JSONObject().put("id", data.listing.id)
+        if (made != null) {
+            require(made.rating in 1..5 && made.tip.characters() <= 280)
+            body.put("rating", made.rating)
+            if (made.tip.isNotBlank()) body.put("tip", made.tip.trim())
+        } else require(current.made != null)
+        val result = post(if (made == null) "v2/made/delete" else "v2/made", body)
+        val updated = data.listing.copy(made = result.getInt("madeCount"),
+            rating = result.optDouble("rating").takeIf { it in 1.0..5.0 })
+        // Drop the old tip immediately even if the subsequent refresh fails.
+        return data.copy(listing = updated, viewer = current.copy(made = made),
+            tips = data.tips.filterNot { it.author.id == viewer })
+    }
+}
+
+// The transport may add the selected Community account. No household data
+// or local matching results are included in requests.
+internal class CommunityClient(val origin: String, private val cache: File, val social: CommunitySocial? = null,
     private val get: suspend (HttpUrl) -> JSONObject = { JSONObject(RecipeWeb.json(it)) }) {
     private val base = requireNotNull(RecipeWeb.link(origin)).also { require(communityOrigin(origin) == origin) }
     private fun path(vararg components: String) = base.newBuilder().addPathSegments("api/v2").apply {
@@ -83,6 +130,10 @@ internal class CommunityClient(val origin: String, private val cache: File,
         }
     }
     suspend fun page(feed: Feed, cursor: String? = null): CommunityPage {
+        if (feed.sort == "following") {
+            require(feed.search.isEmpty() && feed.author.isEmpty() && feed.tag.isEmpty())
+            return requireNotNull(social).following(cursor)
+        }
         val url = path("recipes").addQueryParameter("limit", "20")
         if (feed.search.isNotBlank()) url.addQueryParameter("search", feed.search.trim())
         else {
@@ -91,9 +142,13 @@ internal class CommunityClient(val origin: String, private val cache: File,
             else if (feed.tag.isNotBlank()) url.addQueryParameter("tag", feed.tag)
         }
         if (!cursor.isNullOrEmpty()) url.addQueryParameter("cursor", cursor)
+        return get(url.build()).page(cursor)
+    }
+    suspend fun tips(id: String, cursor: String? = null): TipPage {
+        val url = path("recipes", id, "tips").addQueryParameter("limit", "50")
+        if (cursor != null) url.addQueryParameter("cursor", cursor)
         val response = get(url.build())
-        return CommunityPage(response.rows("recipes", 50) { it.listing() },
-            response.text("cursor", 16384).takeIf { it.isNotEmpty() && it != cursor })
+        return TipPage(response.tipRows(), response.nextCursor(cursor))
     }
     suspend fun tags() = get(path("tags").build()).rows("tags", 50) { it.required("tag") to it.getInt("count") }
     suspend fun cook(id: String) = get(path("cooks", id).build()).cook().also { require(it.id == id) }
@@ -120,10 +175,12 @@ internal class CommunityClient(val origin: String, private val cache: File,
                 PhotoCodec.fromStream(bytes.inputStream(), cache)
             } catch (_: Exception) { null }
         }
-        val tips = if (response.isNull("tips")) emptyList() else response.rows("tips", 50) {
-            PublicTip(it.getJSONObject("author").cook(), it.getInt("rating"), it.text("tip"))
+        val tips = if (response.isNull("tips")) emptyList() else response.tipRows()
+        val viewer = response.optJSONObject("viewer")?.let { flags ->
+            RecipeViewer(flags.getBoolean("following"), flags.getBoolean("own"),
+                flags.optJSONObject("made")?.let { Made(it.getInt("rating"), it.text("tip")) })
         }
-        return PublishedRecipe(origin, listing, recipe, image, tips)
+        return PublishedRecipe(origin, listing, recipe, image, tips, viewer)
     }
 }
 

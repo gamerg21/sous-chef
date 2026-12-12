@@ -15,7 +15,7 @@ requires a provisioned site and live verification.
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | AI recategorization and physical folding layout checks |
-| Community | Anonymous public feed, search, tags, sorting, pagination, cook profiles, tips in detail, local matching and saving, block and hide, custom HTTPS service | Account access, publishing, full tips, social actions, profile editing, reporting, moderation and updates |
+| Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, local matching and saving, block and hide, custom HTTPS service | Apple-only accounts, live login and recovery, publishing, save counts, reporting, moderation and revision updates |
 | Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer and a gated Chrome Custom Tab connection | Hosted verification and live native guest sign-in, production authentication, background delivery, roles, share management, server connection and migration |
 | Platform integrations | Android share sheet for recipe text, native date picker, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four launcher shortcuts and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen equivalents, voice actions and background household refresh |
 
@@ -153,7 +153,7 @@ requires a provisioned site and live verification.
   rechecks the active kitchen at delivery. Tests cover stock changes,
   grouping, yesterday’s cutoff, daylight saving time, duplicate delivery
   and switching kitchens. The physical Pixel kept notifications off.
-- Community uses anonymous public v2 reads, including search and inline
+- Community supports guest and signed-in v2 reads, including search and inline
   detail photos. Android computes pantry matches locally. The editor
   receives new recipe, ingredient and step IDs. SQLite schema 8 adds
   device-local associations by kitchen, service and publication. Saving
@@ -164,7 +164,22 @@ requires a provisioned site and live verification.
   Search, Trending, profile, inline photo, ingredients and save worked.
   A favorite followed the copy through another in-place update. The saved
   copy opened in Cook and was removed, leaving the library empty. No
-  Community writes or CloudKit sync were performed.
+  live Community writes or CloudKit sync were performed in that check.
+- iOS Community uses native Apple authentication. Android uses the existing
+  Community password provider and a separate publisher token. There is no
+  automatic account linking by email. The app discards the temporary login,
+  encrypts the service-specific token and profile with an Android Keystore
+  key and excludes the file from backups. Offline startup reads this file
+  locally. A 401 clears the session. Sign-out removes the local credentials.
+  The backend retains the token hash for up to 90 days unless revoked.
+- The [Pixel account test](../android/README.md#isolated-community-device-test)
+  exercised the Kotlin client against the repository’s in-memory Community
+  functions with a synthetic author and reader. It verified signup, edit,
+  reopening, sign-out and sign-in, following and unfollowing, likes, tip
+  creation, editing and removal, account deletion and tamper detection.
+  Compose tests cover form validation, failed submission and retry, removal
+  confirmation and the self-rating restriction. The release service, Apple
+  authentication and email delivery were outside these tests.
 - SQLite schema 9 adds nullable nutrition and product JSON to pantry rows.
   Upgrade tests start with populated version 8 stock. Native test sync maps
   both byte fields and preserves the original UTF-8 on unrelated changes.

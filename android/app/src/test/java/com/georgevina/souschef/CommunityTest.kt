@@ -46,6 +46,42 @@ class CommunityTest {
         assertEquals(2, calls.size)
     }
 
+    @Test fun tipCursorAndSignedInFeedStaySeparateFromSearch() = runBlocking {
+        val calls = mutableListOf<HttpUrl>()
+        val social = CommunitySocial("baker") { path, body ->
+            assertEquals("v2/feed/following", path)
+            assertEquals("1234", body.getString("cursor"))
+            JSONObject("""{"recipes":[$listing],"cursor":"1234"}""")
+        }
+        val api = CommunityClient(COMMUNITY, app.cacheDir, social) {
+            calls.add(it)
+            JSONObject(listing).put("cursor", "next&/")
+        }
+        val page = api.tips("public")
+        assertEquals("Use cinnamon", page.tips.single().text)
+        assertNull(api.tips("public", page.cursor).cursor)
+        assertEquals("/api/v2/recipes/public/tips", calls.first().encodedPath)
+        assertEquals("next&/", calls.last().queryParameter("cursor"))
+        assertEquals("50", calls.first().queryParameter("limit"))
+        assertTrue(runCatching { api.tips("..") }.isFailure)
+        assertTrue(runCatching { api.page(Feed("following", search = "pie")) }.isFailure)
+        assertTrue(runCatching { client().page(Feed("following")) }.isFailure)
+        assertNull(api.page(Feed("following"), "1234").cursor)
+        assertEquals(2, calls.size)
+    }
+
+    @Test fun preventSelfRatingSelfFollowAndInvalidTipBeforeSubmitting() = runBlocking {
+        val data = client().detail("public").copy(viewer = RecipeViewer(false, false, null))
+        var writes = 0
+        fun social(id: String) = CommunitySocial(id) { _, _ -> writes++; JSONObject() }
+        assertTrue(runCatching { social("baker").follow(data.listing.author, true) }.isFailure)
+        assertTrue(runCatching { social("baker").rate(data, Made(5, "")) }.isFailure)
+        assertTrue(runCatching { social("other").rate(data, Made(0, "")) }.isFailure)
+        assertTrue(runCatching { social("other").rate(data, Made(1, "a".repeat(281))) }.isFailure)
+        assertTrue(runCatching { social("other").rate(data, null) }.isFailure)
+        assertEquals(0, writes)
+    }
+
     @Test fun schemaSevenUpgradeAndSavingAreScopedAndPreserveLocalEdits() = runBlocking {
         val original = Recipe(id = "existing", title = "Private")
         KitchenStore(app).use { db ->

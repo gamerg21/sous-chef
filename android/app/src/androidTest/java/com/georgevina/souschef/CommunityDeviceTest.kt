@@ -1,0 +1,125 @@
+package com.georgevina.souschef
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.security.KeyStore
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import okio.Buffer
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+// Uses a random test-only file and key. No access to the user's credentials
+// or kitchens, and no live Community endpoint.
+@RunWith(AndroidJUnit4::class)
+class CommunityDeviceTest {
+    private val app get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val origin = "https://android-test.convex.site"
+
+    @Test fun protectedSessionSurvivesReopenAndIsRemovedOnSignOut() {
+        val alias = "community-test-" + newId()
+        val vault = CommunityVault(app, alias)
+        try {
+            val token = newId().replace("-", "").lowercase().repeat(2)
+            vault.save(CommunityConnection(origin, token, PublicCook("cook", "Fixture cook"), false))
+            val bytes = File(app.noBackupFilesDir, alias).readBytes()
+            assertFalse(bytes.toString(Charsets.ISO_8859_1).contains(token))
+            val restored = requireNotNull(CommunityVault(app, alias).load())
+            assertTrue(restored.token == token)
+            assertEquals("Fixture cook", restored.profile.name)
+            bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
+            File(app.noBackupFilesDir, alias).writeBytes(bytes)
+            assertTrue(runCatching { vault.load() }.isFailure)
+        } finally { vault.clear() }
+        assertNull(vault.load())
+        assertFalse(KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(alias))
+    }
+
+    // Optional adb reverse to the in-memory Convex test harness. The adapter
+    // is present in the instrumentation APK only. Never use real accounts.
+    @Test fun isolatedPasswordSessionAndProfile() = runBlocking {
+        val port = InstrumentationRegistry.getArguments().getString("accountFixture")?.toIntOrNull()
+        assumeTrue(port != null)
+        val alias = "community-test-" + newId()
+        val config = CommunityConfig(app, alias)
+        config.select(origin)
+        val vault = CommunityVault(app, alias)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val wire = CommunityTransport { request ->
+            require(request.url.host in setOf("android-test.convex.site", "android-test.convex.cloud"))
+            val bytes = Buffer()
+            request.body?.writeTo(bytes)
+            val path = request.url.encodedPath + (request.url.encodedQuery?.let { "?$it" } ?: "")
+            val json = JSONObject().put("method", request.method).put("path", path).put("body", bytes.readUtf8())
+                .put("authorization", request.header("Authorization"))
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", requireNotNull(port)), 3000)
+                socket.soTimeout = 10_000
+                socket.getOutputStream().write((json.toString() + "\n").toByteArray())
+                val response = JSONObject(socket.getInputStream().bufferedReader().readLine())
+                CommunityReply(response.getInt("status"), response.getJSONObject("data"))
+            }
+        }
+        suspend fun CommunityAccount.ready() = withTimeout(15000) {
+            state.first { !it.busy }.also { if (it.profile == null && it.message != null)
+                check(it.message!!.startsWith("Community account deleted")) { it.message!! } }
+        }
+        val pass = newId()
+        val email = "fixture@example.invalid"
+        try {
+            val account = CommunityAccount(config, vault, scope, wire)
+            assertNull(account.ready().profile)
+            account.signIn(origin, email, pass, "Fixture")
+            assertEquals("Fixture", account.ready().profile?.name)
+            account.edit(origin, "Baker", "Bread")
+            assertEquals("Bread", account.ready().profile?.bio)
+            val reopened = CommunityAccount(config, CommunityVault(app, alias), scope, wire)
+            assertEquals("Baker", reopened.ready().profile?.name)
+            reopened.refresh(origin)
+            assertEquals("Bread", reopened.ready().profile?.bio)
+            reopened.signOut(origin)
+            assertNull(reopened.ready().profile)
+            assertNull(vault.load())
+            reopened.signIn(origin, email, pass, null)
+            assertEquals("Baker", reopened.ready().profile?.name)
+            val viewer = requireNotNull(reopened.ready().profile).id
+            val social = CommunitySocial(viewer) { path, body -> reopened.post(origin, viewer, path, body) }
+            val client = CommunityClient(origin, app.cacheDir, social) { reopened.read(origin, it) }
+            val listing = client.page(Feed()).rows.single()
+            assertEquals("Pear jam", listing.title)
+            val cook = social.follow(listing.author, true)
+            assertTrue(cook.followed)
+            assertEquals(1, cook.followers)
+            assertEquals(listing.id, client.page(Feed("following")).rows.single().id)
+            assertEquals(1, social.like(listing).likes)
+            val detail = client.detail(listing.id)
+            assertTrue(detail.listing.liked)
+            assertTrue(requireNotNull(detail.viewer).following)
+            val made = social.rate(detail, Made(4, "Add ginger"))
+            assertEquals(1, made.listing.made)
+            assertEquals("Add ginger", client.tips(listing.id).tips.single().text)
+            social.rate(made, Made(5, "Add cinnamon"))
+            val edited = client.detail(listing.id)
+            assertEquals(Made(5, "Add cinnamon"), edited.viewer?.made)
+            assertEquals(1, edited.listing.made)
+            assertEquals("Add cinnamon", edited.tips.single().text)
+            assertEquals(0, social.rate(edited, null).listing.made)
+            assertFalse(social.like(detail.listing).liked)
+            assertFalse(social.follow(cook, false).followed)
+            assertTrue(client.page(Feed("following")).rows.isEmpty())
+            reopened.delete(origin)
+            assertNull(reopened.ready().profile)
+            assertNull(vault.load())
+        } finally {
+            scope.cancel()
+            vault.clear()
+            app.deleteSharedPreferences(alias)
+        }
+    }
+}

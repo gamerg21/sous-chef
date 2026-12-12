@@ -40,13 +40,15 @@ internal object RecipeWeb {
 
     // Check the actual resolved addresses used for the socket, including on
     // redirects and image requests. No cookies, account tokens or JS.
+    internal val publicDns = object : Dns {
+        override fun lookup(hostname: String) = Dns.SYSTEM.lookup(hostname).also {
+            if (it.isEmpty() || !it.all(::publicAddress)) throw UnknownHostException()
+        }
+    }
+
     private val client by lazy {
         OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false)
-            .dns(object : Dns {
-                override fun lookup(hostname: String) = Dns.SYSTEM.lookup(hostname).also {
-                    if (it.isEmpty() || !it.all(::publicAddress)) throw UnknownHostException()
-                }
-            })
+            .dns(publicDns)
             .callTimeout(20, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 var request = chain.request()

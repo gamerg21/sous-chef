@@ -197,14 +197,14 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
             when (detail) {
                 "Household" -> Household(kitchen, state)
                 "Notifications" -> Notifications(prefs)
-                "Community" -> CommunityPreferences()
+                "Community" -> CommunityPreferences(kitchen.community)
                 "Welcome" -> Welcome(prefs, back)
                 else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionTitle("Your kitchen, your data")
                     SettingRow("Household", state.kitchenLabel) { detail = "Household" }
                     SettingRow("Notifications", "Expiry reminders and cooking timers") { detail = "Notifications" }
-                    SettingRow("Community", "Recipe source and hidden content") { detail = "Community" }
+                    SettingRow("Community", "Account, recipe source and hidden content") { detail = "Community" }
                     SectionTitle("Barcode lookups")
                     Row(Modifier.fillMaxWidth().toggleable(lookups, role = Role.Switch) {
                         lookups = it
