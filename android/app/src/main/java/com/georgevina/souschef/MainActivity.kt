@@ -48,6 +48,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receive(intent: Intent) {
+        if (intent.action == Intent.ACTION_VIEW && intent.dataString in setOf("souschef://plan", "souschef://plan/")) {
+            kitchen.planRequest.value = true
+        }
         if (intent.action == Intent.ACTION_SEND) {
             val text = intent.recipeInput()
             when {
@@ -149,7 +152,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     val tabs = rememberSaveableStateHolder()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
-    val layout = if (page == Page.Pantry || page == Page.Recipes) glanceLayout(page == Page.Pantry) else CookLayout.Single
+    val layout = glanceLayout(page == Page.Pantry)
     var glance by rememberSaveable { mutableStateOf(false) }
     var soon by rememberSaveable { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf<Place?>(null) }
@@ -183,13 +186,17 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             }
             return@MaterialTheme
         }
-        val besideLibrary = page == Page.Recipes && !planning && layout == CookLayout.Beside && !state.error
+        val besideLibrary = (page == Page.Recipes || page == Page.Cook) && !planning && layout == CookLayout.Beside && !state.error
         if (recipe != null && !besideLibrary) {
             RecipeDetail(recipe, state, kitchen, { recipeId = null }, { writing = true })
             return@MaterialTheme
         }
         if (planning && state.placement != null) {
-            WeekPlanner(state, today, kitchen, { planning = false }) { recipeId = it.id }
+            LaunchedEffect(kitchen.planRequest.value) { kitchen.planRequest.value = false }
+            tabs.SaveableStateProvider("planner") {
+                CookPlanner(state, today, settings.days, kitchen, layout, full = true, plan = {},
+                    close = { planning = false }, selected = null, back = {}, editRecipe = {}) { recipeId = it.id }
+            }
             return@MaterialTheme
         }
         if (reviewing && shopping) {
@@ -218,6 +225,15 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         if (showSettings) {
             KitchenSettings(kitchen, state, settings) { showSettings = false }
             return@MaterialTheme
+        }
+        LaunchedEffect(kitchen.planRequest.value, state.placement) {
+            if (kitchen.planRequest.value && state.placement != null) {
+                kitchen.planRequest.value = false
+                page = Page.Cook
+                planning = layout == CookLayout.Single
+                glance = false
+                recipeId = null
+            }
         }
         LaunchedEffect(expiry) {
             if (expiry) {
@@ -309,7 +325,9 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         }
                     } else if (page == Page.Cook) {
                         tabs.SaveableStateProvider("cook") {
-                            CookList(state, today, settings.days, kitchen, { planning = true }) { recipeId = it.id }
+                            CookPlanner(state, today, settings.days, kitchen, layout, full = false,
+                                plan = { planning = true }, close = {}, selected = recipe, back = { recipeId = null },
+                                editRecipe = { writing = true }) { recipeId = it.id }
                         }
                     } else if (page == Page.Recipes) {
                         tabs.SaveableStateProvider("recipes") {

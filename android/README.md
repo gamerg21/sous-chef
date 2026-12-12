@@ -113,12 +113,20 @@ Uninstalling deletes the local kitchen.
   background delivery without **Exact alarms** access. The active kitchen
   alone supplies the countdown notification. Switching kitchens hides its
   timers. The deadlines remain with the original kitchen on this device.
-- Open **Cook → Meal plan** or **Add to meal plan** on a recipe. Choose a day,
+- Open **Cook → Meal plan**, follow `souschef://plan` or tap
+  **Add to meal plan** on a recipe. Choose a day,
   meal slot and portions. Add the week's shortages to Shopping, or cook a
   planned meal to deduct its scaled ingredients. Mark a meal cooked in the
   editor to leave stock unchanged. Swipe a planned meal right to cook or
   left to remove it. Long press to change its meal slot, adjust portions
   or mark it cooked without using stock.
+- Choose **Grid** for a week of breakfasts, lunches and dinners. On wide
+  screens the planner appears beside Cook. Hold a recipe and drag it to a
+  slot. Drag a planned meal to move it with its notes and portions. Tap an
+  empty slot or day to search by recipe title, choose a slot (including
+  Snack) and tap a recipe to add it. Favorites appear first. A **+1** badge
+  means two meals share the slot. Tap it to manage both. Hold a single
+  meal for actions or use **List → Edit meal** on phones.
 - In Shopping, enter a line such as **2 cups milk** and tap **Add**, or
   tap **+** for the full editor. Open items are grouped by aisle and
   bought items move to the cart. **Shopping actions** lets you share the

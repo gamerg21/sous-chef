@@ -292,6 +292,96 @@ class KitchenFlowTest {
         await("What’s in your kitchen?")
     }
 
+    private fun dragMeal(source: String, target: String) {
+        val from = ui.onNodeWithTag(source)
+        val destination = ui.onNodeWithTag(target).fetchSemanticsNode().boundsInRoot.center -
+            from.fetchSemanticsNode().boundsInRoot.topLeft
+        from.performTouchInput {
+            down(center)
+            moveTo(center, 700L)
+            moveTo(destination, 100L)
+            up()
+        }
+        ui.waitForIdle()
+    }
+
+    @Config(sdk = [34], qualifiers = "w1024dp-h1060dp")
+    @Test fun widePlanDropsRecipeAcrossPanesAndMovesWithoutCopying() {
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val recipe = Recipe(title = "Plan demo", servings = 3, ingredients = listOf(Ingredient("Lime")))
+        val day = MealPlanner.start(java.time.LocalDate.now())
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.runOnIdle { kitchen.saveRecipe(recipe) }
+        ready()
+        tap("Cook")
+        await("0 of 21 meals")
+        val lunch = "planWell-$day-lunch"
+        val dinner = "planWell-${day.plusDays(2)}-dinner"
+        dragMeal("planRecipe-${recipe.id}", lunch)
+        ready()
+        val meal = kitchen.state.value.meals.single()
+        assertEquals(3, meal.servings)
+        assertEquals(MealSlot.Lunch, meal.slot)
+        dragMeal(lunch, dinner)
+        ready()
+        val moved = kitchen.state.value.meals.single()
+        assertEquals(meal.id, moved.id)
+        assertEquals(day.plusDays(2), moved.day)
+        assertEquals(MealSlot.Dinner, moved.slot)
+        ui.onNodeWithTag(dinner).performClick()
+        ui.onNodeWithContentDescription("Back to recipes").performClick()
+        await("1 of 21 meals")
+        ui.runOnIdle { kitchen.removeRecipe(kitchen.state.value.recipes.single { it.id == recipe.id }) {} }
+        ready()
+    }
+
+    @Test fun phonePlanPreservesDraftUntilDismissedAndPickerAddsToChosenWeek() {
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val recipe = Recipe(title = "Picker demo", servings = 3)
+        val day = MealPlanner.start(java.time.LocalDate.now()).plusWeeks(1)
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.runOnIdle { kitchen.saveRecipe(recipe) }
+        ready()
+        ui.onNodeWithContentDescription("Add food").performClick()
+        ui.onNodeWithText("Food name").performTextInput("Keep draft")
+        fun link(uri: String) = ui.runOnIdle {
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(ui.activity,
+                android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri)))
+        }
+        link("souschef://plan?add=1")
+        assertEquals(false, kitchen.planRequest.value)
+        link("souschef://plan")
+        ui.onNodeWithText("Keep draft").assertExists()
+        tap("Cancel")
+        tap("Grid")
+        ui.onNodeWithContentDescription("Next week").performClick()
+        val lunch = "planWell-$day-lunch"
+        ui.onNodeWithTag(lunch).performClick()
+        ui.onNodeWithText("Find a recipe").performTextInput("pick")
+        ui.onAllNodesWithText(recipe.title).onLast().performClick()
+        ready()
+        await("1 of 21 meals")
+        val meal = kitchen.state.value.meals.single()
+        assertEquals(day, meal.day)
+        assertEquals(MealSlot.Lunch, meal.slot)
+        assertEquals(3, meal.servings)
+        ui.onNodeWithTag(lunch).performClick()
+        ui.onNodeWithContentDescription("Back to recipes").performClick()
+        await("Next week")
+        ui.activityRule.scenario.recreate()
+        await("1 of 21 meals")
+        ui.onNodeWithTag(lunch).performTouchInput { longClick() }
+        tap("Add another meal")
+        ui.onAllNodesWithText(recipe.title).onLast().performClick()
+        ready()
+        assertEquals(2, kitchen.state.value.meals.size)
+        ui.onNodeWithTag(lunch).performClick()
+        ui.onAllNodesWithText("Edit meal").assertCountEquals(2)
+        tap("Done")
+        ui.runOnIdle { kitchen.removeRecipe(kitchen.state.value.recipes.single { it.id == recipe.id }) {} }
+        ready()
+    }
+
     @Test fun quickRecipeAndMealActionsRestoreTheLatestSlotAndServingCount() {
         enableUndo()
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }

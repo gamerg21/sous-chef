@@ -19,6 +19,76 @@ class MealPlannerTest {
     private val dinner = PlannedMeal(recipe.id, date, servings = 4, note = "Double batch")
     private val breakfast = dinner.copy(id = newId(), slot = MealSlot.Breakfast, servings = 2)
 
+    @Test fun dropUsesLatestMealAndUpdatesOnlyCloudScheduleFields() {
+        val lunch = PlanTarget(date, MealSlot.Lunch)
+        val target = PlanTarget(date.plusDays(2), MealSlot.Dinner)
+        val id = KitchenStore(context).use { store ->
+            store.saveRecipe(recipe)
+            val initial = requireNotNull(store.dropPlan(PlanSource.Recipe(recipe.id), lunch))
+            assertEquals(recipe.servings, initial.servings)
+            val source = PlanSource.Meal(initial.id)
+            val edited = initial.copy(servings = 4, note = "Reserved", cookedAt = 42, updatedAt = 123)
+            store.saveMeal(edited)
+            assertNull(store.dropPlan(source, lunch))
+            assertEquals(edited, store.meals().single())
+            val moved = requireNotNull(store.dropPlan(source, target))
+            assertEquals(edited.copy(day = target.day, slot = target.slot, updatedAt = moved.updatedAt), moved)
+            val op = CloudMerge.changes(mapOf(initial.id to CloudRecords.meal(edited)),
+                mapOf(initial.id to CloudRecords.meal(moved))).single()
+            assertEquals("update", op.kind)
+            assertEquals(setOf("day", "slotRaw", "updatedAt"), op.keys)
+            assertEquals(moved, CloudRecords.toMeal(op.record))
+            moved.id
+        }
+        KitchenStore(context).use { store ->
+            val moved = store.meals().single()
+            assertEquals(id, moved.id)
+            assertEquals(42L, moved.cookedAt)
+            assertEquals(target.day, moved.day)
+            store.deleteMeal(moved)
+            assertNull(store.dropPlan(PlanSource.Meal(id), lunch))
+            assertNull(store.dropPlan(PlanSource.Recipe(newId()), lunch))
+            assertTrue(store.meals().isEmpty())
+        }
+    }
+
+    @Test fun stackedMealsCountOnceButAllOpenMealsNeedGroceriesAndSessionsFollowMoves() {
+        val target = PlanTarget(date, MealSlot.Lunch)
+        KitchenStore(context).use { store ->
+            store.saveRecipe(recipe)
+            store.saveMeal(dinner)
+            store.updateSession(CookSession(recipe.id, dinner.scale(recipe), mealId = dinner.id))
+            store.dropPlan(PlanSource.Recipe(recipe.id), target)
+            store.dropPlan(PlanSource.Recipe(recipe.id), PlanTarget(date, MealSlot.Snack))
+            store.dropPlan(PlanSource.Meal(dinner.id), target)
+            val state = KitchenState(recipes = store.recipes(), meals = store.meals())
+            val needs = MealPlanner.shortages(date, state.meals, state.recipes, emptyList(), store.planner)
+            val week = PlanWeek(date, needs, MealPlanner.gap(needs.missing, emptyList(), placement), state)
+            assertEquals(1, week.filled)
+            assertEquals(2, week.slots.getValue(target).size)
+            assertEquals(3, week.open)
+            assertEquals(2000.0, needs.missing.single().quantity!!, 0.001)
+            store.dropPlan(PlanSource.Meal(dinner.id), target.copy(day = date.plusWeeks(1)))
+            assertEquals(1, store.addWeek(date, placement))
+            assertEquals(0, store.addWeek(date, placement))
+            assertEquals("1000 ml", store.items().single().amount)
+        }
+        KitchenStore(context).use { store ->
+            assertEquals(dinner.id, store.cookSession()?.mealId)
+            assertEquals(2.0, store.cookSession()?.scale)
+            assertEquals(date.plusWeeks(1), store.meals().single { it.id == dinner.id }.day)
+        }
+    }
+
+    @Test fun pickerPrioritizesFavoritesAndSearchesTitles() {
+        val a = Recipe(title = "Apple")
+        val b = Recipe(title = "Banana")
+        val c = Recipe(title = "Pear", favorited = true)
+        val recipes = listOf(b, c, a)
+        assertEquals(listOf(c, a, b), recipes.plannerChoices(""))
+        assertEquals(listOf(c, a), recipes.plannerChoices(" P "))
+    }
+
     @Test fun scaledMealsShareStockAcrossDaysAndIgnoreCookedAndOtherWeeks() {
         val stock = listOf(Food(name = "Milk", unit = "L"))
         val meals = listOf(dinner, breakfast, dinner.copy(day = date.plusDays(6)),

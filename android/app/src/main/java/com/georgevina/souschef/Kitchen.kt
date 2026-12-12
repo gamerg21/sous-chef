@@ -197,6 +197,7 @@ data class KitchenState(
 class Kitchen(application: Application) : AndroidViewModel(application) {
     // Keep uncommitted incoming intents through activity recreation. Once
     // accepted, the kitchen's SQLite inbox owns the text until review.
+    internal val planRequest = androidx.compose.runtime.mutableStateOf(false)
     internal val incomingRecipes = androidx.compose.runtime.mutableStateListOf<String>()
     internal val setup = FirstLaunch(application)
     internal val undo = UndoPreferences(application)
@@ -248,6 +249,14 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                 if (meal.cookedAt != null || recipe == null) updateSession(null)
                 else updateSession(current.copy(scale = meal.scale(recipe)))
             }
+        }
+    }
+
+    internal fun dropPlan(source: PlanSource, target: PlanTarget, selected: String, done: (PlannedMeal?) -> Unit) {
+        if (mutable.value.selected != selected) return
+        var saved: PlannedMeal? = null
+        change({ done(saved) }) {
+            if ((household?.database ?: "local") == selected) saved = dropPlan(source, target)
         }
     }
 

@@ -9,6 +9,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -19,7 +21,8 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
 @Composable
-internal fun CookList(state: KitchenState, today: LocalDate, days: Int, kitchen: Kitchen, plan: () -> Unit, open: (Recipe) -> Unit) {
+internal fun CookList(state: KitchenState, today: LocalDate, days: Int, plan: (() -> Unit)?,
+                      drag: PlanDrag?, cook: (PlannedMeal) -> Unit, open: (Recipe) -> Unit) {
     var soonOnly by rememberSaveable { mutableStateOf(false) }
     val ranked = remember(state.recipes, state.items, today, days) {
         state.suggestions(today, days).sortedWith(compareBy<Suggestion> { it.plan.missing.size }
@@ -29,33 +32,69 @@ internal fun CookList(state: KitchenState, today: LocalDate, days: Int, kitchen:
     val usingUp = ranked.filter { it.soon.isNotEmpty() }.sortedWith(
         compareByDescending<Suggestion> { it.soon.size }.thenBy { it.soon.first().expires })
     val sections = if (soonOnly) listOf("Uses food that expires soon" to usingUp) else listOf(
-        "Ready now" to ranked.filter { it.plan.ready },
-        "Almost there" to ranked.filter { it.plan.gaps in 1..2 },
-        "Needs a shop" to ranked.filter { it.plan.gaps > 2 })
+        "Ready now" to ranked.filter { it.plan.missing.isEmpty() },
+        "Almost there" to ranked.filter { it.plan.missing.size in 1..2 },
+        "Needs a shop" to ranked.filter { it.plan.missing.size > 2 })
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             val tonight = MealPlanner.tonight(state.meals, java.time.LocalDateTime.now())
             val next = state.recipes.find { it.id == tonight?.recipeId }
-            OutlinedButton(plan, Modifier.fillMaxWidth()) { Text("Meal plan") }
-            if (next != null) Text("Today · " + next.title)
+            if (plan != null) OutlinedButton(plan, Modifier.fillMaxWidth()) { Text("Meal plan") }
+            if (next != null && tonight != null) {
+                Surface(onClick = { open(next) }, shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        RecipeThumbnail(next)
+                        Column(Modifier.weight(1f)) {
+                            Text("Today · ${tonight.slot.name}", style = MaterialTheme.typography.labelMedium)
+                            Text(next.title, fontWeight = FontWeight.Bold)
+                        }
+                        Button({ cook(tonight) }, enabled = !state.busy) { Text("Cook meal") }
+                    }
+                }
+            }
         }
         if (ranked.isEmpty()) item {
             InfoPanel("Nothing to cook yet", "Add ingredients to a recipe and stock your pantry to see what you can make.")
         } else item {
-            InfoPanel("${ranked.count { it.plan.ready }} of ${ranked.size} ready",
-                "${usingUp.size} recipes use food expiring within $days ${if (days == 1) "day" else "days"}.")
+            val prompt = when (java.time.LocalTime.now().hour) {
+                in 5..10 -> "What’s for breakfast?"
+                in 11..15 -> "What’s for lunch?"
+                else -> "What’s for dinner?"
+            }
+            val ready = ranked.count { it.plan.missing.isEmpty() }
+            InfoPanel(prompt, "$ready of ${ranked.size} ready · ${usingUp.size} use food expiring within " +
+                "$days ${if (days == 1) "day" else "days"}.")
             FilterChip(soonOnly, { soonOnly = !soonOnly }, { Text("Use it up") })
             if (soonOnly && usingUp.isEmpty()) Text("No recipes use food expiring soon.")
         }
         for ((title, rows) in sections) {
             if (rows.isNotEmpty()) item { SectionTitle(title) }
             items(rows, key = { it.recipe.id }) { row ->
-                Surface(onClick = { open(row.recipe) }, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(row.recipe.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(listOfNotNull(row.plan.label, row.recipe.totalTimeMinutes?.let { "$it min" }).joinToString(" · "),
-                            color = MaterialTheme.colorScheme.primary)
-                        if (row.soon.isNotEmpty()) Text("Use soon · " + row.soon.map { it.name }.distinct().joinToString())
+                val recipe = row.recipe
+                Surface(onClick = { open(recipe) }, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()
+                    .planSource(drag, PlanSource.Recipe(recipe.id)).testTag("planRecipe-${recipe.id}")) {
+                    Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        RecipeImage(recipe, Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)), 200)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(recipe.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(listOfNotNull(row.plan.label, recipe.totalTimeMinutes?.let { "$it min" }).joinToString(" · "),
+                                color = MaterialTheme.colorScheme.primary)
+                            if (row.plan.missing.isNotEmpty()) Text("Need · " +
+                                row.plan.missing.joinToString(limit = 3) { it.name }, style = MaterialTheme.typography.bodySmall)
+                            if (row.soon.isNotEmpty()) {
+                                val names = row.soon.filter { it.expires == row.soon.first().expires }.distinctBy { it.name }.joinToString(limit = 3) { it.name }
+                                val until = java.time.temporal.ChronoUnit.DAYS.between(today, row.soon.first().expires!!)
+                                val whenDue = when {
+                                    until < 0 -> "Past date"
+                                    until == 0L -> "Use today"
+                                    until == 1L -> "Use tomorrow"
+                                    else -> "Use within $until days"
+                                }
+                                Text("$whenDue · $names", color = insightOrange(), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
                 }
             }

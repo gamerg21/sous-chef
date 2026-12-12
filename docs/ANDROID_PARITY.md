@@ -12,8 +12,8 @@ requires a provisioned site and live verification.
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, settings for Household, Notifications, Community, barcode lookup, Undo and About, light and dark colors | What’s New, server and intelligence settings, typography, large-text and screen-reader review |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, photos, notes, brand, still-photo barcode and label scanning, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Live barcode capture, AI label extraction, multi-item import and physical folding display review |
 | Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, popular, recent, quick, almost-ready, expiry and tag filters, wide library and detail views | Physical cookbook verification, AI workflows and physical folding display review |
-| Cook | Ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
-| Plan | Local calendar and editor, day and slot changes, portions, meal notes, history, stock readiness, swipe and long press, delete and undo, weekly shortages and list reconciliation | Drag and drop, wide planner layouts, deeper links and household sync |
+| Cook | Today’s planned meal with scaled cooking, ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
+| Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | AI recategorization and physical folding layout checks |
 | Community | Anonymous public feed, search, tags, sorting, pagination, cook profiles, tips in detail, local matching and saving, block and hide, custom HTTPS service | Account access, publishing, full tips, social actions, profile editing, reporting, moderation and updates |
 | Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer and a gated Chrome Custom Tab connection | Hosted verification and live native guest sign-in, production authentication, background delivery, roles, share management, server connection and migration |
@@ -220,6 +220,19 @@ requires a provisioned site and live verification.
   lemon to Shopping unlocked exactly that recipe and selecting Produce
   narrowed the list. After removing the nectarine, both recipes appeared
   in the almost-ready filter. All sample rows were removed.
+- The grid follows [WeekPlannerPane](../ios/SousChef/Features/Plan/WeekPlannerPane.swift).
+  Android accepts drags inside the active planner. The phone adds a
+  scrollable strip of recipes. Tablet tests drag across panes, move a meal
+  and open its recipe. Phone tests defer the plan link during a food edit,
+  restore the selected week and manage two meals in one slot. SQLite tests
+  check a stale drag, a deleted source, meal identity across a restart,
+  the cooking session and a CloudKit diff limited to day, slot and timestamp.
+- On the Pixel, dragging an oat bowl onto Monday lunch and then moving it
+  to Saturday dinner left one meal. Editing two servings to four changed the
+  shortage to four cups. A cold launch from the plan link kept its note and
+  showed the shortage covered. Shopping had one four-cup entry and Cook
+  requested four cups. Searching and then dragging onto next week’s Sunday
+  lunch created two meals in one slot. The local test rows were removed.
 - The browser test used two accounts in a development zone. Whether a newly
   created web-only Apple Account can join remains unverified. Keep production
   households separate from development and local fixtures.

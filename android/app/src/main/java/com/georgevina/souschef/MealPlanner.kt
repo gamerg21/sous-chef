@@ -177,3 +177,35 @@ internal fun KitchenStore.addWeek(start: LocalDate, placement: Placement) = writ
     gap.changes.forEach { save(it) }
     gap.changes.size
 }
+
+internal data class PlanTarget(val day: LocalDate, val slot: MealSlot)
+internal sealed interface PlanSource {
+    data class Recipe(val id: String) : PlanSource
+    data class Meal(val id: String) : PlanSource
+}
+
+internal fun List<Recipe>.plannerChoices(search: String) =
+    filter { it.title.contains(search.trim(), ignoreCase = true) }
+        .sortedWith(compareByDescending<Recipe> { it.favorited }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+
+// Re-read the source in the write transaction. A drag may outlive a
+// refresh, and moving a meal should only change its schedule.
+internal fun KitchenStore.dropPlan(source: PlanSource, target: PlanTarget): PlannedMeal? {
+    var saved: PlannedMeal? = null
+    writableDatabase.transaction {
+        val next = when (source) {
+            is PlanSource.Recipe -> {
+                val recipe = recipes().find { it.id == source.id } ?: return@transaction
+                PlannedMeal(recipe.id, target.day, target.slot, recipe.servings)
+            }
+            is PlanSource.Meal -> {
+                val meal = meals().find { it.id == source.id } ?: return@transaction
+                if (meal.day == target.day && meal.slot == target.slot) return@transaction
+                meal.copy(day = target.day, slot = target.slot, updatedAt = System.currentTimeMillis())
+            }
+        }
+        saveMeal(next)
+        saved = next
+    }
+    return saved
+}
