@@ -24,7 +24,20 @@ Uninstalling deletes the local kitchen.
 - Cook ranks recipes by readiness. Use it up highlights ingredients expiring
   within the selected window. Check off ingredients, close and resume a recipe, then
   review stock changes before marking it cooked. A session with progress
-  stays available for 12 hours. Only the final confirmation deducts stock.
+  stays available for 12 hours after the last change or timer deadline,
+  whichever comes later. Swipe between steps or tap Back and Next. Tap
+  **Update my pantry** once to deduct stock. **Finish** ends the session
+  and any timers. **Finish without updating** leaves stock unchanged.
+- Tap a time found in a recipe step, or choose **Add a custom timer** to
+  name one and set its length. A full turn adds an hour. The dial starts
+  at five minutes and supports up to twelve hours. **Clear** resets the
+  dial and the shortcuts add seconds or minutes. Closing Cook keeps timers
+  going. Tap the bar above the tabs to resume or stop the session.
+- For alerts outside Sous Chef, use **Enable alerts** in Cook. Without
+  notification permission, check the timer in the app. Android may delay
+  background delivery without **Exact alarms** access. The active kitchen
+  alone supplies the countdown notification. Switching kitchens hides its
+  timers. The deadlines remain with the original kitchen on this device.
 - Open **Cook → Meal plan** or **Add to meal plan** on a recipe. Choose a day,
   meal slot and portions. Add the week's shortages to Shopping, or cook a
   planned meal to deduct its scaled ingredients. Mark a meal cooked in the

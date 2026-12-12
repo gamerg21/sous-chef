@@ -13,9 +13,12 @@ data class CookSession(
     val showing: Boolean = true,
     val touchedAt: Long = System.currentTimeMillis(),
     val mealId: String? = null,
+    val timers: List<CookTimer> = emptyList(),
+    // A non-null result means the pantry transaction has already committed.
+    val added: Int? = null,
 ) {
-    val keep get() = page > 1 || gathered.isNotEmpty()
-    fun active(now: Long) = now - touchedAt <= 12 * 60 * 60 * 1000L
+    val keep get() = added == null && (page > 1 || gathered.isNotEmpty() || timers.isNotEmpty())
+    fun active(now: Long) = now - maxOf(touchedAt, timers.maxOfOrNull { it.ends } ?: touchedAt) <= 12 * 60 * 60 * 1000L
 }
 
 internal fun SQLiteDatabase.createCookTable() {
@@ -26,14 +29,20 @@ internal fun SQLiteDatabase.createCookTable() {
         BEGIN DELETE FROM cook WHERE recipeId = OLD.id; END""")
 }
 
+internal fun SQLiteDatabase.addCookTimers() {
+    execSQL("ALTER TABLE cook ADD COLUMN timers TEXT NOT NULL DEFAULT '[]'")
+    execSQL("ALTER TABLE cook ADD COLUMN added INTEGER")
+}
+
 internal fun KitchenStore.cookSession(now: Long = System.currentTimeMillis()) = readableDatabase.rawQuery(
-    "SELECT recipeId,scale,page,gathered,addMissing,showing,touchedAt,mealId FROM cook", null
+    "SELECT recipeId,scale,page,gathered,addMissing,showing,touchedAt,mealId,timers,added FROM cook", null
 ).use { cursor ->
     if (!cursor.moveToFirst()) return@use null
     val ids = JSONArray(cursor.getString(3))
     CookSession(cursor.getString(0), cursor.getDouble(1), cursor.getInt(2),
         List(ids.length()) { ids.getString(it) }.toSet(), cursor.getInt(4) == 1,
-        cursor.getInt(5) == 1, cursor.getLong(6), cursor.getString(7)).takeIf { it.active(now) }
+        cursor.getInt(5) == 1, cursor.getLong(6), cursor.getString(7),
+        CookTimer.decode(cursor.getString(8)), if (cursor.isNull(9)) null else cursor.getInt(9)).takeIf { it.active(now) }
 }
 
 internal fun KitchenStore.updateSession(next: CookSession?) {
@@ -51,5 +60,7 @@ internal fun KitchenStore.updateSession(next: CookSession?) {
         put("addMissing", next.addMissing)
         put("showing", next.showing)
         put("touchedAt", next.touchedAt)
+        put("timers", CookTimer.encode(next.timers))
+        put("added", next.added)
     })
 }

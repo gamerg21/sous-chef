@@ -1,6 +1,7 @@
 package com.georgevina.souschef
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -37,10 +38,37 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 class MainActivity : ComponentActivity() {
+    private var timerRequest by mutableStateOf<String?>(null)
+
+    private fun fromAlert(intent: Intent) {
+        if (intent.action == TimerAlerts.OPEN) {
+            timerRequest = intent.getStringExtra(TimerAlerts.TIMER_ID)
+            intent.removeExtra(TimerAlerts.TIMER_ID)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        fromAlert(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { SousChef() }
+        fromAlert(intent)
+        setContent {
+            val kitchen: Kitchen = viewModel()
+            val state by kitchen.state.collectAsStateWithLifecycle()
+            LaunchedEffect(timerRequest, state.busy, state.placement) {
+                val id = timerRequest ?: return@LaunchedEffect
+                if (!state.busy && state.placement != null) {
+                    state.session?.takeIf { session -> !session.showing && session.timers.any { it.id == id } }
+                        ?.let { kitchen.session(it.copy(showing = true)) }
+                    timerRequest = null
+                }
+            }
+            SousChef(kitchen)
+        }
     }
 }
 
@@ -62,7 +90,19 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
     val state by kitchen.state.collectAsStateWithLifecycle()
     if (state.placement != null || state.error) key(state.selected) {
         CompositionLocalProvider(LocalPhotos provides if (state.placement == null) null else kitchen.photos) {
-            KitchenScreens(kitchen, state, colors)
+            val saved = rememberSaveableStateHolder()
+            val current = state.session?.takeIf { it.showing }
+            val cooking = current?.let { session -> state.recipes.find { it.id == session.recipeId } }
+            LifecycleResumeEffect(Unit) {
+                kitchen.refreshTimers()
+                onPauseOrDispose {}
+            }
+            if (current != null && cooking != null) {
+                MaterialTheme(colorScheme = colors) { CookMode(current, cooking, state, kitchen) }
+            } else {
+                // Opening a timer while editing must not discard a draft.
+                saved.SaveableStateProvider("kitchen") { KitchenScreens(kitchen, state, colors) }
+            }
         }
     }
 }
@@ -91,12 +131,6 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     val checked = visible.count { it.checked }
     val ready = !state.busy && !state.error
     MaterialTheme(colorScheme = colors) {
-        state.session?.takeIf { it.showing }?.let { current ->
-            state.recipes.find { it.id == current.recipeId }?.let {
-                CookMode(current, it, state, kitchen)
-                return@MaterialTheme
-            }
-        }
         val recipe = state.recipes.firstOrNull { it.id == recipeId }
         if (writing && (recipeId == null || recipe != null)) {
             RecipeEditor(recipe, state, { writing = false }) { result ->
@@ -137,22 +171,25 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         }
         Scaffold(
             bottomBar = {
-                NavigationBar(containerColor = colors.surface) {
-                    Page.entries.forEach { tab ->
-                        NavigationBarItem(
-                            selected = page == tab,
-                            onClick = { page = tab; query = "" },
-                            label = { Text(tab.name) },
-                            icon = {
-                                Icon(when (tab) {
-                                    Page.Pantry -> Icons.Default.Home
-                                    Page.Recipes -> Icons.AutoMirrored.Filled.List
-                                    Page.Cook -> Icons.Default.Star
-                                    Page.Shopping -> Icons.Default.ShoppingCart
-                                    Page.Household -> Icons.Default.Person
-                                }, null)
-                            }
-                        )
+                Column {
+                    ResumeBar(state, kitchen)
+                    NavigationBar(containerColor = colors.surface) {
+                        Page.entries.forEach { tab ->
+                            NavigationBarItem(
+                                selected = page == tab,
+                                onClick = { page = tab; query = "" },
+                                label = { Text(tab.name) },
+                                icon = {
+                                    Icon(when (tab) {
+                                        Page.Pantry -> Icons.Default.Home
+                                        Page.Recipes -> Icons.AutoMirrored.Filled.List
+                                        Page.Cook -> Icons.Default.Star
+                                        Page.Shopping -> Icons.Default.ShoppingCart
+                                        Page.Household -> Icons.Default.Person
+                                    }, null)
+                                }
+                            )
+                        }
                     }
                 }
             },

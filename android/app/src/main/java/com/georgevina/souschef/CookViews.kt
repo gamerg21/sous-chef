@@ -1,21 +1,17 @@
 package com.georgevina.souschef
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -47,14 +43,6 @@ internal fun CookList(state: KitchenState, today: LocalDate, days: Int, kitchen:
             val next = state.recipes.find { it.id == tonight?.recipeId }
             OutlinedButton(plan, Modifier.fillMaxWidth()) { Text("Meal plan") }
             if (next != null) Text("Today · " + next.title)
-        }
-        val session = state.session
-        if (session != null) state.recipes.find { it.id == session.recipeId }?.let { recipe ->
-            item {
-                Button({ kitchen.session(session.copy(showing = true)) }, Modifier.fillMaxWidth(), enabled = !state.busy) {
-                    Text("Resume ${recipe.title}")
-                }
-            }
         }
         if (ranked.isEmpty()) item {
             InfoPanel("Nothing to cook yet", "Add ingredients to a recipe and stock your pantry to see what you can make.")
@@ -123,87 +111,11 @@ internal fun RecipeActions(recipe: Recipe, scale: Double, state: KitchenState, k
 }
 
 @Composable
-private fun CheckRow(checked: Boolean, text: String, enabled: Boolean, change: (Boolean) -> Unit) {
+internal fun CheckRow(checked: Boolean, text: String, enabled: Boolean, change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().toggleable(checked, enabled, Role.Checkbox, change).heightIn(min = 52.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked, null)
-        Text(text, Modifier.padding(start = 12.dp))
-    }
-}
-
-@Composable
-internal fun CookMode(session: CookSession, recipe: Recipe, state: KitchenState, kitchen: Kitchen) {
-    val view = LocalView.current
-    val context = LocalContext.current
-    DisposableEffect(view) {
-        val before = view.keepScreenOn
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = before }
-    }
-    val page = session.page.coerceIn(0, recipe.steps.size + 1)
-    val finish = page > recipe.steps.size
-    val title = when {
-        page == 0 -> "Ingredients"
-        finish -> "Finishing up"
-        else -> "Step $page of ${recipe.steps.size}"
-    }
-    val plan = remember(recipe, state.items, session.scale) { kitchen.preview(recipe, session.scale, state.items) }
-    var ending by rememberSaveable { mutableStateOf(false) }
-    fun close() = kitchen.session(session.copy(showing = false))
-    BackHandler { close() }
-    if (ending) ConfirmRemoval("End cooking without updating the pantry?", "End cooking", { ending = false }) {
-        ending = false
-        kitchen.session(null)
-    }
-    Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.safeDrawingPadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(::close, enabled = !state.busy) { Text("Close") }
-                Spacer(Modifier.weight(1f))
-                TextButton({ ending = true }, enabled = !state.busy) { Text("End cooking") }
-            }
-            Text(recipe.title, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
-            LinearProgressIndicator(progress = { (page + 1f) / (recipe.steps.size + 2) }, modifier = Modifier.fillMaxWidth())
-            Text(title, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-            if (state.error) Text("Couldn’t update the kitchen. Close and reload before retrying.",
-                color = MaterialTheme.colorScheme.error)
-            key(page) {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    when {
-                        page == 0 -> recipe.ingredients.forEach { line ->
-                            CheckRow(line.id in session.gathered, line.line(session.scale), !state.busy) { checked ->
-                                kitchen.session(session.copy(gathered = if (checked) session.gathered + line.id else session.gathered - line.id))
-                            }
-                        }
-                        finish -> {
-                            SectionTitle("Pantry changes")
-                            if (plan.deductions.isEmpty()) Text("Nothing to deduct.")
-                            for ((food, left) in plan.deductions) {
-                                Text("${food.name} · ${food.amount} → ${Units.amount(left, food.unit)}")
-                                food.expires?.let { Text("Use by $it", style = MaterialTheme.typography.bodySmall) }
-                            }
-                            plan.checks.forEach { Text(it) }
-                            if (plan.missing.isNotEmpty()) {
-                                SectionTitle("Missing")
-                                plan.missing.forEach { Text(it.line()) }
-                                CheckRow(session.addMissing, "Add missing items to shopping", !state.busy) {
-                                    kitchen.session(session.copy(addMissing = it))
-                                }
-                            }
-                        }
-                        else -> Text(recipe.steps[page - 1].text, style = MaterialTheme.typography.headlineMedium)
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                OutlinedButton({ kitchen.session(session.copy(page = page - 1)) }, enabled = !state.busy && page > 0) { Text("Back") }
-                if (finish) Button({
-                    kitchen.applyPlan(recipe, session.scale, plan, true, session.addMissing) { count ->
-                        Toast.makeText(context, if (count > 0) "Cooked · Updated $count shopping items" else "Recipe cooked", Toast.LENGTH_SHORT).show()
-                    }
-                }, enabled = !state.busy) { Text("Mark cooked") }
-                else Button({ kitchen.session(session.copy(page = page + 1)) }, enabled = !state.busy) { Text("Next") }
-            }
-        }
+        Text(text, Modifier.padding(start = 12.dp), textDecoration =
+            if (checked) androidx.compose.ui.text.style.TextDecoration.LineThrough else null)
     }
 }

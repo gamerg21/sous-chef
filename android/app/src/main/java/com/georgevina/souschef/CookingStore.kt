@@ -38,11 +38,13 @@ private fun KitchenStore.addShortages(recipe: Recipe, plan: CookingPlan, placeme
 // Re-read inside the transaction. If another change invalidated the preview,
 // never deduct from a different lot or overwrite an edited recipe.
 internal fun KitchenStore.applyPlan(recipe: Recipe, scale: Double, preview: CookingPlan, cook: Boolean,
-                                   addMissing: Boolean, placement: Placement): Int = writableDatabase.transaction {
+                                   addMissing: Boolean, placement: Placement, keepResult: Boolean = false): Int = writableDatabase.transaction {
     val current = recipes().firstOrNull { it.id == recipe.id }
     if (current != recipe || planner.plan(recipe.ingredients, items(), scale) != preview)
         throw StalePlan()
-    val mealId = if (cook) cookSession()?.takeIf { it.recipeId == recipe.id }?.mealId else null
+    val session = if (cook) cookSession()?.takeIf { it.recipeId == recipe.id } else null
+    if (session?.added != null || (keepResult && session == null)) throw StalePlan()
+    val mealId = session?.mealId
     if (cook) {
         for ((food, remaining) in preview.deductions) {
             if (remaining <= CookingPlanner.EPS) {
@@ -59,7 +61,7 @@ internal fun KitchenStore.applyPlan(recipe: Recipe, scale: Double, preview: Cook
         writableDatabase.delete("cook", "recipeId = ?", arrayOf(recipe.id))
         saveRecipe(recipe.copy(lastCookedAt = now, updatedAt = now))
     }
-    when {
+    val added = when {
         !addMissing -> 0
         mealId == null -> addShortages(recipe, preview, placement)
         else -> {
@@ -69,6 +71,8 @@ internal fun KitchenStore.applyPlan(recipe: Recipe, scale: Double, preview: Cook
             gap.changes.size
         }
     }
+    if (keepResult && session != null) updateSession(session.copy(added = added, touchedAt = System.currentTimeMillis()))
+    added
 }
 
 internal class StalePlan : SQLException("The kitchen changed. Review the ingredients again.")

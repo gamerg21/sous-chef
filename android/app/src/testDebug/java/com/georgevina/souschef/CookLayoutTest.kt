@@ -1,0 +1,101 @@
+package com.georgevina.souschef
+
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w820dp-h1180dp")
+class CookLayoutTest {
+    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+    private val recipe = Recipe(title = "Tossed salad",
+        ingredients = listOf(Ingredient("Lemons"), Ingredient("Potatoes")),
+        steps = listOf(RecipeStep("Zest a lemon for 5 minutes."), RecipeStep("Toss the potatoes in oil.")))
+
+    // Keep layout fixtures out of the local kitchen restored by MainActivity.
+    private val key = HouseholdKey(recipe.id, recipe.id, TEST_ZONE, false, "development")
+    private lateinit var selection: KitchenSelection
+    private var previous: HouseholdKey? = null
+
+    @org.junit.Before fun isolateFixture() {
+        selection = KitchenSelection(ui.activity.application)
+        previous = selection.current()
+        selection.select(key)
+    }
+
+    @org.junit.After fun removeFixture() {
+        selection.select(previous)
+        val app = ui.activity.application
+        ui.activityRule.scenario.close()
+        app.deleteDatabase(key.database)
+    }
+
+    private fun display(layout: CookLayout, timers: List<CookTimer> = emptyList()): Kitchen {
+        // The default AndroidViewModelFactory can cache an Application from
+        // an earlier Robolectric sandbox. Bind to this activity's storage.
+        val kitchen = ui.runOnIdle {
+            ViewModelProvider(ui.activity,
+                ViewModelProvider.AndroidViewModelFactory(ui.activity.application))[Kitchen::class.java]
+        }
+        assertEquals(key, kitchen.currentHousehold)
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ready()
+        ui.runOnIdle { kitchen.saveRecipe(recipe) }
+        ready()
+        ui.runOnIdle { kitchen.session(CookSession(recipe.id, 1.0, page = 1, timers = timers)) }
+        ready()
+        ui.setContent {
+            val state by kitchen.state.collectAsState()
+            MaterialTheme { state.session?.let { CookPages(it, recipe, state, kitchen, layout, 12.dp) } }
+        }
+        return kitchen
+    }
+
+    @Test fun wideCookingShowsGatheringAndSwipeableStepsTogether() {
+        val kitchen = display(cookLayout(820f, false))
+        ui.onNodeWithText("Gather 2 ingredients").assertIsDisplayed()
+        ui.onNodeWithText("Up next").assertIsDisplayed()
+        ui.onNodeWithText("Lemons").performClick()
+        ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.onNodeWithText("1 more to gather").assertIsDisplayed()
+        ui.onNodeWithText(recipe.steps.first().text).performTouchInput { swipeLeft() }
+        ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.session?.page == 2 }
+        ui.onNodeWithText("Step 2 of 2").assertIsDisplayed()
+        ui.onNodeWithText("1 more to gather").assertIsDisplayed()
+    }
+
+    @Config(sdk = [34], qualifiers = "w669dp-h951dp")
+    @Test fun horizontalFoldHasStepsAboveBoardAndRestoresGatheringAfterDismissal() {
+        val timer = CookTimer("Zest", 30, started = System.currentTimeMillis() - 60_000, customStep = 0)
+        val kitchen = display(cookLayout(669f, true), listOf(timer))
+        ui.onNodeWithText("Step 1 of 2").assertIsDisplayed()
+        ui.onNodeWithText("Done").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Remove Zest timer").performClick()
+        ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.session?.timers?.isEmpty() == true }
+        ui.onNodeWithText("Gather 2 ingredients").assertIsDisplayed()
+    }
+
+    @Test fun windowAndIngredientRulesMatchTheReferenceExamples() {
+        assertEquals(CookLayout.Single, cookLayout(440f, false))
+        assertEquals(CookLayout.Single, cookLayout(466f, true))
+        assertEquals(CookLayout.Single, cookLayout(678f, false))
+        assertEquals(CookLayout.Beside, cookLayout(951f, false))
+        assertEquals(CookLayout.Stacked, cookLayout(669f, true))
+        val step = RecipeStep("Toss the potatoes with olive oil, zest a lemon and add the berries.")
+        for (name in listOf("Potatoes", "Olive oil", "Lemons", "berry")) assertTrue(step.mentions(Ingredient(name)))
+        assertFalse(step.mentions(Ingredient("Garlic")))
+    }
+}

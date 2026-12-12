@@ -12,12 +12,12 @@ does not give the installed app access to iCloud.
 | App, Onboarding, Settings | Native light and dark colors, bottom navigation, device-local status, debug Household entry | Welcome and setup, settings, Community tab, move Household to settings, tablet layouts, typography, large-text and screen-reader review |
 | Pantry | Add, edit, delete, name and category placement rules, photos, notes, brand, barcode, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills and monthly outcomes | Undo, barcode and label scanning, package and nutrition editing, multi-item import and insight details |
 | Recipes | Adaptive grid, search, favorites, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, nutrition, notes, photos, text sharing | Review flows for URLs, text, scans and AI, incoming Android shares, statistics and wide layouts |
-| Cook | Ranked suggestions, use it up with adjustable expiry window, ingredient checklist, step navigation, screen stays awake, saved progress, stock preview and transactional deduction | Timers, alerts, resume outside Cook, companion-server cooking |
+| Cook | Ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
 | Plan | Local calendar and editor, day and slot changes, portions, meal notes, history, weekly shortages and list reconciliation | Drag and drop, wide planner layouts, undo, deeper links and household sync |
 | Shopping | Check off, edit, remove, notes, optional amounts, category editor, recipe and weekly shortages, review checked purchases before stocking | Aisle suggestions and grouping, multi-select, clear and undo, insights and suggested refills |
 | Community | No native client yet | Browse, search, accounts, save and publish, profiles, social actions, moderation and updates |
 | Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges and photo transfer | Live native exchange, production authentication, background delivery, roles, share management, server connection and migration |
-| Platform integrations | Android share sheet for recipe text, native date picker, camera intent and single-image picker | Physical camera and gallery verification, notifications, widgets, shortcuts, app links, voice actions, background refresh and timer controls |
+| Platform integrations | Android share sheet for recipe text, native date picker, camera intent, single-image picker, Android timer alarms and countdown notifications | Physical camera and gallery verification, expiry reminders, widgets, shortcuts, app links, voice actions and background refresh |
 
 ## Evidence and boundaries
 
@@ -67,6 +67,25 @@ does not give the installed app access to iCloud.
   purchases separate from existing stock, including same-date lots. The
   pantry uses an overflow menu for quick
   adjustments and an explicit Use soon filter.
+- SQLite schema 6 adds per-session timers and an optional completed pantry
+  result. Timers stay on this device, outside the CloudKit record set.
+  Timer detection uses the upper bound of ranges and accepts durations up
+  to 24 hours. Manually set timers support 12 hours. The resume bar and
+  notifications open the same cooking session. On Android the lock-screen
+  equivalent to a Live Activity is a countdown notification for the nearest
+  deadline. A separate channel handles finished timers. Alert sound and
+  timing depend on Android permissions and system settings.
+- Pixel testing used a disposable recipe. A 12-second timer finished while
+  another counted down across tabs and an in-place APK update. The resume
+  bar reopened the right step. Canceling one timer left the other running
+  through the pantry confirmation. Finish stopped the session. The Pixel
+  had alerts disabled, so physical sound and lock-screen delivery
+  remain unverified. Robolectric checked alarm scheduling and notification
+  contents, including permission denial. No phone permissions changed.
+- A swipe from ingredients to instructions worked on the Pixel. Compose
+  tests exercised tablet and simulated tabletop layouts, opening a timer
+  while editing a pantry draft and ignoring a stale timer link. These tests
+  do not establish hinge placement or behavior on a physical foldable.
 - The browser test used two accounts in a development zone. Whether a newly
   created web-only Apple Account can join remains unverified. Keep production
   households separate from development and local fixtures.

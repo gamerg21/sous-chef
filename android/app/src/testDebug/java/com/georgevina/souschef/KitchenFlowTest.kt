@@ -16,7 +16,11 @@ class KitchenFlowTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     private fun await(text: String) {
-        ui.waitUntil(10_000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        try {
+            ui.waitUntil(10_000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("Missing $text:\n" + ui.onRoot().printToString(), e)
+        }
     }
 
     private fun tap(text: String) {
@@ -91,6 +95,37 @@ class KitchenFlowTest {
         ui.onNodeWithContentDescription("Back to recipes").performClick()
         tap("Favorites")
         tap("Saturday bread")
+        ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
+        tap("Delete")
+        await("Your recipe book")
+    }
+
+    @Test fun openingATimerPreservesAnUnrelatedEditorAndIgnoresStaleAlerts() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val recipe = Recipe(title = "Timed rice", steps = listOf(RecipeStep("Boil 10 minutes")))
+        val timer = CookTimer("Step 1", 600)
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.runOnIdle { kitchen.saveRecipe(recipe) }
+        ready()
+        ui.runOnIdle { kitchen.session(CookSession(recipe.id, 1.0, page = 1, showing = false).add(timer)) }
+        ready()
+        ui.onNodeWithContentDescription("Add food").performClick()
+        ui.onAllNodes(hasSetTextAction())[0].performTextInput("Unsaved basil")
+        fun open(id: String) = ui.runOnIdle {
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(
+                ui.activity, android.content.Intent(TimerAlerts.OPEN).putExtra(TimerAlerts.TIMER_ID, id))
+        }
+        open(newId())
+        ui.waitForIdle()
+        ui.onNodeWithText("Unsaved basil").assertExists()
+        open(timer.id)
+        await("Step 1 of 1")
+        tap("Close")
+        await("Unsaved basil")
+        tap("Cancel")
+        tap("Recipes")
+        ui.onNodeWithText("0 ingredients").performClick()
         ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
         tap("Delete")
         await("Your recipe book")

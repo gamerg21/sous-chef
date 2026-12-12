@@ -137,7 +137,7 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
                 }) { Icon(Icons.Default.Share, "Share recipe") }
                 TextButton(edit, enabled = !state.busy) { Text("Edit") }
             }
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 KitchenPhoto(recipe.photo, 1600, Modifier.fillMaxWidth().aspectRatio(1.6f), recipe.title + " photo")
                 Text(recipe.title, style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif,
@@ -184,6 +184,7 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
                     Text("Delete recipe", color = MaterialTheme.colorScheme.error)
                 }
             }
+            ResumeBar(state, kitchen)
         }
     }
     if (deleting) ConfirmRemoval("Delete ${recipe.title}?", "Delete", { deleting = false }) {

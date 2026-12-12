@@ -44,7 +44,7 @@ data class Food(
 
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
 internal class KitchenStore(context: Context, val household: HouseholdKey? = null) :
-    SQLiteOpenHelper(context, household?.database ?: "kitchen.db", null, 5) {
+    SQLiteOpenHelper(context, household?.database ?: "kitchen.db", null, 6) {
     val photos by lazy { Photos(writableDatabase) }
     internal val planner by lazy { CookingPlanner(IngredientMatch(context.assets)) }
 
@@ -61,6 +61,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
         db.addMealPlanning()
         db.addHouseholdRecords()
         db.addPhotos()
+        db.addCookTimers()
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -73,6 +74,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
         if (oldVersion < 3) db.addMealPlanning()
         if (oldVersion < 4) db.addHouseholdRecords()
         if (oldVersion < 5) db.addPhotos()
+        if (oldVersion < 6) db.addCookTimers()
     }
 
     fun items(): List<Food> = readableDatabase.rawQuery(
@@ -177,7 +179,19 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     private val mutable = MutableStateFlow(KitchenState())
     val state = mutable.asStateFlow()
 
-    init { reload() }
+    init {
+        change {
+            // Only restore a session with meaningful progress. A completed
+            // pantry update must never become another editable cook on launch.
+            if (cookSession()?.keep != true) updateSession(null)
+        }
+    }
+
+    internal fun refreshTimers() {
+        val current = mutable.value.session
+        if (current != null && !current.showing && !current.active(System.currentTimeMillis())) session(null)
+        else viewModelScope.launch(Dispatchers.IO) { TimerAlerts.sync(getApplication()) }
+    }
 
     internal fun preview(recipe: Recipe, scale: Double, items: List<Food>) =
         store.planner.plan(recipe.ingredients, items, scale)
@@ -186,7 +200,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                            addMissing: Boolean, done: (Int) -> Unit) {
         val rules = mutable.value.placement ?: return
         var changes = 0
-        change({ done(changes) }) { changes = this.applyPlan(recipe, scale, preview, cook, addMissing, rules) }
+        change({ done(changes) }) { changes = this.applyPlan(recipe, scale, preview, cook, addMissing, rules, keepResult = cook) }
     }
 
     fun session(next: CookSession?) = change(sessionOnly = true) {
@@ -242,8 +256,11 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                 mutable.value = withContext(Dispatchers.IO) {
                     val rules = before.placement ?: Placement(getApplication<Application>().assets)
                     store.operation()
-                    if (sessionOnly && !before.error) return@withContext before.copy(session = store.cookSession())
-                    load(store, rules)
+                    val after = if (sessionOnly && !before.error) before.copy(session = store.cookSession())
+                        else load(store, rules)
+                    if (before.placement == null || before.session?.timers != after.session?.timers)
+                        TimerAlerts.sync(getApplication())
+                    after
                 }
                 onSuccess()
             } catch (_: org.json.JSONException) {
@@ -329,6 +346,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
             } finally {
                 channel?.close()
                 connection = null
+                refreshTimers()
             }
         }
     }
