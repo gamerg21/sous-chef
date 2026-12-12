@@ -1,5 +1,7 @@
 ## Unreleased
 
+- The self-hosted SQLite API adds authenticated companion capabilities, missing-record checks and atomic change batches. Per-household, user and device receipts protect retries after interrupted replies. Existing kitchen validators and member checks apply to each operation. The additive schema stores the latest sequence, digest and result IDs and removes receipts on household deletion. Demo sessions cannot use these endpoints.
+
 - Android renders the shared recipe list, loading indicator and footer from a single response state. The publishing test now checks successive refreshes before canceling and confirming removal.
 
 - Android adds companion-server sign-in, account creation, household switching, manual downloads and disconnect. Scoped offline kitchens keep edits independent from local and iCloud data. SQLite schema 12 tracks server IDs, field baselines and last refresh. Sessions use a separate Keystore alias. Added migration, rollback, photo and account tests and an opt-in Pixel test against a disposable standalone server. Uploads, deletion propagation and automatic server sync remain pending.

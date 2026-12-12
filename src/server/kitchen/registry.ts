@@ -18,4 +18,5 @@ import * as integrations from './integrations';
 import * as community from './community';
 import * as mealPlan from './mealPlan';
 import * as expiry from './expiry';
-export const modules = { rateLimit, inventory, recipes, cooking, shoppingList, units, households, preferences, users, admin, storage, barcodes, aiProviders, recipeIdeas, recipeImport, extensions, integrations, community, mealPlan, expiry };
+import * as companion from './companion';
+export const modules = { rateLimit, inventory, recipes, cooking, shoppingList, units, households, preferences, users, admin, storage, barcodes, aiProviders, recipeIdeas, recipeImport, extensions, integrations, community, mealPlan, expiry, companion };

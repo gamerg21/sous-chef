@@ -80,6 +80,14 @@ export default defineSchema({
     name: v.string(),
   }),
 
+  // Last committed sequence per companion installation. Only IDs and a
+  // digest are retained, never the request body or the session cookie.
+  companionReceipts: defineTable({
+    householdId: v.id("households"), userId: v.id("users"), device: v.string(),
+    sequence: v.number(), digest: v.string(), applied: v.boolean(),
+    results: v.array(v.object({ localId: v.string(), id: v.string(), merged: v.boolean() })),
+  }).index("by_household_user_device", ["householdId", "userId", "device"]),
+
   householdMembers: defineTable({
     userId: v.id("users"),
     householdId: v.id("households"),

@@ -171,6 +171,9 @@ export const remove = mutation({
       await ctx.db.delete(sl._id);
     }
 
+    const receipts = await ctx.db.query("companionReceipts")
+      .withIndex("by_household_user_device", q => q.eq("householdId", args.householdId)).collect();
+    for (const receipt of receipts) await ctx.db.delete(receipt._id);
     await ctx.db.delete(args.householdId);
     return { success: true };
   },
