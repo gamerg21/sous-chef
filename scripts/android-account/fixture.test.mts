@@ -15,6 +15,8 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
   vi.stubEnv('JWT_PRIVATE_KEY', keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
   vi.stubEnv('CONVEX_SITE_URL', 'https://android-test.convex.site');
   vi.stubEnv('SHARE_URL_BASE', 'https://example.invalid/shared');
+  vi.stubEnv('MODERATION_EMAIL', '');
+  vi.stubEnv('RESEND_API_KEY', '');
   const backend = convexTest(schema, modules);
   const author = await backend.run(ctx => ctx.db.insert('users', { name: 'Orchard' }));
   const { id } = await backend.mutation(internal.hub.publish, {
@@ -25,7 +27,7 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
   const reads = ['/api/v2/recipes?limit=20&sort=new', recipe + '?photo=inline', recipe + '/tips?limit=50'];
   const writes = ['/api/v2/me', '/api/v2/me/profile', '/api/v1/account/delete', '/api/v2/follow',
     '/api/v2/feed/following', '/api/v2/like', '/api/v2/made', '/api/v2/made/delete',
-    '/api/v1/publish', '/api/v1/unpublish', '/api/v2/me/recipes'];
+    '/api/v1/publish', '/api/v1/unpublish', '/api/v2/me/recipes', '/api/v2/mod/reports'];
   const revisions = '/api/v2/revisions?ids=' + id;
   let revision = 1;
   const calls: string[] = [];
@@ -56,6 +58,27 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
       if (name !== 'auth:signOut') throw new Error();
       await login.action(api.auth.signOut, {});
       return { status: 200, data: { status: 'success', value: null } };
+    }
+    if (path === '/api/v2/report') {
+      expect(method).toBe('POST');
+      const key = expect.stringMatching(/^[0-9a-f]{64}$/);
+      expect(JSON.parse(body)).toEqual(authorization
+        ? { recipeId: id, reason: 'copyright', note: 'Fixture only', clientKey: key }
+        : { recipeId: id, tipId: expect.any(String), reason: 'spam', note: 'Duplicate tip', clientKey: key });
+      calls.push(authorization ? 'signed report' : 'guest report');
+      const headers = new Headers({ 'Content-Type': 'application/json' });
+      if (authorization) headers.set('Authorization', authorization);
+      const response = await backend.fetch(path, { method, headers, body });
+      expect(response.status).toBe(200);
+      const reports = await backend.run(ctx => ctx.db.query('hubReports').collect());
+      expect(reports).toHaveLength(authorization ? 2 : 1);
+      const latest = reports.at(-1)!;
+      expect(latest.recipeId).toBe(id);
+      expect(latest.tipId).toBe(JSON.parse(body).tipId);
+      expect(latest.reporter).toMatch(/^[a-f0-9]{64}$/);
+      expect(latest.status).toBe('open');
+      expect(latest.note).toBe(JSON.parse(body).note);
+      return { status: response.status, data: await response.json() };
     }
     if (!authorization && (path === '/api/v2/save' || path === revisions || path === reads[1])) {
       if (path === '/api/v2/save') {
@@ -94,6 +117,7 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
       method, headers: { Authorization: authorization, 'Content-Type': 'application/json' },
       body: method === 'GET' ? undefined : body,
     });
+    if (path === '/api/v2/mod/reports') expect(response.status).toBe(403);
     const data = await response.json();
     if (path === '/api/v1/publish' && response.ok) {
       const detail = await backend.fetch('/api/v2/recipes/' + data.id + '?photo=inline');
@@ -134,9 +158,9 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
     expect(calls).toEqual(['auth:signIn', 'hub:issueToken', 'auth:signOut', '/api/v2/me',
       '/api/v2/me/profile', '/api/v2/me', 'auth:signIn', 'hub:issueToken', 'auth:signOut',
       '/api/v2/me', reads[0], '/api/v2/follow', '/api/v2/feed/following', '/api/v2/like', reads[1],
-      '/api/v2/made', reads[2], '/api/v2/made', reads[1], '/api/v2/made/delete', '/api/v2/like',
+      '/api/v2/made', reads[2], '/api/v2/made', reads[1], 'guest report', 'guest report', '/api/v2/made/delete', '/api/v2/like',
       '/api/v2/follow', '/api/v2/feed/following', '/api/v2/save', '/api/v2/save', revisions, revisions,
-      reads[1], '/api/v1/publish', '/api/v2/me/recipes', reads[0],
+      reads[1], 'signed report', '/api/v2/mod/reports', '/api/v1/publish', '/api/v2/me/recipes', reads[0],
       '/api/v1/publish', '/api/v2/me/recipes', reads[0], '/api/v1/unpublish', '/api/v2/me/recipes',
       reads[0], '/api/v1/account/delete']);
     expect(revision).toBe(3);

@@ -44,6 +44,7 @@ internal fun CommunityPreferences(account: CommunityAccount) {
             Text("Save address")
         }
         SectionTitle("Blocked cooks and hidden recipes")
+        Text("Showing a recipe again doesn’t withdraw a report.")
         Text("These filters apply on this device for the selected community.")
         key(origin, refresh) {
             for (cooks in listOf(true, false)) {
@@ -156,7 +157,10 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
         busy = true
         failed = false
         try {
-            val page = withContext(Dispatchers.IO) { client.page(query, cursor) }
+            val seen = if (cursor == null) emptySet() else rows.mapTo(mutableSetOf()) { it.id }
+            val page = withContext(Dispatchers.IO) {
+                client.visiblePage(query, cursor, seen, blocked.keys, hidden.keys)
+            }
             rows = (if (cursor == null) page.rows else rows + page.rows).distinctBy { it.id }
             more = page.cursor
         } catch (e: CancellationException) { throw e }
@@ -166,7 +170,7 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
     BackHandler(selected.isNotEmpty() || author.isNotEmpty() || search.isNotEmpty() || tag.isNotEmpty()) {
         if (selected.isNotEmpty()) selected = "" else reset()
     }
-    if (selected.isNotEmpty()) {
+    if (selected.isNotEmpty() && selected !in hidden) {
         key(client, selected) {
             CommunityDetail(selected, state, kitchen, client, blocked, open,
                 publicationChange = share?.takeIf { it.id == selected && it.visibility != null }?.operation,
@@ -305,6 +309,7 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
     var retry by remember { mutableIntStateOf(0) }
     var result by remember { mutableStateOf<PublishedRecipe?>(null) }
     var failed by remember { mutableStateOf(false) }
+    var filtered by remember { mutableStateOf(false) }
     var loadedChange by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(client, id, retry, publicationChange) {
         failed = false
@@ -312,6 +317,7 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
             if (result == null || publicationChange != loadedChange) {
                 result = withContext(Dispatchers.IO) { client.detail(id) }.also { require(it.listing.author.id !in blocked) }
                 loadedChange = publicationChange
+                filtered = false
             } else {
                 // A rating changed. Refresh tips without replacing newer likes,
                 // follows, or the recipe and photo the cook is viewing.
@@ -319,6 +325,10 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
                 result = result?.copy(tips = tips.take(20))
             }
         } catch (e: CancellationException) { throw e }
+        catch (_: FilteredPublication) {
+            result = null
+            filtered = true
+        }
         catch (_: Exception) { failed = true }
     }
     val saved = state.copies[client.origin to id]?.recipe
@@ -330,7 +340,8 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
             Button({ kitchen.savePublication(data, client, open) }, enabled = !state.busy) { Text("Save recipe") }
         }
     }
-    if (failed) CommunityError { retry++ }
+    if (filtered) InfoPanel("Recipe hidden", "This recipe was hidden by the Community content filter.")
+    else if (failed) CommunityError { retry++ }
     else if (result == null) LinearProgressIndicator(Modifier.fillMaxWidth())
     result?.let { data ->
         val recipe = data.recipe
@@ -338,6 +349,23 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
         val social = client.social
         val viewer = data.viewer
         val own = viewer?.own == true || social?.viewer == cook.id
+        val config = kitchen.communityConfig
+        var report by remember { mutableStateOf<ReportTarget?>(null) }
+        var blocking by remember { mutableStateOf<PublicCook?>(null) }
+        var reported by remember { mutableStateOf(config.reportedTips(client.origin)) }
+        report?.let { target ->
+            ReportDialog(target, { handled ->
+                report = null
+                if (handled && target.tip == null) hide(false, id, recipe.title)
+                if (handled && target.tip != null) reported = config.reportedTips(client.origin)
+            }) { reason, note -> kitchen.community.report(target, social?.viewer, reason, note) }
+        }
+        blocking?.let { author ->
+            ConfirmBlock(author, { blocking = null }) {
+                blocking = null
+                hide(true, author.id, author.name)
+            }
+        }
         val plan = remember(recipe, state.items) { kitchen.preview(recipe, 1.0, state.items) }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -386,13 +414,15 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
                 }
             }
             key(data.tips, viewer?.made) {
-                CookingTips(client, data, blocked, byCook) { hide(true, it.id, it.name) }
+                CookingTips(client, data, blocked, reported, byCook,
+                    { report = ReportTarget(data.origin, data.listing, it) }, { blocking = it })
             }
             if (own) {
                 OwnRecipeActions(state, kitchen, data)
             } else {
+                TextButton({ report = ReportTarget(data.origin, data.listing) }) { Text("Report recipe") }
                 TextButton({ hide(false, id, recipe.title) }) { Text("Hide recipe") }
-                TextButton({ hide(true, cook.id, cook.name) }) { Text("Block cook") }
+                TextButton({ blocking = cook }) { Text("Block cook") }
             }
         }
     }

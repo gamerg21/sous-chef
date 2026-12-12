@@ -23,14 +23,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun ShareDialog(title: String, busy: Boolean, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = { if (!busy) close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+internal fun ShareDialog(title: String, busy: Boolean, close: () -> Unit,
+                         secure: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    Dialog(onDismissRequest = { if (!busy) close() }, properties = DialogProperties(usePlatformDefaultWidth = false,
+        securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit)) {
         Surface(Modifier.widthIn(max = 580.dp).fillMaxWidth().padding(12.dp), shape = MaterialTheme.shapes.extraLarge) {
             Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -59,7 +62,7 @@ internal fun Guidelines(guest: Boolean = false, agree: () -> Unit) {
     SectionTitle("Community guidelines")
     Text("Share recipes you have the right to publish. Anyone who can open your recipe can save a copy.")
     Text("No hateful, harassing, sexual, violent or illegal content. No spam, scams or misleading food safety advice.")
-    Text("Moderators can remove recipes and ban cooks who break the rules.")
+    Text("Report a recipe or tip from the recipe page. Moderators can remove recipes and ban cooks who break the rules.")
     TextButton({ links.openUri("https://souschefkitchen.app/community-guidelines/") }) { Text("Read the full guidelines") }
     Text("By continuing, you agree to the guidelines. Saved recipes are checked for updates using their Community IDs. Saves count once per installation.")
     Button(agree, Modifier.fillMaxWidth()) { Text(if (guest) "Browse without an account" else "Agree and continue") }
@@ -202,7 +205,7 @@ internal fun MySharedRecipes(account: CommunityAccount, owner: Publisher, close:
             rows = rows.filterNot { it.listing.id == result.id }
         }
     }
-    ShareDialog("My shared recipes", state.busy, close) {
+    ShareDialog("My shared recipes", state.busy, close, secure = true) {
         if (operation.isNotBlank()) state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(vertical = 12.dp)) {

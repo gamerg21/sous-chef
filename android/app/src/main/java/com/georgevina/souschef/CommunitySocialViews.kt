@@ -19,7 +19,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.*
 
-private class CommunityAction(private val scope: CoroutineScope) {
+internal class CommunityAction(private val scope: CoroutineScope) {
     var busy by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
@@ -40,7 +40,7 @@ private class CommunityAction(private val scope: CoroutineScope) {
 }
 
 @Composable
-private fun rememberAction(): CommunityAction {
+internal fun rememberAction(): CommunityAction {
     val scope = rememberCoroutineScope()
     return remember(scope) { CommunityAction(scope) }
 }
@@ -142,14 +142,18 @@ private fun RatingDialog(existing: Made?, close: () -> Unit, submit: suspend (Ma
 
 @Composable
 internal fun CookingTips(client: CommunityClient, data: PublishedRecipe, blocked: Map<String, String>,
-                         byCook: (String) -> Unit, block: (PublicCook) -> Unit) {
+                         reported: Set<String>, byCook: (String) -> Unit, report: (PublicTip) -> Unit,
+                         block: (PublicCook) -> Unit) {
     val action = rememberAction()
     var expanded by remember { mutableStateOf(false) }
     var extra by remember { mutableStateOf(emptyList<PublicTip>()) }
     var cursor by remember { mutableStateOf<String?>(null) }
     var more by remember { mutableStateOf(data.tips.size >= 20) }
-    val all = (data.tips + extra).filter { it.text.isNotBlank() && it.author.id !in blocked }
-        .distinctBy { it.id.ifBlank { it.author.id } }
+    val all = remember(data.tips, extra, blocked, reported) {
+        (data.tips + extra).filter {
+            it.text.isNotBlank() && it.author.id !in blocked && it.id !in reported && !CommunityContent.hidden(it)
+        }.distinctBy { it.id.ifBlank { it.author.id } }
+    }
     val collapsed = !expanded && all.size > 3
     if (all.isEmpty() && !more) return
     SectionTitle("Cooking tips")
@@ -159,11 +163,14 @@ internal fun CookingTips(client: CommunityClient, data: PublishedRecipe, blocked
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton({ byCook(tip.author.id) }, Modifier.weight(1f)) { Text(tip.author.name) }
                     Text("★ ${tip.rating}")
-                    if (tip.author.id != client.social?.viewer) {
+                }
+                Text(tip.text)
+                if (!tip.author.own && tip.author.id != client.social?.viewer) {
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        if (tip.id.isNotBlank()) TextButton({ report(tip) }) { Text("Report tip") }
                         TextButton({ block(tip.author) }) { Text("Block cook") }
                     }
                 }
-                Text(tip.text)
             }
         }
     }

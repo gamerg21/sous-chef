@@ -100,7 +100,12 @@ class PublishingFlowTest {
         assertEquals(2, config.publications.lookup(owner, source)?.revision)
         tap("My profile")
         tap("My shared recipes")
-        await("Share link")
+        try { await("Share link") }
+        catch (e: ComposeTimeoutException) {
+            for (root in ui.onAllNodes(isRoot()).fetchSemanticsNodes().indices)
+                println(ui.onAllNodes(isRoot())[root].printToString())
+            throw e
+        }
         tap("Unpublish")
         tap("Cancel")
         assertFalse(deleted)
@@ -108,6 +113,8 @@ class PublishingFlowTest {
         await("Unpublish this recipe?")
         ui.onNode(hasText("Unpublish") and hasAnyAncestor(hasAnyDescendant(hasText("Unpublish this recipe?")))).performClick()
         await("Nothing shared yet")
+        tap("Close")
+        await("Edit profile")
         assertTrue(deleted)
         assertNull(config.publications.lookup(owner, source))
     }

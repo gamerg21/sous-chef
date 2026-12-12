@@ -37,6 +37,22 @@ internal class CommunityConfig(context: Context, preferences: String = "communit
     fun select(value: String) {
         prefs.edit { putString("origin", requireNotNull(communityOrigin(value))) }
     }
+    fun reportedTips(service: String): Set<String> {
+        val ids = org.json.JSONArray(prefs.getString("reported-tips|$service", "[]"))
+        return (0 until ids.length()).mapTo(linkedSetOf()) { ids.getString(it) }
+    }
+
+    fun hideReported(target: ReportTarget) = synchronized(CommunityConfig::class.java) {
+        val service = target.origin
+        val tip = target.tip
+        if (tip == null) {
+            prefs.edit { putString("$service|false|${target.listing.id}", target.listing.title) }
+        } else {
+            val recent = (reportedTips(service) + tip.id).toList().takeLast(500)
+            prefs.edit { putString("reported-tips|$service", org.json.JSONArray(recent).toString()) }
+        }
+    }
+
     fun hidden(cooks: Boolean): Map<String, String> {
         val prefix = "$origin|$cooks|"
         return prefs.all.filterKeys { it.startsWith(prefix) }.mapKeys { it.key.removePrefix(prefix) }
@@ -207,6 +223,8 @@ internal class CommunityClient(val origin: String, private val cache: File, val 
                 Ingredient(it.required("name", 500), it.number("quantity"), it.text("unit", 128), it.text("note", 1000))
             }, steps = snap.rows("steps", 200) { RecipeStep(it.required("text", 8000)) })
         require(RecipeCodec.encode(recipe).toByteArray().size <= 500_000)
+        if (social?.viewer != listing.author.id && (CommunityContent.hidden(listing) || CommunityContent.hidden(recipe)))
+            throw FilteredPublication()
         val image = (snap.opt("photoDataUrl") as? String)?.let {
             try {
                 require(it.startsWith("data:image/") && it.substringBefore(',').endsWith(";base64"))

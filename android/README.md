@@ -42,6 +42,21 @@ Uninstalling deletes the local kitchen.
   Requests include searches and public content identifiers. Photos can
   load from a separate public image host. Pantry matching runs locally.
   Sign out before switching services.
+- Android filters Community listings, recipe details and tips using the
+  same whole-word list as iOS. It checks up to five feed pages at a time
+  when everything is hidden or duplicated. Tap **Load more** to continue.
+  A filtered update leaves the saved version in your kitchen intact.
+- To flag a recipe or tip by another cook, open the recipe and choose
+  **Report recipe** or **Report tip**. Choose a reason, add up to 500
+  characters if helpful, then tap **Send**. A guest report uses a
+  service-specific identifier separate from the one used for save counts.
+  Signed-in reports use the active Community session. An unsuccessful
+  send can be retried while the form stays open.
+- A confirmed report hides the recipe or tip on this device. If the service
+  says reporting is unsupported, the app hides the item and offers a draft
+  you can review and email yourself. Opening a draft doesn’t confirm delivery.
+  Showing a hidden recipe again leaves the report with the moderators.
+  **Block cook** asks for confirmation before hiding their recipes and tips.
 - **Community → Sign in** uses an optional Community email and password.
   You can create a profile, request a password reset link, edit your
   public name and bio, or delete your Community account. Check the
@@ -242,7 +257,7 @@ the fixture is ready. Use a single connected test device.
 )
 ```
 
-Check both the two device tests and the fixture result. The test APK
+Check all three device tests and the fixture result. The test APK
 routes requests to the isolated service and uses a unique Android
 Keystore alias and preferences file. The test checks sign-in, social
 actions, publishing an unlisted recipe with a photo, updating the same
@@ -250,7 +265,10 @@ publication to public, taking it down, reopening and account deletion.
 The service checks the posted fields and photo cleanup. A disposable
 kitchen also saves a second cook’s recipe, skips one revision, applies
 the next and reopens the updated copy with private fields intact. The
-service checks that two save requests count once. The test skips the
+service checks that two save requests count once. A guest reports a
+tip twice and the test checks for one open report. A signed-in cook
+reports a recipe. A device test checks that the feed advances past a hidden page.
+The fixture disables moderator emails. The account test skips the
 remote exchange when `accountFixture` is absent. It does not test public HTTPS or email delivery.
 
 ## CloudKit on a test phone

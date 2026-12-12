@@ -39,6 +39,12 @@ internal fun AccountDialog(account: CommunityAccount, close: () -> Unit) {
     var editing by rememberSaveable(origin, state.revision) { mutableStateOf(false) }
     var shared by rememberSaveable(origin, profile?.id) { mutableStateOf(false) }
     var confirm by remember(origin, state.revision) { mutableStateOf(false) }
+    // Present a single window while navigating from the profile to its
+    // publication list. Back returns to the existing profile state.
+    if (shared) state.publisher?.let { owner ->
+        MySharedRecipes(account, owner) { shared = false }
+        return
+    }
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn)) {
         Surface(Modifier.widthIn(max = 530.dp).fillMaxWidth().padding(12.dp), shape = RoundedCornerShape(24.dp)) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
@@ -115,9 +121,6 @@ internal fun AccountDialog(account: CommunityAccount, close: () -> Unit) {
                     }
                 }
             }
-        }
-        if (shared) state.publisher?.let { owner ->
-            MySharedRecipes(account, owner) { shared = false }
         }
         if (confirm && profile != null) AlertDialog(onDismissRequest = { confirm = false },
             title = { Text("Delete your Community account?") },

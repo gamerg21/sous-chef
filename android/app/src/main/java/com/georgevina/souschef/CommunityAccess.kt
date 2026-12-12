@@ -66,6 +66,12 @@ internal class CommunityAccess(val origin: String, private val transport: Commun
         return transport.send(builder.build())
     }
 
+    fun report(body: JSONObject, connection: CommunityConnection? = null): ReportOutcome {
+        require(connection == null || (auth != null && connection.origin == origin))
+        val reply = request(service.newBuilder().addPathSegments("api/v2/report").build(), body, connection?.token)
+        return reportResult(reply, connection != null)
+    }
+
     fun recordSave(id: String, clientKey: String): Int {
         require(clientKey.matches(Regex("[a-f0-9]{64}")) && id.matches(Regex("[a-zA-Z0-9_-]{1,256}")))
         val url = service.newBuilder().addPathSegments("api/v2/save").build()

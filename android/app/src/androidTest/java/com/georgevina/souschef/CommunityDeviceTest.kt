@@ -23,6 +23,21 @@ class CommunityDeviceTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val origin = "https://android-test.convex.site"
 
+    @Test fun filterSkipsHiddenPageAndDeliversNextRecipe() = runBlocking {
+        var calls = 0
+        val client = CommunityClient(origin, app.cacheDir) { url ->
+            calls++
+            val first = url.queryParameter("cursor") == null
+            val title = if (first) CommunityContent.terms.first().uppercase() else "Shiitake soup"
+            JSONObject("""{"recipes":[{"id":"recipe-$calls","revision":1,"author":{"id":"cook","name":"Chef"},
+                "title":"$title"}]}""").apply { if (first) put("cursor", "more") }
+        }
+        val page = client.visiblePage(Feed(), null, emptySet(), emptySet(), emptySet())
+        assertEquals(2, calls)
+        assertEquals("Shiitake soup", page.rows.single().title)
+        assertNull(page.cursor)
+    }
+
     @Test fun protectedSessionSurvivesReopenAndIsRemovedOnSignOut() {
         val alias = "community-test-" + newId()
         val vault = CommunityVault(app, alias)
@@ -160,7 +175,7 @@ class CommunityDeviceTest {
             val viewer = requireNotNull(reopened.ready().profile).id
             val social = CommunitySocial(viewer) { path, body -> reopened.post(origin, viewer, path, body) }
             val client = CommunityClient(origin, app.cacheDir, social) { reopened.read(origin, it) }
-            val listing = client.page(Feed()).rows.single()
+            val listing = client.visiblePage(Feed(), null, emptySet(), emptySet(), emptySet()).rows.single()
             assertEquals("Pear jam", listing.title)
             val cook = social.follow(listing.author, true)
             assertTrue(cook.followed)
@@ -178,12 +193,37 @@ class CommunityDeviceTest {
             assertEquals(Made(5, "Add cinnamon"), edited.viewer?.made)
             assertEquals(1, edited.listing.made)
             assertEquals("Add cinnamon", edited.tips.single().text)
+            // A different, signed-out installation reports the synthetic tip.
+            val guestAlias = "guest-" + newId()
+            try {
+                val preferences = CommunityConfig(app, guestAlias)
+                preferences.select(origin)
+                preferences.accept(origin)
+                val guest = CommunityAccount(preferences, CommunityVault(app, guestAlias), scope, wire)
+                assertNull(guest.ready().profile)
+                val tip = edited.tips.single()
+                val report = ReportTarget(origin, listing, tip)
+                repeat(2) {
+                    assertEquals(ReportOutcome.Received, guest.report(report, null, ReportReason.Spam, "Duplicate tip"))
+                }
+                assertEquals(setOf(tip.id), CommunityConfig(app, guestAlias).reportedTips(origin))
+                assertTrue(preferences.hidden(false).isEmpty())
+                assertTrue(config.reportedTips(origin).isEmpty())
+            } finally { app.deleteSharedPreferences(guestAlias) }
             assertEquals(0, social.rate(edited, null).listing.made)
             assertFalse(social.like(detail.listing).liked)
             assertFalse(social.follow(cook, false).followed)
             assertTrue(client.page(Feed("following")).rows.isEmpty())
             savedCopyFlow(config, wire, detail)
+            val report = ReportTarget(origin, listing)
+            assertEquals(ReportOutcome.Received, reopened.report(report, viewer, ReportReason.Copyright, "Fixture only"))
+            assertEquals(listing.title, CommunityConfig(app, alias).hidden(false)[listing.id])
+            config.hide(false, listing.id, null)
+            assertTrue(config.hidden(false).isEmpty())
             val owner = requireNotNull(reopened.ready().publisher)
+            assertTrue(runCatching { reopened.moderatorReports(owner) }.exceptionOrNull() is IllegalArgumentException)
+            val denied = runCatching { reopened.post(origin, viewer, "v2/mod/reports", JSONObject()) }.exceptionOrNull()
+            assertTrue(denied is CommunityProblem && denied.reason == "This account can’t perform that action.")
             reopened.links.agree(owner)
             val picture = PhotoCodec.encode(Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
                 eraseColor(android.graphics.Color.GREEN)

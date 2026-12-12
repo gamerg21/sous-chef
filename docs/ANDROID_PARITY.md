@@ -15,7 +15,7 @@ requires a provisioned site and live verification.
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | AI recategorization and physical folding layout checks |
-| Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, block and hide, custom HTTPS service | Apple-only accounts, live login and recovery, reporting and moderation tools |
+| Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service | Apple-only accounts, live login and recovery, production report delivery and companion moderation sync |
 | Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer and a gated Chrome Custom Tab connection | Hosted verification and live native guest sign-in, production authentication, background delivery, roles, share management, server connection and migration |
 | Platform integrations | Android share sheet for recipe text, native date picker, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four launcher shortcuts and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen equivalents, voice actions and background household refresh |
 
@@ -196,6 +196,31 @@ requires a provisioned site and live verification.
   consent, visibility, opting out of the URL, updates and removal. Live
   publishing, cross-device iOS edits and companion-server publishing
   remain unverified.
+- The word filter follows iOS whole-word, case, accent and plural rules
+  across Community listings, recipe snapshots and tips. It leaves private
+  kitchen fields and the cook’s publication manager alone. Filtered
+  downloads stop before saving. The feed follows up to five hidden or
+  duplicate pages at once and preserves the next cursor for manual loading.
+  Tests cover shared iOS examples, full hidden pages and ingredient notes.
+  On the Pixel, the client skipped a filtered first page and returned the
+  second page’s recipe from a synthetic feed.
+- Reports support all seven iOS reasons, guest and signed-in submission
+  and optional notes. The device tracks the most recent 500 reported tip
+  IDs per service. A recipe report hides the recipe independently of
+  its saved copy. HTTP 405 or 501 offers a manual email draft. A 404
+  indicates missing content. Other failures keep the form open for retry.
+  Compose tests cover retry, filtering tips, block confirmation and the
+  draft screen. No email was sent.
+- The Pixel submitted two identical guest reports about one fictional tip
+  to the in-memory service. It stored one open report. A signed-in cook
+  reported a recipe separately. The test verified isolation across test
+  installations and filtered only the reported tip.
+- The iOS client exposes moderator methods without a dedicated moderator
+  screen. Android matches the queue and resolution contracts. Local tests
+  use mock responses for queue access and four resolution actions. The
+  Pixel checked that the app rejected a regular account locally and the
+  isolated service returned 403 on a direct queue request. No action was
+  taken on a live report.
 - SQLite schema 10 adds the cook ID and skipped revision to device-local
   Community links. Existing links retain their IDs and acquire a cook ID
   on update. After guideline acceptance, revision checks send public IDs

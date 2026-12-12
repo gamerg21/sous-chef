@@ -182,6 +182,23 @@ internal class CommunityAccount(
             }
         }
 
+    suspend fun report(target: ReportTarget, viewer: String?, reason: ReportReason, note: String): ReportOutcome {
+        val origin = target.origin
+        require(origin == config.origin && config.accepted(origin) && !state.value.busy)
+        val body = target.payload(viewer, reason, note, config.clientKey(origin, "report"))
+        val outcome = if (viewer == null) withContext(Dispatchers.IO) {
+            require(connection == null && origin == config.origin)
+            CommunityAccess(origin, transport).report(body)
+        } else authenticated(origin) { service, active ->
+            require(active.profile.id == viewer)
+            service.report(body, active)
+        }
+        // A fallback is a draft. Keep the target hidden locally, but never
+        // claim a moderator received it without a positive acknowledgement.
+        config.hideReported(target)
+        return outcome
+    }
+
     suspend fun read(origin: String, url: HttpUrl): JSONObject {
         if (connection?.origin == origin) {
             try { return authenticated(origin) { service, active -> service.get(active, url) } }

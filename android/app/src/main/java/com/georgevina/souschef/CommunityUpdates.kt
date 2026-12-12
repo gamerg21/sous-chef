@@ -198,6 +198,9 @@ internal class CommunityUpdates(
                     }
                 }
             } catch (e: CancellationException) { throw e }
+            catch (_: FilteredPublication) {
+                status.value = before.copy(message = "The Community content filter hid this update. Your saved copy is unchanged.")
+            }
             catch (_: Exception) {
                 status.value = before.copy(message = "Couldn’t load the update. Your saved copy is unchanged.")
             }
