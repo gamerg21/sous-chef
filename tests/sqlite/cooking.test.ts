@@ -1,7 +1,7 @@
 import { recipeCreatePayload, recipeUpdatePayload } from "../../src/lib/recipe-payload";
 import { captureRecipe } from "../../src/lib/recipe-capture";
 import { kitchenTest } from "./harness";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { api, internal } from "../../src/lib/kitchen/api";
 import { Id } from "../../src/server/kitchen/_generated/dataModel";
 
@@ -465,4 +465,47 @@ describe('cooking with expiring and converted stock', () => {
     const shopping = await kitchen.asUser.query(api.shoppingList.get, {});
     expect(shopping.items).toEqual([expect.objectContaining({ name: 'Eggs', quantity: 1, unit: 'each' })]);
   });
+});
+
+test('a reviewed idea sends only the selected household pantry and never saves the draft', async () => {
+  const t = newTest();
+  const first = await setupKitchen(t);
+  const selected = await setupKitchen(t);
+  const householdId = selected.householdId;
+  await addInventory(t, first, 'Private ingredient', 4, 'each');
+  await addInventory(t, selected, 'Oats', 2, 'cups');
+  await addInventory(t, selected, 'Depleted', 0, 'g');
+  const setting = await t.run(ctx => ctx.db.insert('aiProviderSettings', { householdId, providerId: 'openai',
+    providerName: 'OpenAI', model: 'test-model', apiKey: 'test-only', status: 'ready', isActive: true }));
+  const client = first.asUser;
+  const preview = () => client.query(api.recipeIdeas.preview, { householdId });
+  await expect(preview()).rejects.toThrow('Permission denied');
+  const member = await t.run(ctx => ctx.db.insert('householdMembers', { householdId, userId: first.userId, role: 'member' }));
+  const draft = { title: 'Porridge', servings: 2, totalTimeMinutes: 5,
+    ingredients: [{ name: 'Oats', quantity: 2, unit: 'cups' }], steps: [{ text: 'Cook.' }] };
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({
+    choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(draft) } }],
+  }));
+  try {
+    const info = await preview();
+    expect(info).toEqual({ householdId, name: 'Kitchen', provider: 'openai', model: 'test-model', count: 1,
+      revision: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    const request = { householdId, preferences: 'Quick', revision: info.revision };
+    const generate = () => client.action(api.recipeIdeas.generateReviewed, request);
+    await t.run(ctx => ctx.db.patch(setting, { model: 'different' }));
+    await expect(generate()).rejects.toThrow('Recipe idea review changed');
+    await t.run(ctx => ctx.db.patch(setting, { model: 'test-model' }));
+    await expect(client.action(api.recipeIdeas.generateReviewed, { ...request, preferences: 'x'.repeat(1001) })).rejects.toThrow('preferences');
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await generate()).toEqual({ householdId, revision: info.revision, model: info.model, provider: info.provider, draft });
+    expect(JSON.parse(JSON.parse(String(fetch.mock.calls[0][1]?.body)).messages[1].content)).toEqual({
+      preferences: 'Quick', pantry: [{ name: 'Oats', quantity: 2, unit: 'cups' }],
+    });
+    expect((await client.query(api.recipes.list, { householdId })).recipes).toHaveLength(0);
+    await addInventory(t, selected, 'Milk', 1, 'l');
+    await expect(generate()).rejects.toThrow('Recipe idea review changed');
+    await t.run(ctx => ctx.db.delete(member));
+    await expect(generate()).rejects.toThrow('Permission denied');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  } finally { fetch.mockRestore(); }
 });

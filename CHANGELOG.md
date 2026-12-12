@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Companion recipe ideas can preview a selected household’s provider, model and in-stock item count. The server verifies membership and the reviewed pantry and provider before requesting a draft. Existing web and iOS requests still use the account’s active kitchen.
+
 - Android can review and copy a local kitchen into a companion server kitchen in batches. Schema 15 tracks confirmed matches and additions per destination, including recipe links across batches. Tests cover review cancellation, migration, lost receipts and a Pixel import against disposable data.
 
 - Companion servers can preview household matches and check the reviewed catalog again inside the import transaction. The existing sync receipt also covers match-only imports and interrupted replies. Added SQLite tests for stale reviews, access boundaries and preservation of existing records.
