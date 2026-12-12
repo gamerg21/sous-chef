@@ -74,8 +74,9 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
     state.syncStatus?.let { Text(it) }
     if (state.syncing) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
-        Text("Keep the browser open until the transfer finishes.")
-        OutlinedButton({ kitchen.cancelSync() }) { Text("Cancel sync") }
+        Text(if (state.managingHousehold) "Review access in Chrome. Return here when you’re done."
+            else "Keep the browser open until the transfer finishes.")
+        OutlinedButton({ kitchen.cancelSync() }) { Text(if (state.managingHousehold) "Close connection" else "Cancel sync") }
         return
     }
     if (BuildConfig.CLOUD_TAB && (current == null || CloudSite.current.accepts(current))) {
@@ -90,6 +91,11 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
         }
     } else Text("iCloud connection is unavailable in this build.")
     if (current != null) {
+        if (!current.shared && BuildConfig.CLOUD_TAB && CloudSite.current.accepts(current)) {
+            OwnerControls(ready) {
+                kitchen.exchange(CloudTab(context, current, managing = true).start(), managing = current)
+            }
+        }
         if (current.shared) {
             OutlinedButton({ kitchen.transferLocal() }, enabled = ready && state.pending == 0 && !state.awaitingReceipt) {
                 Text("Bring my kitchen along")
@@ -106,6 +112,23 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
             }
         }
     }
+}
+
+@Composable
+internal fun OwnerControls(ready: Boolean, manage: () -> Unit) {
+    var asking by rememberSaveable { mutableStateOf(false) }
+    OutlinedButton({ asking = true }, enabled = ready) { Text("Manage household") }
+    Text("Invite someone, resend a link, remove a member or stop sharing.",
+        style = MaterialTheme.typography.bodySmall)
+    if (asking) AlertDialog(onDismissRequest = { asking = false },
+        title = { Text("Manage your household?") },
+        text = { Text("Sign in as the owner in Chrome. You’ll review changes there. " +
+            "Invited people can see and edit your whole kitchen. You choose when to send a link.") },
+        confirmButton = { TextButton({
+            asking = false
+            manage()
+        }, enabled = ready) { Text("Continue in Chrome") } },
+        dismissButton = { TextButton({ asking = false }) { Text("Cancel") } })
 }
 
 @Composable

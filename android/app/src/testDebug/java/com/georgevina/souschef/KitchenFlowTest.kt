@@ -844,6 +844,65 @@ class KitchenFlowTest {
         ui.runOnIdle { models.clear() }
     }
 
+    @Test fun ownerAccessReviewNeverUploadsPendingGroceriesOrSwitchesKitchens() {
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val account = newId()
+        val owner = HouseholdKey(account, account, TEST_ZONE, false, "development")
+        val initialPeople = listOf(HouseholdPerson("Sam", true, false, true), HouseholdPerson("Bea", false, true, false))
+        var lookups = 0
+        var actions = 0
+        var result: Boolean? = null
+        var interrupted = true
+        val link = object : HouseholdConnection {
+            override fun open() = object : CloudGateway {
+                override val key = owner
+                override val people get() = if (actions == 0) initialPeople else initialPeople.take(1)
+                override fun snapshot(): Map<String, CloudRecord> {
+                    lookups++
+                    return emptyMap()
+                }
+                override fun manage(): String {
+                    actions++
+                    if (interrupted) throw CloudFailure("OWNER_UNCONFIRMED")
+                    return "cancel"
+                }
+                override fun commit(operations: List<CloudOperation>) = error("Unexpected upload")
+            }
+            override fun finish(success: Boolean) { result = success }
+            override fun close() = Unit
+        }
+        fun ready() = ui.waitUntil(10000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.runOnIdle { kitchen.exchange(link) }
+        ready()
+        val pending = Food(name = "Offline rice", shopping = true)
+        ui.runOnIdle { kitchen.save(pending) }
+        ready()
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Household")
+        ui.onNodeWithText("Manage household").performScrollTo().performClick()
+        await("Manage your household?")
+        ui.activityRule.scenario.recreate()
+        tap("Cancel")
+        assertEquals(0, actions)
+        ui.runOnIdle { kitchen.exchange(link, managing = owner) }
+        ready()
+        assertEquals(false, result)
+        assertEquals(null, kitchen.state.value.people)
+        assertEquals(listOf(pending), kitchen.state.value.items)
+        assertEquals(1, kitchen.state.value.pending)
+        interrupted = false
+        ui.runOnIdle { kitchen.exchange(link, managing = owner) }
+        ready()
+        await("Invitation cancelled.")
+        tap("OK")
+        await("Just you")
+        assertEquals(true, result)
+        assertEquals(owner.database, kitchen.state.value.selected)
+        assertEquals(1, kitchen.state.value.pending)
+        assertEquals(1, lookups)
+        assertEquals(2, actions)
+    }
+
     @Test fun householdPeopleSurviveRotationAndOfflineEditsButClearOnSwitchOrFailedRefresh() {
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
         val member = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
@@ -880,6 +939,7 @@ class KitchenFlowTest {
         ui.runOnIdle { kitchen.exchange(link) }
         ready()
         openPeople("Sam’s kitchen")
+        ui.onNodeWithText("Manage household").assertDoesNotExist()
         await("Sam Rivera")
         await("Owner")
         await("You")

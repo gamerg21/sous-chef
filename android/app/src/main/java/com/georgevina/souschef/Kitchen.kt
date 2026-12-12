@@ -198,6 +198,7 @@ data class KitchenState(
     val people: List<HouseholdPerson>? = null,
     val syncStatus: String? = null,
     val syncing: Boolean = false,
+    val managingHousehold: Boolean = false,
     val sharedRecipe: SharedRecipe? = null,
     val copies: Map<Pair<String, String>, CommunityCopy> = emptyMap(),
     val deletion: DeleteNotice? = null,
@@ -484,10 +485,15 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    internal fun exchange(channel: HouseholdConnection?, leaving: HouseholdKey? = null) {
+    internal fun exchange(channel: HouseholdConnection?, leaving: HouseholdKey? = null, managing: HouseholdKey? = null) {
         val before = mutable.value
         val rules = before.placement
         if (before.busy || rules == null) {
+            channel?.close()
+            return
+        }
+        if (managing != null && (channel == null || leaving != null || managing.shared ||
+                store.household != managing || before.selected != managing.database || before.error)) {
             channel?.close()
             return
         }
@@ -499,11 +505,26 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
         transferReview.value = null
         connection = channel
         undo.dismiss()
-        mutable.value = before.copy(busy = true, syncing = channel != null, syncStatus = null, people = null)
+        mutable.value = before.copy(busy = true, syncing = channel != null, syncStatus = null, people = null,
+            managingHousehold = managing != null)
         viewModelScope.launch {
             try {
                 var offerCopy = false
-                val result = if (leaving != null) {
+                val result = if (managing != null) {
+                    withContext(Dispatchers.IO) {
+                        val api = requireNotNull(channel).open()
+                        cloudCheck(api.key == managing, "WRONG_HOUSEHOLD")
+                        val message = when (api.manage()) {
+                            "invite" -> "Invitation saved. Use Chrome to share the private link."
+                            "resend" -> "The invitation is still waiting. Use Chrome to share the private link."
+                            "stop" -> "Sharing stopped. Your kitchen stays on this phone and in iCloud."
+                            "cancel" -> "Invitation cancelled."
+                            "remove" -> "Member removed."
+                            else -> throw CloudFailure("OWNER_UNCONFIRMED")
+                        }
+                        before.copy(people = api.people, syncStatus = message, householdNotice = message)
+                    }
+                } else if (leaving != null) {
                     withContext(Dispatchers.IO) {
                         val api = requireNotNull(channel).open()
                         cloudCheck(api.key == leaving, "WRONG_HOUSEHOLD")
@@ -557,7 +578,9 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                 } else {
                     // A fetch can succeed before a send fails. Refresh native rows and pending counts.
                     withContext(Dispatchers.IO) {
-                        runCatching { load(store, rules) }.getOrDefault(before).copy(people = null, syncStatus = syncMessage(e))
+                        val message = if (managing != null && code == "CANCELLED") "Household review cancelled."
+                            else syncMessage(e)
+                        runCatching { load(store, rules) }.getOrDefault(before).copy(people = null, syncStatus = message)
                     }
                 }
                 withContext(Dispatchers.IO) { runCatching { channel?.finish(false) } }

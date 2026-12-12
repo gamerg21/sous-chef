@@ -1,3 +1,4 @@
+import { manage, deliver } from "./manage.mjs";
 import { site } from "./site.mjs";
 import { openPort } from "./port.mjs";
 import { containerIdentifier, inspectKitchen, inviteCode } from "./probe.mjs";
@@ -23,6 +24,7 @@ async function stop(text, reason) {
   done = true;
   clearTimeout(timeout);
   clearInvitation();
+  el("management").replaceChildren();
   for (const id of ["setup", "actions", "cancel", "apple-sign-in-button"]) el(id).hidden = true;
   status(text);
   if (reason && channel && !transferring) {
@@ -57,6 +59,16 @@ function pair(event) {
   el("setup").hidden = el("cancel").hidden = false;
   const development = site.environment === "development";
   el("scope").textContent = development ? "Development" : "Household";
+  if (channel.mode === "manage") {
+    el("title").textContent = "Manage household";
+    el("explain").textContent = "Sign in as the kitchen owner. Review each change before it takes effect.";
+    status(
+      development
+        ? "Only the separate Android test kitchen can change here."
+        : "Your kitchen stays in iCloud.",
+    );
+    return;
+  }
   if (channel.mode === "leave") {
     el("title").textContent = "Leave this household?";
     el("explain").textContent =
@@ -155,8 +167,37 @@ action("connect", async () => {
   account = (await container.fetchCurrentUserIdentity())?.userRecordName;
   if (!account) throw new Error("MISSING_IDENTITY");
   container.whenUserSignsOut().then(() => {
+    el("delivery").replaceChildren();
     if (!done) stop("Signed out. Return to Sous Chef.", "AUTHENTICATION_REQUIRED");
   });
+  if (channel.mode === "manage") {
+    transferring = true;
+    status("Checking your kitchen…");
+    try {
+      const { kind, link } = await manage(channel, site, container, account, status, () => !done);
+      if (done) return;
+      const inviting = kind === "invite" || kind === "resend";
+      await stop(
+        inviting
+          ? link
+            ? "Invitation ready. Share it only with the invited person."
+            : "Invitation saved. Reopen Household to check for a private link."
+          : "Household updated. Return to Sous Chef.",
+      );
+      if (link) deliver(link, status);
+    } catch (error) {
+      await stop(
+        error.message === "CANCELLED"
+          ? "Cancelled. Return to Sous Chef."
+          : error.message === "SHARE_CHANGED"
+            ? "The household changed. Review it again in Sous Chef."
+            : error.message === "ALREADY_INVITED"
+              ? "Already invited. Reopen Household to resend."
+              : "Couldn’t confirm the result. Return to Sous Chef and sync before retrying.",
+      );
+    }
+    return;
+  }
   el("actions").hidden = false;
   el("invitation").hidden = channel.mode !== "connect";
   if (channel.mode === "leave") {
@@ -206,7 +247,7 @@ async function transfer(target) {
 }
 
 action("sync", () => {
-  if (channel.mode === "leave") throw new Error("INVALID_SESSION");
+  if (!["connect", "guest", "owner"].includes(channel.mode)) throw new Error("INVALID_SESSION");
   return transfer(channel.mode === "guest" ? "resume" : null);
 });
 action("leave", () => {

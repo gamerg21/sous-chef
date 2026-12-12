@@ -299,7 +299,18 @@ invitations that iCloud returns during sync. Tap **Show all** on larger
 households. You may see a role label when a name is unavailable. Only the
 owner can see the contact address for a pending invitation. The list stays
 in memory while you work offline. Sync again after restarting the app to
-refresh it. Inviting and removing people still require the Apple app.
+refresh it.
+
+**Manage household** is an experimental owner action for the verified
+Chrome connection. Sign in with the same owner account, choose a single
+email or phone number and review it before inviting anyone. Where available,
+**Choose from contacts** lets you select an address. Sharing or copying the
+private link takes a separate tap. You can also resend an invitation, cancel
+it, remove a member or stop sharing. Removing the last person ends sharing.
+These actions leave your pantry, recipes, shopping list and plan intact.
+[Owner verification](../docs/ANDROID_CLOUDKIT_PROBE.md#managing-a-household)
+uses intercepted responses so far. Use the Apple app for live changes
+until the development site and real CloudKit behavior are verified.
 
 After a member first opens a shared kitchen, **Start fresh with theirs**
 keeps both kitchens separate. To share a copy instead, review the list and

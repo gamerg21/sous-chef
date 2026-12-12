@@ -72,7 +72,53 @@ fictional people through the simulated tab. A separate device test
 expanded and collapsed a six-person list and checked that the guest
 view omitted the pending address. Verify which participant names and
 pending invitations the live Apple service exposes to each role before
-enabling production. The Android list is read-only.
+enabling production. Owner actions use a separate browser session.
+
+### Managing a household
+
+**Settings → Household → Manage household** appears for the owner of an
+already connected kitchen when the verified Chrome connection is enabled.
+This path needs the hosted site. It is unavailable through the USB probe.
+The app requests a review from the signed-in owner in Chrome and checks
+the account, environment, private zone and action again at confirmation.
+This action leaves pending kitchen edits in place. The development
+browser checks the test marker before using the share.
+
+- Invite by entering a single Apple Account email or phone number. Where
+  [Chrome’s contact picker](https://developer.chrome.com/docs/capabilities/web-apis/contact-picker)
+  is available, the owner can pick one contact and choose one of its
+  addresses. The other choices stay in the page. The recipient is reviewed
+  before submitting a private read/write invitation. No message is sent
+  automatically. Sharing the branded link through the share sheet or
+  copying it requires a separate tap. The delivery buttons expire after
+  two minutes or when the page closes.
+- **Resend** prepares the current private link for a pending invitation.
+  **Cancel invitation** or **Remove member** targets the reviewed person.
+  Ambiguous entries have no individual controls. Removing the last person
+  or choosing **Stop sharing** targets only the zone share. The owner
+  keeps the kitchen. Pending groceries and other offline edits stay local.
+- The browser compares the current share and participants against the
+  review. It refuses changed invitations, unexpected owners, public
+  access or unsupported roles. Existing share writes carry the change
+  tag. After a write the browser reads back the participant list. A
+  missing acknowledgment requires a new sync and review before retrying.
+  No access change is queued for automatic replay.
+
+This is an experimental implementation. The [CloudKit record and participant dictionaries](https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/Types.html)
+describe share fields. They do not establish that the live service
+accepts a zone-wide share create or participant update through CloudKit
+JS. Chromium tests run the SDK with intercepted account, database,
+contact and delivery calls. They verify the exact request, private
+permission, preserved member permissions, link handling and readback.
+The Pixel exercise uses a fictional owner, pending invitation and
+simulated tab. No live invitation, membership change or message was sent.
+
+Before enabling production, use disposable accounts in the verified
+development site. Check the first invitation in a marked unshared zone,
+link acceptance on a second account, resend before acceptance, retention
+of existing participants and their permissions, cancellation, individual
+removal and stopping sharing. Confirm access changes from the other
+account and verify the owner’s pantry and recipes are unchanged.
 
 ### Bringing a local kitchen along
 
@@ -404,7 +450,7 @@ conflicts, photo uploads and native Android integration need separate tests.
 ## Repeatable checks
 
 Run the unit checks from the repository root with
-`node --test scripts/cloudkit-probe/{probe,native}.test.mjs scripts/cloudkit-bridge/port.test.mjs`. For the mobile browser
+`node --test scripts/cloudkit-probe/{probe,native,owner}.test.mjs scripts/cloudkit-bridge/port.test.mjs`. For the mobile browser
 test, start `node scripts/cloudkit-probe/serve.mjs` without arguments for
 the HTTP fixture and run these commands in another
 terminal. This keeps Playwright outside the project dependency tree. The

@@ -25,10 +25,10 @@ await mkdir(target, { mode: 0o700 });
 if (!relative(root, await realpath(target)).startsWith(".." + sep))
   throw new Error("Output must be outside the checkout.");
 await mkdir(resolve(target, ".well-known"));
-for (const name of ["index.html", "app.mjs", "style.css", "port.mjs"]) {
+for (const name of ["index.html", "app.mjs", "style.css", "port.mjs", "manage.mjs"]) {
   await copyFile(new URL(name, import.meta.url), resolve(target, name));
 }
-for (const name of ["native.mjs", "probe.mjs"]) {
+for (const name of ["native.mjs", "probe.mjs", "owner.mjs"]) {
   await copyFile(new URL("../cloudkit-probe/" + name, import.meta.url), resolve(target, name));
 }
 await writeFile(

@@ -120,7 +120,7 @@ async function project(record, photos) {
 
 // Share records contain lookup information, opaque identifiers and a share
 // URL. Pass only display values for the current household, never the record.
-function visiblePeople(participants, owner, account) {
+export function visiblePeople(participants, owner, account) {
   if (!Array.isArray(participants) || !participants.length || participants.length > 100) return;
   function label(value) {
     if (typeof value !== "string") return "";
@@ -133,13 +133,13 @@ function visiblePeople(participants, owner, account) {
   for (const row of participants) {
     if (row.acceptanceStatus === "REMOVED") continue;
     const isOwner = row.type === "OWNER";
-    if (!isOwner && !["PRIVATE_USER", "PUBLIC_USER"].includes(row.type)) return;
-    if (!isOwner && !["ACCEPTED", "PENDING"].includes(row.acceptanceStatus)) return;
+    if (!isOwner && !["PRIVATE_USER", "USER", "ADMINISTRATOR", "PUBLIC_USER"].includes(row.type)) return;
+    if (!isOwner && !["ACCEPTED", "PENDING", "INVITED"].includes(row.acceptanceStatus)) return;
     const identity = row.userIdentity ?? row;
     const id = identity.userRecordName;
     if (id && id !== "_defaultOwner" && (id === owner) !== isOwner) return;
     const me = isOwner ? owner === account : id === account;
-    const invited = !isOwner && row.acceptanceStatus === "PENDING";
+    const invited = !isOwner && ["PENDING", "INVITED"].includes(row.acceptanceStatus);
     if (me && invited) return;
     const components = identity.nameComponents;
     const name = [label(components?.givenName), label(components?.familyName)].filter(Boolean).join(" ");

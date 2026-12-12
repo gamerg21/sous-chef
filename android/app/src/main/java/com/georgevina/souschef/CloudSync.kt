@@ -28,6 +28,7 @@ internal interface CloudGateway {
     val people: List<HouseholdPerson>? get() = null
     // Return the whole zone or throw. Partial pages must never become deletions.
     fun snapshot(): Map<String, CloudRecord>
+    fun manage(): String = throw CloudFailure("WRONG_HOUSEHOLD")
     fun leave(): Unit = throw CloudFailure("WRONG_HOUSEHOLD")
     fun downloadPhoto(digest: String): ByteArray = throw CloudFailure("PHOTO_UNAVAILABLE")
     fun uploadPhoto(digest: String, bytes: ByteArray): Unit = throw CloudFailure("PHOTO_UNAVAILABLE")

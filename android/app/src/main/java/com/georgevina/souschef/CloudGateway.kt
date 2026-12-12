@@ -71,6 +71,7 @@ internal class CloudKitGateway(
     override val key: HouseholdKey,
     private val transport: CloudTransport,
     private val leaving: Boolean = false,
+    private val managing: Boolean = false,
 ) : CloudGateway {
     private val scope = if (key.shared) "shared" else "private"
     private fun zoneId() = JSONObject().put("zoneName", key.zone).apply {
@@ -101,7 +102,7 @@ internal class CloudKitGateway(
     // record operation or a private database request to leave a household.
     private var leaveSent = false
     override fun leave() {
-        cloudCheck(leaving && key.shared && !leaveSent, "WRONG_HOUSEHOLD")
+        cloudCheck(leaving && !managing && key.shared && !leaveSent, "WRONG_HOUSEHOLD")
         verifyCaller()
         leaveSent = true
         val receipt = try {
@@ -120,8 +121,42 @@ internal class CloudKitGateway(
             receipt.optJSONObject("zoneID")?.optString("ownerRecordName") == key.owner, "LEAVE_UNCONFIRMED")
     }
 
+    // The owner makes one selection in Chrome. The phone checks the session
+    // again after review. No participant identifier, link or raw share record
+    // is an input to this channel.
+    private var managementStarted = false
+    override fun manage(): String {
+        cloudCheck(managing && !leaving && !key.shared && !managementStarted &&
+            transport.environment == key.environment, "WRONG_HOUSEHOLD")
+        managementStarted = true
+        fun request(step: String, action: String? = null): JSONObject {
+            val body = JSONObject().put("zoneID", zoneId()).put("action", action)
+            val answer = transport.request("private/household/$step", body).checked()
+            val zone = answer.optJSONObject("zoneID")
+            cloudCheck(answer.optString("account") == key.account && zone?.optString("zoneName") == key.zone &&
+                zone.length() == 1, "OWNER_UNCONFIRMED")
+            return answer
+        }
+        val action = request("review").optString("action")
+        cloudCheck(action in setOf("invite", "resend", "remove", "cancel", "stop"), "INVALID_REQUEST")
+        val result = try {
+            request("confirm", action)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException ||
+                e is CloudFailure && e.code in setOf("ACCOUNT_CHANGED", "SHARE_CHANGED", "ALREADY_INVITED",
+                    "TEST_MARKER_REQUIRED")) throw e
+            throw CloudFailure("OWNER_UNCONFIRMED")
+        }
+        val confirmed = householdPeople(result.optJSONArray("people"), key)
+        cloudCheck(result.opt("confirmed") == true && result.optString("action") == action && confirmed != null &&
+            (action != "stop" || confirmed.size == 1) &&
+            (action !in setOf("invite", "resend") || confirmed.any { it.invited }), "OWNER_UNCONFIRMED")
+        people = confirmed
+        return action
+    }
+
     override fun snapshot(): Map<String, CloudRecord> {
-        cloudCheck(!leaving, "WRONG_HOUSEHOLD")
+        cloudCheck(!leaving && !managing, "WRONG_HOUSEHOLD")
         verified = false
         people = null
         verifyCaller()

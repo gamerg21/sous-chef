@@ -140,6 +140,79 @@ class CloudTabTest {
         }
     }
 
+    @Test fun managingAccessRequiresTheRightOwnerAndCannotUseASyncOrLeaveChannel() {
+        val owner = guest.copy(owner = guest.account, shared = false)
+        for (key in listOf(null, guest)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                TabExchange(dev, key, TabMessages {}, managing = true)
+            }
+        }
+        val plain = TabMessages { fail("Unexpected command") }
+        plain.accept(frame(0, hello(shared = false)))
+        expect("WRONG_HOUSEHOLD") { TabExchange(dev, owner, plain).open().manage() }
+        for (problem in listOf("mode", "account", "guest", "wrong-zone", "unknown", "cancelled", "stale",
+            "wrong-action", "lost", "bad-list", "missing", "ok")) {
+            lateinit var input: TabMessages
+            var requests = 0
+            input = TabMessages { data ->
+                val command = JSONObject(String(Base64.getDecoder().decode(data.substringAfterLast(':'))))
+                val index = command.getInt("sequence")
+                assertEquals(++requests, index)
+                val body = command.getJSONObject("body")
+                assertEquals(index, body.length())
+                val zone = body.getJSONObject("zoneID")
+                assertEquals(1, zone.length())
+                assertEquals(TEST_ZONE, zone.getString("zoneName"))
+                val reply = JSONObject().put("sequence", index)
+                val response = JSONObject().put("account", owner.account).put("zoneID", zone).put("action", "stop")
+                if (index == 1) {
+                    assertEquals("private/household/review", command.getString("path"))
+                    if (problem == "wrong-zone") zone.put("zoneName", "Kitchen")
+                    if (problem == "unknown") response.put("action", "delete")
+                    if (problem == "cancelled") reply.put("error", "CANCELLED")
+                } else {
+                    assertEquals(2, index)
+                    assertEquals("private/household/confirm", command.getString("path"))
+                    assertEquals("stop", body.getString("action"))
+                    if (problem == "stale") reply.put("error", "SHARE_CHANGED")
+                    if (problem == "wrong-action") response.put("action", "remove")
+                    if (problem == "lost") input.fail("CHANNEL_CLOSED")
+                    val people = JSONArray().put(JSONObject().put("owner", true).put("me", problem != "bad-list")
+                        .put("invited", false))
+                    response.put("people", people).put("confirmed", problem != "missing")
+                }
+                input.accept(frame(index, reply.put("response", response)))
+            }
+            val channel = TabExchange(dev, owner, input, managing = true)
+            assertEquals("manage", JSONObject(channel.startMessage()).getString("mode"))
+            val greeting = hello(shared = problem == "guest").put("managing", problem != "mode")
+            if (problem == "account") greeting.put("account", "other")
+            input.accept(frame(0, greeting))
+            if (problem in listOf("mode", "account", "guest")) {
+                expect(if (problem == "account") "ACCOUNT_CHANGED" else "WRONG_HOUSEHOLD") { channel.open() }
+                assertEquals(0, requests)
+                continue
+            }
+            val gateway = channel.open()
+            expect("WRONG_HOUSEHOLD") { gateway.snapshot() }
+            expect("WRONG_HOUSEHOLD") { gateway.leave() }
+            when (problem) {
+                "ok" -> {
+                    assertEquals("stop", gateway.manage())
+                    assertEquals("Just you", gateway.people?.kitchenSummary(false))
+                }
+                "stale" -> expect("SHARE_CHANGED") { gateway.manage() }
+                "cancelled" -> expect("CANCELLED") { gateway.manage() }
+                "unknown" -> expect("INVALID_REQUEST") { gateway.manage() }
+                else -> expect("OWNER_UNCONFIRMED") { gateway.manage() }
+            }
+            if (problem != "ok") assertNull(gateway.people)
+            expect("WRONG_HOUSEHOLD") { gateway.manage() }
+            assertEquals(if (problem in listOf("wrong-zone", "unknown", "cancelled")) 1 else 2, requests)
+            channel.close()
+        }
+    }
+
     @Test fun leaveRequiresExplicitMatchingGuestSessionAndOnlyOneBoundReceipt() {
         val owner = guest.copy(owner = guest.account, shared = false)
         for (key in listOf(null, owner)) {

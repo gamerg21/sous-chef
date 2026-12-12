@@ -46,7 +46,8 @@ input {
   accent-color: #006a47;
 }
 button,
-input[type="url"] {
+input[type="url"],
+#recipient {
   display: block;
   min-height: 3rem;
   width: 100%;
@@ -89,13 +90,24 @@ label {
     color: #003923;
   }
   button,
-  input[type="url"] {
+  input[type="url"],
+  #recipient {
     border-color: #88dfb5;
   }
 }
 
-#leave {
+#leave,
+button.danger {
   color: white;
   background: #ac3228;
   border-color: #ac3228;
+}
+
+#management section {
+  border-top: 1px solid currentColor;
+  margin: 1.5rem 0;
+}
+#management p,
+#status {
+  overflow-wrap: anywhere;
 }
