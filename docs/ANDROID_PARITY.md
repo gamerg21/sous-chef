@@ -16,7 +16,7 @@ requires a provisioned site and live verification.
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | AI recategorization and physical folding layout checks |
 | Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service | Apple-only accounts, live login and recovery, production report delivery and companion moderation sync |
-| Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer, member leave confirmation and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in and leave, production authentication, background delivery, owner invitations and participant management, server connection and migration |
+| Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer, optional local kitchen copy, member leave confirmation and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in and leave, production authentication, background delivery, owner invitations and participant management, server connection and migration |
 | Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four launcher shortcuts and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen equivalents, voice actions and background household refresh |
 
 ## Evidence and boundaries
@@ -69,6 +69,20 @@ requires a provisioned site and live verification.
   arrived once. A Mac check-off, note and subsequent deletion appeared on
   the Pixel after manual sync. The Mac supplied the Apple session through
   a temporary test adapter. The live guest test was browser-only.
+- [Join choices on iOS](../ios/SousChef/Features/Settings/JoinHouseholdSheet.swift)
+  appear before accepting. Android verifies the destination and opens the
+  shared cache first. A member can then
+  [review a local copy](ANDROID_CLOUDKIT_PROBE.md#bringing-a-local-kitchen-along)
+  or keep both kitchens separate. The source is Android’s on-device
+  kitchen. A personal iCloud zone cannot be used as the source yet.
+- SQLite schema 11 adds per-cache copy receipts. Tests cover upgrading
+  a populated version 10 during a lost upload reply, stale reviews,
+  household isolation, rollback, grocery matches, cross-batch links and
+  a 223-entry kitchen. Compose checks declining, rotation, confirming
+  offline from Settings and reopening the original. An isolated Pixel
+  test copied a recipe, pantry lot and linked meal, reused one photo,
+  reopened SQLite and recovered a lost acknowledgment with one simulated
+  upload. Live guest copying to CloudKit remains unverified.
 - Android distinguishes switching to a separate local kitchen from leaving
   a shared one. The [iOS member flow](../ios/SousChef/Cloud/HouseholdSharing.swift)
   uses the shared database. Android requires a verified Chrome session and

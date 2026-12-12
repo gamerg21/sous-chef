@@ -134,6 +134,11 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
             }
             MaterialTheme(colorScheme = colors) {
                 UndoEvents(kitchen, state)
+                kitchen.transferReview.value?.takeIf { it.destination.database == state.selected }?.let { review ->
+                    BringKitchen(review, state, kitchen.joiningWithLocal, { kitchen.transferReview.value = null }) {
+                        kitchen.transferLocal(review)
+                    }
+                }
                 state.householdNotice?.let { notice ->
                     AlertDialog(onDismissRequest = kitchen::dismissHouseholdNotice,
                         title = { Text("Household update") }, text = { Text(notice) },

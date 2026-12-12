@@ -1,5 +1,8 @@
 package com.georgevina.souschef
 
+import android.content.ContextWrapper
+import android.database.DatabaseErrorHandler
+import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -17,6 +20,100 @@ import org.junit.runner.RunWith
 // The simulated tab runs on a separate thread to exercise frame backpressure.
 @RunWith(AndroidJUnit4::class)
 class HouseholdTransferTest {
+    @Test fun bringKitchenKeepsOriginalCopiesPhotoOnceAndRecoversLostReply() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val name = "fixture-${newId()}.db"
+        val isolated = object : ContextWrapper(app) {
+            override fun getDatabasePath(db: String) = app.getDatabasePath(name)
+            override fun openOrCreateDatabase(db: String, mode: Int, factory: SQLiteDatabase.CursorFactory?) =
+                app.openOrCreateDatabase(name, mode, factory)
+            override fun openOrCreateDatabase(db: String, mode: Int, factory: SQLiteDatabase.CursorFactory?,
+                                              handler: DatabaseErrorHandler?) =
+                app.openOrCreateDatabase(name, mode, factory, handler)
+        }
+        check(!app.getDatabasePath(key.database).exists() && !app.getDatabasePath(name).exists())
+        val rules = Placement(app.assets)
+        val bitmap = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(0xff438765.toInt())
+        val bytes = PhotoCodec.encode(bitmap)
+        bitmap.recycle()
+        val digest = photoDigest(bytes)
+        val recipe = Recipe(title = "Fixture soup", photo = digest, notes = "Keep chilled")
+        val food = Food(name = "Fixture kale", photo = digest, quantity = "2.350".toBigDecimal())
+        val meal = PlannedMeal(recipe.id, java.time.LocalDate.parse("2031-07-03"))
+        val existing = CloudRecords.food(Food(name = TEST_MARKER)).copy(tag = "before")
+        val rows = mutableMapOf(existing.id to existing)
+        var uploads = 0
+        var writes = 0
+        val server = object : CloudGateway {
+            override val key = key
+            override fun snapshot() = rows.toMap()
+            override fun uploadPhoto(digest: String, bytes: ByteArray) {
+                assertEquals(recipe.photo, digest)
+                assertEquals(digest, photoDigest(bytes))
+                uploads++
+            }
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                assertEquals(3, operations.size)
+                for (op in operations) {
+                    assertEquals("create", op.kind)
+                    assertNull(rows.put(op.record.id, op.record.copy(tag = newId())))
+                }
+                writes++
+                throw CloudFailure("CHANNEL_CLOSED")
+            }
+        }
+        try {
+            KitchenStore(isolated).use { local ->
+                assertEquals(app.getDatabasePath(name).absolutePath, local.writableDatabase.path)
+                local.photos.attach(local.photos.stage(bytes))
+                local.saveRecipe(recipe)
+                local.save(food)
+                local.saveMeal(meal)
+                KitchenStore(app, key).use { member ->
+                    val sync = CloudSync(member, rules)
+                    sync.sync(server)
+                    val transfer = KitchenTransfer(local, member, rules)
+                    val review = transfer.review()
+                    assertEquals(setOf(digest), review.photos)
+                    assertEquals(0, sync.pending())
+                    assertNull(member.photos.read(digest))
+                    transfer.confirm(review)
+                    assertEquals(3, sync.pending())
+                    assertEquals(0, writes)
+                }
+            }
+            KitchenStore(app, key).use { member ->
+                assertArrayEquals(bytes, member.photos.read(digest))
+                assertEquals(member.recipes().single().id, member.meals().single().recipeId)
+                assertNotEquals(recipe.id, member.recipes().single().id)
+                val sync = CloudSync(member, rules)
+                assertEquals("CHANNEL_CLOSED", assertThrows(CloudFailure::class.java) { sync.sync(server) }.code)
+                assertTrue(sync.awaitingReceipt())
+            }
+            KitchenStore(isolated).use { local ->
+                assertEquals(listOf(recipe), local.recipes())
+                assertEquals(listOf(food), local.items())
+                assertEquals(listOf(meal), local.meals())
+                assertArrayEquals(bytes, local.photos.read(digest))
+                KitchenStore(app, key).use { member ->
+                    val sync = CloudSync(member, rules)
+                    assertEquals(0, sync.sync(server))
+                    assertFalse(sync.awaitingReceipt())
+                    assertEquals(0, KitchenTransfer(local, member, rules).review().total)
+                    assertEquals(1, uploads)
+                    assertEquals(1, writes)
+                    assertEquals(4, rows.size)
+                    assertEquals(existing, rows[existing.id])
+                }
+            }
+        } finally {
+            app.deleteDatabase(name)
+            app.deleteDatabase(key.database)
+        }
+    }
+
     @Test fun sharedPhotoOfflineEditAndLostWriteReceipt() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")

@@ -1,6 +1,8 @@
 package com.georgevina.souschef
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,7 +24,7 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
     val ready = !state.busy && state.placement != null && !state.error
     if (current == null) {
         InfoPanel("Local kitchen", if (BuildConfig.CLOUD_TAB)
-            "This kitchen stays on your phone. Connecting opens a separate copy of your iCloud kitchen. Your local items won’t be uploaded."
+            "This kitchen stays on your phone. Connecting opens a separate copy of your iCloud kitchen. You can choose to copy local items after joining a household."
             else "Your kitchen is stored on this phone and works offline.")
     } else {
         InfoPanel(if (development) "Development household" else "iCloud household",
@@ -49,6 +51,13 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
         }
     } else Text("iCloud connection is unavailable in this build.")
     if (current != null) {
+        if (current.shared) {
+            OutlinedButton({ kitchen.transferLocal() }, enabled = ready && state.pending == 0 && !state.awaitingReceipt) {
+                Text("Bring my kitchen along")
+            }
+            if (state.pending != 0 || state.awaitingReceipt)
+                Text("Sync before copying more local items.", style = MaterialTheme.typography.bodySmall)
+        }
         OutlinedButton({ kitchen.useLocal() }, enabled = ready) { Text("Switch to local kitchen") }
         Text("Switching keeps pending changes on this phone. Reconnect with the same account and household to sync them.",
             style = MaterialTheme.typography.bodySmall)
@@ -87,4 +96,47 @@ internal fun LeaveHousehold(state: KitchenState, ready: Boolean, leave: () -> Un
             leave()
         }, enabled = allowed) { Text("Continue in Chrome") } },
         dismissButton = { TextButton({ asking = false }) { Text("Cancel") } })
+}
+
+@Composable
+internal fun BringKitchen(review: KitchenTransferReview, state: KitchenState, joining: Boolean,
+                          dismiss: () -> Unit, copy: () -> Unit) {
+    AlertDialog(onDismissRequest = { if (!state.busy) dismiss() },
+        title = { Text(if (joining) "Bring my kitchen along?" else "Copy local items?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Your local kitchen stays on this phone. Copies go to ${state.kitchenLabel} and are shared with all members the next time you sync.")
+                if (review.total > 0) {
+                    val pantry = review.items.count { !it.shopping }
+                    val shopping = review.items.size - pantry + review.combined
+                    Text("$pantry pantry items · $shopping groceries\n" +
+                        "${review.recipes.size} recipes · ${review.meals.size} planned meals\n" +
+                        "${review.history.size} pantry history entries · ${review.photos.size} photos",
+                        style = MaterialTheme.typography.titleSmall)
+                    Text("Includes notes, labels, favorites and cooking history. Your accounts and active timers stay separate.")
+                    if (review.combined > 0) Text("${review.combined} matching open groceries will combine. The larger quantity and existing household notes win.")
+                    if (review.unlinked > 0) Text("${review.unlinked} meals have no available recipe.")
+                    if (review.remaining > 0) Text("${review.remaining} more items can be reviewed after you sync this batch.")
+                    var expanded by rememberSaveable { mutableStateOf(false) }
+                    TextButton({ expanded = !expanded }) { Text(if (expanded) "Hide items" else "Review items") }
+                    if (expanded) {
+                        review.recipes.forEach { Text(it.title) }
+                        review.items.forEach { Text("${it.name} · ${it.amount}") }
+                        review.meals.forEach { Text("${it.day} · ${it.slot}") }
+                        review.history.forEach { Text("${it.on} · ${it.name}") }
+                    }
+                } else Text("There are no new local items to copy.")
+                if (review.skipped > 0) Text("${review.skipped} previously copied items will stay as they are in the household.")
+            }
+        },
+        confirmButton = {
+            if (review.total > 0) TextButton(copy, enabled = !state.busy) {
+                Text(if (review.remaining > 0) "Copy this batch" else "Copy to household")
+            }
+        },
+        dismissButton = {
+            TextButton(dismiss, enabled = !state.busy) {
+                Text(if (review.total == 0) "Close" else if (joining) "Start fresh with theirs" else "Cancel")
+            }
+        })
 }

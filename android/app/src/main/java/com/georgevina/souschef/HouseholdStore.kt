@@ -5,8 +5,8 @@ import android.database.sqlite.SQLiteDatabase
 import java.security.MessageDigest
 import java.time.LocalDate
 
-// Every CloudKit identity + owner + zone has a separate cache. The original
-// local database is never used as a source for a household upload.
+// Every CloudKit identity + owner + zone has a separate cache. Only
+// the selected cache participates in sync, including any approved copies.
 internal data class HouseholdKey(
     val account: String,
     val owner: String,

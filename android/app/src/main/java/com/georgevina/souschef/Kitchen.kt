@@ -65,7 +65,7 @@ internal fun SQLiteDatabase.foodRows(): List<Food> = rawQuery(
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
 internal class KitchenStore(context: Context, val household: HouseholdKey? = null,
                             val deletions: DeletionHistory = DeletionHistory(household)) :
-    SQLiteOpenHelper(context, household?.database ?: "kitchen.db", null, 10) {
+    SQLiteOpenHelper(context, household?.database ?: "kitchen.db", null, 11) {
     val photos by lazy { Photos(writableDatabase) }
     internal val planner by lazy { CookingPlanner(IngredientMatch(context.assets)) }
 
@@ -87,6 +87,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
         db.addCommunityLinks()
         db.addFoodLabels()
         db.addCommunityUpdates()
+        db.addHouseholdImports()
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -104,6 +105,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
         if (oldVersion < 8) db.addCommunityLinks()
         if (oldVersion < 9) db.addFoodLabels()
         if (oldVersion < 10) db.addCommunityUpdates()
+        if (oldVersion < 11) db.addHouseholdImports()
     }
 
     private fun SQLiteDatabase.addFoodLabels() {
@@ -391,6 +393,63 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
             pending = sync?.pending() ?: 0, awaitingReceipt = sync?.awaitingReceipt() == true)
     }
 
+    internal val transferReview = androidx.compose.runtime.mutableStateOf<KitchenTransferReview?>(null)
+
+    internal var joiningWithLocal = false
+        private set
+
+    internal fun transferLocal(expected: KitchenTransferReview? = null, joining: Boolean = false) {
+        val before = mutable.value
+        val rules = before.placement ?: return
+        val key = store.household ?: return
+        if (before.busy || before.error || !key.shared || key.database != before.selected ||
+            expected != transferReview.value || (expected != null && expected.destination != key)) return
+        mutable.value = before.copy(busy = true)
+        viewModelScope.launch {
+            try {
+                val review = withContext(Dispatchers.IO) {
+                    KitchenStore(getApplication<Application>()).use { local ->
+                        val transfer = KitchenTransfer(local, store, rules)
+                        if (expected == null) transfer.review()
+                        else {
+                            transfer.confirm(expected)
+                            null
+                        }
+                    }
+                }
+                joiningWithLocal = joining
+                transferReview.value = review
+                if (review == null) {
+                    val after = withContext(Dispatchers.IO) { load(store, rules) }
+                    val message = when {
+                        after.pending == 0 && expected != null && expected.remaining > 0 ->
+                            "Matching items were already in the household. Review the next batch in Settings."
+                        after.pending == 0 -> "Matching items were already in the household."
+                        expected != null && expected.remaining > 0 ->
+                            "Batch copied. Sync, then choose Bring my kitchen along again to review the rest."
+                        else -> "Kitchen copied on this phone. Sync to share the changes with your household."
+                    }
+                    mutable.value = after.copy(householdNotice = message)
+                    refreshExpiry()
+                } else mutable.value = before
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                transferReview.value = null
+                val message = when ((e as? CloudFailure)?.code) {
+                    "UNSENT_CHANGES" -> "Sync pending changes before bringing your kitchen along."
+                    "REVIEW_CHANGED" -> "Your kitchen changed. Review the copy again."
+                    "PHOTO_UNAVAILABLE", "PHOTO_MISMATCH" -> "Check the photos in your local kitchen and try again."
+                    "BATCH_TOO_LARGE" -> "An item is too large to sync. Review your local kitchen."
+                    else -> "Couldn’t finish copying. Check the household before trying again."
+                }
+                mutable.value = withContext(Dispatchers.IO) {
+                    runCatching { load(store, rules) }.getOrDefault(before.copy(error = true))
+                }.copy(householdNotice = message)
+            }
+        }
+    }
+
     internal val photos get() = store.photos
     internal val currentHousehold get() = store.household
     fun useLocal() = exchange(null)
@@ -435,11 +494,13 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
             channel?.close()
             return
         }
+        transferReview.value = null
         connection = channel
         undo.dismiss()
         mutable.value = before.copy(busy = true, syncing = channel != null, syncStatus = null)
         viewModelScope.launch {
             try {
+                var offerCopy = false
                 val result = if (leaving != null) {
                     withContext(Dispatchers.IO) {
                         val api = requireNotNull(channel).open()
@@ -456,7 +517,12 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                         cloudCheck(key == previous, "WRONG_HOUSEHOLD")
                     }
                     val history = if (previous == key) store.deletions else DeletionHistory(key)
-                    val db = KitchenStore(getApplication<Application>(), key, history)
+                    val app = getApplication<Application>()
+                    offerCopy = previous == null && key?.shared == true &&
+                        (before.items.isNotEmpty() || before.recipes.isNotEmpty() ||
+                            before.meals.isNotEmpty() || before.outcomes.isNotEmpty()) &&
+                        !app.getDatabasePath(key.database).exists()
+                    val db = KitchenStore(app, key, history)
                     try {
                         if (api != null) CloudSync(db, rules).sync(api)
                         val state = load(db, rules)
@@ -475,6 +541,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                 }
                 withContext(Dispatchers.IO) { runCatching { channel?.finish(true) } }
                 mutable.value = result
+                if (offerCopy) transferLocal(joining = true)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

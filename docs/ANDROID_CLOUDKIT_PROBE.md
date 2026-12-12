@@ -34,7 +34,7 @@ zone. Sync runs in the foreground. An account change switches to local
 storage and retains the previous offline kitchen. A confirmed shared-zone
 removal discards that shared cache, including unsent changes. Network
 failures leave the kitchen available offline. Local-only items stay in a
-separate database. Connecting to a household never imports them.
+separate database. Connecting alone never imports them.
 
 The app uses [Chrome's verified messaging channel](https://developer.chrome.com/docs/android/post-message-twa).
 It pins the source and target origin and checks the protocol, environment,
@@ -46,6 +46,35 @@ Each nonfinal fragment waits for a receipt. Each JSON message is limited
 to 8 MiB. Asset transfers retain the 1,500,000 byte per-photo limit.
 The browser contacts Apple directly. This path needs no loopback port,
 workstation or personal kitchen server.
+
+### Bringing a local kitchen along
+
+The browser handles the invitation. When a new member cache first opens
+and there is local data, Android offers a separate review. **Start fresh
+with theirs** or Back dismisses it. This leaves membership in place.
+**Settings → Household → Bring my kitchen along** reopens the review for
+the active member. A pending change or an uncertain write must sync first.
+
+**Copy to household** queues the reviewed batch on the phone. The next
+sync sends it to all members. Only the original device kitchen can be the
+source. It stays intact. Recipes, pantry items, shopping, planned meals and
+pantry history can include notes, photos, nutrition, source links, favorites
+and cooking dates. Account credentials, Community update links, active
+cooking sessions, undo history and unreviewed recipe shares stay separate.
+Use disposable local data when testing with a development share.
+
+- Recipes copy first. New IDs are specific to the destination so links
+  continue to work across batches. Matching unchecked groceries by name
+  and unit keep the household row, larger amount and existing filled notes
+  and category. Checked items and individual pantry lots remain separate.
+- Review covers up to 180 source entries, 7 MB of estimated operation data
+  and 22 MB of distinct photos. Sync the batch, then open the review again
+  for remaining items. There is no automatic background transfer.
+- Receipts commit with the data in the member cache. Repeating a copy skips
+  prior entries, including later local edits and items removed by members.
+  This is a one-time copy per item. Leaving or losing access discards the
+  cache and its receipts. If you later rejoin, review the list carefully.
+  A previously deleted item can be copied again after the cache is gone.
 
 ### Leaving a household
 

@@ -294,6 +294,19 @@ The site is unprovisioned. An unsuccessful verification keeps the current
 kitchen open. Production sync is disabled by default. Use the USB option
 below for the separate development test.
 
+After a member first opens a shared kitchen, **Start fresh with theirs**
+keeps both kitchens separate. To share a copy instead, review the list and
+choose **Copy to household**. This includes notes, labels, photos, favorites
+and pantry history. The next sync sends these changes to everyone in the
+household. The original local kitchen stays on this phone. Use fictional
+items for the development test.
+
+You can also open **Settings → Household → Bring my kitchen along**
+as a member. Sync outstanding changes first. Large kitchens may take several
+rounds of review, copy and sync. A second copy skips previously copied items
+in the current household cache, even if you edited them locally or another
+member deleted them. [Copy details](../docs/ANDROID_CLOUDKIT_PROBE.md#bringing-a-local-kitchen-along)
+
 **Switch to local kitchen** keeps household membership and offline edits.
 For a connected member, **Leave household** requires the verified site.
 Sync pending changes first, then confirm in the app and in Chrome. This

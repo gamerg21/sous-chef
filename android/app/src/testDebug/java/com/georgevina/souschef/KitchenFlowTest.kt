@@ -844,6 +844,47 @@ class KitchenFlowTest {
         ui.runOnIdle { models.clear() }
     }
 
+    @Test fun bringLocalReviewCanBeDeclinedReopenedAndConfirmedOffline() {
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val own = Food(name = "Local pears")
+        val oats = Food(name = "Shared oats")
+        val channel = object : HouseholdConnection {
+            override fun open() = object : CloudGateway {
+                override val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+                override fun snapshot() = mapOf(oats.id to CloudRecords.food(oats).copy(tag = "remote"))
+                override fun commit(operations: List<CloudOperation>) = error("Unexpected upload")
+            }
+            override fun finish(success: Boolean) = Unit
+            override fun close() = Unit
+        }
+        fun ready() = ui.waitUntil(10000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.runOnIdle { kitchen.save(own) }
+        ready()
+        ui.runOnIdle { kitchen.exchange(channel) }
+        await("Bring my kitchen along?")
+        ui.activityRule.scenario.recreate()
+        tap("Review items")
+        await("Local pears · 1 each")
+        tap("Start fresh with theirs")
+        assertEquals(0, kitchen.state.value.pending)
+        assertEquals(oats.id, kitchen.state.value.items.single().id)
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Household")
+        ui.onNodeWithText("Bring my kitchen along").performScrollTo().performClick()
+        await("Copy local items?")
+        tap("Copy to household")
+        await("Household update")
+        tap("OK")
+        ready()
+        assertEquals(1, kitchen.state.value.pending)
+        assertEquals(setOf(own.name, oats.name), kitchen.state.value.items.map { it.name }.toSet())
+        ui.onNodeWithText("Bring my kitchen along").assertIsNotEnabled()
+        ui.onNodeWithText("Switch to local kitchen").performScrollTo().performClick()
+        ready()
+        assertEquals("local", kitchen.state.value.selected)
+        assertEquals(listOf(own), kitchen.state.value.items)
+    }
+
     @Test fun leaveMemberConfirmationCancelLostReceiptAndReturnToOriginalKitchen() {
         val app = ui.activity.application
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
@@ -872,6 +913,7 @@ class KitchenFlowTest {
         ready()
         ui.runOnIdle { kitchen.exchange(channel) }
         ready()
+        tap("Start fresh with theirs")
         await(oats.name)
         ui.onNodeWithContentDescription("Settings").performClick()
         tap("Household")
