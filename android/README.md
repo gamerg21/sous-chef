@@ -42,6 +42,15 @@ Uninstalling deletes the local kitchen.
   meal slot and portions. Add the week's shortages to Shopping, or cook a
   planned meal to deduct its scaled ingredients. Mark a meal cooked in the
   editor to leave stock unchanged.
+- In Shopping, enter a line such as **2 cups milk** and tap **Add**, or
+  tap **+** for the full editor. Open items are grouped by aisle and
+  bought items move to the cart. **Shopping actions** lets you share the
+  unchecked list, select items, clear checked purchases or clear the list.
+  Swipe left to remove one item. **Undo** restores the most recent removal
+  until you dismiss it, edit the kitchen, sync or close the process.
+- **At a glance** shows trip progress, aisle filters, missing purchases
+  for this week and recipes the list helps you cook. Open it from the
+  Shopping menu on a phone. Wide screens show it alongside the list.
 - Add purchases with quantities and storage locations. Check off the ones
   you bought, then tap **Put away**. Review amounts, units, locations and
   dates, then tap **Add to pantry**. One SQLite transaction moves the checked

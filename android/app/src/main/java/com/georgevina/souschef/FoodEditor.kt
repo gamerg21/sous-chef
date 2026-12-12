@@ -25,7 +25,7 @@ internal fun FoodEditor(
     val error = state.error
     var brand by rememberSaveable { mutableStateOf(original?.brand.orEmpty()) }
     var barcode by rememberSaveable { mutableStateOf(original?.barcode.orEmpty()) }
-    var category by rememberSaveable { mutableStateOf(original?.category.orEmpty()) }
+    var aisle by rememberSaveable { mutableStateOf(original?.category) }
     var asking by rememberSaveable { mutableStateOf(false) }
     var photo by rememberSaveable { mutableStateOf(original?.photo) }
     var loading by remember { mutableStateOf(false) }
@@ -46,6 +46,7 @@ internal fun FoodEditor(
         else -> refill.defaultOn
     }
     val target = refill?.target?.takeIf { refilling }
+    val category = aisle ?: if (shopping) remember(name) { Aisles.guess(name).orEmpty() } else ""
     val place = chosen ?: target?.place ?: remember(name, category, state.placement) { state.placement?.suggest(name, category) } ?: Place.Pantry
     val unspecified = shopping && amount.isBlank()
     val quantity = if (unspecified) java.math.BigDecimal.ONE else if (shopping) amountFrom(amount) else Units.parse(amount)
@@ -107,7 +108,7 @@ internal fun FoodEditor(
                     OutlinedTextField(brand, { brand = it.take(120) }, Modifier.fillMaxWidth(),
                         label = { Text("Brand (optional)") }, singleLine = true)
                 }
-                CategoryPicker(category) { category = it }
+                CategoryPicker(category) { aisle = it }
                 if (!shopping) PhotoEditor(photo, loading || busy, { loading = it }) { photo = it }
                 if (!shopping) OutlinedTextField(barcode, { barcode = it.take(64) }, Modifier.fillMaxWidth(),
                     label = { Text("Barcode (optional)") }, singleLine = true)

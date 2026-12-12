@@ -101,7 +101,8 @@ internal object MealPlanner {
             val same = rows.indices.filter { key(rows[it].name) == key(need.name) }
             fun add(quantity: BigDecimal?) {
                 rows.add(Food(name = need.name, quantity = quantity ?: BigDecimal.ONE, unit = need.unit,
-                    shopping = true, source = "meal-plan", place = placement.suggest(need.name) ?: Place.Pantry, unspecified = quantity == null))
+                    category = Aisles.guess(need.name).orEmpty(), shopping = true, source = "meal-plan",
+                    place = placement.suggest(need.name) ?: Place.Pantry, unspecified = quantity == null))
             }
             if (need.quantity == null) {
                 if (same.isEmpty()) add(null) else covered++

@@ -28,7 +28,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -128,7 +127,6 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     }
     val shopping = page == Page.Shopping
     val visible = state.items.filter { it.shopping == shopping }
-    val checked = visible.count { it.checked }
     val ready = !state.busy && !state.error
     MaterialTheme(colorScheme = colors) {
         val recipe = state.recipes.firstOrNull { it.id == recipeId }
@@ -169,7 +167,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                 return@MaterialTheme
             }
         }
-        Scaffold(
+        Scaffold(modifier = if (shopping) Modifier.imePadding() else Modifier,
             bottomBar = {
                 Column {
                     ResumeBar(state, kitchen)
@@ -194,8 +192,8 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                 }
             },
             floatingActionButton = {
-                if (page != Page.Household && page != Page.Cook && ready) {
-                    val label = if (shopping) "Add to list" else if (page == Page.Recipes) "Add recipe" else "Add food"
+                if ((page == Page.Pantry || page == Page.Recipes) && ready) {
+                    val label = if (page == Page.Recipes) "Add recipe" else "Add food"
                     ExtendedFloatingActionButton(
                         onClick = { if (page == Page.Recipes) writing = true else editing = "new" }, containerColor = colors.primary,
                         modifier = Modifier.semantics { contentDescription = label },
@@ -216,6 +214,12 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         state.pending > 0 -> "Test · " + state.pending + " pending"
                         else -> "Test kitchen"
                     }, color = colors.primary, style = MaterialTheme.typography.labelMedium)
+                }
+                if (shopping && !state.error) {
+                    tabs.SaveableStateProvider("shopping") {
+                        ShoppingScreen(state, kitchen, today, { reviewing = true }, { editing = it })
+                    }
+                    return@Column
                 }
                 Text(page.name, Modifier.padding(vertical = 12.dp),
                     style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif,
@@ -238,35 +242,24 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp),
                             contentPadding = PaddingValues(bottom = 104.dp)) {
                             if (visible.isNotEmpty()) item {
-                                if (shopping) {
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Text("$checked of ${visible.size} bought", Modifier.weight(1f))
-                                        Button(onClick = { reviewing = true }, enabled = ready && checked > 0) {
-                                            Text("Put away ($checked)")
-                                        }
-                                    }
-                                } else {
-                                    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
-                                        placeholder = { Text("Search your pantry") }, singleLine = true,
-                                        leadingIcon = { Icon(Icons.Default.Search, null) },
-                                        shape = RoundedCornerShape(18.dp))
-                                    PantryControls(visible, today, state.outcomes.tally(today), settings, filter, soon) { place, useSoon ->
-                                        filter = place
-                                        soon = useSoon
-                                    }
+                                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
+                                    placeholder = { Text("Search your pantry") }, singleLine = true,
+                                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                                    shape = RoundedCornerShape(18.dp))
+                                PantryControls(visible, today, state.outcomes.tally(today), settings, filter, soon) { place, useSoon ->
+                                    filter = place
+                                    soon = useSoon
                                 }
                             }
-                            val rows = if (shopping) visible else pantryRows(visible, query, filter, soon, settings.sort, today, settings.days)
+                            val rows = pantryRows(visible, query, filter, soon, settings.sort, today, settings.days)
                             if (rows.isEmpty() && !state.busy) item {
                                 val noMatches = visible.isNotEmpty()
                                 val title = when {
                                     noMatches -> "No matches"
-                                    shopping -> "What do you need?"
                                     else -> "What’s in your kitchen?"
                                 }
                                 val hint = when {
                                     noMatches -> "Try another name or storage location."
-                                    shopping -> "Add groceries, check them off at the store, then put them away in your pantry."
                                     else -> "Add your first food to track how much you have and when to use it."
                                 }
                                 InfoPanel(title, hint)
@@ -274,7 +267,6 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                             }
                             val groups = rows.groupBy {
                                 when {
-                                    shopping -> ""
                                     soon -> "Use soon"
                                     it.out -> "Out of stock"
                                     else -> it.place.name
@@ -283,8 +275,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                             for ((heading, foods) in groups) {
                                 if (heading.isNotEmpty()) item { SectionTitle(heading) }
                                 items(foods, key = { it.id }) { item ->
-                                    FoodRow(item, today, ready, kitchen, edit = { editing = item.id },
-                                        toggle = { kitchen.save(item.copy(checked = !item.checked)) })
+                                    PantryRow(item, today, ready, kitchen) { editing = item.id }
                                 }
                             }
                         }
@@ -308,17 +299,14 @@ internal fun InfoPanel(title: String, hint: String) {
 }
 
 @Composable
-private fun FoodRow(item: Food, today: LocalDate, ready: Boolean, kitchen: Kitchen, edit: () -> Unit, toggle: () -> Unit) {
+private fun PantryRow(item: Food, today: LocalDate, ready: Boolean, kitchen: Kitchen, edit: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.clickable(enabled = ready, onClick = edit).padding(16.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            if (item.shopping) Checkbox(item.checked, { toggle() }, enabled = ready,
-                modifier = Modifier.semantics { contentDescription = "Bought ${item.name}" })
             KitchenPhoto(item.photo, 200, Modifier.padding(end = 12.dp).size(56.dp))
             Column(Modifier.weight(1f)) {
-                Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                    textDecoration = if (item.checked) TextDecoration.LineThrough else null)
+                Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 val description = listOf(item.brand, item.category).filter(String::isNotBlank).joinToString(" · ")
                 if (description.isNotEmpty()) Text(description, style = MaterialTheme.typography.bodySmall)
                 if (item.note.isNotBlank()) Text(item.note, style = MaterialTheme.typography.bodySmall)
@@ -334,7 +322,7 @@ private fun FoodRow(item: Food, today: LocalDate, ready: Boolean, kitchen: Kitch
             }
             Text(if (item.out) "Out" else item.amount, Modifier.padding(start = 8.dp).widthIn(max = 112.dp),
                 color = colors.primary, fontWeight = FontWeight.SemiBold)
-            if (!item.shopping) StockActions(item, today, ready, kitchen)
+            StockActions(item, today, ready, kitchen)
         }
     }
 }

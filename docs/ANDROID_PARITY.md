@@ -14,7 +14,7 @@ does not give the installed app access to iCloud.
 | Recipes | Adaptive grid, search, favorites, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, nutrition, notes, photos, text sharing | Review flows for URLs, text, scans and AI, incoming Android shares, statistics and wide layouts |
 | Cook | Ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
 | Plan | Local calendar and editor, day and slot changes, portions, meal notes, history, weekly shortages and list reconciliation | Drag and drop, wide planner layouts, undo, deeper links and household sync |
-| Shopping | Check off, edit, remove, notes, optional amounts, category editor, recipe and weekly shortages, review checked purchases before stocking | Aisle suggestions and grouping, multi-select, clear and undo, insights and suggested refills |
+| Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, shopping insights and purchase review | AI recategorization, suggested refills and physical folding layout checks |
 | Community | No native client yet | Browse, search, accounts, save and publish, profiles, social actions, moderation and updates |
 | Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges and photo transfer | Live native exchange, production authentication, background delivery, roles, share management, server connection and migration |
 | Platform integrations | Android share sheet for recipe text, native date picker, camera intent, single-image picker, Android timer alarms and countdown notifications | Physical camera and gallery verification, expiry reminders, widgets, shortcuts, app links, voice actions and background refresh |
@@ -86,6 +86,19 @@ does not give the installed app access to iCloud.
   tests exercised tablet and simulated tabletop layouts, opening a timer
   while editing a pantry draft and ignoring a stale timer link. These tests
   do not establish hinge placement or behavior on a physical foldable.
+- Android shopping tests read 125 named aisle examples and 11 unknown
+  names from the iOS tests. A guess applies when creating an item.
+  Existing categories remain unchanged. Bulk removal and undo compare
+  the affected records inside one transaction. Undo is scoped to the
+  active kitchen and held in memory. Tests cover a conflicting restore,
+  canceled confirmation and separate tablet and phone layouts.
+- On the Pixel, two local groceries entered from the quick field appeared
+  under Produce and Dairy. Checking milk moved it into the cart. The
+  Produce filter kept the cart visible. Clearing the checked row and
+  deleting the selected apple row were both undone with their original
+  checked states. Both rows survived an in-place update. A left swipe
+  removed the apple row and Undo restored it. Clearing the two disposable
+  groceries left an empty list. No share was sent.
 - The browser test used two accounts in a development zone. Whether a newly
   created web-only Apple Account can join remains unverified. Keep production
   households separate from development and local fixtures.

@@ -38,7 +38,8 @@ data class Food(
     val photo: String? = null,
 ) {
     val amount: String get() = if (unspecified) unit else (quantity.stripTrailingZeros().toPlainString() + " " + unit).trim()
-    fun asPurchase() = copy(id = newId(), photo = null, shopping = true, expires = null, checked = false,
+    fun asPurchase() = copy(id = newId(), category = category.ifBlank { Aisles.guess(name).orEmpty() },
+        photo = null, shopping = true, expires = null, checked = false,
         quantity = if (quantity.signum() > 0) quantity else BigDecimal.ONE, createdAt = System.currentTimeMillis())
 }
 
@@ -170,6 +171,7 @@ data class KitchenState(
     val pending: Int = 0,
     val syncStatus: String? = null,
     val syncing: Boolean = false,
+    val removedGroceries: List<Food> = emptyList(),
 )
 
 class Kitchen(application: Application) : AndroidViewModel(application) {
@@ -237,7 +239,22 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     fun save(item: Food, wasted: Boolean? = null, done: () -> Unit = {}) = change(done) {
         saveEdit(item, wasted)
     }
-    fun delete(item: Food) = change { remove(item) }
+    fun delete(item: Food) = if (item.shopping) removeGroceries(listOf(item)) else change { remove(item) }
+
+    internal fun removeGroceries(rows: List<Food>, done: () -> Unit = {}) = change({
+        mutable.value = mutable.value.copy(removedGroceries = rows)
+        done()
+    }) { changeGroceries(rows, restore = false) }
+
+    internal fun undoGroceries() {
+        val removed = mutable.value.removedGroceries
+        if (removed.isNotEmpty()) change { changeGroceries(removed, restore = true) }
+    }
+
+    internal fun dismissUndo() {
+        mutable.value = mutable.value.copy(removedGroceries = emptyList())
+    }
+
     internal fun putAway(review: List<Purchase>, done: () -> Unit) = change(done) { putAway(review) }
     fun saveRecipe(recipe: Recipe, onSuccess: () -> Unit = {}) = change(onSuccess) {
         writableDatabase.transaction {
@@ -294,7 +311,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
             return
         }
         connection = channel
-        mutable.value = before.copy(busy = true, syncing = channel != null, syncStatus = null)
+        mutable.value = before.copy(busy = true, syncing = channel != null, syncStatus = null, removedGroceries = emptyList())
         viewModelScope.launch {
             try {
                 mutable.value = withContext(Dispatchers.IO) {

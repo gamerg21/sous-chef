@@ -47,7 +47,7 @@ internal fun RecipeStep.mentions(ingredient: Ingredient) =
     nouns(ingredient.name).lastOrNull()?.let { it in nouns(text) } == true
 
 @Composable
-private fun separatingFold(): FoldingFeature? {
+internal fun separatingFold(): FoldingFeature? {
     val activity = LocalActivity.current ?: return null
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val fold by produceState<FoldingFeature?>(null, activity, lifecycle) {

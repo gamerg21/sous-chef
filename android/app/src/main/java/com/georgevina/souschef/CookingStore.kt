@@ -20,7 +20,7 @@ private fun KitchenStore.addShortages(recipe: Recipe, plan: CookingPlan, placeme
         val existing = open[key].orEmpty()
         if (existing.isEmpty()) {
             save(Food(name = name, quantity = quantity ?: BigDecimal.ONE, unit = unit,
-                place = placement.suggest(name) ?: Place.Pantry, shopping = true, recipeId = recipe.id,
+                category = Aisles.guess(name).orEmpty(), place = placement.suggest(name) ?: Place.Pantry, shopping = true, recipeId = recipe.id,
                 unspecified = quantity == null))
             changes++
         } else if (quantity != null) {
