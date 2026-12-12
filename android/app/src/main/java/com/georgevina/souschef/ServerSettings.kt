@@ -1,6 +1,8 @@
 package com.georgevina.souschef
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -23,7 +25,8 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, send: (Se
     }
     var sync by remember(server.selected?.id) { mutableStateOf(false) }
     var disconnect by remember { mutableStateOf(false) }
-    val ready = server.loaded && !state.busy
+    var enable by remember(server.selected?.id) { mutableStateOf(false) }
+    val ready = server.loaded && !state.busy && !server.syncing
     Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!ready) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -37,7 +40,18 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, send: (Se
             }
             Text("${state.items.count { !it.shopping }} pantry items · ${state.recipes.size} recipes · " +
                 "${state.items.count { it.shopping && !it.checked }} to buy · ${state.meals.size} planned meals")
-            Text("Refresh downloads server changes. Sync now also sends your edits and deletions.")
+            server.selected?.let { home ->
+                Row(Modifier.fillMaxWidth().toggleable(server.automatic, enabled = ready, role = Role.Switch) { on ->
+                    if (on) enable = true else send(ServerCommand.Automatic(home.id, false))
+                }, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text("Sync automatically", Modifier.weight(1f))
+                    Switch(server.automatic, onCheckedChange = null, enabled = ready)
+                }
+                Text(if (server.automatic)
+                    "Syncs when you open this kitchen and after edits. Pull down to sync now."
+                    else "Pull down or refresh to download changes. Sync now also sends your edits and deletions.",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
             if (server.selected != null) Button({ sync = true }, Modifier.fillMaxWidth(), enabled = ready) { Text("Sync now") }
             OutlinedButton({ send(ServerCommand.Refresh) }, Modifier.fillMaxWidth(), enabled = ready) { Text("Refresh from server") }
             if (server.homes.size > 1 || server.selected == null && server.homes.isNotEmpty()) {
@@ -56,6 +70,14 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, send: (Se
             TextButton({ disconnect = true }, enabled = ready) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
         }
     }
+    if (enable && server.selected != null) AlertDialog(onDismissRequest = { enable = false },
+        title = { Text("Sync ${server.selected.name} automatically?") },
+        text = { Text("Send existing offline changes and future edits, including photos and deletions, to this kitchen while the app is open. Other members will see them. Disconnecting turns this off.") },
+        confirmButton = {
+            TextButton({ enable = false; send(ServerCommand.Automatic(server.selected.id, true)) }, enabled = ready) {
+                Text("Turn on sync")
+            }
+        }, dismissButton = { TextButton({ enable = false }) { Text("Cancel") } })
     if (sync && server.selected != null) AlertDialog(onDismissRequest = { sync = false },
         title = { Text("Sync with ${server.selected.name}?") },
         text = { Text("Send offline changes, including photos and deletions, to this shared kitchen and download the latest changes. Other members will see your edits.") },

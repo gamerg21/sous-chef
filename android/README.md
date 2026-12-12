@@ -237,10 +237,25 @@ Signing back in to the same account and kitchen reopens those edits.
 
 Use **Sync now → Send changes** to publish offline edits to the named
 server kitchen. Other members will see the changes, including deletions.
-Refresh alone keeps local edits private. Sync sends changed fields and
+With automatic sync off, Refresh alone keeps local edits private. Sync sends changed fields and
 uses relative pantry amounts when the unit is unchanged. It downloads
 the latest values and confirms missing rows individually before removing
 unchanged offline copies. Outcome history is append-only.
+
+**Sync automatically** is off until you confirm it for the selected kitchen.
+Turning it on includes existing offline edits, photos and deletions. It
+syncs when the kitchen becomes active and 1.5 seconds after the last edit.
+You can keep editing while the network is busy. Local writes during a sync
+schedule another pass. An open editor, active cook or shared recipe review
+can defer the download. On connection failures the app retries while
+the kitchen stays open, starting at five seconds and backing off to one
+minute. Check Settings for details if the header shows **Check server sync**.
+
+Pull down on Pantry, Recipes or Shopping to sync immediately. With automatic
+sync off, pulling down only downloads. The automatic setting is saved with
+the encrypted server session for each kitchen. Switching kitchens pauses
+the previous one. Disconnecting or session expiry clears the choices.
+There is no scheduled background upload while the app is closed.
 
 Two-way sync requires the server with `companion:capabilities` version 1.
 Older servers still support downloads. Configure `APP_URL` with the origin
@@ -255,7 +270,7 @@ data excluding photos. Larger batches remain local. A server unit change
 can block a relative quantity edit. Review the amount and unit before
 retrying. If another member deleted a row you changed, save a new copy
 of any edits you want to keep and remove the obsolete row before retrying.
-Automatic sync, importing a local kitchen and cooking directly against
+Importing a local kitchen and cooking directly against
 server stock are pending. Production builds require HTTPS.
 
 ### Isolated server test
@@ -266,12 +281,15 @@ Bind to loopback and set `APP_URL=http://127.0.0.1:18064`, `PORT=18064`
 and `HOSTNAME=127.0.0.1`. With debug and instrumentation APKs
 installed, forward only this port to the device. The test creates a random
 account and two test kitchens, uses a separate Android Keystore alias and
-database filenames, and verifies sign-out. It skips unless explicitly enabled.
+database filenames, and verifies sign-out. Keep the screen unlocked for
+the Compose test. The second test runs without a visible activity and
+exercises the foreground scheduler against a separate disposable account.
+Both tests require the opt-in argument.
 
 ```sh
 adb reverse --no-rebind tcp:18064 tcp:18064
 adb shell am instrument -w -e disposableServer true \
-  -e class com.georgevina.souschef.CompanionServerDeviceTest \
+  -e class com.georgevina.souschef.CompanionServerDeviceTest,com.georgevina.souschef.ServerAutoSyncDeviceTest \
   com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
 adb reverse --remove tcp:18064
 ```

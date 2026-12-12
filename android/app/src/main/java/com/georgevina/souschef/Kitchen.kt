@@ -212,7 +212,10 @@ data class KitchenState(
     val deletion: DeleteNotice? = null,
 )
 
-class Kitchen(application: Application) : AndroidViewModel(application) {
+class Kitchen internal constructor(application: Application, private val companionServer: CompanionServer) :
+    AndroidViewModel(application) {
+    constructor(application: Application) : this(application, CompanionServer(application))
+
     internal val navigation = androidx.compose.runtime.mutableStateOf<KitchenRequest?>(null)
     // Keep uncommitted incoming intents through activity recreation. Once
     // accepted, the kitchen's SQLite inbox owns the text until review.
@@ -385,6 +388,11 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                     }
                     after
                 }
+                val saved = mutable.value
+                if (saved.serverName != null && before.placement != null &&
+                    (before.items != saved.items || before.recipes != saved.recipes ||
+                        before.meals != saved.meals || before.outcomes != saved.outcomes))
+                    autoSync.edited(saved.selected)
                 onSuccess()
             } catch (_: org.json.JSONException) {
                 mutable.value = before.copy(busy = false, error = onFailure == null)
@@ -411,16 +419,70 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     }
 
     internal val serverStatus = androidx.compose.runtime.mutableStateOf(ServerStatus())
-    private val companionServer = CompanionServer(application)
+
+    internal val mealEditorOpen = androidx.compose.runtime.mutableStateOf(false)
+    internal val autoSync = ServerAutoSync(viewModelScope, exchange = ::syncInForeground)
+
+    private suspend fun syncInForeground(key: String): ServerAutoSync.Result {
+        val before = mutable.value
+        val status = serverStatus.value
+        if (!status.automatic || key != store.scopeId || store.source !is ServerKey)
+            return ServerAutoSync.Result.Done
+        if (!before.canSyncServer(key) || status.syncing) return ServerAutoSync.Result.Deferred
+        val rules = before.placement ?: return ServerAutoSync.Result.Deferred
+        serverStatus.value = status.copy(syncing = true, message = null, needsAttention = false)
+        try {
+            val result = withContext(Dispatchers.IO) {
+                companionServer.automatic(store, rules) { apply ->
+                    // Only the local publish step needs the kitchen writer.
+                    // A draft or a cook opened during download takes priority.
+                    withContext(Dispatchers.Main.immediate) {
+                        val current = mutable.value
+                        if (mealEditorOpen.value || !autoSync.active(key) || !current.canSyncServer(key)) throw ServerDeferred()
+                        mutable.value = current.copy(busy = true)
+                        try {
+                            mutable.value = withContext(Dispatchers.IO) {
+                                apply()
+                                load(store, rules)
+                            }
+                        } finally {
+                            if (mutable.value.busy) mutable.value = current
+                        }
+                        refreshExpiry()
+                    }
+                }
+            }
+            serverStatus.value = result
+            return ServerAutoSync.Result.Done
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: ServerDeferred) {
+            serverStatus.value = status
+            return ServerAutoSync.Result.Deferred
+        } catch (e: Exception) {
+            val restored = if (e is ServerSessionEnded) withContext(Dispatchers.IO) {
+                companionServer.restore(store)
+            } else status
+            val retry = e is java.io.IOException && e !is ServerIssue && e !is ServerSessionEnded
+            serverStatus.value = restored.copy(needsAttention = true, message = serverError(e) +
+                if (retry) " Will retry while the kitchen is open." else "")
+            return if (retry) ServerAutoSync.Result.Retry else ServerAutoSync.Result.Done
+        } finally {
+            if (serverStatus.value.syncing) serverStatus.value = serverStatus.value.copy(syncing = false)
+        }
+    }
 
     internal fun server(command: ServerCommand) {
         val before = mutable.value
         val rules = before.placement ?: return
-        if (before.busy || store.household != null || before.selected != store.scopeId) return
+        if (before.busy || serverStatus.value.syncing || store.household != null || before.selected != store.scopeId) return
         if (command != ServerCommand.Restore && (before.session?.keep == true || before.sharedRecipe != null)) {
             serverStatus.value = serverStatus.value.copy(message = "Finish cooking or reviewing a shared recipe first.")
             return
         }
+        val previous = serverStatus.value
+        if (command == ServerCommand.Sync || command == ServerCommand.Refresh)
+            serverStatus.value = previous.copy(syncing = true, message = null, needsAttention = false)
         mutable.value = before.copy(busy = true)
         viewModelScope.launch {
             var after = before
@@ -436,13 +498,14 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                         after = loaded
                     }
                 }
-                serverStatus.value = status
+                serverStatus.value = if (command is ServerCommand.Automatic)
+                    status.copy(homes = previous.homes) else status
                 if (after.selected != before.selected) undo.dismiss()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 val restored = withContext(Dispatchers.IO) { companionServer.restore(store) }
-                serverStatus.value = restored.copy(message = serverError(error))
+                serverStatus.value = restored.copy(message = serverError(error), needsAttention = true)
             } finally {
                 mutable.value = after
             }

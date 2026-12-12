@@ -40,6 +40,10 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
     private val key = api.session.key(home)
 
     fun refresh(store: KitchenStore, rules: Placement, now: Long = System.currentTimeMillis(), prune: Boolean = false) {
+        stage(store, rules, now, prune).invoke()
+    }
+
+    fun stage(store: KitchenStore, rules: Placement, now: Long = System.currentTimeMillis(), prune: Boolean): () -> Unit {
         require(store.source == key)
         check(store.readableDatabase.serverPending() == null)
         val base = store.serverBase()
@@ -140,73 +144,75 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
         // Revalidate membership after the final download and before publishing
         // any records. An error in any endpoint leaves the old copy intact.
         if (api.homes().none { it.id == home.id }) throw ServerIssue("This kitchen is no longer available.")
-        store.writableDatabase.transaction {
-            val food = store.items().associateBy { it.id }
-            val local = store.serverRows()
-            for (id in absent.sortedBy { base[it]?.row?.type == CloudType.Recipe }) {
-                val old = base.getValue(id).row
-                if (old != local[id]) continue
-                if (old.type == CloudType.Recipe && store.meals().any { it.recipeId == id }) continue
-                if (old.type == CloudType.PlannedMeal)
-                    execSQL("UPDATE cook SET mealId=NULL WHERE mealId=?", arrayOf(id))
-                delete(old.type.table, "id=?", arrayOf(id))
-                delete("server_base", "id=?", arrayOf(id))
-            }
-            for ((id, pair) in remote) {
-                val (remoteId, row) = pair
-                val before = base[id]?.row
-                val mine = local[id]
-                require(before == null || before.type == row.type)
-                require(mine == null || mine.type == row.type && before != null)
-                val fields = row.fields.toMutableMap()
-                // The web list omits creation dates for most entities.
-                if (before != null) for (field in listOf("createdAt", "updatedAt"))
-                    before.fields[field]?.let { fields[field] = it }
-                val incoming = fields.toMutableMap()
-                if (before != null && mine != null) {
-                    val kept = (before.fields.keys + mine.fields.keys).filterTo(mutableSetOf()) {
-                        before.fields[it] != mine.fields[it]
-                    }
-                    if (row.type == CloudType.PantryItem && ("quantity" in kept || "unit" in kept))
-                        kept.addAll(listOf("quantity", "unit"))
-                    // The server does not store all of the phone's metadata.
-                    if (row.type == CloudType.PantryItem && mine.fields["barcode"] == fields["barcode"]) {
-                        kept.add("brand")
-                        if (fields["foodFactsJSON"] == null) kept.add("foodFactsJSON")
-                    }
-                    if (row.type == CloudType.Recipe) {
-                        kept.add("communityAuthor")
-                        if (fields["lastCookedAt"] == null) kept.add("lastCookedAt")
-                    }
-                    for (field in kept) {
-                        val value = mine.fields[field]
-                        if (value == null) fields.remove(field) else fields[field] = value
-                        // Keep the original base for unsent edits, especially
-                        // the quantity used to calculate a relative deduction.
-                        val original = before.fields[field]
-                        if (original == null) incoming.remove(field) else incoming[field] = original
-                    }
+        return {
+            store.writableDatabase.transaction {
+                val food = store.items().associateBy { it.id }
+                val local = store.serverRows()
+                for (id in absent.sortedBy { base[it]?.row?.type == CloudType.Recipe }) {
+                    val old = base.getValue(id).row
+                    if (old != local[id]) continue
+                    if (old.type == CloudType.Recipe && store.meals().any { it.recipeId == id }) continue
+                    if (old.type == CloudType.PlannedMeal)
+                        execSQL("UPDATE cook SET mealId=NULL WHERE mealId=?", arrayOf(id))
+                    delete(old.type.table, "id=?", arrayOf(id))
+                    delete("server_base", "id=?", arrayOf(id))
                 }
-                // Refresh must not resurrect a local deletion.
-                if ((before == null || mine != null) && fields != mine?.fields) {
-                    val result = row.copy(fields = fields)
-                    store.photos.attach(fields["photo"] as? String)
-                    when (row.type) {
-                        CloudType.PantryItem, CloudType.ShoppingItem -> store.save(CloudRecords.toFood(result, food[id], rules))
-                        CloudType.Recipe -> store.saveRecipe(CloudRecords.toRecipe(result))
-                        CloudType.PlannedMeal -> store.saveMeal(CloudRecords.toMeal(result))
-                        CloudType.PantryOutcome -> store.recordOutcome(CloudRecords.toOutcome(result))
+                for ((id, pair) in remote) {
+                    val (remoteId, row) = pair
+                    val before = base[id]?.row
+                    val mine = local[id]
+                    require(before == null || before.type == row.type)
+                    require(mine == null || mine.type == row.type && before != null)
+                    val fields = row.fields.toMutableMap()
+                    // The web list omits creation dates for most entities.
+                    if (before != null) for (field in listOf("createdAt", "updatedAt"))
+                        before.fields[field]?.let { fields[field] = it }
+                    val incoming = fields.toMutableMap()
+                    if (before != null && mine != null) {
+                        val kept = (before.fields.keys + mine.fields.keys).filterTo(mutableSetOf()) {
+                            before.fields[it] != mine.fields[it]
+                        }
+                        if (row.type == CloudType.PantryItem && ("quantity" in kept || "unit" in kept))
+                            kept.addAll(listOf("quantity", "unit"))
+                        // The server does not store all of the phone's metadata.
+                        if (row.type == CloudType.PantryItem && mine.fields["barcode"] == fields["barcode"]) {
+                            kept.add("brand")
+                            if (fields["foodFactsJSON"] == null) kept.add("foodFactsJSON")
+                        }
+                        if (row.type == CloudType.Recipe) {
+                            kept.add("communityAuthor")
+                            if (fields["lastCookedAt"] == null) kept.add("lastCookedAt")
+                        }
+                        for (field in kept) {
+                            val value = mine.fields[field]
+                            if (value == null) fields.remove(field) else fields[field] = value
+                            // Keep the original base for unsent edits, especially
+                            // the quantity used to calculate a relative deduction.
+                            val original = before.fields[field]
+                            if (original == null) incoming.remove(field) else incoming[field] = original
+                        }
                     }
+                    // Refresh must not resurrect a local deletion.
+                    if ((before == null || mine != null) && fields != mine?.fields) {
+                        val result = row.copy(fields = fields)
+                        store.photos.attach(fields["photo"] as? String)
+                        when (row.type) {
+                            CloudType.PantryItem, CloudType.ShoppingItem -> store.save(CloudRecords.toFood(result, food[id], rules))
+                            CloudType.Recipe -> store.saveRecipe(CloudRecords.toRecipe(result))
+                            CloudType.PlannedMeal -> store.saveMeal(CloudRecords.toMeal(result))
+                            CloudType.PantryOutcome -> store.recordOutcome(CloudRecords.toOutcome(result))
+                        }
+                    }
+                    replaceOrThrow("server_base", null, ContentValues().apply {
+                        put("id", id)
+                        put("remoteId", remoteId)
+                        put("fields", row.copy(fields = incoming).wire().toString())
+                        put("received", now)
+                    })
                 }
-                replaceOrThrow("server_base", null, ContentValues().apply {
-                    put("id", id)
-                    put("remoteId", remoteId)
-                    put("fields", row.copy(fields = incoming).wire().toString())
-                    put("received", now)
-                })
+                execSQL("INSERT OR REPLACE INTO server_refresh VALUES (1, ?, ?, ?, ?)",
+                    arrayOf<Any>(now, home.id, home.name, home.role))
             }
-            execSQL("INSERT OR REPLACE INTO server_refresh VALUES (1, ?, ?, ?, ?)",
-                arrayOf<Any>(now, home.id, home.name, home.role))
         }
     }
 }

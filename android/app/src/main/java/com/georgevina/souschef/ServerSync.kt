@@ -2,8 +2,11 @@ package com.georgevina.souschef
 
 import android.database.sqlite.SQLiteDatabase
 import androidx.core.database.sqlite.transaction
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+
+internal typealias ServerPublish = suspend (() -> Unit) -> Unit
 
 internal fun SQLiteDatabase.addServerWrites() {
     execSQL("""CREATE TABLE IF NOT EXISTS server_writes (
@@ -18,20 +21,27 @@ internal fun SQLiteDatabase.serverPending() =
 // One outstanding atomic batch per offline kitchen. Resolve an interrupted
 // attempt before any new upload or download can advance the local baseline.
 internal class ServerSync(private val api: ServerWriter, private val home: ServerHome) {
-    fun run(store: KitchenStore, rules: Placement, upload: Boolean) {
+    fun run(store: KitchenStore, rules: Placement, upload: Boolean) = runBlocking {
+        exchange(store, rules, upload) { it() }
+    }
+
+    suspend fun exchange(store: KitchenStore, rules: Placement, upload: Boolean, publish: ServerPublish) {
         require(store.source == api.session.key(home))
         val db = store.writableDatabase
-        db.serverPending()?.let { finish(store, JSONObject(it), settle = true) }
+        db.serverPending()?.let { finish(store, JSONObject(it), true, publish) }
         if (upload) {
             if (api.rows(home, "companion:capabilities").optInt("version") != 1)
                 throw ServerIssue("Update your server to sync edits. Downloads still work.")
-            val changes = serverChanges(store.serverBase(), store.serverRows())
+            // Snapshot all tables together. Local saves can proceed while the
+            // network is busy, including a cook that touches several tables.
+            val (base, rows) = db.transaction { store.serverBase() to store.serverRows() }
+            val changes = serverChanges(base, rows)
             if (changes.isNotEmpty()) {
                 val request = prepare(store, changes)
-                finish(store, request, settle = false)
+                finish(store, request, false, publish)
             }
         }
-        ServerMirror(api, home).refresh(store, rules, prune = upload)
+        publish(ServerMirror(api, home).stage(store, rules, prune = upload))
     }
 
     private fun prepare(store: KitchenStore, changes: List<ServerChange>): JSONObject {
@@ -65,7 +75,7 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
         return JSONObject(body)
     }
 
-    private fun finish(store: KitchenStore, request: JSONObject, settle: Boolean) {
+    private suspend fun finish(store: KitchenStore, request: JSONObject, settle: Boolean, publish: ServerPublish) {
         require(request.getString("householdId") == home.id)
         if (settle) request.put("settle", true)
         val reply = api.commit(request)
@@ -76,39 +86,41 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
             reply.getString("device") == request.getString("device") &&
             reply.getLong("sequence") == request.getLong("sequence") &&
             results.length() == if (applied) ops.length() else 0)
-        store.writableDatabase.transaction {
-            val current = store.serverRows()
-            val linked = store.serverBase().entries.associate { it.value.remoteId to it.key }.toMutableMap()
-            for (i in 0 until results.length()) {
-                val op = ops.getJSONObject(i)
-                val result = results.getJSONObject(i)
-                val local = op.getString("localId")
-                val remote = result.id()
-                require(result.getString("localId") == local && (!op.has("remoteId") || op.getString("remoteId") == remote))
-                if (op.optBoolean("deleted")) {
-                    delete("server_base", "id=?", arrayOf(local))
-                    linked.remove(remote)
-                    continue
+        publish {
+            store.writableDatabase.transaction {
+                val current = store.serverRows()
+                val linked = store.serverBase().entries.associate { it.value.remoteId to it.key }.toMutableMap()
+                for (i in 0 until results.length()) {
+                    val op = ops.getJSONObject(i)
+                    val result = results.getJSONObject(i)
+                    val local = op.getString("localId")
+                    val remote = result.id()
+                    require(result.getString("localId") == local && (!op.has("remoteId") || op.getString("remoteId") == remote))
+                    if (op.optBoolean("deleted")) {
+                        delete("server_base", "id=?", arrayOf(local))
+                        linked.remove(remote)
+                        continue
+                    }
+                    val snapshot = rawQuery("SELECT snapshot FROM server_sent WHERE id=?", arrayOf(local)).use {
+                        check(it.moveToFirst())
+                        it.getString(0)
+                    }
+                    val existing = linked[remote]
+                    if (existing != null && existing != local) {
+                        require(result.getBoolean("merged") && op.getString("kind") == CloudType.ShoppingItem.name)
+                        // The server folded this grocery into a previously linked
+                        // item. Preserve any later edits made after the lost reply.
+                        if (current[local] == CloudRecords.fromWire(JSONObject(snapshot)))
+                            delete("food", "id=?", arrayOf(local))
+                        continue
+                    }
+                    linked[remote] = local
+                    execSQL("INSERT OR REPLACE INTO server_base (id,remoteId,fields,received) VALUES (?,?,?,?)",
+                        arrayOf(local, remote, snapshot, System.currentTimeMillis()))
                 }
-                val snapshot = rawQuery("SELECT snapshot FROM server_sent WHERE id=?", arrayOf(local)).use {
-                    check(it.moveToFirst())
-                    it.getString(0)
-                }
-                val existing = linked[remote]
-                if (existing != null && existing != local) {
-                    require(result.getBoolean("merged") && op.getString("kind") == CloudType.ShoppingItem.name)
-                    // The server folded this grocery into a previously linked
-                    // item. Preserve any later edits made after the lost reply.
-                    if (current[local] == CloudRecords.fromWire(JSONObject(snapshot)))
-                        delete("food", "id=?", arrayOf(local))
-                    continue
-                }
-                linked[remote] = local
-                execSQL("INSERT OR REPLACE INTO server_base (id,remoteId,fields,received) VALUES (?,?,?,?)",
-                    arrayOf(local, remote, snapshot, System.currentTimeMillis()))
+                delete("server_sent", null, null)
+                execSQL("UPDATE server_writes SET pending=NULL, sequence=sequence+1")
             }
-            delete("server_sent", null, null)
-            execSQL("UPDATE server_writes SET pending=NULL, sequence=sequence+1")
         }
         if (!applied && !settle) throw ServerIssue("The server cancelled the interrupted sync. Try again.")
     }

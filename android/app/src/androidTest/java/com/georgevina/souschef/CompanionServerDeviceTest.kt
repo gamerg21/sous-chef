@@ -4,6 +4,12 @@ import android.content.ContextWrapper
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
@@ -60,15 +66,60 @@ class CompanionServerDeviceTest {
                 db = target
             }
             val refreshed = snapshot()
-            ui.runOnIdle { status = result; state = refreshed }
+            ui.runOnIdle {
+                status = if (cmd is ServerCommand.Automatic) result.copy(homes = status.homes) else result
+                state = refreshed
+            }
         }
         val local = Food(name = "Local only")
         db.save(local)
         try {
             ui.runOnIdle {
+                ui.activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 ui.activity.window.decorView.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             }
-            ui.setContent { MaterialTheme { ServerSettings(state, status) { commands.add(it) } } }
+            val exchanges = LinkedBlockingQueue<Result<Unit>>()
+            val phase = java.util.concurrent.atomic.AtomicReference("timer")
+            val scope = ui.runOnIdle { ui.activity.lifecycleScope }
+            val scheduler = ServerAutoSync(scope) { selected ->
+                phase.set("entered")
+                val outcome = runCatching {
+                    check(selected == db.scopeId)
+                    status = status.copy(syncing = true)
+                    val synced = withContext(Dispatchers.IO) {
+                        phase.set("network")
+                        server.automatic(db, rules) { apply ->
+                            phase.set("publish")
+                            apply()
+                        }
+                    }
+                    status = synced
+                    state = snapshot()
+                }
+                exchanges.add(outcome)
+                ServerAutoSync.Result.Done
+            }
+            fun awaitExchange() {
+                ui.waitForIdle()
+                assertTrue("Expected enabled server sync", status.automatic)
+                assertTrue("Expected active foreground lifecycle", ui.runOnIdle { scheduler.active(db.scopeId) })
+                try { ui.waitUntil(15_000) { exchanges.isNotEmpty() } } catch (e: ComposeTimeoutException) {
+                    val foreground = ui.runOnIdle { scheduler.active(db.scopeId) }
+                    throw AssertionError("Sync timed out during ${phase.get()}, active=${scope.isActive}, foreground=$foreground", e)
+                }
+                exchanges.remove().getOrThrow()
+                ui.waitForIdle()
+            }
+            ui.setContent {
+                MaterialTheme {
+                    if (status.automatic) ServerSyncLifecycle(state.selected, scheduler)
+                    ServerRefresh(status.automatic, status.syncing, Modifier.testTag("pull"), {
+                        scheduler.now(state.selected)
+                    }) {
+                        ServerSettings(state, status) { commands.add(it) }
+                    }
+                }
+            }
             tap("Create an account")
             val fields = ui.onAllNodes(hasSetTextAction())
             fields[0].performTextReplacement(address)
@@ -177,12 +228,43 @@ class CompanionServerDeviceTest {
             sync()
             assertTrue(db.items().none { it.shopping })
             assertEquals(300, serverCarrots().getInt("quantity"))
+            tap("Sync automatically")
+            ui.onNodeWithText("Cancel").performClick()
+            assertTrue(commands.isEmpty())
+            db.save(remaining.copy(note = "Automatic edit"))
+            tap("Sync automatically")
+            ui.onNodeWithText("Turn on sync").performClick()
+            runCommand()
+            awaitExchange()
+            assertTrue(server.restore(db).automatic)
+            assertEquals("Automatic edit", serverCarrots().getString("notes"))
+            db.save(remaining.copy(note = "Latest edit"))
+            ui.runOnIdle { repeat(3) { scheduler.edited(db.scopeId) } }
+            awaitExchange()
+            assertEquals("Latest edit", serverCarrots().getString("notes"))
+            client.call("inventory:update", JSONObject().put("id", item.id()).put("quantity", 285))
+            ui.onNodeWithTag("pull").performTouchInput { swipeDown() }
+            awaitExchange()
+            assertEquals(285, db.items().single().quantity.toInt())
+            ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            client.call("inventory:update", JSONObject().put("id", item.id()).put("quantity", 275))
+            ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            awaitExchange()
+            assertEquals(275, db.items().single().quantity.toInt())
             tap("Second kitchen · owner")
             runCommand()
             assertTrue(db.items().isEmpty() && db.recipes().isEmpty() && db.meals().isEmpty())
+            assertFalse(server.restore(db).automatic)
+            assertFalse(ui.runOnIdle { scheduler.active(db.scopeId) })
             tap(home.name + " · owner")
             runCommand()
-            assertEquals(remaining, db.items().single { !it.shopping })
+            awaitExchange()
+            assertTrue(server.restore(db).automatic)
+            assertEquals(275, db.items().single { !it.shopping }.quantity.toInt())
+            tap("Sync automatically")
+            runCommand()
+            assertFalse(server.restore(db).automatic)
+            assertFalse(ui.runOnIdle { scheduler.active(db.scopeId) })
             tap("Disconnect")
             ui.onNodeWithText("Disconnect server").performClick()
             runCommand()

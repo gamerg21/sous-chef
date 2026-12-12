@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -188,6 +189,16 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         today = LocalDate.now()
         onPauseOrDispose {}
     }
+    val server by kitchen.serverStatus
+    if (state.serverName != null) {
+        LaunchedEffect(state.selected, state.busy, server.loaded) {
+            if (!server.loaded && !state.busy) kitchen.server(ServerCommand.Restore)
+        }
+        if (server.automatic && !kitchen.mealEditorOpen.value && editing == null && !writing && !reviewing && !assistant &&
+            importing == null && state.sharedRecipe == null && state.session?.keep != true && !state.error) {
+            ServerSyncLifecycle(state.selected, kitchen.autoSync)
+        }
+    }
     val shopping = page == Page.Shopping
     val visible = state.items.filter { it.shopping == shopping }
     val ready = !state.busy && !state.error
@@ -345,14 +356,22 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                     }
                 }
             ) { padding ->
-                Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp)) {
+                val canPull = state.serverName != null && server.host != null &&
+                    page in setOf(Page.Pantry, Page.Recipes, Page.Shopping)
+                ServerRefresh(canPull, server.syncing, Modifier.fillMaxSize().padding(padding), refresh = {
+                    if (ready && !server.syncing) {
+                        if (server.automatic) kitchen.autoSync.now(state.selected)
+                        else kitchen.server(ServerCommand.Refresh)
+                    }
+                }) {
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Image(painterResource(R.drawable.sous_chef), null, Modifier.size(32.dp))
                         Text("Sous Chef", Modifier.padding(start = 9.dp).weight(1f),
                             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(when {
                             state.selected == "local" -> "On this device"
-                            state.syncing -> "Syncing…"
+                            state.syncing || state.serverName != null && server.syncing -> "Syncing…"
+                            state.serverName != null && server.needsAttention -> "Check server sync"
                             state.pending > 0 -> state.kitchenLabel + " · " + state.pending + " pending"
                             else -> state.kitchenLabel
                         }, modifier = Modifier.widthIn(max = 124.dp), maxLines = 2,
@@ -367,7 +386,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         tabs.SaveableStateProvider("shopping") {
                             ShoppingScreen(state, kitchen, today, { reviewing = true }, { editing = it }, { assistant = true })
                         }
-                        return@Column
+                        return@ServerRefresh
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(page.name, Modifier.weight(1f).padding(vertical = 12.dp),
@@ -468,6 +487,23 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             }
         }
     }
+}
+
+@Composable
+internal fun ServerSyncLifecycle(key: String, scheduler: ServerAutoSync) {
+    LifecycleResumeEffect(key, scheduler) {
+        scheduler.resume(key)
+        onPauseOrDispose { scheduler.pause(key) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ServerRefresh(enabled: Boolean, syncing: Boolean, modifier: Modifier,
+                           refresh: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val column = @Composable { Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), content = content) }
+    if (enabled) PullToRefreshBox(isRefreshing = syncing, onRefresh = refresh, modifier = modifier) { column() }
+    else Box(modifier) { column() }
 }
 
 @Composable

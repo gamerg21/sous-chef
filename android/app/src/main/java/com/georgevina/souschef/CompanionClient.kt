@@ -31,11 +31,14 @@ internal fun serverAddress(address: String): HttpUrl? {
 
 // Deliberately not a data class. Never include a session cookie in a UI
 // state, saved-state Bundle, log message or database filename.
-internal class ServerSession(val base: HttpUrl, val email: String, val token: String) {
+internal class ServerSession(val base: HttpUrl, val email: String, val token: String,
+                             val automatic: Set<String> = emptySet()) {
     init {
         require(serverAddress(base.toString()) == base)
         require(token.matches(Regex("[a-zA-Z0-9_-]{43}")))
         require(validCommunityEmail(email))
+        require(automatic.size <= 500)
+        automatic.forEach { ServerKey(it) }
     }
 
     fun key(home: ServerHome) = ServerKey("server-" +
@@ -44,10 +47,12 @@ internal class ServerSession(val base: HttpUrl, val email: String, val token: St
 
 internal class ServerVault(private val file: EncryptedAccountFile) {
     fun load() = file.read()?.let {
-        ServerSession(requireNotNull(serverAddress(it.required("base", 2048))), it.required("email", 320), it.required("token"))
+        ServerSession(requireNotNull(serverAddress(it.required("base", 2048))), it.required("email", 320), it.required("token"),
+            it.optJSONArray("automatic")?.let { keys -> List(keys.length()) { index -> keys.getString(index) }.toSet() }.orEmpty())
     }
     fun save(session: ServerSession) {
-        file.write(JSONObject().put("base", session.base.toString()).put("email", session.email).put("token", session.token))
+        file.write(JSONObject().put("base", session.base.toString()).put("email", session.email).put("token", session.token)
+            .put("automatic", JSONArray(session.automatic)))
     }
     fun clear() = file.clear()
 }
@@ -87,6 +92,8 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
             http.newCall(req).execute().use { response ->
                 if (response.code == 401 && req.header("Cookie") != null) throw ServerSessionEnded()
                 if (response.isRedirect) throw ServerIssue("Enter the final server address. Redirects aren’t followed.")
+                if (response.code == 408 || response.code in 500..599)
+                    throw IOException("Temporary server failure")
                 if (response.code != 200) {
                     val detail = if (response.code == 400) runCatching {
                         JSONObject(RecipeWeb.read(response.body!!.byteStream(), 8192, false).toString(Charsets.UTF_8))

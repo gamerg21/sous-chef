@@ -168,6 +168,58 @@ class ServerSyncTest {
         }
     }
 
+    @Test fun localEditsDuringTransferKeepTheirOwnDeltaAndReceiveOtherFields() {
+        val api = Api()
+        val sync = ServerSync(api, home)
+        KitchenStore(app, key).use { db ->
+            sync.run(db, rules, false)
+            val oats = db.items().single()
+            db.save(oats.copy(quantity = 450.toBigDecimal()))
+            api.answer = { batch ->
+                // Another member also used 50g. A local edit races the reply.
+                api.quantity = 400
+                db.save(oats.copy(quantity = 425.toBigDecimal()))
+                reply(batch)
+            }
+            sync.run(db, rules, true)
+            assertEquals(425, db.items().single().quantity.toInt())
+            api.answer = { batch ->
+                val patch = batch.getJSONArray("changes").getJSONObject(0).getJSONObject("fields")
+                assertEquals(-25, patch.getInt("quantityDelta"))
+                api.quantity = 375
+                reply(batch)
+            }
+            sync.run(db, rules, true)
+            assertEquals(375, db.items().single().quantity.toInt())
+            val publish = ServerMirror(api, home).stage(db, rules, prune = true)
+            db.save(db.items().single().copy(note = "During download"))
+            publish()
+            assertEquals("During download", db.items().single().note)
+        }
+    }
+
+    @Test fun deferringPublishWithAnOpenEditorPreservesReceiptAndOfflineData() {
+        val api = Api()
+        val sync = ServerSync(api, home)
+        KitchenStore(app, key).use { db ->
+            sync.run(db, rules, false)
+            db.save(db.items().single().copy(quantity = 450.toBigDecimal()))
+            api.answer = { api.quantity = 450; reply(it) }
+            assertThrows(ServerDeferred::class.java) {
+                kotlinx.coroutines.runBlocking {
+                    sync.exchange(db, rules, true) { throw ServerDeferred() }
+                }
+            }
+            assertNotNull(db.readableDatabase.serverPending())
+            assertEquals(500, db.serverBase().values.single().row.number("quantity")!!.toInt())
+            api.answer = { assertTrue(it.getBoolean("settle")); reply(it) }
+            sync.run(db, rules, true)
+            assertNull(db.readableDatabase.serverPending())
+            assertEquals(2, api.batches.size)
+            assertEquals(450, db.items().single().quantity.toInt())
+        }
+    }
+
     @Test fun sendsAbsoluteQuantityForNewUnitAndNoDeviceOnlyFields() {
         val oats = Food(name = "Oats", quantity = 500.toBigDecimal(), unit = "g", brand = "Store",
             expires = LocalDate.now(), barcode = "123", photo = "a".repeat(64))

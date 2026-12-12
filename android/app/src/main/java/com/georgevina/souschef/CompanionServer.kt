@@ -6,6 +6,7 @@ import java.io.IOException
 internal sealed interface ServerCommand {
     class Connect(val address: String, val email: String, val password: String, val create: Boolean, val name: String) : ServerCommand
     class Open(val home: ServerHome) : ServerCommand
+    class Automatic(val homeId: String, val enabled: Boolean) : ServerCommand
     data object Sync : ServerCommand
     data object Refresh : ServerCommand
     data object Disconnect : ServerCommand
@@ -15,13 +16,15 @@ internal sealed interface ServerCommand {
 internal data class ServerStatus(
     val loaded: Boolean = false, val host: String? = null, val email: String? = null,
     val selected: ServerHome? = null, val homes: List<ServerHome> = emptyList(),
-    val refreshed: Long? = null, val message: String? = null, val damaged: Boolean = false
+    val refreshed: Long? = null, val message: String? = null, val damaged: Boolean = false,
+    val automatic: Boolean = false, val syncing: Boolean = false, val needsAttention: Boolean = false
 )
 
 // Called only on the kitchen's serialized I/O path. An active CloudKit
 // household cannot be used as either source or destination.
 internal class CompanionServer(private val context: Context, private val vault: ServerVault =
-    ServerVault(EncryptedAccountFile(context, "kitchen-server-v1"))) {
+    ServerVault(EncryptedAccountFile(context, "kitchen-server-v1")),
+    private val writer: (ServerSession) -> ServerWriter = ::CompanionClient) {
     fun restore(store: KitchenStore): ServerStatus {
         val session = try { vault.load() } catch (_: Exception) {
             return ServerStatus(true, damaged = true, message = "Couldn’t unlock the saved session. Disconnect before signing in again.")
@@ -30,13 +33,22 @@ internal class CompanionServer(private val context: Context, private val vault: 
         if (session != null && home != null && session.key(home) != store.source)
             return ServerStatus(true, damaged = true, message = "The saved session belongs to a different kitchen. Disconnect to continue.")
         return ServerStatus(true, session?.base?.toString(), session?.email, selected = home,
-            refreshed = if (store.source is ServerKey) store.lastServerRefresh() else null)
+            refreshed = if (store.source is ServerKey) store.lastServerRefresh() else null,
+            automatic = session != null && home != null && store.scopeId in session.automatic)
     }
 
     fun run(command: ServerCommand, original: KitchenStore, rules: Placement,
             activate: (KitchenStore) -> Unit): ServerStatus {
         require(original.household == null)
         if (command == ServerCommand.Restore) return restore(original)
+        if (command is ServerCommand.Automatic) {
+            val session = vault.load() ?: throw ServerSessionEnded()
+            val home = requireNotNull(original.serverHome())
+            require(home.id == command.homeId && original.source == session.key(home))
+            val allowed = if (command.enabled) session.automatic + original.scopeId else session.automatic - original.scopeId
+            vault.save(ServerSession(session.base, session.email, session.token, allowed))
+            return restore(original)
+        }
         if (command == ServerCommand.Disconnect) {
             val old = runCatching { vault.load() }.getOrNull()
             vault.clear()
@@ -68,7 +80,7 @@ internal class CompanionServer(private val context: Context, private val vault: 
                 if (upload) require(target === original && original.source is ServerKey)
                 ServerSync(client, home).run(target, rules, upload)
                 val result = ServerStatus(true, session.base.toString(), session.email, home, homes, target.lastServerRefresh(),
-                    message = if (upload) "Synced with ${home.name}." else null)
+                    message = if (upload) "Synced with ${home.name}." else null, automatic = key.database in session.automatic)
                 if (connecting) {
                     vault.save(session)
                     saved = true
@@ -82,6 +94,26 @@ internal class CompanionServer(private val context: Context, private val vault: 
         } catch (error: Exception) {
             if (connecting && !saved) runCatching { client.signOut() }
             if (error is ServerSessionEnded && !connecting) vault.clear()
+            throw error
+        }
+    }
+
+    // Foreground sync never switches databases or signs in. Check the actual
+    // saved session and selected kitchen again before using any offline data.
+    suspend fun automatic(store: KitchenStore, rules: Placement, publish: ServerPublish): ServerStatus {
+        val session = vault.load() ?: throw ServerSessionEnded()
+        val home = requireNotNull(store.serverHome())
+        require(store.source == session.key(home) && store.scopeId in session.automatic)
+        val client = writer(session)
+        try {
+            val homes = client.homes()
+            val current = homes.singleOrNull { it.id == home.id }
+                ?: throw ServerIssue("This kitchen is no longer available. Choose another kitchen in Settings.")
+            ServerSync(client, current).exchange(store, rules, true, publish)
+            return ServerStatus(true, session.base.toString(), session.email, current, homes,
+                store.lastServerRefresh(), automatic = true)
+        } catch (error: ServerSessionEnded) {
+            vault.clear()
             throw error
         }
     }

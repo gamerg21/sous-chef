@@ -36,6 +36,10 @@ internal fun LocalDate.label() = format(DateTimeFormatter.ofPattern("EEE, MMM d"
 @Composable
 internal fun MealEditor(recipe: Recipe?, day: LocalDate, meal: PlannedMeal?, state: KitchenState,
                         kitchen: Kitchen, dismiss: () -> Unit, saved: (LocalDate) -> Unit) {
+    DisposableEffect(kitchen) {
+        kitchen.mealEditorOpen.value = true
+        onDispose { kitchen.mealEditorOpen.value = false }
+    }
     val context = LocalContext.current
     var date by rememberSaveable { mutableLongStateOf(day.toEpochDay()) }
     var slot by rememberSaveable { mutableStateOf(meal?.slot ?: MealSlot.Dinner) }
