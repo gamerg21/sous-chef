@@ -44,6 +44,29 @@ function sameZone(a, b) {
   return a?.zoneName === b.zoneName && (b === ownerTestZone || a.ownerRecordName === b.ownerRecordName);
 }
 
+// Look up only the named private test zone. Do not enumerate the user's other zones.
+export async function resolveOwnerZone(db, userRecordName) {
+  if (!userRecordName) throw new Error("MISSING_OWNER_IDENTITY");
+  const explicit = Object.freeze({
+    ...ownerTestZone,
+    ownerRecordName: userRecordName,
+  });
+  let response;
+  try {
+    response = check(await db.fetchRecordZones([explicit]));
+  } catch (error) {
+    if ((error.serverErrorCode || error.ckErrorCode) !== "ZONE_NOT_FOUND") throw error;
+    response = check(await db.fetchRecordZones([ownerTestZone]));
+  }
+  const result = response.zones?.[0]?.zoneID;
+  if (response.zones?.length !== 1 || result?.zoneName !== ownerTestZone.zoneName) {
+    throw new Error("UNEXPECTED_ZONE");
+  }
+  if (!result.ownerRecordName || result.ownerRecordName === "_defaultOwner") return ownerTestZone;
+  if (result.ownerRecordName !== userRecordName) throw new Error("UNEXPECTED_OWNER");
+  return explicit;
+}
+
 export async function join(container, code, zone, isolated = false) {
   const fresh = await inspect(container, code, isolated);
   if (!sameZone(fresh, zone)) throw new Error("INVITATION_CHANGED");

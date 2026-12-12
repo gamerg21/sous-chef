@@ -6,7 +6,7 @@ import {
   readKitchen,
   canWrite,
   marker,
-  ownerTestZone,
+  resolveOwnerZone,
   newItem,
   sendItem,
 } from "./probe.mjs";
@@ -70,7 +70,15 @@ function action(id, task) {
     } catch (e) {
       const raw = e.serverErrorCode || e.ckErrorCode || e.message;
       const reason = /^[A-Z_]{3,60}$/.test(raw) ? raw : "REQUEST_FAILED";
-      if (
+      if (owner && ["ZONE_NOT_FOUND", "USER_DELETED_ZONE"].includes(reason)) {
+        const stage = zone ? "reading records" : "looking up the zone";
+        discard();
+        el("kitchen").hidden = false;
+        report(
+          "Signed in. Test kitchen not found while " + stage + ". Check the Mac account and retry. " + reason,
+          true,
+        );
+      } else if (
         id !== "start" &&
         [
           "AUTHENTICATION_REQUIRED",
@@ -136,7 +144,7 @@ action("start", async () => {
     location.reload();
   });
   if (owner) {
-    zone = ownerTestZone;
+    report("Signed in. Checking the private test kitchen…");
     el("kitchen").hidden = false;
     await refresh();
     return;
@@ -172,6 +180,11 @@ action("refresh", refresh);
 
 async function refresh() {
   clearResults();
+  if (owner && !zone) {
+    const identity = await container.fetchCurrentUserIdentity();
+    zone = await resolveOwnerZone(db(), identity.userRecordName);
+    report("Test zone found. Reading records…");
+  }
   const records = await readKitchen(db(), zone);
   if (owner && !canWrite(records)) throw new Error("TEST_MARKER_REQUIRED");
   for (const [type, label] of [

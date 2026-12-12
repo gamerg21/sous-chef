@@ -16,8 +16,11 @@ test("mobile Chromium: CloudKit JS database flow with simulated Apple responses"
   const owner = process.env.PROBE_OWNER === "1";
   const isolated = process.env.PROBE_ISOLATED === "1";
   const zoneID = owner
-    ? { zoneName: "SousChefAndroidTest" }
-    : { zoneName: isolated ? "SousChefAndroidTest" : "Kitchen", ownerRecordName: "test-owner" };
+    ? { zoneName: "SousChefAndroidTest", ownerRecordName: "test-user" }
+    : {
+        zoneName: isolated ? "SousChefAndroidTest" : "Kitchen",
+        ownerRecordName: "test-owner",
+      };
   const scope = owner ? "private" : "shared";
   const share = {
     zoneID,
@@ -26,6 +29,7 @@ test("mobile Chromium: CloudKit JS database flow with simulated Apple responses"
     databaseScope: "SHARED",
     share: { recordName: "cloudkit.zoneshare", recordType: "cloudkit.share" },
   };
+  let missing = owner;
   let revoked = false,
     accepted = false,
     writes = 0;
@@ -95,6 +99,15 @@ test("mobile Chromium: CloudKit JS database flow with simulated Apple responses"
         if (endpoint.endsWith("accept")) accepted = true;
         json = { results: [share] };
         break;
+      case "private/zones/lookup":
+        assert.ok(owner);
+        assert.equal(body.zones.length, 1);
+        assert.equal(body.zones[0].zoneName, zoneID.zoneName);
+        if (!missing) assert.deepEqual(body.zones[0], zoneID);
+        json = {
+          zones: [missing ? { zoneID, serverErrorCode: "ZONE_NOT_FOUND" } : { zoneID }],
+        };
+        break;
       case scope + "/changes/zone":
         assert.equal(accepted, !owner);
         assert.deepEqual(body.zones[0].zoneID, zoneID);
@@ -139,6 +152,11 @@ test("mobile Chromium: CloudKit JS database flow with simulated Apple responses"
     await page.click("#apple-sign-in-button .apple-auth-button");
     if (owner) {
       assert.equal(await page.locator("#invite").count(), 0);
+      await page.locator("#status").filter({ hasText: "Test kitchen not found" }).waitFor();
+      assert.equal(await page.isVisible("#write"), false);
+      assert.equal(requests.includes("private/changes/zone"), false);
+      missing = false;
+      await page.click("#refresh");
     } else {
       await page.fill("#invite", "https://souschefkitchen.app/join#Test_code-123");
       await page.click("#inspect");
@@ -170,7 +188,8 @@ test("mobile Chromium: CloudKit JS database flow with simulated Apple responses"
     revoked = true;
     await page.click("#send");
     await page
-      .getByText(/ZONE_NOT_FOUND/)
+      .locator("#status")
+      .filter({ hasText: /ZONE_NOT_FOUND/ })
       .first()
       .waitFor();
     assert.equal(writes, 1);

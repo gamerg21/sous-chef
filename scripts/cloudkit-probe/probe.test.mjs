@@ -7,6 +7,7 @@ import {
   join,
   marker,
   ownerTestZone,
+  resolveOwnerZone,
   newItem,
   readKitchen,
   sendItem,
@@ -157,4 +158,25 @@ test("the private owner check requests only the isolated zone and rejects other 
     },
   };
   await assert.rejects(readKitchen(db, ownerTestZone), /UNEXPECTED_ZONE/);
+});
+
+test("owner lookup stays in the test zone and checks the signed-in owner", async () => {
+  const explicit = { ...ownerTestZone, ownerRecordName: "me" };
+  const lookup = (zoneID) => ({
+    fetchRecordZones: async () => ({ zones: [{ zoneID }] }),
+  });
+  assert.deepEqual(await resolveOwnerZone(lookup(explicit), "me"), explicit);
+  await assert.rejects(resolveOwnerZone(lookup(zoneID), "me"), /UNEXPECTED_ZONE/);
+  await assert.rejects(resolveOwnerZone(lookup(explicit), "other"), /UNEXPECTED_OWNER/);
+  await assert.rejects(resolveOwnerZone(lookup(explicit)), /MISSING_OWNER_IDENTITY/);
+  const requests = [];
+  const db = {
+    fetchRecordZones: async ([zone]) => {
+      requests.push(zone);
+      if (requests.length === 1) throw { serverErrorCode: "ZONE_NOT_FOUND" };
+      return { zones: [{ zoneID: ownerTestZone }] };
+    },
+  };
+  assert.equal(await resolveOwnerZone(db, "me"), ownerTestZone);
+  assert.deepEqual(requests, [explicit, ownerTestZone]);
 });
