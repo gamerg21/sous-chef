@@ -157,7 +157,7 @@ internal object CloudRecords {
         val shopping = type == CloudType.ShoppingItem
         val name = string("name")
         require(name.isNotBlank())
-        val location = if (shopping) previous?.place ?: placement?.suggest(name) ?: Place.Pantry
+        val location = if (shopping) previous?.place ?: placement?.suggest(name, string("category")) ?: Place.Pantry
             else Place.entries.firstOrNull { it.name.equals(string("locationRaw"), true) } ?: Place.Pantry
         val amount = number("quantity")?.toDouble()
         Food(id, name.trim(), (amount ?: 1.0).toBigDecimal().stripTrailingZeros(),

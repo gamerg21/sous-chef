@@ -7,7 +7,13 @@ Uninstalling deletes the local kitchen.
 
 - Add, edit, search and remove pantry items. Choose a storage location or
   accept the suggestion from the same food vocabulary as iOS and the web.
-  Optional expiry dates sort first. Tap a row to edit or copy it to Shopping.
+  Tap a row to edit brand, category, barcode, notes or expiry. Open its
+  menu to change the quantity or copy it to Shopping. Empty items remain
+  available to refill. When dated food runs out, the monthly tally counts
+  it as used or asks what happened if it was past its date.
+- Choose **Sort & dates** to sort by name, expiry or date added. Choose a
+  window of 1, 2, 3, 5 or 7 days for **Use soon** and **Use it up**.
+  The default is three days. Search by name, brand or category.
 - Choose **Add photo** while editing a recipe or pantry item. Take a photo
   with a camera app or select a single image with the system picker.
   Change or remove it before saving. The debug build also offers **Use test
@@ -16,7 +22,7 @@ Uninstalling deletes the local kitchen.
   their amounts, notes or pantry links. Search by name, ingredient or tag.
   Filter by favorite or readiness, scale portions and share recipe text.
 - Cook ranks recipes by readiness. Use it up highlights ingredients expiring
-  within three days. Check off ingredients, close and resume a recipe, then
+  within the selected window. Check off ingredients, close and resume a recipe, then
   review stock changes before marking it cooked. A session with progress
   stays available for 12 hours. Only the final confirmation deducts stock.
 - Open **Cook → Meal plan** or **Add to meal plan** on a recipe. Choose a day,
@@ -24,7 +30,8 @@ Uninstalling deletes the local kitchen.
   planned meal to deduct its scaled ingredients. Mark a meal cooked in the
   editor to leave stock unchanged.
 - Add purchases with quantities and storage locations. Check off the ones
-  you bought, then tap **Put away**. One SQLite transaction moves the checked
+  you bought, then tap **Put away**. Review amounts, units, locations and
+  dates, then tap **Add to pantry**. One SQLite transaction moves the checked
   rows into the pantry. Matching names, dates, units and locations combine.
   Different units remain separate. Unchecked rows stay on the list.
 - The debug build can open a separate test household through Chrome and

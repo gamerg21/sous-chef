@@ -25,10 +25,10 @@ import java.time.LocalDate
 private data class Suggestion(val recipe: Recipe, val plan: CookingPlan, val soon: List<Food>)
 
 @Composable
-internal fun CookList(state: KitchenState, today: LocalDate, kitchen: Kitchen, plan: () -> Unit, open: (Recipe) -> Unit) {
+internal fun CookList(state: KitchenState, today: LocalDate, days: Int, kitchen: Kitchen, plan: () -> Unit, open: (Recipe) -> Unit) {
     var soonOnly by rememberSaveable { mutableStateOf(false) }
-    val ranked = remember(state.recipes, state.items, today) {
-        val soon = state.items.filter { !it.shopping && it.expires != null && it.expires <= today.plusDays(3) }
+    val ranked = remember(state.recipes, state.items, today, days) {
+        val soon = state.items.filter { it.useSoon(today, days) }
         state.recipes.filter { it.ingredients.isNotEmpty() }.map { recipe ->
             val names = recipe.ingredients.map { normalizeName(it.pantryName) }.toSet()
             Suggestion(recipe, state.plans.getValue(recipe.id), soon.filter { normalizeName(it.name) in names })
@@ -60,7 +60,7 @@ internal fun CookList(state: KitchenState, today: LocalDate, kitchen: Kitchen, p
             InfoPanel("Nothing to cook yet", "Add ingredients to a recipe and stock your pantry to see what you can make.")
         } else item {
             InfoPanel("${ranked.count { it.plan.ready }} of ${ranked.size} ready",
-                "${usingUp.size} recipes use food expiring within three days.")
+                "${usingUp.size} recipes use food expiring within $days ${if (days == 1) "day" else "days"}.")
             FilterChip(soonOnly, { soonOnly = !soonOnly }, { Text("Use it up") })
             if (soonOnly && usingUp.isEmpty()) Text("No recipes use food expiring soon.")
         }

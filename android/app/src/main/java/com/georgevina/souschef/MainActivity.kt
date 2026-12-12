@@ -7,12 +7,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -73,10 +71,14 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
 private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorScheme) {
     var page by rememberSaveable { mutableStateOf(Page.Pantry) }
     var recipeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var reviewing by rememberSaveable { mutableStateOf(false) }
     var planning by rememberSaveable { mutableStateOf(false) }
     var writing by rememberSaveable { mutableStateOf(false) }
     val tabs = rememberSaveableStateHolder()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val settings = remember(context) { PantrySettings(context) }
+    var soon by rememberSaveable { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf<Place?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var today by remember { mutableStateOf(LocalDate.now()) }
@@ -110,14 +112,20 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             WeekPlanner(state, today, kitchen, { planning = false }) { recipeId = it.id }
             return@MaterialTheme
         }
+        if (reviewing && shopping) {
+            PurchaseReview(visible.filter { it.checked }, state, { reviewing = false }) { purchases ->
+                kitchen.putAway(purchases) { reviewing = false }
+            }
+            return@MaterialTheme
+        }
         editing?.let { id ->
             val original = state.items.find { it.id == id }
             if (state.placement != null && (id == "new" || original != null)) {
-                FoodEditor(original, shopping, if (shopping) null else filter, state.placement, state.busy, state.error,
+                FoodEditor(original, shopping, if (shopping) null else filter, state, today,
                     dismiss = { editing = null },
-                    save = { item ->
-                        kitchen.save(item) {
-                            if (!shopping) { query = ""; if (filter != null) filter = item.place }
+                    save = { item, wasted ->
+                        kitchen.save(item, wasted) {
+                            if (!shopping) { query = ""; soon = false; if (filter != null) filter = item.place }
                             editing = null
                         }
                     },
@@ -182,7 +190,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                     TextButton(onClick = { kitchen.reload() }) { Text("Reload kitchen") }
                 } else if (page == Page.Cook) {
                     tabs.SaveableStateProvider("cook") {
-                        CookList(state, today, kitchen, { planning = true }) { recipeId = it.id }
+                        CookList(state, today, settings.days, kitchen, { planning = true }) { recipeId = it.id }
                     }
                 } else if (page == Page.Recipes) {
                     tabs.SaveableStateProvider("recipes") {
@@ -196,7 +204,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                                 if (shopping) {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         Text("$checked of ${visible.size} bought", Modifier.weight(1f))
-                                        Button(onClick = { kitchen.putAway() }, enabled = ready && checked > 0) {
+                                        Button(onClick = { reviewing = true }, enabled = ready && checked > 0) {
                                             Text("Put away ($checked)")
                                         }
                                     }
@@ -205,17 +213,13 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                                         placeholder = { Text("Search your pantry") }, singleLine = true,
                                         leadingIcon = { Icon(Icons.Default.Search, null) },
                                         shape = RoundedCornerShape(18.dp))
-                                    Row(Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        FilterChip(filter == null, { filter = null }, { Text("All") })
-                                        Place.entries.forEach { place ->
-                                            FilterChip(place == filter, { filter = place }, { Text(place.name) })
-                                        }
+                                    PantryControls(visible, today, state.outcomes.tally(today), settings, filter, soon) { place, useSoon ->
+                                        filter = place
+                                        soon = useSoon
                                     }
                                 }
                             }
-                            val rows = visible.filter { shopping || ((filter == null || filter == it.place)
-                                && it.name.contains(query.trim(), ignoreCase = true)) }
+                            val rows = if (shopping) visible else pantryRows(visible, query, filter, soon, settings.sort, today, settings.days)
                             if (rows.isEmpty() && !state.busy) item {
                                 val noMatches = visible.isNotEmpty()
                                 val title = when {
@@ -229,11 +233,22 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                                     else -> "Add your first food to track how much you have and when to use it."
                                 }
                                 InfoPanel(title, hint)
-                                if (noMatches) TextButton(onClick = { query = ""; filter = null }) { Text("Show all") }
+                                if (noMatches) TextButton(onClick = { query = ""; filter = null; soon = false }) { Text("Show all") }
                             }
-                            items(rows, key = { it.id }) { item ->
-                                FoodRow(item, today, ready, edit = { editing = item.id },
-                                    toggle = { kitchen.save(item.copy(checked = !item.checked)) })
+                            val groups = rows.groupBy {
+                                when {
+                                    shopping -> ""
+                                    soon -> "Use soon"
+                                    it.out -> "Out of stock"
+                                    else -> it.place.name
+                                }
+                            }
+                            for ((heading, foods) in groups) {
+                                if (heading.isNotEmpty()) item { SectionTitle(heading) }
+                                items(foods, key = { it.id }) { item ->
+                                    FoodRow(item, today, ready, kitchen, edit = { editing = item.id },
+                                        toggle = { kitchen.save(item.copy(checked = !item.checked)) })
+                                }
                             }
                         }
                     }
@@ -256,7 +271,7 @@ internal fun InfoPanel(title: String, hint: String) {
 }
 
 @Composable
-private fun FoodRow(item: Food, today: LocalDate, ready: Boolean, edit: () -> Unit, toggle: () -> Unit) {
+private fun FoodRow(item: Food, today: LocalDate, ready: Boolean, kitchen: Kitchen, edit: () -> Unit, toggle: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.clickable(enabled = ready, onClick = edit).padding(16.dp),
@@ -267,8 +282,10 @@ private fun FoodRow(item: Food, today: LocalDate, ready: Boolean, edit: () -> Un
             Column(Modifier.weight(1f)) {
                 Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     textDecoration = if (item.checked) TextDecoration.LineThrough else null)
+                val description = listOf(item.brand, item.category).filter(String::isNotBlank).joinToString(" · ")
+                if (description.isNotEmpty()) Text(description, style = MaterialTheme.typography.bodySmall)
                 if (item.note.isNotBlank()) Text(item.note, style = MaterialTheme.typography.bodySmall)
-                val days = item.expires?.let { ChronoUnit.DAYS.between(today, it) }
+                val days = item.expires?.takeUnless { item.out }?.let { ChronoUnit.DAYS.between(today, it) }
                 val expiry = when (days) {
                     null -> ""
                     0L -> " · Expires today"
@@ -278,8 +295,9 @@ private fun FoodRow(item: Food, today: LocalDate, ready: Boolean, edit: () -> Un
                 Text(item.place.name + expiry, style = MaterialTheme.typography.bodySmall,
                     color = if (days != null && days <= 1) colors.error else colors.onSurfaceVariant)
             }
-            Text(item.amount, Modifier.padding(start = 8.dp).widthIn(max = 112.dp),
+            Text(if (item.out) "Out" else item.amount, Modifier.padding(start = 8.dp).widthIn(max = 112.dp),
                 color = colors.primary, fontWeight = FontWeight.SemiBold)
+            if (!item.shopping) StockActions(item, today, ready, kitchen)
         }
     }
 }

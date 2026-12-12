@@ -122,12 +122,29 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
 
     // Re-read inside the transaction. A repeated tap can't stock a purchase twice.
     // Keep distinct lots separate if their dates, locations or units differ.
-    fun putAway() {
+    fun putAway(review: List<Purchase>? = null) {
         writableDatabase.transaction {
             val all = items()
             val stock = all.filterNot { it.shopping }.toMutableList()
-            for (purchase in all.filter { it.shopping && it.checked }) {
+            val checked = all.filter { it.shopping && it.checked }
+            val purchases = if (review == null) checked else {
+                val byId = review.associateBy { it.id }
+                if (byId.size != review.size || byId.keys != checked.map { it.id }.toSet())
+                    throw android.database.SQLException("Checked items changed")
+                checked.map { byId.getValue(it.id).stock(it) }
+            }
+            for (purchase in purchases) {
                 val unit = purchase.unit.ifBlank { "each" }
+                val placeholder = RefillMatch.placeholder(stock, purchase.copy(unit = unit))
+                if (placeholder != null) {
+                    val filled = placeholder.copy(quantity = purchase.quantity, unit = unit,
+                        place = purchase.place, expires = purchase.expires,
+                        category = placeholder.category.ifBlank { purchase.category })
+                    stock[stock.indexOf(placeholder)] = filled
+                    save(filled)
+                    remove(purchase)
+                    continue
+                }
                 val index = stock.indexOfFirst {
                     it.name.equals(purchase.name, ignoreCase = true) && it.place == purchase.place &&
                         it.expires == purchase.expires && it.unit == unit
@@ -215,14 +232,11 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     }
 
     fun reload() = change {}
-    fun save(item: Food, done: () -> Unit = {}) = change(done) {
-        writableDatabase.transaction {
-            photos.attach(item.photo)
-            save(item)
-        }
+    fun save(item: Food, wasted: Boolean? = null, done: () -> Unit = {}) = change(done) {
+        saveEdit(item, wasted)
     }
     fun delete(item: Food) = change { remove(item) }
-    fun putAway() = change { putAway() }
+    internal fun putAway(review: List<Purchase>, done: () -> Unit) = change(done) { putAway(review) }
     fun saveRecipe(recipe: Recipe, onSuccess: () -> Unit = {}) = change(onSuccess) {
         writableDatabase.transaction {
             photos.attach(recipe.photo)

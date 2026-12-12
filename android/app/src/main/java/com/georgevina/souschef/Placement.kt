@@ -38,7 +38,7 @@ class Placement(assets: AssetManager) {
         }
     }
 
-    fun suggest(name: String): Place? {
+    fun suggest(name: String, category: String = ""): Place? {
         val parts = words(name)
         if (parts == listOf("ice")) return Place.Freezer
         val stems = parts.map(::stem)
@@ -57,6 +57,12 @@ class Placement(assets: AssetManager) {
             return null
         }
         val cut = parts.indexOfFirst { it in listOf("with", "in", "for", "from") }
-        return best(cut) ?: best(parts.size)
+        return best(cut) ?: best(parts.size) ?: when (normalizeName(category)) {
+            "dairy", "meat & seafood", "produce" -> Place.Fridge
+            "frozen" -> Place.Freezer
+            "pantry", "bakery", "canned goods", "grains & rice", "pasta & noodles",
+            "spices & seasonings", "condiments & sauces", "snacks" -> Place.Pantry
+            else -> null
+        }
     }
 }
