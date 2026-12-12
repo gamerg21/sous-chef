@@ -8,7 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -102,12 +102,12 @@ private enum class Page { Pantry, Recipes, Cook, Shopping, Community }
 @Composable
 fun SousChef(kitchen: Kitchen = viewModel(), expiry: Boolean = false, consumed: () -> Unit = {}) {
     val colors = if (isSystemInDarkTheme()) darkColorScheme(
-        primary = Color(0xFF88DFB5), onPrimary = Color(0xFF003923),
+        primary = Color(0xFF88DFB5), inversePrimary = Color(0xFF006A47), onPrimary = Color(0xFF003923),
         primaryContainer = Color(0xFF15523D), onPrimaryContainer = Color(0xFFC2F5D9),
         secondaryContainer = Color(0xFF274C3E), onSecondaryContainer = Color(0xFFCEF3DF),
         background = Color(0xFF101613), surface = Color(0xFF19221D)
     ) else lightColorScheme(
-        primary = Color(0xFF006A47), primaryContainer = Color(0xFFD8F3E3),
+        primary = Color(0xFF006A47), inversePrimary = Color(0xFF88DFB5), primaryContainer = Color(0xFFD8F3E3),
         onPrimaryContainer = Color(0xFF124630), secondaryContainer = Color(0xFFD8F3E3),
         onSecondaryContainer = Color(0xFF124630), background = Color(0xFFF7F8F2),
         surface = Color.White, onSurface = Color(0xFF1B3025)
@@ -124,6 +124,7 @@ fun SousChef(kitchen: Kitchen = viewModel(), expiry: Boolean = false, consumed: 
                 kitchen.refreshTimers()
                 onPauseOrDispose {}
             }
+            MaterialTheme(colorScheme = colors) { UndoEvents(kitchen, state) }
             if (!kitchen.setup.finished && !state.error) {
                 MaterialTheme(colorScheme = colors) { Welcome(settings, kitchen.setup::complete) }
             } else if (current != null && cooking != null) {
@@ -237,6 +238,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                 }
             }
             Scaffold(modifier = if (shopping) Modifier.imePadding() else Modifier,
+                snackbarHost = { UndoBar(kitchen, state) },
                 bottomBar = {
                     Column {
                         ResumeBar(state, kitchen)
@@ -301,7 +303,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         }
                     } else if (page == Page.Recipes) {
                         tabs.SaveableStateProvider("recipes") {
-                            RecipeLibrary(state, { recipeId = it.id }, { kitchen.saveRecipe(it) })
+                            RecipeLibrary(state, kitchen) { recipeId = it.id }
                         }
                     } else {
                         key(page) {
@@ -380,31 +382,49 @@ internal fun InfoPanel(title: String, hint: String) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun PantryRow(item: Food, today: LocalDate, ready: Boolean, kitchen: Kitchen, edit: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.clickable(enabled = ready, onClick = edit).padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            KitchenPhoto(item.photo, 200, Modifier.padding(end = 12.dp).size(56.dp))
-            Column(Modifier.weight(1f)) {
-                Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                val description = listOf(item.brand, item.category).filter(String::isNotBlank).joinToString(" · ")
-                if (description.isNotEmpty()) Text(description, style = MaterialTheme.typography.bodySmall)
-                if (item.note.isNotBlank()) Text(item.note, style = MaterialTheme.typography.bodySmall)
-                val days = item.expires?.takeUnless { item.out }?.let { ChronoUnit.DAYS.between(today, it) }
-                val expiry = when (days) {
-                    null -> ""
-                    0L -> " · Expires today"
-                    1L -> " · Expires tomorrow"
-                    else -> if (days < 0) " · Expired" else " · Use by " + item.expires?.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))
+    var menu by remember { mutableStateOf(false) }
+    var ask by rememberSaveable(item.id) { mutableStateOf(false) }
+    val step = if (normalizeName(item.unit) in setOf("g", "ml")) "50" else "1"
+    fun use() {
+        val next = item.adjust(false)
+        if (next.out && item.past(today)) ask = true else kitchen.save(next)
+    }
+    fun remove() {
+        if (item.past(today)) ask = true else kitchen.delete(item)
+    }
+    if (ask) OutcomePrompt(item.name, { ask = false }) { wasted ->
+        ask = false
+        kitchen.save(item.copy(quantity = java.math.BigDecimal.ZERO), wasted)
+    }
+    SwipeActions(ready, ::remove, if (item.out) "Add $step ${item.unit}" else "Use $step ${item.unit}",
+        { if (item.out) kitchen.save(item.adjust(true)) else use() }) {
+        Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.combinedClickable(enabled = ready, onClick = edit, onLongClickLabel = "Adjust ${item.name}",
+                onLongClick = { menu = true }).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                KitchenPhoto(item.photo, 200, Modifier.padding(end = 12.dp).size(56.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    val description = listOf(item.brand, item.category).filter(String::isNotBlank).joinToString(" · ")
+                    if (description.isNotEmpty()) Text(description, style = MaterialTheme.typography.bodySmall)
+                    if (item.note.isNotBlank()) Text(item.note, style = MaterialTheme.typography.bodySmall)
+                    val days = item.expires?.takeUnless { item.out }?.let { ChronoUnit.DAYS.between(today, it) }
+                    val expiry = when (days) {
+                        null -> ""
+                        0L -> " · Expires today"
+                        1L -> " · Expires tomorrow"
+                        else -> if (days < 0) " · Expired" else " · Use by " + item.expires?.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))
+                    }
+                    Text(item.place.name + expiry, style = MaterialTheme.typography.bodySmall,
+                        color = if (days != null && days <= 1) colors.error else colors.onSurfaceVariant)
                 }
-                Text(item.place.name + expiry, style = MaterialTheme.typography.bodySmall,
-                    color = if (days != null && days <= 1) colors.error else colors.onSurfaceVariant)
+                Text(if (item.out) "Out" else item.amount, Modifier.padding(start = 8.dp).widthIn(max = 112.dp),
+                    color = colors.primary, fontWeight = FontWeight.SemiBold)
+                StockActions(item, today, ready, kitchen, step, menu, { menu = it }, ::use, ::remove)
             }
-            Text(if (item.out) "Out" else item.amount, Modifier.padding(start = 8.dp).widthIn(max = 112.dp),
-                color = colors.primary, fontWeight = FontWeight.SemiBold)
-            StockActions(item, today, ready, kitchen)
         }
     }
 }

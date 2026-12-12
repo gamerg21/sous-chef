@@ -3,6 +3,7 @@ package com.georgevina.souschef
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
@@ -49,8 +50,10 @@ private val Recipe.metadata: String get() = listOfNotNull(
     totalTimeMinutes?.let { "$it min" }, servings?.let { "Serves $it" }
 ).joinToString(" · ")
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-internal fun RecipeLibrary(state: KitchenState, open: (Recipe) -> Unit, save: (Recipe) -> Unit) {
+internal fun RecipeLibrary(state: KitchenState, kitchen: Kitchen, open: (Recipe) -> Unit) {
+    val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("") }
     val tags = remember(state.recipes) { state.recipes.flatMap { it.tags }.distinct().sorted().take(20) }
@@ -82,14 +85,16 @@ internal fun RecipeLibrary(state: KitchenState, open: (Recipe) -> Unit, save: (R
     LazyVerticalGrid(GridCells.Adaptive(160.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 100.dp)) {
         items(recipes, key = { it.id }) { recipe ->
-            Surface(onClick = { open(recipe) }, shape = RoundedCornerShape(18.dp)) {
-                Column {
+            var menu by remember { mutableStateOf(false) }
+            Surface(shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.combinedClickable(enabled = !state.busy, onClick = { open(recipe) },
+                    onLongClickLabel = "Recipe actions", onLongClick = { menu = true })) {
                     KitchenPhoto(recipe.photo, 550, Modifier.fillMaxWidth().aspectRatio(1.4f))
                     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer).padding(start = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(if (recipe.ingredients.size == 1) "1 ingredient" else "${recipe.ingredients.size} ingredients", Modifier.weight(1f),
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                        Favorite(recipe, !state.busy, save)
+                        Favorite(recipe, !state.busy) { kitchen.saveRecipe(it) }
                     }
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(recipe.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -99,6 +104,24 @@ internal fun RecipeLibrary(state: KitchenState, open: (Recipe) -> Unit, save: (R
                         recipe.tags.firstOrNull()?.let { Text(it, color = MaterialTheme.colorScheme.primary,
                             style = MaterialTheme.typography.labelMedium) }
                     }
+                }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text(if (recipe.favorited) "Unfavorite" else "Favorite") }, {
+                        menu = false
+                        kitchen.saveRecipe(recipe.copy(favorited = !recipe.favorited))
+                    })
+                    val plan = state.plans.getValue(recipe.id)
+                    DropdownMenuItem({ Text("Add missing to list") }, {
+                        menu = false
+                        kitchen.applyPlan(recipe, 1.0, plan, cook = false, addMissing = true) { count ->
+                            val text = if (count == 0) "Already on your list" else "Shopping list updated"
+                            android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }, enabled = plan.missing.isNotEmpty())
+                    DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, {
+                        menu = false
+                        kitchen.removeRecipe(recipe) {}
+                    })
                 }
             }
         }
@@ -183,6 +206,6 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
     }
     if (deleting) ConfirmRemoval("Delete ${recipe.title}?", "Delete", { deleting = false }) {
         deleting = false
-        kitchen.removeRecipe(recipe.id, close)
+        kitchen.removeRecipe(recipe, close)
     }
 }

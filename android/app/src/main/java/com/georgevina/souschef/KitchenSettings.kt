@@ -215,6 +215,7 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                     }
                     Text("Look up sends the barcode and can load a package photo from Open Food Facts. Scanning and manual entry work offline.",
                         style = MaterialTheme.typography.bodySmall)
+                    UndoSettings(kitchen.undo)
                     SectionTitle("About Sous Chef")
                     SettingRow("Welcome tour", "Review how Sous Chef works") { detail = "Welcome" }
                     SettingRow("Website", "souschefkitchen.app") { link("https://souschefkitchen.app") }

@@ -9,6 +9,13 @@ Uninstalling deletes the local kitchen.
   kitchens skip setup. Use **Settings → Welcome tour** to replay it.
   The five tabs move to a side rail on larger screens. The Shopping
   badge counts outstanding purchases.
+- **Settings → Undo deletions** offers two independent options, both off
+  by default. Turn on **Undo button after deleting** for a five-second
+  action after deleting food, groceries, a recipe or a planned meal.
+  Android accessibility settings may extend this time. **Shake to undo**
+  asks for confirmation before bringing back the most recent deletion.
+  Shake again after restoring to work back through earlier deletions.
+  Switching kitchens or ending the app process clears this history.
 - In **Settings → Notifications**, choose the reminder time and how many
   days ahead to look. The same window applies to Pantry and Cook. The
   daily reminder is optional. It includes items through the day after
@@ -29,6 +36,9 @@ Uninstalling deletes the local kitchen.
   menu to change the quantity or copy it to Shopping. Empty items remain
   available to refill. When dated food runs out, the monthly tally counts
   it as used or asks what happened if it was past its date.
+- Swipe a pantry row right to use one step or refill an empty item. Swipe
+  left to delete. Long press for quantity, shopping and deletion actions.
+  Past-date food still in stock asks what happened and stays as Out.
 - In a pantry item, **Scan barcode** reads a still photo on this device.
   You can also type the barcode. **Look up** sends the digits to Open Food
   Facts and may load the matching package preview from its image service.
@@ -55,6 +65,9 @@ Uninstalling deletes the local kitchen.
 - Write recipes, paste ingredient and step lines, and tap parsed lines to edit
   their amounts, notes or pantry links. Search by name, ingredient or tag.
   Filter by favorite or readiness, scale portions and share recipe text.
+- Long press a recipe card to favorite it, add missing ingredients or
+  delete it. Deleting a recipe removes its meals from the plan too.
+  Undo brings back the recipe and meals without restarting cooking timers.
 - In **Recipes**, choose **Import recipe** to paste recipe text or
   schema.org JSON, or open a public recipe page. Android also accepts
   shared text and links from other apps. Tap **Review recipe** or **Import
@@ -90,13 +103,15 @@ Uninstalling deletes the local kitchen.
 - Open **Cook → Meal plan** or **Add to meal plan** on a recipe. Choose a day,
   meal slot and portions. Add the week's shortages to Shopping, or cook a
   planned meal to deduct its scaled ingredients. Mark a meal cooked in the
-  editor to leave stock unchanged.
+  editor to leave stock unchanged. Swipe a planned meal right to cook or
+  left to remove it. Long press to change its meal slot, adjust portions
+  or mark it cooked without using stock.
 - In Shopping, enter a line such as **2 cups milk** and tap **Add**, or
   tap **+** for the full editor. Open items are grouped by aisle and
   bought items move to the cart. **Shopping actions** lets you share the
   unchecked list, select items, clear checked purchases or clear the list.
-  Swipe left to remove one item. **Undo** restores the most recent removal
-  until you dismiss it, edit the kitchen, sync or close the process.
+  Swipe left to remove one item. With undo enabled, restoring a batch
+  brings back all missing rows with their original checkmarks.
 - **At a glance** shows trip progress, aisle filters, missing purchases
   for this week and recipes the list helps you cook. Open it from the
   Shopping menu on a phone. Wide screens show it alongside the list.

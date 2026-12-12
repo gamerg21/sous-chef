@@ -95,41 +95,38 @@ internal fun OutcomePrompt(name: String, cancel: () -> Unit, settle: (Boolean) -
 }
 
 @Composable
-internal fun StockActions(food: Food, today: LocalDate, ready: Boolean, kitchen: Kitchen) {
-    var menu by remember { mutableStateOf(false) }
-    var ask by rememberSaveable(food.id) { mutableStateOf(false) }
-    val step = if (normalizeName(food.unit) in setOf("g", "ml")) "50" else "1"
+internal fun StockActions(food: Food, today: LocalDate, ready: Boolean, kitchen: Kitchen, step: String,
+                          menu: Boolean, show: (Boolean) -> Unit, use: () -> Unit, remove: () -> Unit) {
     Box {
-        IconButton({ menu = true }, enabled = ready) {
+        IconButton({ show(true) }, enabled = ready) {
             Icon(Icons.Default.MoreVert, "Adjust ${food.name}")
         }
-        DropdownMenu(menu, { menu = false }) {
+        DropdownMenu(menu, { show(false) }) {
             DropdownMenuItem({ Text("Add $step ${food.unit}") }, {
-                menu = false
+                show(false)
                 kitchen.save(food.adjust(true))
             })
             if (!food.out) DropdownMenuItem({ Text("Use $step ${food.unit}") }, {
-                menu = false
-                val next = food.adjust(false)
-                if (next.out && food.past(today)) ask = true else kitchen.save(next)
+                show(false)
+                use()
             })
             if (food.past(today)) {
                 listOf(false, true).forEach { wasted ->
                     DropdownMenuItem({ Text(if (wasted) "Thrown away" else "Used") }, {
-                        menu = false
+                        show(false)
                         kitchen.save(food.copy(quantity = java.math.BigDecimal.ZERO), wasted)
                     })
                 }
             }
             DropdownMenuItem({ Text("Copy to shopping list") }, {
-                menu = false
+                show(false)
                 kitchen.save(food.asPurchase())
             })
+            DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, {
+                show(false)
+                remove()
+            })
         }
-    }
-    if (ask) OutcomePrompt(food.name, { ask = false }) {
-        ask = false
-        kitchen.save(food.adjust(false), it)
     }
 }
 

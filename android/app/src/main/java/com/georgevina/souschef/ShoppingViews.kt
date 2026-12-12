@@ -84,7 +84,12 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
             text = { Text("This removes groceries from the shopping list. Your pantry will stay the same.") },
             confirmButton = {
                 TextButton({
-                    kitchen.removeGroceries(rows) { removal = null; stop() }
+                    val title = when (mode) {
+                        Removal.Checked -> "${rows.size} checked items"
+                        Removal.All -> "the shopping list"
+                        Removal.Selected -> null
+                    }
+                    kitchen.removeGroceries(rows, title) { removal = null; stop() }
                 }, enabled = ready && rows.isNotEmpty()) { Text(mode.action, color = MaterialTheme.colorScheme.error) }
             }, dismissButton = { TextButton({ removal = null }) { Text("Cancel") } })
     }
@@ -151,7 +156,7 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
                     fun group(name: String, rows: List<Food>) {
                         item { SectionTitle(name) }
                         items(rows, key = { it.id }) { row ->
-                            SwipeGrocery(ready && !selecting, { kitchen.delete(row) }) {
+                            SwipeActions(ready && !selecting, { kitchen.delete(row) }) {
                                 GroceryRow(row, titles[row.recipeId], ready, selecting, row.id in selectedIds,
                                     { if (selecting) toggle(row) else edit(row.id) },
                                     { if (selecting) toggle(row) else kitchen.save(row.copy(checked = !row.checked)) })
@@ -160,15 +165,6 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
                     }
                     list.aisles.forEach { (name, rows) -> if (aisle == null || aisle == name) group(name, rows) }
                     if (list.cart.isNotEmpty()) group("In the cart · ${list.cart.size}", list.cart)
-                }
-                if (state.removedGroceries.isNotEmpty()) {
-                    Snackbar(action = {
-                        TextButton(kitchen::undoGroceries, enabled = ready) {
-                            Text("Undo", color = MaterialTheme.colorScheme.inversePrimary)
-                        }
-                    }, dismissAction = {
-                        IconButton(kitchen::dismissUndo) { Icon(Icons.Default.Close, "Dismiss undo") }
-                    }) { Text("Removed ${state.removedGroceries.size} from your list") }
                 }
                 if (selecting) {
                     Button({ removal = Removal.Selected }, enabled = selected.isNotEmpty() && ready,
@@ -204,27 +200,6 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
             }
         }
     }
-}
-
-@Composable
-private fun SwipeGrocery(enabled: Boolean, remove: () -> Unit, content: @Composable () -> Unit) {
-    val swipe = rememberSwipeToDismissBoxState()
-    LaunchedEffect(swipe.currentValue) {
-        if (swipe.currentValue == SwipeToDismissBoxValue.EndToStart) {
-            // An undone item has the same key. Reset before it leaves composition.
-            swipe.snapTo(SwipeToDismissBoxValue.Settled)
-            if (enabled) remove()
-        }
-    }
-    SwipeToDismissBox(state = swipe, enableDismissFromStartToEnd = false,
-        enableDismissFromEndToStart = enabled, backgroundContent = {
-            if (swipe.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
-                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.error, RoundedCornerShape(16.dp))
-                    .padding(end = 20.dp), contentAlignment = Alignment.CenterEnd) {
-                    Icon(Icons.Default.Delete, "Delete", tint = MaterialTheme.colorScheme.onError)
-                }
-            }
-        }) { content() }
 }
 
 @Composable

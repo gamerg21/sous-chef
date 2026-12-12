@@ -2,6 +2,7 @@ package com.georgevina.souschef
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import androidx.core.database.sqlite.transaction
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -139,5 +140,8 @@ internal fun KitchenStore.saveRecipe(recipe: Recipe) {
 }
 
 internal fun KitchenStore.removeRecipe(id: String) {
-    writableDatabase.delete("recipes", "id = ?", arrayOf(id))
+    writableDatabase.transaction {
+        delete("meals", "recipeId = ?", arrayOf(id))
+        delete("recipes", "id = ?", arrayOf(id))
+    }
 }

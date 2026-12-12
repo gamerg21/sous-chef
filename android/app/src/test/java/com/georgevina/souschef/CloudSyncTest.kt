@@ -43,6 +43,40 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun deleteAndRestoreRecipeAndMealsAcrossSyncIncludingEditedOwnerCopy() {
+        val meal = PlannedMeal(recipe.id, date, servings = 5, note = "Birthday")
+        remote.set(CloudRecords.recipe(recipe))
+        remote.set(CloudRecords.meal(meal))
+        val history = DeletionHistory(key)
+        KitchenStore(app, key, history).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.deleteRecipe(db.recipes().single())
+            assertEquals(2, sync.pending())
+            db.deletions.undo(db, requireNotNull(history.latest))
+            assertEquals(0, sync.pending())
+            db.deleteRecipe(db.recipes().single())
+            sync.sync(remote)
+            assertTrue(remote.rows.isEmpty())
+        }
+        KitchenStore(app, key, history).use { db ->
+            val sync = CloudSync(db, placement)
+            db.deletions.undo(db, requireNotNull(history.latest))
+            assertEquals(2, sync.pending())
+            sync.sync(remote)
+            assertEquals(setOf(recipe.id, meal.id), remote.rows.keys)
+            assertEquals(0, sync.pending())
+            db.deleteRecipe(db.recipes().single())
+            sync.sync(remote)
+            remote.set(CloudRecords.recipe(recipe.copy(title = "Owner edit")))
+            sync.sync(remote)
+            db.deletions.undo(db, requireNotNull(history.latest))
+            assertEquals("Owner edit", db.recipes().single().title)
+            assertEquals(listOf(meal), db.meals())
+            assertEquals(1, sync.pending())
+        }
+    }
+
     @Test fun everyRecordRoundTripsWithoutEchoOrOverwritingUnmodelledFields() {
         val rows = listOf(CloudRecords.food(food), CloudRecords.food(food.asPurchase().copy(unspecified = true)),
             CloudRecords.recipe(recipe), CloudRecords.meal(PlannedMeal(recipe.id, date, MealSlot.Lunch, 3)),

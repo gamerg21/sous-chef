@@ -47,7 +47,8 @@ data class Food(
 }
 
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
-internal class KitchenStore(context: Context, val household: HouseholdKey? = null) :
+internal class KitchenStore(context: Context, val household: HouseholdKey? = null,
+                            val deletions: DeletionHistory = DeletionHistory(household)) :
     SQLiteOpenHelper(context, household?.database ?: "kitchen.db", null, 9) {
     val photos by lazy { Photos(writableDatabase) }
     internal val planner by lazy { CookingPlanner(IngredientMatch(context.assets)) }
@@ -190,7 +191,7 @@ data class KitchenState(
     val syncing: Boolean = false,
     val sharedRecipe: SharedRecipe? = null,
     val communityLinks: Map<Pair<String, String>, String> = emptyMap(),
-    val removedGroceries: List<Food> = emptyList(),
+    val deletion: DeleteNotice? = null,
 )
 
 class Kitchen(application: Application) : AndroidViewModel(application) {
@@ -198,6 +199,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     // accepted, the kitchen's SQLite inbox owns the text until review.
     internal val incomingRecipes = androidx.compose.runtime.mutableStateListOf<String>()
     internal val setup = FirstLaunch(application)
+    internal val undo = UndoPreferences(application)
     private val selection = KitchenSelection(application)
     private var store = KitchenStore(application, runCatching { selection.current() }.getOrNull())
     private var connection: HouseholdConnection? = null
@@ -249,12 +251,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun removeMeal(id: String, done: () -> Unit) = change(done) {
-        writableDatabase.transaction {
-            delete("meals", "id = ?", arrayOf(id))
-            execSQL("UPDATE cook SET mealId = NULL WHERE mealId = ?", arrayOf(id))
-        }
-    }
+    fun removeMeal(meal: PlannedMeal, done: () -> Unit) = deleting(done) { deleteMeal(meal) }
 
     internal fun week(start: LocalDate, state: KitchenState) =
         MealPlanner.shortages(start, state.meals, state.recipes, state.items, store.planner)
@@ -267,20 +264,20 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     fun save(item: Food, wasted: Boolean? = null, done: () -> Unit = {}) = change(done) {
         saveEdit(item, wasted)
     }
-    fun delete(item: Food) = if (item.shopping) removeGroceries(listOf(item)) else change { remove(item) }
-
-    internal fun removeGroceries(rows: List<Food>, done: () -> Unit = {}) = change({
-        mutable.value = mutable.value.copy(removedGroceries = rows)
+    private fun deleting(done: () -> Unit = {}, operation: KitchenStore.() -> Unit) = change({
+        mutable.value.deletion?.let(undo::announce)
         done()
-    }) { changeGroceries(rows, restore = false) }
+    }, operation = operation)
 
-    internal fun undoGroceries() {
-        val removed = mutable.value.removedGroceries
-        if (removed.isNotEmpty()) change { changeGroceries(removed, restore = true) }
+    fun delete(item: Food) = deleting { deleteFood(listOf(item)) }
+
+    internal fun removeGroceries(rows: List<Food>, name: String?, done: () -> Unit) {
+        if (rows.isNotEmpty()) deleting(done) { deleteFood(rows, name) }
     }
 
-    internal fun dismissUndo() {
-        mutable.value = mutable.value.copy(removedGroceries = emptyList())
+    internal fun undoDelete(notice: DeleteNotice) {
+        if (notice != mutable.value.deletion || mutable.value.busy) return
+        change({ undo.dismiss() }) { deletions.undo(this, notice) }
     }
 
     internal fun putAway(review: List<Purchase>, done: () -> Unit) = change(done) { putAway(review) }
@@ -305,7 +302,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
         change({ done(accepted) }) { accepted = enqueueRecipe(text) }
     }
 
-    fun removeRecipe(id: String, onSuccess: () -> Unit) = change(onSuccess) { removeRecipe(id) }
+    fun removeRecipe(recipe: Recipe, onSuccess: () -> Unit) = deleting(onSuccess) { deleteRecipe(recipe) }
 
     private fun change(onSuccess: () -> Unit = {}, sessionOnly: Boolean = false, operation: KitchenStore.() -> Unit) {
         val before = mutable.value
@@ -335,10 +332,11 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     private fun load(db: KitchenStore, rules: Placement): KitchenState {
         val items = db.items()
         val recipes = db.recipes()
-        db.photos.prune(items, recipes)
+        db.photos.prune(items, recipes, retained = db.deletions.photos())
         val plans = recipes.associate { it.id to db.planner.plan(it.ingredients, items) }
         return KitchenState(items, recipes, plans, db.cookSession(), db.meals(), db.outcomes(), placement = rules,
             selected = db.household?.database ?: "local", sharedRecipe = db.nextImport(), communityLinks = db.communityLinks(),
+            deletion = db.deletions.latest,
             pending = if (db.household == null) 0 else CloudSync(db, rules).pending())
     }
 
@@ -355,7 +353,8 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
             return
         }
         connection = channel
-        mutable.value = before.copy(busy = true, syncing = channel != null, syncStatus = null, removedGroceries = emptyList())
+        undo.dismiss()
+        mutable.value = before.copy(busy = true, syncing = channel != null, syncStatus = null)
         viewModelScope.launch {
             try {
                 mutable.value = withContext(Dispatchers.IO) {
@@ -366,7 +365,8 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                         cloudCheck(key.account == previous.account, "ACCOUNT_CHANGED")
                         cloudCheck(key == previous, "WRONG_HOUSEHOLD")
                     }
-                    val db = KitchenStore(getApplication<Application>(), key)
+                    val history = if (previous == key) store.deletions else DeletionHistory(key)
+                    val db = KitchenStore(getApplication<Application>(), key, history)
                     try {
                         if (api != null) CloudSync(db, rules).sync(api)
                         val state = load(db, rules)

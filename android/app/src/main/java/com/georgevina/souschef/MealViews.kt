@@ -2,6 +2,7 @@ package com.georgevina.souschef
 
 import android.app.DatePickerDialog
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.*
@@ -75,7 +76,7 @@ internal fun MealEditor(recipe: Recipe?, day: LocalDate, meal: PlannedMeal?, sta
         }, enabled = !invalid && !state.busy && recipe != null) { Text(if (meal == null) "Add meal" else "Save") }
     }, dismissButton = { TextButton(dismiss) { Text("Cancel") } })
     if (confirm && meal != null) ConfirmRemoval("Remove this meal from the plan?", "Remove", { confirm = false }) {
-        kitchen.removeMeal(meal.id, dismiss)
+        kitchen.removeMeal(meal, dismiss)
     }
 }
 
@@ -122,7 +123,7 @@ internal fun WeekPlanner(state: KitchenState, today: LocalDate, kitchen: Kitchen
             }
             if (state.error) Text("Couldn’t update the plan. Try again.", color = MaterialTheme.colorScheme.error)
             key(first) {
-                LazyColumn(state = scroll, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
+                LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
                     if (needs.count > 0) item {
                         Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(20.dp)) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -149,25 +150,13 @@ internal fun WeekPlanner(state: KitchenState, today: LocalDate, kitchen: Kitchen
                         }
                         items(state.meals.filter { it.day == day }, key = { it.id }) { meal ->
                             val recipe = recipes[meal.recipeId]
-                            Surface(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(listOfNotNull(meal.slot.name, meal.servings?.let { "Serves $it" },
-                                        if (meal.cookedAt != null) "Cooked" else null).joinToString(" · "),
-                                        color = MaterialTheme.colorScheme.primary)
-                                    Text(recipe?.title ?: "Recipe unavailable", style = MaterialTheme.typography.titleLarge)
-                                    if (meal.note.isNotEmpty()) Text(meal.note)
-                                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                        if (recipe != null && meal.cookedAt == null)
-                                            Button({ cook(meal) }, enabled = !state.busy) { Text("Cook meal") }
-                                        if (recipe != null) TextButton({ open(recipe) }) { Text("View recipe") }
-                                        TextButton({ editing = meal.id }) { Text("Edit meal") }
-                                    }
-                                }
-                            }
+                            PlannedMealRow(meal, recipe, state, kitchen, { cook(meal) },
+                                { editing = meal.id }, open)
                         }
                     }
                 }
             }
+            UndoBar(kitchen, state)
         }
     }
     state.meals.find { it.id == replacing }?.let { row ->
@@ -196,6 +185,62 @@ internal fun WeekPlanner(state: KitchenState, today: LocalDate, kitchen: Kitchen
                     }
                 }
             }, confirmButton = { TextButton(::cancel) { Text("Cancel") } })
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun PlannedMealRow(meal: PlannedMeal, recipe: Recipe?, state: KitchenState, kitchen: Kitchen,
+                           cook: () -> Unit, edit: () -> Unit, open: (Recipe) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val canCook = recipe != null && meal.cookedAt == null
+    val readiness = remember(recipe, meal.servings, canCook, state.items) {
+        if (recipe != null && canCook && recipe.ingredients.isNotEmpty())
+            kitchen.preview(recipe, meal.scale(recipe), state.items).label else null
+    }
+    fun remove() = kitchen.removeMeal(meal) {}
+    fun update(next: PlannedMeal) {
+        menu = false
+        kitchen.saveMeal(next)
+    }
+    SwipeActions(!state.busy, ::remove, if (canCook) "Cook" else null, cook) {
+        Surface(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.combinedClickable(enabled = !state.busy, onLongClickLabel = "Meal actions",
+                onLongClick = { menu = true }, onClick = { if (recipe != null) open(recipe) else edit() })
+                .padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    KitchenPhoto(recipe?.photo, 200, Modifier.padding(end = 12.dp).size(56.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(listOfNotNull(meal.slot.name, meal.servings?.let { "Serves $it" },
+                            if (meal.cookedAt != null) "Cooked" else null).joinToString(" · "),
+                            color = MaterialTheme.colorScheme.primary)
+                        Text(recipe?.title ?: "Recipe unavailable", style = MaterialTheme.typography.titleLarge)
+                        if (readiness != null) Text(readiness, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                if (meal.note.isNotEmpty()) Text(meal.note)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    if (canCook) Button(cook, enabled = !state.busy) { Text("Cook meal") }
+                    if (recipe != null) TextButton({ open(recipe) }) { Text("View recipe") }
+                    TextButton(edit) { Text("Edit meal") }
+                }
+            }
+            DropdownMenu(menu, { menu = false }) {
+                if (canCook) DropdownMenuItem({ Text("Cook") }, { menu = false; cook() })
+                DropdownMenuItem({ Text(if (meal.cookedAt == null) "Mark cooked" else "Mark uncooked") }, {
+                    update(meal.copy(cookedAt = if (meal.cookedAt == null) System.currentTimeMillis() else null))
+                })
+                for (slot in MealSlot.entries) if (slot != meal.slot) {
+                    DropdownMenuItem({ Text("Move to ${slot.name}") }, { update(meal.copy(slot = slot)) })
+                }
+                meal.servings?.let { n ->
+                    DropdownMenuItem({ Text("More servings") }, { update(meal.copy(servings = n + 1)) }, enabled = n < 100)
+                    DropdownMenuItem({ Text("Fewer servings") }, { update(meal.copy(servings = n - 1)) }, enabled = n > 1)
+                }
+                HorizontalDivider()
+                DropdownMenuItem({ Text("Remove", color = MaterialTheme.colorScheme.error) }, { menu = false; remove() })
+            }
         }
     }
 }

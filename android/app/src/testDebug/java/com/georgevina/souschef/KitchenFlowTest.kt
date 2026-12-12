@@ -169,7 +169,7 @@ class KitchenFlowTest {
         ui.onNodeWithText("Delete").performScrollTo().performClick()
         ui.onNodeWithText("Remove").performScrollTo().performClick()
         await("What do you need?")
-        ui.onNodeWithContentDescription("Dismiss undo").performClick()
+        ui.onNodeWithContentDescription("Dismiss undo").assertDoesNotExist()
         ui.onNodeWithContentDescription("Settings").performClick()
         tap("Household")
         ui.onNodeWithText("Open CloudKit test").assertExists()
@@ -181,7 +181,155 @@ class KitchenFlowTest {
         await("0 of $count bought")
     }
 
+    private fun enableUndo() {
+        ui.onNodeWithContentDescription("Settings").performClick()
+        val button = ui.onNodeWithText("Undo button after deleting")
+        button.performScrollTo().assertIsOff().performClick()
+        button.assertIsOn()
+        ui.onNodeWithContentDescription("Back").performClick()
+    }
+
+    @Test fun shakeRestoresOnlyAfterConfirmationAndStopsListeningWhenPaused() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val sensors = org.robolectric.Shadows.shadowOf(ui.activity.getSystemService(android.hardware.SensorManager::class.java))
+        val sensor = org.robolectric.shadows.ShadowSensor.newInstance(android.hardware.Sensor.TYPE_ACCELEROMETER)
+        sensors.addSensor(sensor)
+        val before = sensors.listeners.toSet()
+        val row = Food(name = "Basil")
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.runOnIdle { kitchen.undo.listen(true); kitchen.save(row) }
+        ready()
+        assertEquals(before, sensors.listeners.toSet())
+        ui.runOnIdle { kitchen.delete(row) }
+        ready()
+        val active = (sensors.listeners.toSet() - before).single()
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        assertEquals(false, sensors.hasListener(active))
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        ui.waitForIdle()
+        fun shake() = ui.runOnIdle {
+            for ((i, x) in listOf(0f, 28f, -28f, 28f, -28f).withIndex()) {
+                val event = org.robolectric.shadows.SensorEventBuilder.newBuilder()
+                    .setSensor(sensor).setValues(floatArrayOf(x, 0f, 9.8f))
+                    .setTimestamp(100_000_000L * i).build()
+                sensors.sendSensorEventToListeners(event)
+            }
+        }
+        shake()
+        await("Bring back Basil?")
+        tap("Cancel")
+        await("What’s in your kitchen?")
+        shake()
+        tap("Undo delete")
+        await("Basil")
+        ready()
+        assertEquals(before, sensors.listeners.toSet())
+        ui.runOnIdle { kitchen.undo.listen(false); kitchen.delete(row) }
+        ready()
+        await("What’s in your kitchen?")
+    }
+
+    @Test fun pantryButtonTimesOutAndUndoRestoresRecipeWithScheduledMeal() {
+        enableUndo()
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val row = Food(name = "Basil")
+        val recipe = Recipe(title = "Weekend bread")
+        val meal = PlannedMeal(recipe.id, java.time.LocalDate.now())
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.runOnIdle { kitchen.save(row) }
+        ready()
+        ui.runOnIdle { kitchen.delete(row) }
+        await("Deleted Basil")
+        ui.mainClock.advanceTimeBy(5500)
+        ui.onNodeWithText("Undo").assertDoesNotExist()
+        ui.runOnIdle { kitchen.saveRecipe(recipe) }
+        ready()
+        ui.runOnIdle { kitchen.saveMeal(meal) }
+        ready()
+        val saved = kitchen.state.value.meals.single { it.id == meal.id }
+        tap("Recipes")
+        tap("Weekend bread")
+        ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
+        tap("Delete")
+        await("Deleted Weekend bread")
+        assertEquals(0, kitchen.state.value.meals.size)
+        tap("Undo")
+        await("Weekend bread")
+        assertEquals(listOf(saved), kitchen.state.value.meals)
+        ui.onNodeWithText("Undo").assertDoesNotExist()
+        ui.runOnIdle { kitchen.undo.showButton(false); kitchen.removeRecipe(kitchen.state.value.recipes.single { it.id == recipe.id }) {} }
+        ready()
+    }
+
+    @Test fun pantrySwipeAndLongPressPreserveExpiredFoodOutcomeAndUndo() {
+        enableUndo()
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val row = Food(name = "Avocados", expires = java.time.LocalDate.now().minusDays(1))
+        ui.runOnIdle { kitchen.save(row) }
+        await(row.name)
+        ui.onNodeWithText(row.name).performTouchInput { swipeLeft() }
+        await("What happened to Avocados?")
+        tap("Cancel")
+        ui.onNodeWithText(row.name).performTouchInput { longClick() }
+        tap("Delete")
+        tap("Thrown away")
+        await("Out")
+        assertEquals(true, kitchen.state.value.outcomes.any { it.name == row.name && it.wasted })
+        ui.onNodeWithText("Undo").assertDoesNotExist()
+        ui.onNodeWithText(row.name).performTouchInput { swipeLeft() }
+        await("Deleted Avocados")
+        tap("Undo")
+        await(row.name)
+        await("Out")
+        ui.onNodeWithText(row.name).performTouchInput { swipeRight() }
+        await("1 each")
+        ui.runOnIdle {
+            kitchen.undo.showButton(false)
+            kitchen.delete(kitchen.state.value.items.single { it.id == row.id })
+        }
+        await("What’s in your kitchen?")
+    }
+
+    @Test fun quickRecipeAndMealActionsRestoreTheLatestSlotAndServingCount() {
+        enableUndo()
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val recipe = Recipe(title = "Test rice")
+        val meal = PlannedMeal(recipe.id, MealPlanner.start(java.time.LocalDate.now()), servings = 2)
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.runOnIdle { kitchen.saveRecipe(recipe) }
+        ready()
+        ui.runOnIdle { kitchen.saveMeal(meal) }
+        ready()
+        tap("Cook")
+        tap("Meal plan")
+        await(recipe.title)
+        ui.onNodeWithText(recipe.title).performTouchInput { longClick() }
+        tap("Move to Lunch")
+        await("Lunch · Serves 2")
+        ui.onNodeWithText(recipe.title).performTouchInput { longClick() }
+        tap("More servings")
+        await("Lunch · Serves 3")
+        ui.onNodeWithText(recipe.title).performTouchInput { swipeLeft() }
+        await("Deleted the planned meal")
+        tap("Undo")
+        await("Lunch · Serves 3")
+        ui.onNodeWithContentDescription("Back to Cook").performClick()
+        tap("Recipes")
+        await(recipe.title)
+        ui.onNodeWithText(recipe.title).performTouchInput { longClick() }
+        tap("Favorite")
+        ready()
+        assertEquals(true, kitchen.state.value.recipes.single { it.id == recipe.id }.favorited)
+        ui.onNodeWithText(recipe.title).performTouchInput { longClick() }
+        tap("Delete")
+        await("Deleted Test rice")
+        assertEquals(false, kitchen.state.value.meals.any { it.id == meal.id })
+        ui.runOnIdle { kitchen.undo.showButton(false) }
+    }
+
     @Test fun shoppingCartBulkDeleteUndoAndAisleFiltering() {
+        enableUndo()
         tap("Shopping")
         await("What do you need?")
         quickAdd("2 cups milk", 1)
@@ -225,6 +373,9 @@ class KitchenFlowTest {
         tap("Delete (2)")
         tap("Delete")
         await("What do you need?")
+        ui.onNodeWithContentDescription("Dismiss undo").performClick()
+        ui.onNodeWithText("Undo").assertDoesNotExist()
+        ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java].undo.showButton(false) }
     }
 
     @Config(sdk = [34], qualifiers = "w820dp-h1180dp")

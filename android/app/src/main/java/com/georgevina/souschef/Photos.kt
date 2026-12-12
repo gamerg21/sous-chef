@@ -45,9 +45,11 @@ internal class Photos(private val db: SQLiteDatabase) {
         if (found != 1) throw android.database.SQLException("Missing image")
     }
 
-    fun prune(items: List<Food>, recipes: List<Recipe>, now: Long = System.currentTimeMillis()) {
+    fun prune(items: List<Food>, recipes: List<Recipe>, now: Long = System.currentTimeMillis(),
+              retained: Set<String> = emptySet()) {
         val live = items.mapNotNullTo(mutableSetOf()) { it.photo }
         recipes.mapNotNullTo(live) { it.photo }
+        live.addAll(retained)
         val unused = db.rawQuery("SELECT digest FROM photos WHERE staged IS NULL OR staged < ?",
             arrayOf((now - 86_400_000).toString())).use { cursor ->
             buildList { while (cursor.moveToNext()) if (cursor.getString(0) !in live) add(cursor.getString(0)) }
