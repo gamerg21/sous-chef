@@ -32,7 +32,12 @@ class PublishingFlowTest {
     private fun await(label: String) {
         ui.waitUntil(10_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
     }
-    private fun tap(label: String) { await(label); ui.onNodeWithText(label).performClick() }
+    private fun tap(label: String) {
+        // The account and publication flows can deliver their results in different frames.
+        val ready = hasText(label) and hasClickAction() and isEnabled()
+        ui.waitUntil(10_000) { ui.onAllNodes(ready).fetchSemanticsNodes().size == 1 }
+        ui.onNode(ready).performClick()
+    }
 
     @Test fun optOutUpdateUnpublishCancelAndConfirm() {
         val app = ui.activity.application

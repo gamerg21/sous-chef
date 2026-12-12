@@ -17,3 +17,12 @@ internal fun SQLiteDatabase.beforeLabels() = transaction {
     execSQL("INSERT INTO food ($columns) SELECT $columns FROM populated_food")
     execSQL("DROP TABLE populated_food")
 }
+
+// Keep all version 9 links and the trigger when rebuilding a fixture.
+internal fun SQLiteDatabase.beforeCommunityUpdates() = transaction {
+    execSQL("DROP TRIGGER unlink_community")
+    execSQL("ALTER TABLE community_links RENAME TO upgraded_links")
+    addCommunityLinks()
+    execSQL("INSERT INTO community_links SELECT origin,remote,revision,recipe FROM upgraded_links")
+    execSQL("DROP TABLE upgraded_links")
+}

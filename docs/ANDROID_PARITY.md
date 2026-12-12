@@ -15,7 +15,7 @@ requires a provisioned site and live verification.
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | AI recategorization and physical folding layout checks |
-| Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, block and hide, custom HTTPS service | Apple-only accounts, live login and recovery, save counts, reporting, moderation tools and saved-copy revision updates |
+| Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, block and hide, custom HTTPS service | Apple-only accounts, live login and recovery, reporting and moderation tools |
 | Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer and a gated Chrome Custom Tab connection | Hosted verification and live native guest sign-in, production authentication, background delivery, roles, share management, server connection and migration |
 | Platform integrations | Android share sheet for recipe text, native date picker, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four launcher shortcuts and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen equivalents, voice actions and background household refresh |
 
@@ -196,6 +196,18 @@ requires a provisioned site and live verification.
   consent, visibility, opting out of the URL, updates and removal. Live
   publishing, cross-device iOS edits and companion-server publishing
   remain unverified.
+- SQLite schema 10 adds the cook ID and skipped revision to device-local
+  Community links. Existing links retain their IDs and acquire a cook ID
+  on update. After guideline acceptance, revision checks send public IDs
+  in batches of 100. Save counts use a service-specific installation hash
+  without a bearer token. Failures leave the offline copy usable.
+- The Pixel saved a fictional recipe in a disposable kitchen, skipped
+  revision 2 and applied revision 3 against the isolated service. After
+  reopening, the note, favorite, nutrition, cooking date and ingredient
+  mapping remained. The service counted two save requests once. Local
+  tests cover populated schema 9 upgrades, rollback, edits during download,
+  switching kitchens, active cooking, dismissal, undo, cancel and retry.
+  This test used no live account or CloudKit connection.
 - SQLite schema 9 adds nullable nutrition and product JSON to pantry rows.
   Upgrade tests start with populated version 8 stock. Native test sync maps
   both byte fields and preserves the original UTF-8 on unrelated changes.

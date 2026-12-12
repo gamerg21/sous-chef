@@ -122,7 +122,8 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
             val saved = rememberSaveableStateHolder()
             val current = state.session?.takeIf { it.showing }
             val cooking = current?.let { session -> state.recipes.find { it.id == session.recipeId } }
-            LifecycleResumeEffect(Unit) {
+            LifecycleResumeEffect(state.copies.isNotEmpty()) {
+                if (state.copies.isNotEmpty()) kitchen.updates.check()
                 kitchen.refreshTimers()
                 onPauseOrDispose {}
             }

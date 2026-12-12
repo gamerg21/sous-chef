@@ -5,14 +5,12 @@ import androidx.core.database.sqlite.transaction
 
 data class DeleteNotice(val name: String, val token: String = newId())
 
-internal data class SavedPublication(val origin: String, val remote: String, val revision: Long)
-
 internal data class DeletedRows(
     val notice: DeleteNotice,
     val items: List<Food> = emptyList(),
     val recipe: Recipe? = null,
     val meals: List<PlannedMeal> = emptyList(),
-    val publication: SavedPublication? = null,
+    val publication: CommunityCopy? = null,
     val missingRecipe: Boolean = false,
 )
 
@@ -69,9 +67,7 @@ internal fun KitchenStore.deleteMeal(meal: PlannedMeal) = deletions.delete(this)
 internal fun KitchenStore.deleteRecipe(recipe: Recipe) = deletions.delete(this) {
     if (recipes().find { it.id == recipe.id } != recipe) throw SQLException("Recipe changed")
     val linked = meals().filter { it.recipeId == recipe.id }
-    val publication = readableDatabase.rawQuery(
-        "SELECT origin,remote,revision FROM community_links WHERE recipe=?", arrayOf(recipe.id)
-    ).use { if (it.moveToFirst()) SavedPublication(it.getString(0), it.getString(1), it.getLong(2)) else null }
+    val publication = communityCopies().values.firstOrNull { it.recipe == recipe.id }
     removeRecipe(recipe.id)
     DeletedRows(DeleteNotice(recipe.title), recipe = recipe, meals = linked, publication = publication)
 }
@@ -102,8 +98,8 @@ private fun KitchenStore.restoreDeletion(entry: DeletedRows) = writableDatabase.
         recipeIds.add(recipe.id)
         // The user may have saved a new copy since deleting this one.
         entry.publication?.let {
-            execSQL("INSERT OR IGNORE INTO community_links(origin,remote,revision,recipe) VALUES(?,?,?,?)",
-                arrayOf<Any>(it.origin, it.remote, it.revision, recipe.id))
+            execSQL("INSERT OR IGNORE INTO community_links(origin,remote,revision,recipe,dismissed,author) VALUES(?,?,?,?,?,?)",
+                arrayOf<Any>(it.origin, it.remote, it.revision, recipe.id, it.dismissed, it.author))
         }
     }
     for (meal in entry.meals) {

@@ -65,7 +65,7 @@ internal fun SQLiteDatabase.foodRows(): List<Food> = rawQuery(
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
 internal class KitchenStore(context: Context, val household: HouseholdKey? = null,
                             val deletions: DeletionHistory = DeletionHistory(household)) :
-    SQLiteOpenHelper(context, household?.database ?: "kitchen.db", null, 9) {
+    SQLiteOpenHelper(context, household?.database ?: "kitchen.db", null, 10) {
     val photos by lazy { Photos(writableDatabase) }
     internal val planner by lazy { CookingPlanner(IngredientMatch(context.assets)) }
 
@@ -86,6 +86,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
         db.addRecipeInbox()
         db.addCommunityLinks()
         db.addFoodLabels()
+        db.addCommunityUpdates()
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -102,6 +103,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
         if (oldVersion < 7) db.addRecipeInbox()
         if (oldVersion < 8) db.addCommunityLinks()
         if (oldVersion < 9) db.addFoodLabels()
+        if (oldVersion < 10) db.addCommunityUpdates()
     }
 
     private fun SQLiteDatabase.addFoodLabels() {
@@ -192,7 +194,7 @@ data class KitchenState(
     val syncStatus: String? = null,
     val syncing: Boolean = false,
     val sharedRecipe: SharedRecipe? = null,
-    val communityLinks: Map<Pair<String, String>, String> = emptyMap(),
+    val copies: Map<Pair<String, String>, CommunityCopy> = emptyMap(),
     val deletion: DeleteNotice? = null,
 )
 
@@ -203,7 +205,15 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     internal val incomingRecipes = androidx.compose.runtime.mutableStateListOf<String>()
     internal val setup = FirstLaunch(application)
     internal val community by lazy {
-        CommunityAccount(CommunityConfig(application), CommunityVault(application), viewModelScope)
+        CommunityAccount(communityConfig, CommunityVault(application), viewModelScope)
+    }
+    internal val communityConfig = CommunityConfig(application)
+    internal val updates by lazy {
+        CommunityUpdates(viewModelScope, communityConfig, { state.value },
+            { origin -> CommunityClient(origin, application.cacheDir) }) { update, detail, done ->
+            if (state.value.busy) done(false)
+            else change({ done(true) }, onFailure = { done(false) }) { resolveUpdate(update, detail) }
+        }
     }
     internal val undo = UndoPreferences(application)
     private val selection = KitchenSelection(application)
@@ -306,9 +316,21 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
             this@change.saveRecipe(recipe.copy(updatedAt = System.currentTimeMillis()))
         }
     }
-    internal fun savePublication(detail: PublishedRecipe, open: (String) -> Unit) {
+    internal fun savePublication(detail: PublishedRecipe, client: CommunityClient, open: (String) -> Unit) {
+        if (client.origin != detail.origin || communityConfig.origin != detail.origin) return
+        val existing = state.value.copies[detail.origin to detail.listing.id]
+        if (existing != null) { open(existing.recipe); return }
         var id = ""
-        change({ open(id) }) { id = copyPublication(detail) }
+        change({
+            // The kitchen transaction has finished. A lost acknowledgement
+            // does not undo the local save or keep the recipe from opening.
+            viewModelScope.launch(Dispatchers.IO) {
+                try { client.countSave(detail.listing.id, communityConfig) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { /* Best effort, no queued writes. */ }
+            }
+            open(id)
+        }) { id = copyPublication(detail) }
     }
 
     internal fun saveImport(recipe: Recipe, sharedId: String?, onSuccess: () -> Unit) =
@@ -323,7 +345,8 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
 
     fun removeRecipe(recipe: Recipe, onSuccess: () -> Unit) = deleting(onSuccess) { deleteRecipe(recipe) }
 
-    private fun change(onSuccess: () -> Unit = {}, sessionOnly: Boolean = false, operation: KitchenStore.() -> Unit) {
+    private fun change(onSuccess: () -> Unit = {}, sessionOnly: Boolean = false,
+                       onFailure: (() -> Unit)? = null, operation: KitchenStore.() -> Unit) {
         val before = mutable.value
         if (before.busy) return
         mutable.value = before.copy(busy = true)
@@ -345,9 +368,11 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                 }
                 onSuccess()
             } catch (_: org.json.JSONException) {
-                mutable.value = before.copy(busy = false, error = true)
+                mutable.value = before.copy(busy = false, error = onFailure == null)
+                onFailure?.invoke()
             } catch (_: android.database.SQLException) {
-                mutable.value = before.copy(busy = false, error = true)
+                mutable.value = before.copy(busy = false, error = onFailure == null)
+                onFailure?.invoke()
             }
         }
     }
@@ -358,7 +383,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
         db.photos.prune(items, recipes, retained = db.deletions.photos())
         val plans = recipes.associate { it.id to db.planner.plan(it.ingredients, items) }
         return KitchenState(items, recipes, plans, db.cookSession(), db.meals(), db.outcomes(), placement = rules,
-            selected = db.household?.database ?: "local", sharedRecipe = db.nextImport(), communityLinks = db.communityLinks(),
+            selected = db.household?.database ?: "local", sharedRecipe = db.nextImport(), copies = db.communityCopies(),
             deletion = db.deletions.latest,
             pending = if (db.household == null) 0 else CloudSync(db, rules).pending())
     }

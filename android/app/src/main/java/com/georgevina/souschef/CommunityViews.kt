@@ -65,16 +65,29 @@ internal fun CommunityPreferences(account: CommunityAccount) {
 @Composable
 internal fun CommunityScreen(state: KitchenState, kitchen: Kitchen, open: (String) -> Unit) {
     val context = LocalContext.current
-    val config = remember { CommunityConfig(context) }
+    val config = kitchen.communityConfig
     val account = kitchen.community
     val status by account.state.collectAsStateWithLifecycle()
     val origin = status.origin
     Column {
         AccountButton(account)
+        var accepted by remember(origin) { mutableStateOf(config.accepted(origin)) }
+        if (!accepted) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Guidelines(guest = status.profile == null) {
+                    config.accept(origin)
+                    status.publisher?.let { account.links.agree(it) }
+                    accepted = true
+                }
+            }
+            return@Column
+        }
+        LaunchedEffect(origin, state.selected) { kitchen.updates.check() }
         val viewer = status.profile?.id
         val client = remember(origin, viewer) {
             val social = viewer?.let { id -> CommunitySocial(id) { path, body -> account.post(origin, id, path, body) } }
-            CommunityClient(origin, context.cacheDir, social) { account.read(origin, it) }
+            CommunityClient(origin, context.cacheDir, social, CommunityHttp) { account.read(origin, it) }
         }
         val share by account.share.collectAsStateWithLifecycle()
         key(origin) { CommunityBrowser(state, kitchen, client, config, share, open) }
@@ -171,6 +184,9 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
         return
     }
 
+    if (state.copies.isNotEmpty()) {
+        key(filters) { CommunityUpdatesBanner(kitchen.updates, state, config) }
+    }
     val visible = rows.filterNot { it.author.id in blocked || it.id in hidden }
     LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -210,7 +226,7 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
             }
         }
         items(visible, key = { it.id }) { publication ->
-            val saved = state.communityLinks[client.origin to publication.id]
+            val saved = state.copies[client.origin to publication.id]
             PublicationCard(publication, state.items, saved != null, social, ::update) { selected = publication.id }
         }
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -305,13 +321,13 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
     }
-    val saved = state.communityLinks[client.origin to id]
+    val saved = state.copies[client.origin to id]?.recipe
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TextButton(back, enabled = !state.busy) { Text("Back to recipes") }
         Spacer(Modifier.weight(1f))
         if (saved != null) Button({ open(saved) }) { Text("Open saved copy") }
         else result?.let { data ->
-            Button({ kitchen.savePublication(data, open) }, enabled = !state.busy) { Text("Save recipe") }
+            Button({ kitchen.savePublication(data, client, open) }, enabled = !state.busy) { Text("Save recipe") }
         }
     }
     if (failed) CommunityError { retry++ }

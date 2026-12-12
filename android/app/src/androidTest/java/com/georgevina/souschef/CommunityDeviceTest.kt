@@ -42,6 +42,74 @@ class CommunityDeviceTest {
         assertFalse(KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(alias))
     }
 
+    // A fresh synthetic CloudKit cache, never the selected kitchen. The
+    // fixture author changes the recipe on each revisions request.
+    private suspend fun savedCopyFlow(config: CommunityConfig, wire: CommunityTransport,
+                                      first: PublishedRecipe) = coroutineScope {
+        val guest = HouseholdKey(newId(), newId(), "SousChefAndroidTest", true, "development")
+        check(!app.getDatabasePath(guest.database).exists())
+        val client = CommunityClient(origin, app.cacheDir, publicTransport = wire) { url ->
+            val reply = wire.send(okhttp3.Request.Builder().url(url).build())
+            check(reply.status == 200)
+            reply.data
+        }
+        config.accept(origin)
+        val id = first.listing.id
+        try {
+            val saved = KitchenStore(app, guest).use { db ->
+                val local = db.copyPublication(first)
+                val copy = db.recipes().single { it.id == local }
+                val edited = copy.copy(title = "Personal jam", favorited = true, notes = "DO_NOT_SHARE",
+                    lastCookedAt = 123L, caloriesKcal = 80.0,
+                    ingredients = listOf(copy.ingredients.single().copy(mappingLabel = "DO_NOT_SHARE")))
+                db.saveRecipe(edited)
+                edited
+            }
+            assertEquals(1, client.countSave(id, config))
+            assertEquals(1, client.countSave(id, config))
+            KitchenStore(app, guest).use { db ->
+                fun read() = KitchenState(selected = guest.database, recipes = db.recipes(), copies = db.communityCopies())
+                var state = read()
+                val updates = CommunityUpdates(this, config, { state }, { client }) { update, detail, done ->
+                    db.resolveUpdate(update, detail)
+                    state = read()
+                    done(true)
+                }
+                suspend fun ready() = withTimeout(10000) {
+                    updates.changes.first { !it.checking && it.working == null }
+                }
+                updates.check(now = 0)
+                val skipped = ready().pending(state, config).single()
+                assertEquals(2, skipped.latest)
+                updates.resolve(skipped, replace = false)
+                assertTrue(ready().pending(state, config).isEmpty())
+                assertEquals(saved, state.recipes.single())
+                assertEquals(2, state.copies.values.single().dismissed)
+                updates.check(now = 899999)
+                assertTrue(ready().pending(state, config).isEmpty())
+                updates.check(now = 900000)
+                val newer = ready().pending(state, config).single()
+                assertEquals(3, newer.latest)
+                updates.resolve(newer, replace = true)
+                assertTrue(ready().pending(state, config).isEmpty())
+            }
+            KitchenStore(app, guest).use { db ->
+                val copy = db.recipes().single()
+                assertEquals(saved.id, copy.id)
+                assertEquals("Spiced pear jam", copy.title)
+                assertEquals(saved.notes, copy.notes)
+                assertEquals(saved.lastCookedAt, copy.lastCookedAt)
+                assertEquals(saved.caloriesKcal, copy.caloriesKcal)
+                assertTrue(copy.favorited)
+                assertEquals("DO_NOT_SHARE", copy.ingredients.last().mappingLabel)
+                assertEquals("Ginger", copy.ingredients.first().name)
+                assertEquals(3, db.communityCopies().values.single().revision)
+                assertEquals(0, db.communityCopies().values.single().dismissed)
+            }
+        } finally { app.deleteDatabase(guest.database) }
+        assertFalse(app.getDatabasePath(guest.database).exists())
+    }
+
     // Optional adb reverse to the in-memory Convex test harness. The adapter
     // is present in the instrumentation APK only. Never use real accounts.
     @Test fun isolatedPasswordSessionAndProfile() = runBlocking {
@@ -114,6 +182,7 @@ class CommunityDeviceTest {
             assertFalse(social.like(detail.listing).liked)
             assertFalse(social.follow(cook, false).followed)
             assertTrue(client.page(Feed("following")).rows.isEmpty())
+            savedCopyFlow(config, wire, detail)
             val owner = requireNotNull(reopened.ready().publisher)
             reopened.links.agree(owner)
             val picture = PhotoCodec.encode(Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {

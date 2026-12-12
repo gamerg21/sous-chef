@@ -96,6 +96,12 @@ internal class CommunityAccount(
         }
     }
 
+    fun acceptGuidelines(owner: Publisher) {
+        if (owner != state.value.publisher) return
+        config.accept(owner.origin)
+        links.agree(owner)
+    }
+
     fun select(origin: String, address: String) = change(origin) {
         check(connection == null)
         config.select(address)

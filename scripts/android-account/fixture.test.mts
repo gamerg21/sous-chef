@@ -26,6 +26,8 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
   const writes = ['/api/v2/me', '/api/v2/me/profile', '/api/v1/account/delete', '/api/v2/follow',
     '/api/v2/feed/following', '/api/v2/like', '/api/v2/made', '/api/v2/made/delete',
     '/api/v1/publish', '/api/v1/unpublish', '/api/v2/me/recipes'];
+  const revisions = '/api/v2/revisions?ids=' + id;
+  let revision = 1;
   const calls: string[] = [];
   type Frame = { method: string; path: string; body: string; authorization?: string };
   async function handle({ method, path, body, authorization }: Frame) {
@@ -54,6 +56,28 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
       if (name !== 'auth:signOut') throw new Error();
       await login.action(api.auth.signOut, {});
       return { status: 200, data: { status: 'success', value: null } };
+    }
+    if (!authorization && (path === '/api/v2/save' || path === revisions || path === reads[1])) {
+      if (path === '/api/v2/save') {
+        expect(method).toBe('POST');
+        expect(JSON.parse(body)).toEqual({ id, clientKey: expect.stringMatching(/^[0-9a-f]{64}$/) });
+      } else {
+        expect(method).toBe('GET');
+        if (path === revisions) {
+          revision++;
+          await backend.mutation(internal.hub.publish, {
+            userId: author, id, visibility: 'public', snapshot: {
+              version: 1, title: revision === 2 ? 'Revised pear jam' : 'Spiced pear jam',
+              ingredients: [{ name: 'Ginger' }, { name: 'Pears', quantity: 3 }],
+              tags: ['Jam'], steps: [{ text: 'Grate ginger.' }, { text: 'Simmer.' }],
+            },
+          });
+        }
+      }
+      calls.push(path);
+      const reply = await backend.fetch(path, { method, headers: { 'Content-Type': 'application/json' },
+        body: method === 'GET' ? undefined : body });
+      return { status: reply.status, data: await reply.json() };
     }
     if (!authorization || !(method === 'GET' ? reads.includes(path) : method === 'POST' && writes.includes(path)))
       throw new Error();
@@ -111,9 +135,12 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
       '/api/v2/me/profile', '/api/v2/me', 'auth:signIn', 'hub:issueToken', 'auth:signOut',
       '/api/v2/me', reads[0], '/api/v2/follow', '/api/v2/feed/following', '/api/v2/like', reads[1],
       '/api/v2/made', reads[2], '/api/v2/made', reads[1], '/api/v2/made/delete', '/api/v2/like',
-      '/api/v2/follow', '/api/v2/feed/following', '/api/v1/publish', '/api/v2/me/recipes', reads[0],
+      '/api/v2/follow', '/api/v2/feed/following', '/api/v2/save', '/api/v2/save', revisions, revisions,
+      reads[1], '/api/v1/publish', '/api/v2/me/recipes', reads[0],
       '/api/v1/publish', '/api/v2/me/recipes', reads[0], '/api/v1/unpublish', '/api/v2/me/recipes',
       reads[0], '/api/v1/account/delete']);
+    expect(revision).toBe(3);
+    expect(await backend.run(ctx => ctx.db.query('hubSaves').collect())).toHaveLength(1);
     const users = await backend.run(ctx => ctx.db.query('users').collect());
     expect(users.map(user => user._id)).toEqual([author]);
     expect(await backend.run(ctx => ctx.db.query('hubMade').first())).toBeNull();

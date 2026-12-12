@@ -29,7 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-private fun ShareDialog(title: String, busy: Boolean, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun ShareDialog(title: String, busy: Boolean, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = { if (!busy) close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.widthIn(max = 580.dp).fillMaxWidth().padding(12.dp), shape = MaterialTheme.shapes.extraLarge) {
             Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
@@ -54,14 +54,15 @@ internal fun ConfirmUnpublish(title: String, dismiss: () -> Unit, confirm: () ->
 }
 
 @Composable
-private fun Guidelines(agree: () -> Unit) {
+internal fun Guidelines(guest: Boolean = false, agree: () -> Unit) {
     val links = LocalUriHandler.current
     SectionTitle("Community guidelines")
     Text("Share recipes you have the right to publish. Anyone who can open your recipe can save a copy.")
     Text("No hateful, harassing, sexual, violent or illegal content. No spam, scams or misleading food safety advice.")
     Text("Moderators can remove recipes and ban cooks who break the rules.")
     TextButton({ links.openUri("https://souschefkitchen.app/community-guidelines/") }) { Text("Read the full guidelines") }
-    Button(agree, Modifier.fillMaxWidth()) { Text("Agree and continue") }
+    Text("By continuing, you agree to the guidelines. Saved recipes are checked for updates using their Community IDs. Saves count once per installation.")
+    Button(agree, Modifier.fillMaxWidth()) { Text(if (guest) "Browse without an account" else "Agree and continue") }
 }
 
 @Composable
@@ -126,7 +127,7 @@ internal fun ShareRecipeForm(account: CommunityAccount, recipe: Recipe, selected
                     Text("Sign in to publish. You can browse and save recipes without an account.")
                     AccountButton(account)
                 } else if (!agreed) {
-                    Guidelines { account.links.agree(owner); agreed = true }
+                    Guidelines { account.acceptGuidelines(owner); agreed = true }
                 } else {
                     Text("Published as ${status.profile?.name}", fontWeight = FontWeight.SemiBold)
                     Text(owner.origin, style = MaterialTheme.typography.bodySmall)

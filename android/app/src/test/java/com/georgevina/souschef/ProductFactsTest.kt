@@ -80,17 +80,18 @@ class ProductFactsTest {
         assertEquals("Beverages", ProductParser.category(listOf("en:fruits-based-foods", "en:fruit-juices")))
     }
 
-    @Test fun eightToNinePreservesFoodAndCloudProjectionRetainsOriginalBytes() {
+    @Test fun schemaEightUpgradePreservesFoodAndCloudProjectionRetainsOriginalBytes() {
         val stock = Food(name = "Oats", barcode = "00000000", quantity = "0.250".toBigDecimal(), unit = "kg")
         KitchenStore(app).use { db ->
             db.save(stock)
+            db.writableDatabase.beforeCommunityUpdates()
             db.writableDatabase.beforeLabels()
             db.writableDatabase.version = 8
         }
         val updated = stock.copy(nutritionJSON = nutrition, foodFactsJSON = facts)
         KitchenStore(app).use { db ->
             assertEquals(stock, db.items().single())
-            assertEquals(9, db.readableDatabase.version)
+            assertEquals(10, db.readableDatabase.version)
             db.saveEdit(updated)
         }
         KitchenStore(app).use { db -> assertEquals(updated, db.items().single()) }

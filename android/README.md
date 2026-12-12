@@ -20,11 +20,23 @@ Uninstalling deletes the local kitchen.
   days ahead to look. The same window applies to Pantry and Cook. The
   daily reminder is optional. It includes items through the day after
   expiry and opens **Use soon**. Android may delay delivery.
-- **Community** browses public recipes without an account. Search by text,
-  filter by tag or cook, or switch between New, Trending and Most liked.
+- In **Community**, review the guidelines for the selected service. Choose
+  **Browse without an account** for guest access. Search by text, filter
+  by tag or cook, or switch between New, Trending and Most liked.
   Tap a card for ingredients, steps and tips. **Save recipe** creates an
   editable copy in the selected kitchen. **Open saved copy** preserves any
   changes. Open the copy from **Recipes** when offline.
+  After saving, Android sends the public recipe ID and an installation
+  identifier hashed separately for each service to count saves. This
+  request omits your account token. A failed request leaves your copy intact.
+- When Community opens or the app resumes, Android checks saved recipe IDs
+  for updates in batches of up to 100. Successful checks are limited to
+  once every 15 minutes per active kitchen and service. Use **Community →
+  Recipe updates → Check for updates** to refresh manually.
+- Open the update banner or your saved recipe. **Not now** skips just that
+  version. **Update → Replace my copy** replaces edits to the listed fields,
+  including ingredients and steps. Your notes, nutrition, favorite, cooking
+  history and meal links stay. Finish cooking the recipe before updating it.
 - **Settings → Community** manages blocked cooks, hidden recipes and a
   custom public HTTPS service. Clear the address to restore the default.
   Requests include searches and public content identifiers. Photos can
@@ -235,9 +247,11 @@ routes requests to the isolated service and uses a unique Android
 Keystore alias and preferences file. The test checks sign-in, social
 actions, publishing an unlisted recipe with a photo, updating the same
 publication to public, taking it down, reopening and account deletion.
-The service checks the posted fields and photo cleanup. The test skips
-the remote exchange when
-`accountFixture` is absent. It does not test public HTTPS or email delivery.
+The service checks the posted fields and photo cleanup. A disposable
+kitchen also saves a second cook’s recipe, skips one revision, applies
+the next and reopens the updated copy with private fields intact. The
+service checks that two save requests count once. The test skips the
+remote exchange when `accountFixture` is absent. It does not test public HTTPS or email delivery.
 
 ## CloudKit on a test phone
 

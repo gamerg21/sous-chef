@@ -66,6 +66,14 @@ internal class CommunityAccess(val origin: String, private val transport: Commun
         return transport.send(builder.build())
     }
 
+    fun recordSave(id: String, clientKey: String): Int {
+        require(clientKey.matches(Regex("[a-f0-9]{64}")) && id.matches(Regex("[a-zA-Z0-9_-]{1,256}")))
+        val url = service.newBuilder().addPathSegments("api/v2/save").build()
+        val reply = request(url, JSONObject().put("id", id).put("clientKey", clientKey))
+        if (reply.status !in 200..299) throw IOException()
+        return reply.data.getInt("saveCount").also { require(it > 0) }
+    }
+
     private fun action(path: String, arguments: JSONObject, token: String? = null): Any? {
         val host = auth ?: throw CommunityProblem("Account access requires a matching Community service.")
         val envelope = JSONObject().put("path", path).put("format", "convex_encoded_json")
