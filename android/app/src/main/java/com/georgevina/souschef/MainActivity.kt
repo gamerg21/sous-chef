@@ -239,9 +239,9 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         }
         editing?.let { id ->
             val original = state.items.find { it.id == id }
-            if (state.placement != null && (id == "new" || original != null)) {
+            if (state.placement != null && (id == "new" || id == "scan" || original != null)) {
                 FoodEditor(original, shopping, if (shopping) null else filter, state, today,
-                    dismiss = { editing = null },
+                    startScanning = id == "scan", dismiss = { editing = null },
                     save = { item, wasted ->
                         kitchen.save(item, wasted) {
                             if (!shopping) { query = ""; soon = false; if (filter != null) filter = item.place }
@@ -319,6 +319,9 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         Text(page.name, Modifier.weight(1f).padding(vertical = 12.dp),
                             style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif,
                             fontWeight = FontWeight.Bold)
+                        if (page == Page.Pantry) IconButton({ editing = "scan" }, enabled = ready) {
+                            Icon(painterResource(R.drawable.barcode), "Scan barcode")
+                        }
                         if ((page == Page.Pantry || page == Page.Recipes) && layout == CookLayout.Single) {
                             IconButton({ glance = true }, enabled = !state.error && state.placement != null) {
                                 Icon(painterResource(R.drawable.glance), "At a glance")
@@ -384,6 +387,10 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                                             else -> "Add your first food to track how much you have and when to use it."
                                         }
                                         InfoPanel(title, hint)
+                                        if (!noMatches) OutlinedButton({ editing = "scan" }, enabled = ready) {
+                                            Icon(painterResource(R.drawable.barcode), null)
+                                            Text("Scan a barcode", Modifier.padding(start = 8.dp))
+                                        }
                                         if (noMatches) TextButton(onClick = { query = ""; filter = null; soon = false }) { Text("Show all") }
                                     }
                                     val groups = rows.groupBy {

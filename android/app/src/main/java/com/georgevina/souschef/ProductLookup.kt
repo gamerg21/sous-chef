@@ -2,8 +2,7 @@ package com.georgevina.souschef
 
 import android.content.Context
 import androidx.core.content.edit
-import com.google.zxing.*
-import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.RGBLuminanceSource
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 import java.io.IOException
@@ -57,15 +56,7 @@ internal object ProductLookup {
         val h = bitmap.height
         val pixels = IntArray(w * h)
         try { bitmap.getPixels(pixels, 0, w, 0, 0, w, h) } finally { bitmap.recycle() }
-        val reader = MultiFormatReader()
-        val hints = mapOf(DecodeHintType.TRY_HARDER to true, DecodeHintType.POSSIBLE_FORMATS to
-            listOf(BarcodeFormat.EAN_8, BarcodeFormat.EAN_13, BarcodeFormat.UPC_A, BarcodeFormat.UPC_E, BarcodeFormat.ITF))
-        fun decode(width: Int, height: Int, data: IntArray): String? = try {
-            val source = RGBLuminanceSource(width, height, data)
-            reader.decode(BinaryBitmap(HybridBinarizer(source)), hints).text
-                .takeIf { it.matches(Regex("[0-9]{8,14}")) }
-        } catch (_: NotFoundException) { null } finally { reader.reset() }
-        decode(w, h, pixels)?.let { return it }
-        return decode(h, w, IntArray(w * h) { i -> pixels[(h - 1 - i % h) * w + i / h] })
+        val luminance = RGBLuminanceSource(w, h, pixels).matrix
+        return ProductDecoder(still = true).readPlane(java.nio.ByteBuffer.wrap(luminance), w, 1, w, h)
     }
 }

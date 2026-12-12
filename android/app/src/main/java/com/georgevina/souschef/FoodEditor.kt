@@ -19,7 +19,7 @@ internal fun amountFrom(text: String) = Units.parse(text)?.takeIf { it.signum() 
 @Composable
 internal fun FoodEditor(
     original: Food?, shopping: Boolean, initialPlace: Place?, state: KitchenState, today: LocalDate,
-    dismiss: () -> Unit, save: (Food, Boolean?) -> Unit, remove: () -> Unit, buy: (Food) -> Unit
+    startScanning: Boolean, dismiss: () -> Unit, save: (Food, Boolean?) -> Unit, remove: () -> Unit, buy: (Food) -> Unit
 ) {
     val busy = state.busy
     val error = state.error
@@ -27,6 +27,10 @@ internal fun FoodEditor(
     var barcode by rememberSaveable { mutableStateOf(original?.barcode.orEmpty()) }
     var productLoading by remember { mutableStateOf(false) }
     var lookupData by rememberSaveable { mutableStateOf<String?>(null) }
+    var scanFirst by rememberSaveable { mutableStateOf(startScanning) }
+    var scanner by rememberSaveable { mutableStateOf(startScanning) }
+    var previewCode by rememberSaveable { mutableStateOf<String?>(null) }
+    var hasSuggestions by rememberSaveable { mutableStateOf(false) }
     var scanLabel by rememberSaveable { mutableStateOf(false) }
     var suggestedName by rememberSaveable { mutableStateOf(false) }
     var suggestedBrand by rememberSaveable { mutableStateOf(false) }
@@ -70,7 +74,9 @@ internal fun FoodEditor(
     // Never show a previous product’s ingredients or package as the new
     // barcode’s. Reset only defaults supplied in this draft, keeping user edits.
     fun changeBarcode(next: String) {
-        if (ProductLookup.digits(next) != ProductLookup.digits(barcode) && lookupData != null) {
+        if (ProductLookup.digits(next) != ProductLookup.digits(barcode) && hasSuggestions) {
+            hasSuggestions = false
+            previewCode = null
             lookupData = null
             preferredPlace = null
             if (suggestedName) name = ""
@@ -83,6 +89,48 @@ internal fun FoodEditor(
             if (suggestedNutrition) nutrients = emptyMap<Nutrient, Double>().inputs()
         }
         barcode = next
+    }
+    fun applyScan(scan: ScannedProduct) {
+        if (scan.code.isEmpty()) return
+        val stocked = if (original == null) stockedProduct(state.items, scan.code) else null
+        val code = stocked?.barcode?.let(ProductLookup::digits) ?: scan.code
+        changeBarcode(code)
+        val product = scan.product
+        if (stocked == null && product == null) return
+        val label = product?.facts ?: stocked?.foodFactsJSON.labelObject()
+        hasSuggestions = true
+        if (name.isBlank() || suggestedName) {
+            suggestedName = true
+            name = stocked?.name ?: product?.name.orEmpty()
+        }
+        if (brand.isBlank() || suggestedBrand) {
+            suggestedBrand = true
+            brand = stocked?.brand?.takeIf(String::isNotBlank)
+                ?: label?.labelText("brand")?.substringBefore(',')?.trim().orEmpty()
+        }
+        if (aisle.isNullOrBlank() || suggestedAisle) {
+            suggestedAisle = true
+            aisle = stocked?.category?.takeIf(String::isNotBlank) ?: product?.category
+        }
+        preferredPlace = stocked?.place ?: label?.let {
+            ProductParser.storage(it.labelText("storageText"), it.tags("categoriesTags"))
+        }
+        if (original == null && unit == "each" && Units.parse(amount)?.toDouble() == 1.0) {
+            suggestedAmount = true
+            val choices = label?.packageChoices().orEmpty()
+            val choice = choices.firstOrNull { it.unit == stocked?.unit } ?: choices.firstOrNull()
+            if (choice != null) {
+                amount = choice.amount.inputText()
+                unit = choice.unit
+            } else if (stocked != null) unit = stocked.unit
+        }
+        if (nutrients.all { it.isBlank() } || suggestedNutrition) {
+            suggestedNutrition = true
+            nutrients = stocked?.effectiveNutrition()?.takeIf { it.isNotEmpty() }?.inputs()
+                ?: label?.optJSONObject("nutrition").nutrients().inputs()
+        }
+        previewCode = if (product != null) scan.code else null
+        lookupData = product?.facts?.toString() ?: stocked?.foodFactsJSON
     }
     fun submit(wasted: Boolean? = null) {
         if (quantity == null || busy || productLoading || nutrition == null) return
@@ -125,6 +173,7 @@ internal fun FoodEditor(
                 }
                 if (quantity == null) Text(if (shopping) "Use a number greater than zero." else "Enter zero or a positive amount.", color = MaterialTheme.colorScheme.error)
                 if (!shopping && facts != null) PackageControls(facts, quantity?.toDouble(), unit) { value, label ->
+                    suggestedAmount = false
                     amount = value
                     unit = label
                 }
@@ -149,47 +198,12 @@ internal fun FoodEditor(
                 CategoryPicker(category) { suggestedAisle = false; aisle = it }
                 if (!shopping) {
                     PhotoEditor(photo, loading || busy || productLoading, { loading = it }) { photo = it }
-                    BarcodeInput(barcode, busy || loading, ::changeBarcode, { productLoading = it }) { product ->
-                        val code = ProductLookup.digits(barcode)
-                        val stocked = if (original == null) state.items.filter {
-                            !it.shopping && ProductLookup.digits(it.barcode) == code
-                        }.maxByOrNull { it.createdAt } else null
-                        val label = product.facts
-                        if (name.isBlank() || suggestedName) {
-                            suggestedName = true
-                            name = stocked?.name ?: product.name
-                        }
-                        if (brand.isBlank() || suggestedBrand) {
-                            suggestedBrand = true
-                            brand = stocked?.brand?.takeIf(String::isNotBlank)
-                                ?: label.labelText("brand")?.substringBefore(',')?.trim().orEmpty()
-                        }
-                        if (category.isBlank() || suggestedAisle) {
-                            suggestedAisle = true
-                            aisle = stocked?.category?.takeIf(String::isNotBlank) ?: product.category
-                        }
-                        preferredPlace = stocked?.place ?: ProductParser.storage(
-                            label.labelText("storageText"), label.tags("categoriesTags"))
-                        if (original == null && unit == "each" && Units.parse(amount)?.toDouble() == 1.0) {
-                            suggestedAmount = true
-                            val choices = label.packageChoices()
-                            val choice = choices.firstOrNull { it.unit == stocked?.unit } ?: choices.firstOrNull()
-                            if (choice != null) {
-                                amount = choice.amount.inputText()
-                                unit = choice.unit
-                            } else if (stocked != null) unit = stocked.unit
-                        }
-                        if (nutrients.all { it.isBlank() } || suggestedNutrition) {
-                            suggestedNutrition = true
-                            nutrients = label.optJSONObject("nutrition").nutrients().inputs()
-                        }
-                        barcode = code
-                        lookupData = label.toString()
-                    }
+                    BarcodeInput(barcode, busy || loading, ::changeBarcode, { productLoading = it },
+                        { scanner = true }, ::applyScan)
                     OutlinedButton({ scanLabel = true }, enabled = !loading && !productLoading && !busy) { Text("Scan label") }
                     if (changedProduct) Text("Barcode changed. Check the name, quantity and shared nutrition before saving.",
                         style = MaterialTheme.typography.bodySmall)
-                    if (facts != null) ProductDetails(facts, lookupData?.let { ProductLookup.digits(barcode) })
+                    if (facts != null) ProductDetails(facts, previewCode)
                     NutritionEditor(nutrients, facts?.labelText("nutritionBasis") == "100ml") { suggestedNutrition = false; nutrients = it }
                 }
                 if (original != null && !busy) {
@@ -214,6 +228,15 @@ internal fun FoodEditor(
                 }
             }
         }
+    }
+    if (scanner) BarcodeScanner(barcode, if (original == null) state.items else emptyList(), {
+        scanner = false
+        if (scanFirst) dismiss()
+    }) { scan ->
+        scanner = false
+        scanFirst = false
+        applyScan(scan)
+        if (scan.label) scanLabel = true
     }
     if (scanLabel) androidx.compose.ui.window.Dialog(
         onDismissRequest = {}, properties = androidx.compose.ui.window.DialogProperties(

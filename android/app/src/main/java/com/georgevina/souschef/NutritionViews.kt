@@ -186,7 +186,7 @@ internal fun ProductDetails(facts: JSONObject, lookupCode: String?) {
 
 @Composable
 internal fun BarcodeInput(barcode: String, busy: Boolean, update: (String) -> Unit,
-                          loading: (Boolean) -> Unit, found: (Product) -> Unit) {
+                          loading: (Boolean) -> Unit, live: () -> Unit, found: (ScannedProduct) -> Unit) {
     val context = LocalContext.current
     val settings = remember { ProductSettings(context) }
     var searching by remember { mutableStateOf(false) }
@@ -200,7 +200,7 @@ internal fun BarcodeInput(barcode: String, busy: Boolean, update: (String) -> Un
         label = { Text("Barcode (optional)") }, singleLine = true, enabled = free,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
     PhotoInput("Scan barcode", busy || searching || scanning, { scanning = it; loading(it) },
-        { requireNotNull(ProductLookup.readBarcode(it)) }, { update(it) }, barcode = true) {
+        { requireNotNull(ProductLookup.readBarcode(it)) }, { latest(ScannedProduct(it)) }, barcode = true, live = live) {
         if (settings.enabled && barcode.isNotBlank()) Button({
             error = null
             if (code.length !in 8..14) error = "Enter a barcode with 8–14 digits."
@@ -210,7 +210,7 @@ internal fun BarcodeInput(barcode: String, busy: Boolean, update: (String) -> Un
                 scope.launch {
                     try {
                         val product = withContext(Dispatchers.IO) { ProductLookup.lookup(code, settings) }
-                        latest(product)
+                        latest(ScannedProduct(code, product))
                     } catch (e: CancellationException) { throw e }
                     catch (_: ProductMissing) { error = "Product not found. You can fill in the details by hand." }
                     catch (_: Exception) { error = "Barcode lookup failed. Check your connection and try again." }

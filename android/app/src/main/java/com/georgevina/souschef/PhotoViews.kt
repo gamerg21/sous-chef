@@ -57,7 +57,7 @@ internal fun PhotoEditor(digest: String?, busy: Boolean, setBusy: (Boolean) -> U
 @Composable
 internal fun PhotoInput(label: String, busy: Boolean, setBusy: (Boolean) -> Unit,
                         process: (ByteArray) -> String, result: (String) -> Unit,
-                        barcode: Boolean = false, trailing: @Composable () -> Unit = {}) {
+                        barcode: Boolean = false, live: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
@@ -92,12 +92,31 @@ internal fun PhotoInput(label: String, busy: Boolean, setBusy: (Boolean) -> Unit
             file.inputStream().use { PhotoCodec.fromStream(it, context.cacheDir) }
         } else file?.delete()
     }
+    var denied by remember { mutableStateOf(false) }
+    val takePhoto = rememberCameraAction({ denied = true }) {
+        denied = false
+        try {
+            val folder = File(context.cacheDir, "camera").apply { mkdirs() }
+            val file = File.createTempFile("capture-", ".jpg", folder)
+            capture = file.path
+            camera.launch(FileProvider.getUriForFile(context, context.packageName + ".camera", file))
+        } catch (_: Exception) {
+            capture?.let { File(it).delete() }
+            capture = null
+            error = true
+        }
+    }
+    if (denied) Text(CAMERA_DENIED, color = MaterialTheme.colorScheme.error)
     Row {
         Box {
             OutlinedButton({ menu = true }, enabled = !busy) {
                 Text(label)
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (live != null) DropdownMenuItem({ Text("Live camera") }, onClick = {
+                    menu = false
+                    live()
+                })
                 DropdownMenuItem({ Text("Choose photo") }, onClick = {
                     menu = false
                     runCatching { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
@@ -105,16 +124,7 @@ internal fun PhotoInput(label: String, busy: Boolean, setBusy: (Boolean) -> Unit
                 })
                 DropdownMenuItem({ Text("Take photo") }, onClick = {
                     menu = false
-                    try {
-                        val folder = File(context.cacheDir, "camera").apply { mkdirs() }
-                        val file = File.createTempFile("capture-", ".jpg", folder)
-                        capture = file.path
-                        camera.launch(FileProvider.getUriForFile(context, context.packageName + ".camera", file))
-                    } catch (_: Exception) {
-                        capture?.let { File(it).delete() }
-                        capture = null
-                        error = true
-                    }
+                    takePhoto()
                 })
                 if (barcode) SampleBarcode { data ->
                     menu = false

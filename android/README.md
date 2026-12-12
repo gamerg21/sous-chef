@@ -90,16 +90,29 @@ Uninstalling deletes the local kitchen.
 - Swipe a pantry row right to use one step or refill an empty item. Swipe
   left to delete. Long press for quantity, shopping and deletion actions.
   Past-date food still in stock asks what happened and stays as Out.
-- In a pantry item, **Scan barcode** reads a still photo on this device.
-  You can also type the barcode. **Look up** sends the digits to Open Food
-  Facts and may load the matching package preview from its image service.
-  Check the brand, ingredients, allergens and amounts against the package.
+- Tap the barcode icon in **Pantry** or choose **Scan barcode → Live
+  camera** in a food draft. Use **Scan offline** to keep the code on the
+  device. With online lookups turned off the button says **Start camera**.
+  Center one package in the preview. Tap to focus or pinch to zoom.
+  A repeated reading opens the food editor. Review before tapping **Save**.
+- **Scan & look up** sends the detected digits to Open Food Facts and
+  may load the matching package preview. Camera frames stay on the phone.
+  **Look up** does the same search for typed digits or a photo scan.
+  On a failed lookup, a known code reuses the newest matching pantry
+  entry. For unfamiliar products, try **Scan the label** or **Add by hand**.
+  The scanner never adds stock automatically.
+- Camera access is optional. The app requests it when you choose a live
+  scan or take a photo. You can always type the digits, use **Scan from
+  photo → Choose photo**, or enter the food yourself.
+- When reviewing a product, verify the details against the package.
+  Check the brand, ingredients, allergens and amounts.
   Choose a count or weight and use **+** or **−** for multiple packages.
   Turn off **Open Food Facts lookups** in Settings to hide the online action.
 - **Scan label** reads up to six English package photos offline. Review and
   edit the text, then tap **Use label**. The first line suggests a name and
   up to 1,000 characters go into empty notes. Save the food separately.
-  Debug builds offer **Use test label** and **Use test barcode**.
+  Debug builds offer **Use test label**, **Use test barcode** and
+  **Use test camera frames** for testing without personal images.
 - Open **Nutrition per 100 g** or **Nutrition per 100 ml** to edit values
   shared by batches with the same food name. Recipe details use stated
   calories and macros when available. Otherwise, they estimate per-serving
@@ -302,6 +315,10 @@ test entry point.
 
 ## Offline recipe and product scanning
 
+Live preview uses CameraX 1.4.2 with the rear camera. Each scan reads the
+luminance plane of the latest available frame and requires two matching
+reads within 900 ms. Supported formats include EAN-8, EAN-13, UPC-A,
+UPC-E, ITF-14 and numeric Code 128. QR codes are ignored.
 Barcode decoding uses ZXing Core 3.5.3. The app includes the Apache 2.0
 license and notices in the same assets directory as the English OCR model.
 

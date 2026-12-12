@@ -72,6 +72,21 @@ internal fun ScanInput(storage: ScanPages, pages: List<String>, busy: Boolean, u
             file.inputStream().use { put(PhotoCodec.fromStream(it, context.cacheDir)) }
         } else file?.delete()
     }
+    var denied by remember { mutableStateOf(false) }
+    val takePhoto = rememberCameraAction({ denied = true }) {
+        denied = false
+        try {
+            val folder = File(context.cacheDir, "camera").apply { mkdirs() }
+            val file = File.createTempFile("scan-", ".jpg", folder)
+            capture = file.path
+            camera.launch(FileProvider.getUriForFile(context, context.packageName + ".camera", file))
+        } catch (_: Exception) {
+            capture?.let { File(it).delete() }
+            capture = null
+            report(failed)
+        }
+    }
+    if (denied) Text(CAMERA_DENIED, color = MaterialTheme.colorScheme.error)
     Text(if (product) "Add up to six clear photos, starting with the front of the package. English text is read on this device."
         else "Add up to six cookbook pages or screenshots in reading order. English text is read on this device.")
     Box {
@@ -87,16 +102,7 @@ internal fun ScanInput(storage: ScanPages, pages: List<String>, busy: Boolean, u
             })
             DropdownMenuItem({ Text("Take photo") }, {
                 menu = false
-                try {
-                    val folder = File(context.cacheDir, "camera").apply { mkdirs() }
-                    val file = File.createTempFile("scan-", ".jpg", folder)
-                    capture = file.path
-                    camera.launch(FileProvider.getUriForFile(context, context.packageName + ".camera", file))
-                } catch (_: Exception) {
-                    capture?.let { File(it).delete() }
-                    capture = null
-                    report(failed)
-                }
+                takePhoto()
             })
             SampleScan(pages.size, product) { render ->
                 menu = false

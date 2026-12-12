@@ -10,14 +10,14 @@ requires a provisioned site and live verification.
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, settings for Household, Notifications, Community, barcode lookup, Undo and About, light and dark colors | What’s New, server and intelligence settings, typography, large-text and screen-reader review |
-| Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, photos, notes, brand, still-photo barcode and label scanning, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Live barcode capture, AI label extraction, multi-item import and physical folding display review |
+| Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, photos, notes, brand, live and still-photo barcode scanning, offline label scanning, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, AI label extraction, multi-item import and physical folding display review |
 | Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, popular, recent, quick, almost-ready, expiry and tag filters, wide library and detail views | Physical cookbook verification, AI workflows and physical folding display review |
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | AI recategorization and physical folding layout checks |
 | Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service | Apple-only accounts, live login and recovery, production report delivery and companion moderation sync |
 | Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer and a gated Chrome Custom Tab connection | Hosted verification and live native guest sign-in, production authentication, background delivery, roles, share management, server connection and migration |
-| Platform integrations | Android share sheet for recipe text, native date picker, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four launcher shortcuts and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen equivalents, voice actions and background household refresh |
+| Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four launcher shortcuts and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen equivalents, voice actions and background household refresh |
 
 ## Evidence and boundaries
 
@@ -239,6 +239,28 @@ requires a provisioned site and live verification.
   Tests cover the shared Open Food Facts fixtures, conversions, rollback
   across batches and recipe estimates. Live label transfer still needs
   verification in a development household.
+- Pantry and the food editor can start live barcode scanning. CameraX
+  analyzes the newest frame, closes it after reading and releases the
+  camera on pause or exit. Live and photo scans share a product decoder.
+  Android makes online lookup an explicit choice before starting a live
+  scan. iOS uses the global lookup preference. Neither saves food until
+  the cook reviews the draft. The offline path uses a prior product in
+  the selected kitchen without requesting a remote image.
+- Unit tests cover all six product formats, rotation, padded buffers, timing,
+  duplicate suppression, unrelated QR codes, swapped products and lookup
+  fallback. Compose tests cover editing, prefill, missing products and retry.
+  The Pixel decoded a generated EAN-13 from two padded frames and opened
+  an unsaved draft. Cancel returned to the empty pantry. This test didn’t
+  grant camera permission or access personal images.
+- On an isolated Android 15 emulator, a generated EAN-13 passed through
+  the virtual rear camera, system camera app and photo picker. Initial
+  resampling softened the bars enough to defeat normal decoding. A shared
+  scan-line contrast retry recovered both live frames and the captured JPEG.
+  Permission denial left manual entry and the picker available. Camera
+  service events confirmed disconnect on stop and backgrounding, then
+  reconnect on resume. An offline save survived restart, a rescan offered
+  a refill, and canceling kept the original count. An explicit online scan
+  returned the expected 400 g package. Physical optics remain unverified.
 - The Pixel decoded a generated UPC locally. An explicit Open Food Facts
   lookup returned a 12-can pack with a preview. Selecting two packs and
   changing the measure gave 288 fl oz. The barcode, brand, package and

@@ -63,3 +63,17 @@ internal fun SampleBarcode(add: (() -> ByteArray) -> Unit) {
         }
     })
 }
+
+@Composable
+internal fun SampleLiveBarcode(read: (String) -> Unit) {
+    androidx.compose.material3.TextButton({
+        val rows = com.google.zxing.oned.EAN13Writer().encode("3017620422003",
+            com.google.zxing.BarcodeFormat.EAN_13, 640, 240)
+        val plane = java.nio.ByteBuffer.wrap(ByteArray(656 * 240) {
+            if (it % 656 < 640 && rows[it % 656, it / 656]) 0 else -1
+        })
+        val frames = BarcodeFrames()
+        frames.analyze(plane, 656, 1, 640, 240, 90, 0)
+        frames.analyze(plane, 656, 1, 640, 240, 90, 125)?.let(read)
+    }) { androidx.compose.material3.Text("Use test camera frames") }
+}

@@ -12,3 +12,7 @@ internal fun SampleScan(index: Int, product: Boolean, add: (() -> ByteArray) -> 
 @Composable
 @Suppress("UNUSED_PARAMETER")
 internal fun SampleBarcode(add: (() -> ByteArray) -> Unit) {}
+
+@Composable
+@Suppress("UNUSED_PARAMETER")
+internal fun SampleLiveBarcode(read: (String) -> Unit) {}
