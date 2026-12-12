@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Added ML Kit GenAI Prompt 1.0.0 for Android shopping aisle suggestions and fallback storage placement. Intelligence and Lookups shows the device model status and offers an explicit download with a status recheck. A Pixel host test verifies that the expiry and dinner widgets retain framework icon tints after adding the dependency. Confirmed aisle changes validate the selected kitchen and original rows in one transaction. Built-in sorting and placement rules remain available offline.
+
 - Android can request companion recipe ideas from Cook, Recipes or the kitchen assistant. The provider preview, speech input, cancellation and editable draft keep generation separate from saving. Intelligence and Lookups groups provider details with the existing barcode preference. Added Compose coverage and a Pixel test using a local provider fixture.
 
 - Companion recipe ideas can preview a selected household’s provider, model and in-stock item count. The server verifies membership and the reviewed pantry and provider before requesting a draft. Existing web and iOS requests still use the account’s active kitchen.

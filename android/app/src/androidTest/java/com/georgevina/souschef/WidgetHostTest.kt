@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Process
 import android.view.View
 import android.widget.TextView
+import android.widget.ImageView
 import androidx.core.graphics.createBitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -79,6 +80,12 @@ class WidgetHostTest {
                         assertEquals(value, host.findViewById<TextView>(field).text.toString())
                         if (kind == WidgetKind.Tonight && width > 300)
                             assertTrue(host.findViewById<View>(R.id.widget_recipe).hasOnClickListeners())
+                        if (width > 300 && kind != WidgetKind.Shopping) {
+                            val (id, color) = if (kind == WidgetKind.Expiry)
+                                R.id.food_place to R.color.widget_muted else R.id.widget_slot to R.color.widget_brand
+                            val icon = host.findViewById<ImageView>(id)
+                            assertEquals(app.getColor(color), icon.imageTintList?.defaultColor)
+                        }
                         canvas.save()
                         canvas.translate(px(x).toFloat(), px(10 + 170 * row).toFloat())
                         host.draw(canvas)

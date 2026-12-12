@@ -312,6 +312,13 @@ class Kitchen internal constructor(application: Application, private val compani
     }
 
     fun reload() = change {}
+    internal fun updateAisles(review: AisleReview, done: () -> Unit, failed: () -> Unit) {
+        val before = mutable.value
+        val rules = before.placement ?: return failed()
+        if (before.busy || before.error || before.selected != review.kitchen) return failed()
+        change(done, onFailure = failed) { applyAisles(review, rules) }
+    }
+
     internal fun applyReview(review: KitchenReview, done: () -> Unit, failed: () -> Unit) {
         val rules = mutable.value.placement
         if (rules == null || mutable.value.busy) return failed()

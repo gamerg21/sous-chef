@@ -61,6 +61,7 @@ dependencies {
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     implementation("org.jsoup:jsoup:1.21.2")
     implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.mlkit:genai-prompt:1.0.0")
     val camera = "1.4.2"
     implementation("androidx.camera:camera-camera2:$camera")
     implementation("androidx.camera:camera-lifecycle:$camera")

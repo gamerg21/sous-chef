@@ -213,6 +213,30 @@ Uninstalling deletes the local kitchen.
 
 See [Android parity](../docs/ANDROID_PARITY.md) for test coverage and outstanding features.
 
+## On-device grocery suggestions
+
+Open **Settings → Intelligence and Lookups** to check **Use Gemini Nano**.
+On a supported phone with a ready model, this switch starts on. Turn it off
+to keep using the built-in rules alone. **Download model** is a separate
+choice. Use Wi-Fi and allow room for the download. **Stop waiting** returns
+to the current status. Android may continue preparing the model. **Check
+again** refreshes the status without requesting another download.
+Android manages the
+model through [AICore](https://developers.google.com/ml-kit/genai).
+If the model is busy or unavailable, normal editing and offline rules
+still work. These two features pass only food names to the device model.
+They never fall back to a provider on your companion server.
+
+- Under **Shopping → ⋮ → Sort into aisles**, review the changes and
+  uncheck any you want to skip. **Apply** updates only those open
+  groceries. The model considers the first 80 open items and applies
+  the same suggestion to matching names. When the model cannot help,
+  the built-in rules suggest changes only for empty or Other categories.
+  If a selected grocery changes while you review, reopen the action.
+- For a new pantry item, the app can suggest a location after a brief
+  pause in typing. Your own choice, a filter, scanned product, refill
+  or known storage rule takes precedence. You can save without waiting.
+
 ## Companion server
 
 Open **Settings → Companion server** to sign in to a self-hosted Sous Chef
@@ -460,6 +484,29 @@ data and debug web assets directly from the repository.
 The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. It uses the
 package `com.georgevina.souschef.debug`. The debug signing key is local to the
 build machine. Keep it for future updates that preserve the device database.
+
+### On-device model checks
+
+With the debug app and its test APK installed, check model availability
+and the local aisle write using disposable records. This command never
+requests a model download.
+
+```sh
+adb shell am instrument -w -e class com.georgevina.souschef.DeviceModelTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+To test the review dialog with offline rules, unlock the phone and use
+`com.georgevina.souschef.AisleReviewDeviceTest` as the class instead.
+It cancels, reopens the review and applies one change in a disposable
+database.
+
+For an explicit preparation test, pass `-e prepareModel true` before
+`-e class`. It requires unmetered Wi-Fi and 8 GiB of free storage.
+Run again with `-e liveModel true` to check real aisle and storage
+answers for fixed grocery examples on a ready device. Check the printed
+status and both answers. The live test is skipped when the model is
+unavailable. No kitchen data is sent to an external provider.
 
 ## Isolated Community device test
 

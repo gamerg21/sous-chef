@@ -1,0 +1,97 @@
+package com.georgevina.souschef
+
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Bundle
+import android.os.Environment
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class DeviceModelTest {
+    private fun report(message: String) {
+        InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
+            putString("stream", "$message\n")
+        })
+    }
+
+    @Test fun sortReviewProtectsCheckedItemsAndOfflineEdits() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        val milk = Food(name = "Milk", shopping = true, note = "Keep this", createdAt = 1)
+        val rice = Food(name = "Rice", shopping = true, createdAt = 2)
+        val checked = Food(name = "Eggs", shopping = true, checked = true)
+        val stock = Food(name = "Bread")
+        val rules = Placement(app.assets)
+        val initial = listOf(milk, rice, checked, stock)
+        try {
+            KitchenStore(app, key).use { db ->
+                initial.forEach(db::save)
+                val list = ShoppingList(db.items())
+                val review = runBlocking { reviewAisles(key.database, list.open, null) }
+                assertEquals(listOf("Dairy", "Grains & Rice"), review.changes.map { it.aisle })
+                assertEquals(initial.toSet(), db.items().toSet())
+                db.save(rice.copy(checked = true))
+                assertThrows(android.database.SQLException::class.java) { db.applyAisles(review, rules) }
+                assertTrue(db.items().all { it.category.isEmpty() })
+                db.save(rice)
+                db.applyAisles(review, rules)
+            }
+            KitchenStore(app, key).use { db ->
+                assertEquals(setOf(milk.copy(category = "Dairy"), rice.copy(category = "Grains & Rice"), checked, stock),
+                    db.items().toSet())
+                assertEquals(4, CloudSync(db, rules).pending())
+            }
+        } finally { app.deleteDatabase(key.database) }
+    }
+
+    @Test fun liveModelSortAndStorage() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("liveModel") == "true")
+        val status = runBlocking { GeminiNano.status() }
+        report("Model before live test: $status")
+        assumeTrue(status == ModelStatus.Available)
+        val open = listOf("Carrots", "Cheddar cheese", "Ice cream", "Spaghetti").map { Food(name = it, shopping = true) }
+        val review = runBlocking { reviewAisles("fixture", open, GeminiNano) }
+        assertTrue(review.notice, review.usedModel)
+        val choices = review.changes.map { it.aisle }
+        report("Suggested fixture aisles: $choices")
+        assertEquals(listOf("Produce", "Dairy", "Frozen", "Pasta & Noodles"), choices)
+        val storage = runBlocking { GeminiNano.storage("Fresh milk") }
+        report("Suggested fixture storage: $storage")
+        assertEquals(Place.Fridge, storage)
+    }
+
+    @Test fun modelAvailability() {
+        val status = runBlocking { GeminiNano.status() }
+        report("On-device model status: $status")
+        check(status != ModelStatus.Retry)
+        if (status != ModelStatus.Downloadable && status != ModelStatus.Downloading) return
+        if (InstrumentationRegistry.getArguments().getString("prepareModel") != "true") return
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val network = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
+        val caps = requireNotNull(network.getNetworkCapabilities(network.activeNetwork))
+        check(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) { "Requires unmetered Wi-Fi" }
+        check(Environment.getDataDirectory().usableSpace > 8L * 1024 * 1024 * 1024) { "Insufficient storage" }
+        var last = -1L
+        val ready = runBlocking {
+            kotlinx.coroutines.withTimeout(480_000) {
+                GeminiNano.download { bytes ->
+                    val chunk = bytes / 100_000_000
+                    if (chunk != last) {
+                        report("Model preparation: ${bytes / 1_000_000} MB")
+                        last = chunk
+                    }
+                }
+            }
+        }
+        report("On-device model status after preparation: $ready")
+        check(ready == ModelStatus.Available)
+    }
+}

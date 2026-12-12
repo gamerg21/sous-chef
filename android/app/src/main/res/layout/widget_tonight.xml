@@ -1,4 +1,5 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:tools="http://schemas.android.com/tools"
+    xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
     android:orientation="horizontal" android:gravity="center_vertical" android:padding="12dp"
     android:background="@drawable/widget_shell">
@@ -10,7 +11,8 @@
         android:orientation="vertical">
         <LinearLayout android:id="@+id/widget_header" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
-            <ImageView android:layout_width="17dp" android:layout_height="17dp"
+            <!-- RemoteViews uses the framework ImageView. The launcher cannot apply AppCompat tint. -->
+            <ImageView android:layout_width="17dp" tools:ignore="UseAppTint" android:layout_height="17dp"
                 android:id="@+id/widget_slot" android:src="@drawable/widget_night" android:tint="@color/widget_brand"
                 android:importantForAccessibility="no"/>
             <TextView android:id="@+id/widget_heading" android:layout_width="0dp"

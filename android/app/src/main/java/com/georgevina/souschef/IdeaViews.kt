@@ -82,8 +82,7 @@ internal fun IntelligenceSettings(kitchen: Kitchen, state: KitchenState, connect
             Text("Choose a provider and model in Integrations on the server. Open Cook → Suggest a recipe to request a draft.")
         }
         OutlinedButton(connect, Modifier.fillMaxWidth()) { Text("Companion server") }
+        DeviceIntelligenceSettings()
         BarcodeLookups()
-        SectionTitle("On this device")
-        Text("Matching saved recipes, sorting groceries and reading pasted recipe text work offline. These features use kitchen rules and don’t contact an AI provider.")
     }
 }

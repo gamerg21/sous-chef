@@ -50,6 +50,10 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
     var selecting by rememberSaveable { mutableStateOf(false) }
     var selection by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var menu by remember { mutableStateOf(false) }
+    var sorting by remember(state.selected) { mutableStateOf<List<Food>?>(null) }
+    sorting?.let { open ->
+        SortAislesDialog(state.selected, open, ready, kitchen::updateAisles) { sorting = null }
+    }
     var removal by rememberSaveable { mutableStateOf<Removal?>(null) }
     var insights by rememberSaveable { mutableStateOf(false) }
     var aisle by rememberSaveable { mutableStateOf<String?>(null) }
@@ -122,6 +126,11 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
                                 assistant()
                             }, enabled = ready)
                             if (!split) DropdownMenuItem({ Text("At a glance") }, { focus.clearFocus(); menu = false; insights = true })
+                            DropdownMenuItem({ Text("Sort into aisles") }, {
+                                focus.clearFocus()
+                                menu = false
+                                sorting = list.open
+                            }, enabled = ready && list.open.isNotEmpty())
                             DropdownMenuItem({ Text("Select items") }, {
                                 focus.clearFocus()
                                 menu = false; selecting = true; aisle = null

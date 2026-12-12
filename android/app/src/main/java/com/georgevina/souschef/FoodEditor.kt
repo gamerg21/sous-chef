@@ -67,7 +67,11 @@ internal fun FoodEditor(
     }
     val target = refill?.target?.takeIf { refilling }
     val category = aisle ?: if (shopping) remember(name) { Aisles.guess(name).orEmpty() } else ""
-    val place = chosen ?: preferredPlace ?: target?.place ?: remember(name, category, state.placement) { state.placement?.suggest(name, category) } ?: Place.Pantry
+    val knownPlace = chosen ?: preferredPlace ?: target?.place ?:
+        remember(name, category, state.placement) { state.placement?.suggest(name, category) }
+    val suggested = suggestedStorage(name, !shopping && original == null && knownPlace == null &&
+        !scanner && !scanLabel && !productLoading && state.placement != null)
+    val place = knownPlace ?: suggested ?: Place.Pantry
     val unspecified = shopping && amount.isBlank()
     val quantity = if (unspecified) java.math.BigDecimal.ONE else if (shopping) amountFrom(amount) else Units.parse(amount)
     val date = expiry?.let(LocalDate::ofEpochDay)
@@ -189,6 +193,8 @@ internal fun FoodEditor(
                 }
                 Text(if (shopping) "Put away in" else "Store in", style = MaterialTheme.typography.labelLarge)
                 PlacePicker(place) { chosen = it }
+                if (suggested != null) Text("Suggested by Gemini Nano", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary)
                 ExpiryPicker(date) { expiry = it?.toEpochDay() }
                 OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Notes") })
                 if (!shopping) {
