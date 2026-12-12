@@ -24,7 +24,7 @@ internal fun KitchenStore.serverRows() = buildMap {
 
 // Project both the base and the current record into the server's argument
 // shape. This excludes local IDs, timestamps, and device-only metadata.
-private fun CloudRecord.arguments(): JSONObject = JSONObject().apply {
+internal fun CloudRecord.arguments(): JSONObject = JSONObject().apply {
     fun copy(vararg names: String) {
         for (name in names) put(name, fields[name])
     }

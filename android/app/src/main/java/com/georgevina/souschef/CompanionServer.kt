@@ -8,6 +8,9 @@ internal sealed interface ServerCommand {
     class Open(val home: ServerHome) : ServerCommand
     class Automatic(val homeId: String, val enabled: Boolean) : ServerCommand
     class Cook(val recipe: Recipe, val session: CookSession, val plan: CookingPlan) : ServerCommand
+    data object ReviewImport : ServerCommand
+    class ConfirmImport(val expected: ServerImportReview) : ServerCommand
+    data object CancelImport : ServerCommand
     data object CheckCook : ServerCommand
     data object Sync : ServerCommand
     data object Refresh : ServerCommand
@@ -19,7 +22,8 @@ internal data class ServerStatus(
     val loaded: Boolean = false, val host: String? = null, val email: String? = null,
     val selected: ServerHome? = null, val homes: List<ServerHome> = emptyList(),
     val refreshed: Long? = null, val message: String? = null, val damaged: Boolean = false,
-    val automatic: Boolean = false, val syncing: Boolean = false, val needsAttention: Boolean = false
+    val automatic: Boolean = false, val syncing: Boolean = false, val needsAttention: Boolean = false,
+    val importReview: ServerImportReview? = null
 )
 
 // Called only on the kitchen's serialized I/O path. An active CloudKit
@@ -105,6 +109,27 @@ internal class CompanionServer(private val context: Context, private val vault: 
     // saved session and selected kitchen again before using any offline data.
     suspend fun automatic(store: KitchenStore, rules: Placement, publish: ServerPublish) =
         withActiveKitchen(store, automatic = true) { it.exchange(store, rules, true, publish) }
+
+    suspend fun importLocal(store: KitchenStore, rules: Placement, command: ServerCommand): ServerStatus {
+        var review: ServerImportReview? = null
+        var message: String? = null
+        val status = withActiveKitchen(store, automatic = false) { sync ->
+            KitchenStore(context).use { local ->
+                val importer = sync.importer(local, store)
+                when (command) {
+                    ServerCommand.ReviewImport -> review = importer.review()
+                    is ServerCommand.ConfirmImport -> {
+                        val batch = command.expected
+                        importer.confirm(batch, rules)
+                        message = "Import complete in ${batch.home}. ${batch.added} added · ${batch.matched} matched." +
+                            if (batch.remaining > 0) " Review the next batch to continue (${batch.remaining} left)." else ""
+                    }
+                    else -> error("Unexpected import command")
+                }
+            }
+        }
+        return status.copy(importReview = review, message = message)
+    }
 
     suspend fun cook(store: KitchenStore, rules: Placement, command: ServerCommand): ServerStatus =
         withActiveKitchen(store, automatic = false) { sync ->

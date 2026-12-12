@@ -194,7 +194,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         LaunchedEffect(state.selected, state.busy, server.loaded) {
             if (!server.loaded && !state.busy) kitchen.server(ServerCommand.Restore)
         }
-        if (server.automatic && !kitchen.mealEditorOpen.value && editing == null && !writing && !reviewing && !assistant &&
+        if (server.automatic && server.importReview == null && !kitchen.mealEditorOpen.value && editing == null && !writing && !reviewing && !assistant &&
             importing == null && state.sharedRecipe == null && state.session?.keep != true && !state.error) {
             ServerSyncLifecycle(state.selected, kitchen.autoSync)
         }
@@ -203,6 +203,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     val visible = state.items.filter { it.shopping == shopping }
     val ready = !state.busy && !state.error
     MaterialTheme(colorScheme = colors) {
+        server.importReview?.let { ServerImportDialog(it, ready && !server.syncing, kitchen::server) }
         val recipe = state.recipes.firstOrNull { it.id == recipeId }
         if (writing && (recipeId == null || recipe != null)) {
             RecipeEditor(recipe, state, { writing = false }) { result ->

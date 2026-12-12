@@ -47,6 +47,30 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
         if (!refreshCook || upload) publish(ServerMirror(api, home).stage(store, rules, prune = upload))
     }
 
+    fun importer(local: KitchenStore, target: KitchenStore) = ServerImport(local, target, api, home)
+
+    suspend fun importLocal(local: KitchenStore, store: KitchenStore, review: ServerImportReview, rules: Placement) {
+        require(local.source == null && review.destination == api.session.key(home) && store.source == review.destination)
+        val request = prepare(store, review.changes, importReview = review, photoSource = local)
+        try {
+            finish(store, request, false) { apply -> apply() }
+        } catch (e: ServerSessionEnded) {
+            throw e
+        } catch (e: java.io.IOException) {
+            if (e is ServerIssue) throw e
+            throw ServerIssue("Couldn’t confirm the import. Refresh from server to check the result.")
+        }
+        try {
+            ServerMirror(api, home).refresh(store, rules)
+        } catch (e: ServerSessionEnded) {
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw ServerIssue("Import saved on the server. Refresh to download the copies.")
+        }
+    }
+
     suspend fun cook(store: KitchenStore, rules: Placement, recipe: Recipe, session: CookSession, plan: CookingPlan) {
         require(store.source == api.session.key(home))
         val db = store.writableDatabase
@@ -66,26 +90,32 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
     }
 
     private fun prepare(store: KitchenStore, changes: List<ServerChange>, cook: JSONObject? = null,
-                        session: CookSession? = null): JSONObject {
+                        session: CookSession? = null, importReview: ServerImportReview? = null,
+                        photoSource: KitchenStore = store): JSONObject {
         val db = store.writableDatabase
         val (device, sequence) = db.rawQuery("SELECT device,sequence FROM server_writes", null).use {
             if (it.moveToFirst()) it.getString(0) to it.getLong(1) else newId() to 1L
         }
         val request = JSONObject().put("householdId", home.id).put("device", device)
             .put("sequence", sequence).put("changes", JSONArray(changes.map { it.op })).put("cook", cook)
+            .put("importRevision", importReview?.revision)
         // Never split a cook, restock, or linked recipe across transactions.
         if (changes.size > 200 || request.toString().toByteArray().size > 950_000)
             throw ServerIssue("Too many changes for one sync. Your offline changes are still on this device.")
         val uploads = mutableMapOf<String, String>()
         for ((op, _, photo) in changes) if (photo != null) {
             op.put("photoId", uploads.getOrPut(photo) {
-                api.upload(store.photos.read(photo) ?: throw ServerIssue("A photo is missing. Reattach it before syncing."))
+                val data = photoSource.photos.read(photo) ?: throw ServerIssue("A photo is missing. Reattach it before syncing.")
+                if (photoDigest(data) != photo) throw ServerIssue("A photo changed. Review it before syncing.")
+                api.upload(data)
             })
         }
         val body = request.toString()
         require(body.toByteArray().size <= 1_040_000)
         db.transaction {
             check(serverPending() == null)
+            if (importReview != null)
+                execSQL("INSERT INTO server_sent VALUES ('import',?)", arrayOf(importReview.links().toString()))
             if (cook != null) {
                 if (session == null || session != store.cookSession()) throw StalePlan()
                 store.updateSession(session.copy(serverToken = cook.getString("token")))
@@ -114,6 +144,12 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
             results.length() == if (applied) ops.length() else 0)
         publish {
             store.writableDatabase.transaction {
+                if (request.has("importRevision")) {
+                    if (applied) finishImportReceipt(request, results)
+                    delete("server_sent", null, null)
+                    execSQL("UPDATE server_writes SET pending=NULL, sequence=sequence+1")
+                    return@transaction
+                }
                 val current = store.serverRows()
                 val linked = store.serverBase().entries.associate { it.value.remoteId to it.key }.toMutableMap()
                 for (i in 0 until results.length()) {

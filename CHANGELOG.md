@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android can review and copy a local kitchen into a companion server kitchen in batches. Schema 15 tracks confirmed matches and additions per destination, including recipe links across batches. Tests cover review cancellation, migration, lost receipts and a Pixel import against disposable data.
+
 - Companion servers can preview household matches and check the reviewed catalog again inside the import transaction. The existing sync receipt also covers match-only imports and interrupted replies. Added SQLite tests for stale reviews, access boundaries and preservation of existing records.
 
 - Android server kitchens offer cooking with shared stock or an offline preview. Schema 14 preserves the cook receipt token for recovery, and a confirmed update can retry its download independently. Offline depletion sends a relative deduction and preserves concurrent refills. Added Compose, migration, error recovery and disposable Pixel checks.

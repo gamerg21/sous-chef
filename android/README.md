@@ -270,7 +270,33 @@ data excluding photos. Larger batches remain local. A server unit change
 can block a relative quantity edit. Review the amount and unit before
 retrying. If another member deleted a row you changed, save a new copy
 of any edits you want to keep and remove the obsolete row before retrying.
-Importing a local kitchen is pending. Production builds require HTTPS.
+Production builds require HTTPS.
+
+### Import a local kitchen
+
+Select **Settings → Companion server → Import local kitchen** in the
+destination kitchen. This requires a server with `companion:importPreview`.
+Sync any outstanding server edits first. Review the kitchen name and list of
+changes, then choose **Import now** or **Confirm matches**. Cancel leaves
+both kitchens unchanged. The review reads server data without uploading
+local records or photos. A changed match list requires a new review.
+
+Each server record can match one local record. Pantry matches use name,
+location and unit. Shopping uses name and checked state. Recipes use title,
+and meal plans use the paired recipe, date and slot. Used and wasted items
+match by name, day, outcome and expiry date. Existing server records win.
+A local photo can fill in a missing recipe photo. A new lot skips its
+nutrition label if the kitchen already has stock with that food name.
+Product facts, cooking sessions and timers stay on the phone.
+
+Review again for the next batch when there are more than 180 records or
+the changes or photos reach the size limit. Refresh after an interrupted
+import to check the saved result. Each destination keeps its own record of
+imported and matched items, even across restarts and server deletions.
+The local originals remain separate. Subsequent edits to them do not sync
+to the server. Older outcomes can be imported even though the offline
+server view only downloads two months of outcomes. iCloud kitchens cannot
+be used as the source of a companion import.
 
 ### Cooking in a server kitchen
 
@@ -308,12 +334,14 @@ database filenames, and verifies sign-out. Keep the screen unlocked for
 the Compose test. The second test runs without a visible activity and
 exercises the foreground scheduler against a separate disposable account.
 The third covers shared cooking, receipt recovery and an offline refill.
-All three tests require the opt-in argument.
+The fourth imports from a disposable local database into a populated
+server kitchen, drops the reply and verifies recovery after reopening.
+All four tests require the opt-in argument.
 
 ```sh
 adb reverse --no-rebind tcp:18064 tcp:18064
 adb shell am instrument -w -e disposableServer true \
-  -e class com.georgevina.souschef.CompanionServerDeviceTest,com.georgevina.souschef.ServerAutoSyncDeviceTest,com.georgevina.souschef.ServerCookDeviceTest \
+  -e class com.georgevina.souschef.CompanionServerDeviceTest,com.georgevina.souschef.ServerAutoSyncDeviceTest,com.georgevina.souschef.ServerCookDeviceTest,com.georgevina.souschef.ServerImportDeviceTest \
   com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
 adb reverse --remove tcp:18064
 ```

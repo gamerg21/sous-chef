@@ -65,7 +65,7 @@ internal fun SQLiteDatabase.foodRows(): List<Food> = rawQuery(
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
 internal class KitchenStore(context: Context, val source: KitchenSource? = null,
                             val deletions: DeletionHistory = DeletionHistory(source)) :
-    SQLiteOpenHelper(context, source?.database ?: "kitchen.db", null, 14) {
+    SQLiteOpenHelper(context, source?.database ?: "kitchen.db", null, 15) {
     val household get() = source as? HouseholdKey
     val scopeId get() = source?.database ?: "local"
 
@@ -94,6 +94,7 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
         db.addServerRecords()
         db.addServerWrites()
         db.addServerCookToken()
+        db.addServerImports()
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -115,6 +116,7 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
         if (oldVersion < 12) db.addServerRecords()
         if (oldVersion < 13) db.addServerWrites()
         if (oldVersion < 14) db.addServerCookToken()
+        if (oldVersion < 15) db.addServerImports()
     }
 
     private fun SQLiteDatabase.addFoodLabels() {
@@ -432,7 +434,7 @@ class Kitchen internal constructor(application: Application, private val compani
         val status = serverStatus.value
         if (!status.automatic || key != store.scopeId || store.source !is ServerKey)
             return ServerAutoSync.Result.Done
-        if (!before.canSyncServer(key) || status.syncing) return ServerAutoSync.Result.Deferred
+        if (!before.canSyncServer(key) || status.syncing || status.importReview != null) return ServerAutoSync.Result.Deferred
         val rules = before.placement ?: return ServerAutoSync.Result.Deferred
         serverStatus.value = status.copy(syncing = true, message = null, needsAttention = false)
         try {
@@ -480,6 +482,16 @@ class Kitchen internal constructor(application: Application, private val compani
         val before = mutable.value
         val rules = before.placement ?: return
         if (before.busy || serverStatus.value.syncing || store.household != null || before.selected != store.scopeId) return
+        val review = serverStatus.value.importReview
+        if (command == ServerCommand.CancelImport) {
+            serverStatus.value = serverStatus.value.copy(importReview = null)
+            return
+        }
+        if (command is ServerCommand.ConfirmImport) {
+            if (command.expected != review || command.expected.destination != store.source) return
+        } else if (review != null) return
+        val importing = command == ServerCommand.ReviewImport || command is ServerCommand.ConfirmImport
+        if (importing && (store.source !is ServerKey || before.error)) return
         val cooking = command is ServerCommand.Cook || command == ServerCommand.CheckCook
         if (cooking && (store.source !is ServerKey || before.session?.showing != true)) return
         val recovering = before.serverCook != ServerCookState.None &&
@@ -491,14 +503,18 @@ class Kitchen internal constructor(application: Application, private val compani
             return
         }
         val previous = serverStatus.value
-        if (cooking || command == ServerCommand.Sync || command == ServerCommand.Refresh)
+        if (importing || cooking || command == ServerCommand.Sync || command == ServerCommand.Refresh)
             serverStatus.value = previous.copy(syncing = true, message = null, needsAttention = false)
         mutable.value = before.copy(busy = true)
         viewModelScope.launch {
             var after = before
             try {
                 val status = withContext(Dispatchers.IO) {
-                    if (cooking) {
+                    if (importing) {
+                        val result = companionServer.importLocal(store, rules, command)
+                        if (command is ServerCommand.ConfirmImport) after = load(store, rules)
+                        result
+                    } else if (cooking) {
                         val result = companionServer.cook(store, rules, command)
                         after = load(store, rules)
                         result
@@ -521,7 +537,7 @@ class Kitchen internal constructor(application: Application, private val compani
                 val restored = withContext(Dispatchers.IO) {
                     // A receipt can be durable even when the following download
                     // fails. Never show an editable pre-commit cook in that case.
-                    if (cooking || before.serverCook != ServerCookState.None)
+                    if (importing || cooking || before.serverCook != ServerCookState.None)
                         after = runCatching { load(store, rules) }.getOrElse { before.copy(error = true) }
                     companionServer.restore(store)
                 }

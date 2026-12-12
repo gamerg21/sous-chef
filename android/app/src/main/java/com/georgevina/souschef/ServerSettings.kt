@@ -54,6 +54,8 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, send: (Se
             }
             if (server.selected != null) Button({ sync = true }, Modifier.fillMaxWidth(), enabled = ready) { Text("Sync now") }
             OutlinedButton({ send(ServerCommand.Refresh) }, Modifier.fillMaxWidth(), enabled = ready) { Text("Refresh from server") }
+            if (server.selected != null) OutlinedButton({ send(ServerCommand.ReviewImport) },
+                Modifier.fillMaxWidth(), enabled = ready) { Text("Import local kitchen") }
             if (server.homes.size > 1 || server.selected == null && server.homes.isNotEmpty()) {
                 SectionTitle("Switch kitchen")
                 Text("Each kitchen keeps its own offline copy on this phone.")
@@ -124,4 +126,53 @@ private fun ServerSignIn(ready: Boolean, send: (ServerCommand) -> Unit) {
     TextButton({ create = !create; password = "" }, enabled = ready) {
         Text(if (create) "Use an existing account" else "Create an account")
     }
+}
+
+@Composable
+internal fun ServerImportDialog(review: ServerImportReview, ready: Boolean, send: (ServerCommand) -> Unit) {
+    val empty = review.entries.isEmpty()
+    fun cancel() { if (ready) send(ServerCommand.CancelImport) }
+    AlertDialog(onDismissRequest = ::cancel,
+        title = { Text(if (empty) "Nothing to import" else "Import to ${review.home}?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!empty) {
+                    Text("${review.added} new · ${review.matched} matched · ${review.images} ${if (review.images == 1) "photo" else "photos"}",
+                        style = MaterialTheme.typography.titleSmall)
+                    Text("Other members will see the copies. Your local kitchen stays on this phone. Future edits stay separate.")
+                    if (review.matched > 0)
+                        Text("Matches keep the server version. A local recipe photo can fill a missing photo.")
+                    Text("Device-only details such as product facts and timers stay here.")
+                }
+                if (review.remaining > 0) Text("Review the next batch after this one. ${review.remaining} more to review.")
+                if (review.skipped > 0) Text("${review.skipped} already imported or matched here.")
+                if (review.missingRecipes > 0) Text("${review.missingRecipes} skipped because the recipe is missing.")
+                if (review.sharedLabels > 0) Text("Nutrition labels skipped to protect existing pantry data (${review.sharedLabels}).")
+                for ((kind, entries) in review.entries.groupBy { it.kind }) {
+                    val section = when (kind) {
+                        CloudType.PantryItem -> "Pantry"
+                        CloudType.ShoppingItem -> "Shopping"
+                        CloudType.Recipe -> "Recipes"
+                        CloudType.PlannedMeal -> "Planned meals"
+                        CloudType.PantryOutcome -> "Used or wasted"
+                    }
+                    Text("$section (${entries.size})", style = MaterialTheme.typography.titleSmall)
+                    for (row in entries) {
+                        val action = when {
+                            row.remoteId == null -> "Add"
+                            row.photo != null -> "Add photo"
+                            else -> "Keep server version"
+                        }
+                        Text("$action · ${row.title}")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (empty) TextButton(::cancel, enabled = ready) { Text("Done") }
+            else TextButton({ send(ServerCommand.ConfirmImport(review)) }, enabled = ready) {
+                Text(if (review.added + review.images > 0) "Import now" else "Confirm matches")
+            }
+        },
+        dismissButton = { if (!empty) TextButton(::cancel, enabled = ready) { Text("Cancel") } })
 }
