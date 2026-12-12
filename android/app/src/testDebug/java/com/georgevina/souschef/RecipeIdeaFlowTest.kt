@@ -1,0 +1,163 @@
+package com.georgevina.souschef
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import java.io.IOException
+import javax.crypto.KeyGenerator
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp")
+class RecipeIdeaFlowTest {
+    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+    private val home = ServerHome("rice", "Rice kitchen", "member", false)
+    private val firstReply = CompletableDeferred<Unit>()
+    @Volatile private var holdFirst = false
+    @Volatile private var offline = false
+    private val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private val api = object : ServerWriter {
+        override val session = ServerSession(serverAddress("https://example.org")!!, "cook@example.org", "A".repeat(43))
+        override fun homes() = listOf(home)
+        override fun upload(bytes: ByteArray) = error("Unexpected upload")
+        override fun photo(path: String) = error("Unexpected photo")
+        override fun absent(home: ServerHome, records: JSONArray) = emptySet<String>()
+        override fun commit(batch: JSONObject): JSONObject = error("Unexpected sync")
+        override fun rows(home: ServerHome, operation: String, month: String?): JSONObject {
+            val result = JSONObject()
+            return when (operation) {
+                "recipeIdeas:preview" -> {
+                    if (offline) throw IOException("Unavailable")
+                    result.put("householdId", home.id).put("name", home.name).put("provider", "google")
+                        .put("model", "test-model").put("count", 1).put("revision", "a".repeat(64))
+                }
+                "recipes:list" -> result.put("recipes", JSONArray())
+                "inventory:list", "shoppingList:get" -> result.put("items", JSONArray())
+                "mealPlan:list" -> result.put("entries", JSONArray())
+                "expiry:list" -> result.put("outcomes", JSONArray())
+                else -> error(operation)
+            }
+        }
+        override suspend fun generateIdea(args: JSONObject): JSONObject {
+            assertEquals(home.id, args.getString("householdId"))
+            requests.add(args.getString("preferences"))
+            val delayed = holdFirst && requests.size == 1
+            if (delayed) withContext(NonCancellable) { firstReply.await() }
+            return args.put("provider", "google").put("model", "test-model")
+                .put("draft", JSONObject("""{"servings":2, "totalTimeMinutes":30,
+                    "ingredients":[{"name":"Rice","quantity":1,"unit":"cup"}],
+                    "steps":[{"text":"Simmer."}]}""").put("title", if (delayed) "Late reply" else "Bowl"))
+        }
+    }
+
+    private fun start(): Kitchen {
+        val app = ui.activity.application
+        val key = api.session.key(home)
+        val secret = KeyGenerator.getInstance("AES").generateKey()
+        val vault = ServerVault(EncryptedAccountFile(app, newId()) { secret })
+        vault.save(api.session)
+        KitchenStore(app, key).use { ServerMirror(api, home).refresh(it, Placement(app.assets)) }
+        KitchenSelection(app).select(key)
+        val kitchen = ui.runOnIdle {
+            ViewModelProvider(ui.activity, object : ViewModelProvider.Factory {
+                override fun <T : ViewModel> create(modelClass: Class<T>) =
+                    modelClass.cast(Kitchen(app, CompanionServer(app, vault) { api }))!!
+            })[Kitchen::class.java].also { it.setup.complete() }
+        }
+        ui.setContent { SousChef(kitchen) }
+        ui.waitUntil(8_000) { ui.waitForIdle(); kitchen.serverStatus.value.loaded }
+        return kitchen
+    }
+
+    private fun node(label: String): SemanticsNodeInteraction {
+        ui.waitUntil(8_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+        return ui.onNodeWithText(label)
+    }
+    private fun tap(label: String) = node(label).performClick()
+
+    @Test fun keepsPromptThroughReviewAndOnlySavesAfterEdit() {
+        val kitchen = start()
+        tap("Cook")
+        tap("Suggest a recipe")
+        node("Google AI · test-model").assertExists()
+        node("+ Vegetarian").performScrollTo().performClick()
+        assertTrue(requests.isEmpty())
+        tap("Suggest a recipe")
+        node("Review recipe").assertExists()
+        assertTrue(kitchen.state.value.recipes.isEmpty())
+        tap("Cancel")
+        node("Vegetarian").assertExists()
+        node("Google AI · test-model").assertExists()
+        tap("Suggest a recipe")
+        node("Recipe title").performTextReplacement("Rice bowl")
+        tap("Save")
+        ui.waitUntil(8_000) { ui.waitForIdle(); kitchen.state.value.recipes.size == 1 }
+        val recipe = kitchen.state.value.recipes.single()
+        assertEquals("Rice bowl", recipe.title)
+        assertEquals("Rice", recipe.ingredients.single().name)
+        assertTrue(recipe.notes.contains("Google AI"))
+        assertEquals(listOf("Vegetarian", "Vegetarian"), requests.toList())
+    }
+
+    @Test fun intelligenceSettingsShowCurrentEngineAndNeverGenerate() {
+        start()
+        ui.onNodeWithContentDescription("Settings").performClick()
+        node("Intelligence and Lookups").performScrollTo().performClick()
+        node("Google AI · test-model").assertExists()
+        node("Open Food Facts lookups").performScrollTo().assertIsDisplayed()
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun stoppedRequestCannotReplaceNewerDraft() {
+        holdFirst = true
+        val kitchen = start()
+        try {
+            ui.onNodeWithContentDescription("Kitchen assistant").performClick()
+            node("Recipe ideas").performScrollTo().performClick()
+            node("Google AI · test-model").assertExists()
+            tap("Suggest a recipe")
+            ui.waitUntil(8_000) { requests.size == 1 }
+            tap("Stop")
+            node("Anything in mind?").performTextInput("New idea")
+            tap("Suggest a recipe")
+            node("Bowl").assertExists()
+            firstReply.complete(Unit)
+            ui.waitForIdle()
+            node("Bowl").assertExists()
+            ui.onNodeWithText("Late reply").assertDoesNotExist()
+            assertEquals(listOf("", "New idea"), requests.toList())
+            assertTrue(kitchen.state.value.recipes.isEmpty())
+        } finally { firstReply.complete(Unit) }
+    }
+
+    @Test fun offlinePreviewDoesNotGenerateOrPreventManualImport() {
+        offline = true
+        start()
+        tap("Recipes")
+        tap("Import recipe")
+        node("Ideas").performScrollTo().performClick()
+        node("Can’t reach the server. Check your connection. Saved recipes still work offline.").assertExists()
+        node("Suggest a recipe").assertIsNotEnabled()
+        offline = false
+        tap("Refresh details")
+        node("Google AI · test-model").assertExists()
+        node("Suggest a recipe").assertIsEnabled()
+        node("Paste text").performScrollTo().performClick()
+        node("Recipe text").assertExists()
+        assertTrue(requests.isEmpty())
+    }
+}

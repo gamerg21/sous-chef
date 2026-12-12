@@ -21,7 +21,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
-internal enum class RecipeInput(val label: String) { Text("Paste text"), Link("From a link"), Scan("Scan") }
+internal enum class RecipeInput(val label: String) { Text("Paste text"), Link("From a link"), Scan("Scan"), Ideas("Ideas") }
 
 @Composable
 internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitchen: Kitchen,
@@ -29,6 +29,9 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
     var link by rememberSaveable { mutableStateOf(shared?.link.orEmpty()) }
     var text by rememberSaveable { mutableStateOf(if (shared?.link == null) shared?.text.orEmpty() else "") }
     var mode by rememberSaveable { mutableStateOf(if (shared?.link != null) RecipeInput.Link else initial) }
+    val ideas = mode == RecipeInput.Ideas
+    var request by rememberSaveable { mutableStateOf("") }
+    var preview by remember { mutableStateOf<IdeaPreview?>(null) }
     val web = mode == RecipeInput.Link
     val scan = mode == RecipeInput.Scan
     val app = LocalContext.current.applicationContext
@@ -46,6 +49,7 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
     val focus = LocalFocusManager.current
     val working = job != null
     fun stop() {
+        if (ideas && working) error = "Stopped waiting. The provider may still process the request."
         job?.cancel()
         job = null
     }
@@ -65,8 +69,17 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
         val fromWeb = web
         val fromScan = scan
         val selectedPages = pages
+        val selectedIdea = if (ideas) preview ?: return else null
+        val preferences = request
         job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
+                if (selectedIdea != null) {
+                    val idea = kitchen.generateIdea(selectedIdea, preferences)
+                    ensureActive()
+                    guidance = IDEA_HINT
+                    review = RecipeCodec.encode(idea)
+                    return@launch
+                }
                 val parsed = withContext(Dispatchers.IO) {
                     when {
                         fromWeb -> RecipeWeb.fromLink(address)
@@ -95,7 +108,11 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
             } catch (e: CancellationException) { throw e }
             catch (_: LinkageError) { error = "Scanning is unavailable on this device. Paste the recipe text instead." }
             catch (e: RecipeReadError) { error = e.message }
-            catch (_: Exception) { error = "Couldn’t read this recipe. Try just the title, ingredients and steps." }
+            catch (e: Exception) {
+                ensureActive()
+                error = if (selectedIdea != null) ideaError(e)
+                    else "Couldn’t read this recipe. Try just the title, ingredients and steps."
+            }
             finally { if (isActive) job = null }
         }
         job?.start()
@@ -121,15 +138,26 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(if (shared == null) "Import recipe" else "Shared recipe",
+                Text(if (ideas) "Recipe ideas" else if (shared == null) "Import recipe" else "Shared recipe",
                     style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (initial != RecipeInput.Ideas) Row(Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     RecipeInput.entries.forEach { choice ->
-                        FilterChip(mode == choice, { mode = choice; error = null }, { Text(choice.label) },
+                        if (choice == RecipeInput.Ideas && shared != null) return@forEach
+                        FilterChip(mode == choice, { if (mode != choice) preview = null; mode = choice; error = null }, { Text(choice.label) },
                             enabled = !working && !loading)
                     }
                 }
-                if (scan) {
+                if (ideas) {
+                    if (state.serverName == null) {
+                        InfoPanel("Connect a companion server",
+                            "Set up a provider on your server, then connect under Settings → Companion server. " +
+                            "Only the connected server’s pantry is used. You can still browse saved recipes in Cook offline.")
+                    } else {
+                        IdeaProvider(kitchen, state, working, { preview = it }, { error = null })
+                        IdeaInput(state.selected, request, working, { request = it; error = null }, { error = it })
+                    }
+                } else if (scan) {
                     ScanInput(storage, pages, working || loading, { pages = it; error = null },
                         { loading = it }, { error = it })
                 } else if (web) {
@@ -161,9 +189,10 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
             }
             Button({ if (working) stop() else start() },
                 enabled = working || (!state.busy && !state.error && !loading &&
-                    if (scan) pages.isNotEmpty() else if (web) link.isNotBlank() && link.length <= 4096 else text.isNotBlank() && text.length <= MAX_RECIPE_INPUT),
+                    if (ideas) preview != null else if (scan) pages.isNotEmpty() else if (web) link.isNotBlank() && link.length <= 4096 else text.isNotBlank() && text.length <= MAX_RECIPE_INPUT),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp).heightIn(min = 52.dp)) {
-                Text(if (working) "Stop reading" else if (scan) "Read recipe" else if (web) "Import from link" else "Review recipe")
+                Text(if (ideas && working) "Drafting…  Stop" else if (ideas) "Suggest a recipe"
+                    else if (working) "Stop reading" else if (scan) "Read recipe" else if (web) "Import from link" else "Review recipe")
             }
         }
     }

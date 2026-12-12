@@ -192,8 +192,6 @@ private fun Notifications(settings: PantrySettings) {
 @Composable
 internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: PantrySettings, openHousehold: Boolean, close: () -> Unit) {
     val context = LocalContext.current
-    val products = remember { ProductSettings(context) }
-    var lookups by remember { mutableStateOf(products.enabled) }
     var detail by rememberSaveable { mutableStateOf(if (openHousehold) "Household" else "") }
     var build by rememberSaveable { mutableStateOf(false) }
     var linkError by remember { mutableStateOf(false) }
@@ -230,6 +228,7 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                     }
                     ServerSettings(state, server, kitchen::server)
                 }
+                "Intelligence and Lookups" -> IntelligenceSettings(kitchen, state) { detail = "Companion server" }
                 "Notifications" -> Notifications(prefs)
                 "Community" -> CommunityPreferences(kitchen.community)
                 "Welcome" -> Welcome(prefs, back)
@@ -243,16 +242,7 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                         "Refresh or change your server kitchen" else "Connect your self-hosted Sous Chef kitchen") {
                         detail = "Companion server"
                     }
-                    SectionTitle("Barcode lookups")
-                    Row(Modifier.fillMaxWidth().toggleable(lookups, role = Role.Switch) {
-                        lookups = it
-                        products.enabled = it
-                    }, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Open Food Facts lookups", Modifier.weight(1f))
-                        Switch(lookups, null)
-                    }
-                    Text("Look up sends the barcode and can load a package photo from Open Food Facts. Scanning and manual entry work offline.",
-                        style = MaterialTheme.typography.bodySmall)
+                    SettingRow("Intelligence and Lookups", "Recipe ideas, privacy and barcode lookups") { detail = "Intelligence and Lookups" }
                     UndoSettings(kitchen.undo)
                     SectionTitle("About Sous Chef")
                     if (WhatsNew.features(BuildConfig.VERSION_NAME).isNotEmpty()) {
@@ -272,4 +262,21 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
             }
         }
     }
+}
+
+@Composable
+internal fun BarcodeLookups() {
+    val context = LocalContext.current
+    val products = remember { ProductSettings(context) }
+    var lookups by remember { mutableStateOf(products.enabled) }
+    SectionTitle("Barcode lookups")
+    Row(Modifier.fillMaxWidth().toggleable(lookups, role = Role.Switch) {
+        lookups = it
+        products.enabled = it
+    }, verticalAlignment = Alignment.CenterVertically) {
+        Text("Open Food Facts lookups", Modifier.weight(1f))
+        Switch(lookups, null)
+    }
+    Text("Look up sends the barcode and can load a package photo from Open Food Facts. Scanning and manual entry work offline.",
+        style = MaterialTheme.typography.bodySmall)
 }

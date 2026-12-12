@@ -149,8 +149,10 @@ class KitchenFlowTest {
 
     @Test fun offlineProductScanAndNutritionEstimateSurviveRecreation() {
         ui.onNodeWithContentDescription("Settings").performClick()
-        tap("Open Food Facts lookups")
+        ui.onNodeWithText("Intelligence and Lookups").performScrollTo().performClick()
+        ui.onNodeWithText("Open Food Facts lookups").performScrollTo().performClick()
         ui.onNodeWithText("Open Food Facts lookups").assertIsOff()
+        ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithContentDescription("Add food").performClick()
         ui.onNodeWithText("Food name").performTextInput("Rye flour")
@@ -188,7 +190,8 @@ class KitchenFlowTest {
         ui.onNodeWithText("Remove").performScrollTo().performClick()
         await("What’s in your kitchen?")
         ui.onNodeWithContentDescription("Settings").performClick()
-        tap("Open Food Facts lookups")
+        ui.onNodeWithText("Intelligence and Lookups").performScrollTo().performClick()
+        ui.onNodeWithText("Open Food Facts lookups").performScrollTo().performClick()
         ui.onNodeWithText("Open Food Facts lookups").assertIsOn()
     }
 

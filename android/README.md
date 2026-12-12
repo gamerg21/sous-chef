@@ -109,7 +109,7 @@ Uninstalling deletes the local kitchen.
 - When reviewing a product, verify the details against the package.
   Check the brand, ingredients, allergens and amounts.
   Choose a count or weight and use **+** or **−** for multiple packages.
-  Turn off **Open Food Facts lookups** in Settings to hide the online action.
+  Turn off **Open Food Facts lookups** in **Settings → Intelligence and Lookups** to hide the online action.
 - **Scan label** reads up to six English package photos offline. Review and
   edit the text, then tap **Use label**. The first line suggests a name and
   up to 1,000 characters go into empty notes. Save the food separately.
@@ -322,6 +322,32 @@ These recovery steps also work after reopening the app. When a session
 expires, close the cooking screen and sign in to the same server kitchen
 in Settings to retrieve its receipt.
 
+### Recipe ideas
+
+In a connected server kitchen, open **Cook → Suggest a recipe**,
+**Recipes → Import recipe → Ideas**, or **Kitchen assistant → Recipe ideas**.
+Check **Settings → Intelligence and Lookups** for the active provider.
+The server needs `recipeIdeas:preview` and `recipeIdeas:generateReviewed`,
+an active provider configured in Integrations and at least one in-stock item.
+It supports up to 100 inventory batches and three requests per minute per
+kitchen. Sync first if you want the provider to see recent offline edits.
+
+Check the kitchen, provider, model and pantry count. Type or dictate up to
+1,000 characters, tap a suggestion or leave the request blank. **Suggest
+a recipe** sends your request to the server. It shares your request and
+in-stock item names, amounts and units with the named AI provider. Provider
+charges may apply. The key stays on the server. Opening the screen and
+refreshing the preview never call the provider. If the pantry or provider
+changes, refresh the details before trying again.
+
+**Stop** cancels the phone’s request and keeps your prompt. The provider
+may still finish processing it. There is no automatic retry. Review the
+draft in the recipe editor, including amounts, allergens and cooking times.
+**Cancel** returns to your prompt. **Save** writes the recipe to the
+selected offline server kitchen, where the usual sync settings apply.
+Saved recipes and Cook’s pantry matching work offline. Local and iCloud
+kitchens never send stock to the server for ideas.
+
 ### Isolated server test
 
 Use a standalone build of this repository with a new temporary
@@ -347,6 +373,32 @@ adb reverse --remove tcp:18064
 ```
 
 Stop the disposable server and remove only its temporary directory afterward.
+
+For the separate recipe idea test, preload the [local provider fixture](fixtures/idea-provider.mjs)
+in a fresh standalone server. It replaces outbound fetches with a single
+expected response and checks the submitted pantry. Use a clean environment
+and a fresh empty data directory. From the repository root, run this in
+one terminal and stop it after testing.
+
+```sh
+fixture_dir=$(mktemp -d)
+env -i PATH="$PATH" HOME="$fixture_dir" SOUS_CHEF_DATA_DIR="$fixture_dir/data" \
+  SOUS_CHEF_ALLOW_SIGNUP=true SECRETS_ENCRYPTION_KEY="$(openssl rand -hex 32)" \
+  SOUS_CHEF_TEST_IDEAS=fixture HOSTNAME=127.0.0.1 PORT=18064 \
+  APP_URL=http://127.0.0.1:18064 NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 \
+  node --import ./android/fixtures/idea-provider.mjs .next/standalone/server.js
+```
+
+In the other terminal, use the debug APK and test APK. Only run this
+against the fixture server. It should report one local provider call.
+
+```sh
+adb reverse --no-rebind tcp:18064 tcp:18064
+adb shell am instrument -w -e disposableServer true -e mockIdeas true \
+  -e class com.georgevina.souschef.RecipeIdeaDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+adb reverse --remove tcp:18064
+```
 
 ## Kitchen assistant
 

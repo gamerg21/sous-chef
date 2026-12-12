@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android can request companion recipe ideas from Cook, Recipes or the kitchen assistant. The provider preview, speech input, cancellation and editable draft keep generation separate from saving. Intelligence and Lookups groups provider details with the existing barcode preference. Added Compose coverage and a Pixel test using a local provider fixture.
+
 - Companion recipe ideas can preview a selected household’s provider, model and in-stock item count. The server verifies membership and the reviewed pantry and provider before requesting a draft. Existing web and iOS requests still use the account’s active kitchen.
 
 - Android can review and copy a local kitchen into a companion server kitchen in batches. Schema 15 tracks confirmed matches and additions per destination, including recipe links across batches. Tests cover review cancellation, migration, lost receipts and a Pixel import against disposable data.

@@ -360,6 +360,31 @@ class Kitchen internal constructor(application: Application, private val compani
         }) { id = copyPublication(detail) }
     }
 
+    // These network reads never change the kitchen. A draft enters the
+    // usual local import transaction only when the editor confirms Save.
+    private fun ideaHome(selected: String): Pair<ServerKey, ServerHome> {
+        val key = store.source as? ServerKey
+        val home = serverStatus.value.selected
+        if (key == null || key.database != selected || mutable.value.selected != selected ||
+            home == null || serverStatus.value.host == null)
+            throw ServerIssue("Connect a server kitchen in Settings to suggest a recipe.")
+        return key to home
+    }
+
+    internal suspend fun previewIdea(selected: String): IdeaPreview {
+        val (key, home) = ideaHome(selected)
+        return withContext(Dispatchers.IO) { companionServer.previewIdea(key, home) }
+    }
+
+    internal suspend fun generateIdea(review: IdeaPreview, preferences: String): Recipe {
+        val selected = review.key.database
+        val (_, home) = ideaHome(selected)
+        require(home.id == review.home.id)
+        val draft = withContext(Dispatchers.IO) { companionServer.generateIdea(review, preferences) }
+        require(ideaHome(selected).second.id == home.id)
+        return draft
+    }
+
     internal fun saveImport(recipe: Recipe, sharedId: String?, onSuccess: () -> Unit) =
         change(onSuccess) { importRecipe(recipe, sharedId) }
 

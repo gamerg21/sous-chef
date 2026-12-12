@@ -85,6 +85,7 @@ internal fun RecipeLibrary(state: KitchenState, kitchen: Kitchen, layout: CookLa
                 Button({ startImport(RecipeInput.Link) }, Modifier.fillMaxWidth()) { Text("Import from a link") }
                 OutlinedButton({ startImport(RecipeInput.Scan) }, Modifier.fillMaxWidth()) { Text("Scan a cookbook page") }
                 OutlinedButton({ startImport(RecipeInput.Text) }, Modifier.fillMaxWidth()) { Text("Paste a recipe") }
+                OutlinedButton({ startImport(RecipeInput.Ideas) }, Modifier.fillMaxWidth()) { Text("Recipe ideas") }
                 TextButton(edit, Modifier.fillMaxWidth()) { Text("Write one") }
             }
         } else Column(Modifier.fillMaxSize()) {

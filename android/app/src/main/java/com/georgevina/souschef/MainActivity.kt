@@ -211,17 +211,21 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             }
             return@MaterialTheme
         }
+        val ideas: (() -> Unit)? = if (state.serverName != null) ({
+            assistant = false
+            importing = RecipeInput.Ideas
+        }) else null
         if (assistant && state.placement != null) {
-            KitchenAssistantScreen(state, today, kitchen::applyReview, { assistant = false }) {
+            KitchenAssistantScreen(state, today, kitchen::applyReview, { assistant = false }, {
                 assistant = false
                 page = Page.Recipes
                 recipeId = it.id
-            }
+            }, idea = ideas)
             return@MaterialTheme
         }
         val shared = if (importing != null) null else state.sharedRecipe
         if ((importing != null || shared != null) && editing == null && !reviewing && !planning && state.placement != null) {
-            key(shared?.id) {
+            key(state.selected, shared?.id) {
                 RecipeImportView(shared, state, kitchen, importing ?: RecipeInput.Text, close = {
                     if (shared != null) kitchen.discardShare(shared.id) else importing = null
                 }, saved = {
@@ -400,6 +404,9 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                             IconButton({ glance = true }, enabled = !state.error && state.placement != null) {
                                 Icon(painterResource(R.drawable.glance), "At a glance")
                             }
+                        }
+                        if (page == Page.Cook && ideas != null) OutlinedButton(ideas, enabled = ready) {
+                            Text("Suggest a recipe")
                         }
                         if (page == Page.Recipes && recipe == null) OutlinedButton({ importing = RecipeInput.Text }, enabled = ready) {
                             Text("Import recipe")

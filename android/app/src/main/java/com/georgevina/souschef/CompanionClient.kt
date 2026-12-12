@@ -65,6 +65,7 @@ internal interface ServerReader {
 }
 
 internal interface ServerWriter : ServerReader {
+    suspend fun generateIdea(args: JSONObject): JSONObject = throw ServerIssue("Recipe ideas aren’t supported.")
     fun commit(batch: JSONObject): JSONObject
     fun upload(bytes: ByteArray): String
     fun absent(home: ServerHome, records: JSONArray): Set<String>
@@ -78,6 +79,10 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
                 .retryOnConnectionFailure(false).callTimeout(25, TimeUnit.SECONDS).build()
         }
 
+        private val ideaHttp by lazy {
+            http.newBuilder().readTimeout(55, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build()
+        }
+
         private fun request(base: HttpUrl, path: String, body: JSONObject?, session: ServerSession? = null): Request {
             require(session == null || session.base == base)
             val target = base.newBuilder().addPathSegments(path).build()
@@ -88,8 +93,9 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
             return builder.build()
         }
 
-        private fun json(req: Request, limit: Int = 12_000_000, sessionCookie: ((String) -> Unit)? = null): JSONObject =
-            http.newCall(req).execute().use { response ->
+        private fun json(req: Request, limit: Int = 12_000_000, idea: Boolean = false,
+                         call: okhttp3.Call = http.newCall(req), sessionCookie: ((String) -> Unit)? = null): JSONObject =
+            call.execute().use { response ->
                 if (response.code == 401 && req.header("Cookie") != null) throw ServerSessionEnded()
                 if (response.isRedirect) throw ServerIssue("Enter the final server address. Redirects aren’t followed.")
                 if (response.code == 408 || response.code in 500..599)
@@ -99,6 +105,7 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
                         JSONObject(RecipeWeb.read(response.body!!.byteStream(), 8192, false).toString(Charsets.UTF_8))
                             .optString("error")
                     }.getOrNull() else null
+                    if (idea) throw ideaProblem(detail)
                     throw ServerIssue(when (detail) {
                         "Import review changed" -> "The server kitchen changed. Refresh, then review the import again."
                         "Unknown operation" -> "Update your Sous Chef server to sync edits. Downloads still work."
@@ -149,7 +156,7 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
 
     internal fun call(path: String, args: JSONObject = JSONObject()): Any {
         val body = JSONObject().put("path", path).put("args", args)
-        return json(request(session.base, "api/kitchen", body, session)).get("value")
+        return json(request(session.base, "api/kitchen", body, session), idea = path == "recipeIdeas:preview").get("value")
     }
 
     override fun homes(): List<ServerHome> {
@@ -166,6 +173,28 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
         val args = JSONObject().put("householdId", home.id)
         if (month != null) args.put("month", month)
         return call(operation, args) as JSONObject
+    }
+
+    // Called on the IO dispatcher. Even a 503 with Retry-After must not
+    // automatically replay a request that may have spent provider credit.
+    override suspend fun generateIdea(args: JSONObject): JSONObject {
+        val body = JSONObject().put("path", "recipeIdeas:generateReviewed").put("args", args)
+        val post = request(session.base, "api/kitchen", body, session)
+        val original = requireNotNull(post.body)
+        val once = object : okhttp3.RequestBody() {
+            override fun isOneShot() = true
+            override fun contentType() = original.contentType()
+            override fun contentLength() = original.contentLength()
+            override fun writeTo(sink: okio.BufferedSink) = original.writeTo(sink)
+        }
+        val req = post.newBuilder().post(once).build()
+        val call = ideaHttp.newCall(req)
+        return kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            continuation.resumeWith(runCatching {
+                json(req, 160_000, idea = true, call = call).getJSONObject("value")
+            })
+        }
     }
 
     override fun commit(batch: JSONObject) = call("companion:commit", batch) as JSONObject

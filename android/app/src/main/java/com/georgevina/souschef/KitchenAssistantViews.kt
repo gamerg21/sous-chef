@@ -29,7 +29,8 @@ import java.time.format.FormatStyle
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun KitchenAssistantScreen(state: KitchenState, today: LocalDate,
-    apply: (KitchenReview, () -> Unit, () -> Unit) -> Unit, close: () -> Unit, open: (Recipe) -> Unit) {
+    apply: (KitchenReview, () -> Unit, () -> Unit) -> Unit, close: () -> Unit, open: (Recipe) -> Unit,
+    idea: (() -> Unit)? = null) {
     var action by rememberSaveable { mutableStateOf(KitchenAction.Add) }
     var place by rememberSaveable { mutableStateOf<Place?>(null) }
     var days by rememberSaveable { mutableIntStateOf(3) }
@@ -95,6 +96,7 @@ internal fun KitchenAssistantScreen(state: KitchenState, today: LocalDate,
                                 message = null
                             }, { Text(option.title) })
                         }
+                        if (idea != null) AssistChip(idea, { Text("Recipe ideas") }, enabled = !state.busy && !state.error)
                     }
                 }
                 when (action) {
@@ -130,17 +132,6 @@ internal fun KitchenAssistantScreen(state: KitchenState, today: LocalDate,
 @Composable
 private fun ActionInput(action: KitchenAction, selected: String, draft: String, message: String?, ready: Boolean,
                         update: (String) -> Unit, report: (String) -> Unit, submit: (() -> Unit)?) {
-    var listeningIn by rememberSaveable { mutableStateOf<String?>(null) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val requested = listeningIn
-        listeningIn = null
-        if (requested == selected && result.resultCode == Activity.RESULT_OK) {
-            val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
-            if (text.isNullOrEmpty()) report("Nothing heard. Try again or type below.")
-            else if (text.length > MAX_COMMAND_LENGTH) report("Try a shorter list.")
-            else update(text)
-        }
-    }
     val prompt = when (action) {
         KitchenAction.Add -> "Which groceries?"
         KitchenAction.Check -> "What did you buy?"
@@ -159,21 +150,7 @@ private fun ActionInput(action: KitchenAction, selected: String, draft: String, 
             if (it.length <= MAX_COMMAND_LENGTH) update(it) else report("Try a shorter list.")
         }, Modifier.fillMaxWidth(), label = { Text(prompt) }, minLines = 2, maxLines = 5)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton({
-                listeningIn = selected
-                try {
-                    launcher.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                        .putExtra(RecognizerIntent.EXTRA_PROMPT, prompt))
-                } catch (_: android.content.ActivityNotFoundException) {
-                    listeningIn = null
-                    report("No speech service found. Type instead.")
-                } catch (_: SecurityException) {
-                    listeningIn = null
-                    report("Speech is unavailable. You can still type.")
-                }
-            }, enabled = ready) { Text("Speak") }
+            SpeakInput(selected, prompt, ready, MAX_COMMAND_LENGTH, update, report)
             if (submit != null) Button(submit, enabled = ready && draft.isNotBlank()) { Text("Review") }
         }
         Text("Speak uses your device’s speech service, which may go online. You can type offline.",
@@ -309,4 +286,36 @@ private fun ReadAloud(text: String) {
     }
     OutlinedButton({ failed = false; requested = !requested }) { Text(if (requested) "Stop reading" else "Read aloud") }
     if (failed) Text("No offline English voice available. You can read the list below.")
+}
+
+@Composable
+internal fun SpeakInput(selected: String, prompt: String, ready: Boolean, limit: Int,
+                        update: (String) -> Unit, report: (String) -> Unit) {
+    var listeningIn by rememberSaveable { mutableStateOf<String?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val requested = listeningIn
+        listeningIn = null
+        if (requested == selected && result.resultCode == Activity.RESULT_OK) {
+            val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+            if (text.isNullOrEmpty()) report("Nothing heard. Try again or type below.")
+            else if (text.length > limit) report("Try a shorter request.")
+            else update(text)
+        }
+    }
+
+    OutlinedButton({
+        listeningIn = selected
+        try {
+            launcher.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, prompt))
+        } catch (_: android.content.ActivityNotFoundException) {
+            listeningIn = null
+            report("No speech service found. Type instead.")
+        } catch (_: SecurityException) {
+            listeningIn = null
+            report("Speech is unavailable. You can still type.")
+        }
+    }, enabled = ready) { Text("Speak") }
 }
