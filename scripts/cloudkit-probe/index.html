@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Sous Chef · CloudKit test</title>
+  <link rel="stylesheet" href="/style.css" />
+  <main>
+    <header><strong>Sous Chef</strong><small>Development only</small></header>
+    <h1>Kitchen sharing test</h1>
+    <p>
+      Use a disposable Apple Account and a test kitchen. Reload to clear this session and any unsent item.
+    </p>
+    <div id="status" role="status">Ready for a CloudKit web API token.</div>
+    <section>
+      <h2>1. Sign in to iCloud</h2>
+      <div id="setup">
+        <label for="token">Development web API token</label>
+        <input type="password" id="token" autocomplete="off" spellcheck="false" />
+        <button id="start">Connect to Apple</button>
+      </div>
+      <div id="apple-sign-in-button"></div>
+      <div id="apple-sign-out-button"></div>
+    </section>
+    <section id="invitation" hidden>
+      <h2>2. Check the invitation</h2>
+      <label for="invite">Sous Chef or iCloud share link</label>
+      <input id="invite" type="password" autocomplete="off" spellcheck="false" />
+      <button id="inspect">Verify development share</button>
+      <div id="verified" hidden>
+        <p>Verified a development Kitchen share. Accepting joins this Apple Account to the household.</p>
+        <button id="join">Accept invitation</button>
+        <button id="resume" class="secondary">Already joined · Open kitchen</button>
+      </div>
+    </section>
+    <section id="kitchen" hidden>
+      <h2>3. Check shared data</h2>
+      <button id="refresh" class="secondary">Refresh and check access</button>
+      <div id="results"></div>
+      <p id="photoStatus"></p>
+      <img hidden alt="Shared kitchen test photo" id="photo" referrerpolicy="no-referrer" />
+      <div id="write" hidden>
+        <h2>4. Test a shopping item</h2>
+        <p>Queue one test item, then send it when online. Check it off on iPhone and refresh here.</p>
+        <button id="queue">Queue test item</button>
+        <button id="send" hidden>Send and read back</button>
+        <p id="pending"></p>
+      </div>
+    </section>
+    <details open>
+      <summary>Session log</summary>
+      <ol id="log"></ol>
+    </details>
+  </main>
+  <script type="module" src="/app.mjs"></script>
+</html>

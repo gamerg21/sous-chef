@@ -1,0 +1,115 @@
+export const containerIdentifier = "iCloud.com.georgevina.souschef";
+export const marker = "Sous Chef Android Test";
+const types = ["ShoppingItem", "Recipe", "PantryItem"];
+const keys = ["name", "title", "checked", "photo", "sourceRaw"];
+
+export function inviteCode(link) {
+  const match =
+    /^https:\/\/(?:souschefkitchen\.app\/join\/?#|www\.icloud\.com\/share\/)([A-Za-z0-9_-]{8,128})$/.exec(
+      link.trim(),
+    );
+  if (!match) throw new Error("INVALID_INVITE");
+  return match[1];
+}
+
+function check(response) {
+  if (response.hasErrors || response.errors?.length) throw response.errors[0];
+  if (response.serverErrorCode) throw response;
+  return response;
+}
+
+// Resolve before accepting. Never infer the owner from a list of shared kitchens.
+export async function inspect(container, code) {
+  const results = check(await container.fetchRecordInfos([code])).results;
+  const info = results[0];
+  const zone = info?.zoneID;
+  if (
+    results.length !== 1 ||
+    info.containerIdentifier !== containerIdentifier ||
+    info.environment !== "development" ||
+    info.databaseScope !== "SHARED" ||
+    info.share?.recordName !== "cloudkit.zoneshare" ||
+    zone?.zoneName !== "Kitchen" ||
+    !zone.ownerRecordName ||
+    zone.ownerRecordName === "_defaultOwner"
+  ) {
+    throw new Error("NOT_DEVELOPMENT_KITCHEN");
+  }
+  return { zoneName: zone.zoneName, ownerRecordName: zone.ownerRecordName };
+}
+
+function sameZone(a, b) {
+  return a?.zoneName === b.zoneName && a.ownerRecordName === b.ownerRecordName;
+}
+
+export async function join(container, code, zone) {
+  const fresh = await inspect(container, code);
+  if (!sameZone(fresh, zone)) throw new Error("INVITATION_CHANGED");
+  check(await container.acceptShares([code]));
+  // The caller must also read the exact shared zone before enabling edits.
+}
+
+export async function readKitchen(db, zoneID) {
+  const records = new Map();
+  let syncToken;
+  // Fresh snapshot each time. Keep the probe bounded, never present a partial result.
+  for (let page = 0; page < 20; page++) {
+    const request = { zoneID, desiredRecordTypes: types, desiredKeys: keys, resultsLimit: 100 };
+    if (syncToken) request.syncToken = syncToken;
+    const { zones } = check(await db.fetchRecordZoneChanges([request]));
+    const result = zones[0];
+    if (zones.length !== 1 || !sameZone(result?.zoneID, zoneID) || !Array.isArray(result.records)) {
+      throw new Error("UNEXPECTED_ZONE");
+    }
+    for (const record of result.records) {
+      check(record);
+      if (record.deleted) records.delete(record.recordName);
+      else if (types.includes(record.recordType)) records.set(record.recordName, record);
+    }
+    if (!result.moreComing) return [...records.values()];
+    if (!result.syncToken || result.syncToken === syncToken) throw new Error("MISSING_CURSOR");
+    syncToken = result.syncToken;
+  }
+  throw new Error("TEST_KITCHEN_TOO_LARGE");
+}
+
+export function canWrite(records) {
+  return records.some((r) => r.recordType === "PantryItem" && r.fields?.name?.value === marker);
+}
+
+export function newItem() {
+  const recordName = crypto.randomUUID().toUpperCase();
+  const now = Date.now();
+  return {
+    recordType: "ShoppingItem",
+    recordName,
+    fields: {
+      name: { value: "Android test " + recordName.slice(0, 8), type: "STRING" },
+      checked: { value: 0, type: "INT64" },
+      sourceRaw: { value: "manual", type: "STRING" },
+      createdAt: { value: now, type: "TIMESTAMP" },
+      updatedAt: { value: now, type: "TIMESTAMP" },
+    },
+  };
+}
+
+// Retry the same UUID after an ambiguous network failure. Never overwrite an
+// existing row, even if the owner already checked it off on the iPhone.
+export async function sendItem(db, zoneID, item) {
+  const records = await readKitchen(db, zoneID);
+  if (!canWrite(records)) throw new Error("TEST_MARKER_REQUIRED");
+  if (!records.some((r) => r.recordName === item.recordName)) {
+    const result = check(await db.newRecordsBatch({ zoneID }).create(item).commit());
+    if (result.records[0]?.recordName !== item.recordName) throw new Error("CREATE_UNCONFIRMED");
+  }
+  const { records: saved } = check(await db.fetchRecords([item.recordName], { zoneID, desiredKeys: keys }));
+  if (
+    saved.length !== 1 ||
+    saved[0].recordName !== item.recordName ||
+    saved[0].recordType !== "ShoppingItem" ||
+    saved[0].fields?.name?.value !== item.fields.name.value ||
+    saved[0].fields?.sourceRaw?.value !== "manual"
+  ) {
+    throw new Error("READBACK_FAILED");
+  }
+}
