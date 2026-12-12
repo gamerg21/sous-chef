@@ -9,15 +9,15 @@ does not give the installed app access to iCloud.
 
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
-| App, Onboarding, Settings | Native light and dark colors, bottom navigation, device-local status, debug Household entry | Welcome and setup, settings, Community tab, move Household to settings, tablet layouts, typography, large-text and screen-reader review |
+| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, settings for Household, Notifications, Community and About, light and dark colors | What’s New, server and intelligence settings, undo preferences, typography, large-text and screen-reader review |
 | Pantry | Add, edit, delete, name and category placement rules, photos, notes, brand, barcode, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills and monthly outcomes | Undo, barcode and label scanning, package and nutrition editing, multi-item import and insight details |
 | Recipes | Adaptive grid, search, favorites, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans | Physical cookbook verification, AI workflows, statistics and wide layouts |
 | Cook | Ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
 | Plan | Local calendar and editor, day and slot changes, portions, meal notes, history, weekly shortages and list reconciliation | Drag and drop, wide planner layouts, undo, deeper links and household sync |
 | Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, shopping insights and purchase review | AI recategorization, suggested refills and physical folding layout checks |
-| Community | No native client yet | Browse, search, accounts, save and publish, profiles, social actions, moderation and updates |
+| Community | Anonymous public feed, search, tags, sorting, pagination, cook profiles, tips in detail, local matching and saving, block and hide, custom HTTPS service | Account access, publishing, full tips, social actions, profile editing, reporting, moderation and updates |
 | Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges and photo transfer | Live native exchange, production authentication, background delivery, roles, share management, server connection and migration |
-| Platform integrations | Android share sheet for recipe text, native date picker, camera intent, single and multiple image pickers, Android timer alarms and countdown notifications | Physical camera and gallery verification, expiry reminders, widgets, shortcuts, app links, voice actions and background refresh |
+| Platform integrations | Android share sheet for recipe text, native date picker, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications and daily expiry reminders | Physical camera, gallery and reminder delivery verification, widgets, shortcuts, app links, voice actions and background refresh |
 
 ## Evidence and boundaries
 
@@ -130,6 +130,26 @@ does not give the installed app access to iCloud.
   Cook offered a three-minute timer for the first step. The test recipe
   was removed. Real photos, camera capture and the system picker remain
   unverified. The debug sample is absent from the release APK.
+- Existing kitchens skip onboarding. Tests cover interrupted setup, opting
+  out, preference changes across recreation and tablet navigation. On the
+  Pixel the in-place update skipped setup, Settings opened the Household
+  screen and replaying the tour allowed a notification opt-out.
+- Android schedules one inexact alarm for the next eligible local day and
+  rechecks the active kitchen at delivery. Tests cover stock changes,
+  grouping, yesterday’s cutoff, daylight saving time, duplicate delivery
+  and switching kitchens. The physical Pixel kept notifications off.
+- Community uses anonymous public v2 reads, including search and inline
+  detail photos. Android computes pantry matches locally. The editor
+  receives new recipe, ingredient and step IDs. SQLite schema 8 adds
+  device-local associations by kitchen, service and publication. Saving
+  again opens the existing recipe. Deleting a recipe removes its link.
+  Tests cover upgrade from schema 7, invalid images, failed transactions,
+  origin and kitchen isolation, local edits, outage and retry.
+- Pixel testing used a public flan recipe in an empty local recipe book.
+  Search, Trending, profile, inline photo, ingredients and save worked.
+  A favorite followed the copy through another in-place update. The saved
+  copy opened in Cook and was removed, leaving the library empty. No
+  Community writes or CloudKit sync were performed.
 - The browser test used two accounts in a development zone. Whether a newly
   created web-only Apple Account can join remains unverified. Keep production
   households separate from development and local fixtures.

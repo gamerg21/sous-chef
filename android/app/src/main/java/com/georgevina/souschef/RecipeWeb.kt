@@ -57,7 +57,7 @@ internal object RecipeWeb {
                     if (host.all { it.isDigit() || it == '.' } && !publicAddress(InetAddress.getByName(host)))
                         throw IOException("Invalid address")
                     val response = chain.proceed(request)
-                    if (!response.isRedirect) return@addInterceptor response
+                    if (!response.isRedirect || request.header("Accept") == "application/json") return@addInterceptor response
                     val location = response.use { it.header("Location") }
                     val target = location?.let { request.url.resolve(it) }?.let { link(it.toString()) }
                     if (target == null || ++redirects > 5) throw IOException("Invalid redirect")
@@ -80,9 +80,11 @@ internal object RecipeWeb {
         return bytes.toByteArray()
     }
 
-    private suspend fun fetch(url: HttpUrl, image: Boolean): Pair<String, ByteArray> =
+    suspend fun json(url: HttpUrl) = fetch(url, false, true).second.toString(Charsets.UTF_8)
+
+    private suspend fun fetch(url: HttpUrl, image: Boolean, json: Boolean = false): Pair<String, ByteArray> =
         suspendCancellableCoroutine { continuation ->
-            val accept = if (image) "image/*" else "text/html, application/xhtml+xml"
+            val accept = if (json) "application/json" else if (image) "image/*" else "text/html, application/xhtml+xml"
             val call = client.newCall(Request.Builder().url(url).header("Accept", accept)
                 .header("User-Agent", "SousChef/1.0 (Android; recipe import)").build())
             continuation.invokeOnCancellation { call.cancel() }
@@ -93,7 +95,8 @@ internal object RecipeWeb {
                         response.use {
                             val body = it.body
                             if (!it.isSuccessful || body == null) throw IOException("Could not open resource")
-                            val data = read(body.byteStream(), if (image) IMAGE_LIMIT else PAGE_LIMIT, !image)
+                            val limit = if (json) 12_000_000 else if (image) IMAGE_LIMIT else PAGE_LIMIT
+                            val data = read(body.byteStream(), limit, !image && !json)
                             continuation.resume(it.request.url.toString() to data)
                         }
                     } catch (e: IOException) { continuation.resumeWithException(e) }

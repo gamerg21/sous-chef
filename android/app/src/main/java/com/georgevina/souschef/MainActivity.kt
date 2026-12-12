@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -38,6 +37,7 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 class MainActivity : ComponentActivity() {
+    private var expiryRequest by mutableStateOf(false)
     private var timerRequest by mutableStateOf<String?>(null)
 
     private val kitchen by viewModels<Kitchen>()
@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
                 else -> incoming.add(text)
             }
         }
+        if (intent.action == ExpiryAlerts.OPEN) expiryRequest = true
         if (intent.action == TimerAlerts.OPEN) {
             timerRequest = intent.getStringExtra(TimerAlerts.TIMER_ID)
             intent.removeExtra(TimerAlerts.TIMER_ID)
@@ -91,15 +92,15 @@ class MainActivity : ComponentActivity() {
                     timerRequest = null
                 }
             }
-            SousChef(kitchen)
+            SousChef(kitchen, expiryRequest) { expiryRequest = false }
         }
     }
 }
 
-private enum class Page { Pantry, Recipes, Cook, Shopping, Household }
+private enum class Page { Pantry, Recipes, Cook, Shopping, Community }
 
 @Composable
-fun SousChef(kitchen: Kitchen = viewModel()) {
+fun SousChef(kitchen: Kitchen = viewModel(), expiry: Boolean = false, consumed: () -> Unit = {}) {
     val colors = if (isSystemInDarkTheme()) darkColorScheme(
         primary = Color(0xFF88DFB5), onPrimary = Color(0xFF003923),
         primaryContainer = Color(0xFF15523D), onPrimaryContainer = Color(0xFFC2F5D9),
@@ -114,6 +115,8 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
     val state by kitchen.state.collectAsStateWithLifecycle()
     if (state.placement != null || state.error) key(state.selected) {
         CompositionLocalProvider(LocalPhotos provides if (state.placement == null) null else kitchen.photos) {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val settings = remember(context) { PantrySettings(context, kitchen::refreshExpiry) }
             val saved = rememberSaveableStateHolder()
             val current = state.session?.takeIf { it.showing }
             val cooking = current?.let { session -> state.recipes.find { it.id == session.recipeId } }
@@ -121,18 +124,21 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
                 kitchen.refreshTimers()
                 onPauseOrDispose {}
             }
-            if (current != null && cooking != null) {
+            if (!kitchen.setup.finished && !state.error) {
+                MaterialTheme(colorScheme = colors) { Welcome(settings, kitchen.setup::complete) }
+            } else if (current != null && cooking != null) {
                 MaterialTheme(colorScheme = colors) { CookMode(current, cooking, state, kitchen) }
             } else {
                 // Opening a timer while editing must not discard a draft.
-                saved.SaveableStateProvider("kitchen") { KitchenScreens(kitchen, state, colors) }
+                saved.SaveableStateProvider("kitchen") { KitchenScreens(kitchen, state, colors, settings, expiry, consumed) }
             }
         }
     }
 }
 
 @Composable
-private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorScheme) {
+private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorScheme,
+                           settings: PantrySettings, expiry: Boolean, consumed: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(Page.Pantry) }
     var recipeId by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
@@ -141,8 +147,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     var writing by rememberSaveable { mutableStateOf(false) }
     val tabs = rememberSaveableStateHolder()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val settings = remember(context) { PantrySettings(context) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var soon by rememberSaveable { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf<Place?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -206,120 +211,138 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                 return@MaterialTheme
             }
         }
-        Scaffold(modifier = if (shopping) Modifier.imePadding() else Modifier,
-            bottomBar = {
-                Column {
-                    ResumeBar(state, kitchen)
-                    NavigationBar(containerColor = colors.surface) {
-                        Page.entries.forEach { tab ->
-                            NavigationBarItem(
-                                selected = page == tab,
-                                onClick = { page = tab; query = "" },
-                                label = { Text(tab.name) },
-                                icon = {
-                                    Icon(when (tab) {
-                                        Page.Pantry -> Icons.Default.Home
-                                        Page.Recipes -> Icons.AutoMirrored.Filled.List
-                                        Page.Cook -> Icons.Default.Star
-                                        Page.Shopping -> Icons.Default.ShoppingCart
-                                        Page.Household -> Icons.Default.Person
-                                    }, null)
-                                }
-                            )
-                        }
-                    }
-                }
-            },
-            floatingActionButton = {
-                if ((page == Page.Pantry || page == Page.Recipes) && ready) {
-                    val label = if (page == Page.Recipes) "Add recipe" else "Add food"
-                    ExtendedFloatingActionButton(
-                        onClick = { if (page == Page.Recipes) writing = true else editing = "new" }, containerColor = colors.primary,
-                        modifier = Modifier.semantics { contentDescription = label },
-                        contentColor = colors.onPrimary, icon = { Icon(Icons.Default.Add, null) },
-                        text = { Text(label) }
-                    )
+        if (showSettings) {
+            KitchenSettings(kitchen, state, settings) { showSettings = false }
+            return@MaterialTheme
+        }
+        LaunchedEffect(expiry) {
+            if (expiry) {
+                page = Page.Pantry
+                query = ""
+                filter = null
+                soon = true
+                consumed()
+            }
+        }
+        val wide = androidx.compose.ui.platform.LocalConfiguration.current.let {
+            it.screenWidthDp >= 700 && it.screenHeightDp >= 500
+        }
+        val count = state.items.count { it.shopping && !it.checked }
+        val select = { tab: Page -> page = tab; query = "" }
+        Row(Modifier.fillMaxSize()) {
+            if (wide) NavigationRail(modifier = Modifier.width(112.dp)) {
+                Page.entries.forEach { tab ->
+                    NavigationRailItem(page == tab, { select(tab) }, { TabIcon(tab, count) },
+                        label = { Text(tab.name) })
                 }
             }
-        ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp)) {
-                Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Image(painterResource(R.drawable.sous_chef), null, Modifier.size(32.dp))
-                    Text("Sous Chef", Modifier.padding(start = 9.dp).weight(1f),
-                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(when {
-                        state.selected == "local" -> "On this device"
-                        state.syncing -> "Syncing…"
-                        state.pending > 0 -> "Test · " + state.pending + " pending"
-                        else -> "Test kitchen"
-                    }, color = colors.primary, style = MaterialTheme.typography.labelMedium)
-                }
-                if (shopping && !state.error) {
-                    tabs.SaveableStateProvider("shopping") {
-                        ShoppingScreen(state, kitchen, today, { reviewing = true }, { editing = it })
+            Scaffold(modifier = if (shopping) Modifier.imePadding() else Modifier,
+                bottomBar = {
+                    Column {
+                        ResumeBar(state, kitchen)
+                        if (!wide) NavigationBar(containerColor = colors.surface) {
+                            Page.entries.forEach { tab ->
+                                NavigationBarItem(page == tab, { select(tab) }, { TabIcon(tab, count) },
+                                    label = { Text(tab.name, maxLines = 1, style = MaterialTheme.typography.labelSmall,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) })
+                            }
+                        }
                     }
-                    return@Column
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(page.name, Modifier.weight(1f).padding(vertical = 12.dp),
-                        style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold)
-                    if (page == Page.Recipes) OutlinedButton({ importing = true }, enabled = ready) {
-                        Text("Import recipe")
+                },
+                floatingActionButton = {
+                    if ((page == Page.Pantry || page == Page.Recipes) && ready) {
+                        val label = if (page == Page.Recipes) "Add recipe" else "Add food"
+                        ExtendedFloatingActionButton(
+                            onClick = { if (page == Page.Recipes) writing = true else editing = "new" }, containerColor = colors.primary,
+                            modifier = Modifier.semantics { contentDescription = label },
+                            contentColor = colors.onPrimary, icon = { Icon(Icons.Default.Add, null) },
+                            text = { Text(label) }
+                        )
                     }
                 }
-                if (page == Page.Household) {
-                    Household(kitchen, state)
-                } else if (state.error) {
-                    Text("Couldn’t access your kitchen. Check device storage and try again.")
-                    TextButton(onClick = { kitchen.reload() }) { Text("Reload kitchen") }
-                } else if (page == Page.Cook) {
-                    tabs.SaveableStateProvider("cook") {
-                        CookList(state, today, settings.days, kitchen, { planning = true }) { recipeId = it.id }
+            ) { padding ->
+                Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Image(painterResource(R.drawable.sous_chef), null, Modifier.size(32.dp))
+                        Text("Sous Chef", Modifier.padding(start = 9.dp).weight(1f),
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(when {
+                            state.selected == "local" -> "On this device"
+                            state.syncing -> "Syncing…"
+                            state.pending > 0 -> "Test · " + state.pending + " pending"
+                            else -> "Test kitchen"
+                        }, color = colors.primary, style = MaterialTheme.typography.labelMedium)
+                        IconButton({ showSettings = true }) { Icon(Icons.Default.Settings, "Settings") }
                     }
-                } else if (page == Page.Recipes) {
-                    tabs.SaveableStateProvider("recipes") {
-                        RecipeLibrary(state, { recipeId = it.id }, { kitchen.saveRecipe(it) })
+                    if (shopping && !state.error) {
+                        tabs.SaveableStateProvider("shopping") {
+                            ShoppingScreen(state, kitchen, today, { reviewing = true }, { editing = it })
+                        }
+                        return@Column
                     }
-                } else {
-                    key(page) {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(bottom = 104.dp)) {
-                            if (visible.isNotEmpty()) item {
-                                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
-                                    placeholder = { Text("Search your pantry") }, singleLine = true,
-                                    leadingIcon = { Icon(Icons.Default.Search, null) },
-                                    shape = RoundedCornerShape(18.dp))
-                                PantryControls(visible, today, state.outcomes.tally(today), settings, filter, soon) { place, useSoon ->
-                                    filter = place
-                                    soon = useSoon
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(page.name, Modifier.weight(1f).padding(vertical = 12.dp),
+                            style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold)
+                        if (page == Page.Recipes) OutlinedButton({ importing = true }, enabled = ready) {
+                            Text("Import recipe")
+                        }
+                    }
+                    if (state.error) {
+                        Text("Couldn’t access your kitchen. Check device storage and try again.")
+                        TextButton(onClick = { kitchen.reload() }) { Text("Reload kitchen") }
+                    } else if (page == Page.Community) {
+                        tabs.SaveableStateProvider("community") {
+                            CommunityScreen(state, kitchen) { recipeId = it }
+                        }
+                    } else if (page == Page.Cook) {
+                        tabs.SaveableStateProvider("cook") {
+                            CookList(state, today, settings.days, kitchen, { planning = true }) { recipeId = it.id }
+                        }
+                    } else if (page == Page.Recipes) {
+                        tabs.SaveableStateProvider("recipes") {
+                            RecipeLibrary(state, { recipeId = it.id }, { kitchen.saveRecipe(it) })
+                        }
+                    } else {
+                        key(page) {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(bottom = 104.dp)) {
+                                if (visible.isNotEmpty()) item {
+                                    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
+                                        placeholder = { Text("Search your pantry") }, singleLine = true,
+                                        leadingIcon = { Icon(Icons.Default.Search, null) },
+                                        shape = RoundedCornerShape(18.dp))
+                                    PantryControls(visible, today, state.outcomes.tally(today), settings, filter, soon) { place, useSoon ->
+                                        filter = place
+                                        soon = useSoon
+                                    }
                                 }
-                            }
-                            val rows = pantryRows(visible, query, filter, soon, settings.sort, today, settings.days)
-                            if (rows.isEmpty() && !state.busy) item {
-                                val noMatches = visible.isNotEmpty()
-                                val title = when {
-                                    noMatches -> "No matches"
-                                    else -> "What’s in your kitchen?"
+                                val rows = pantryRows(visible, query, filter, soon, settings.sort, today, settings.days)
+                                if (rows.isEmpty() && !state.busy) item {
+                                    val noMatches = visible.isNotEmpty()
+                                    val title = when {
+                                        noMatches -> "No matches"
+                                        else -> "What’s in your kitchen?"
+                                    }
+                                    val hint = when {
+                                        noMatches -> "Try another name or storage location."
+                                        else -> "Add your first food to track how much you have and when to use it."
+                                    }
+                                    InfoPanel(title, hint)
+                                    if (noMatches) TextButton(onClick = { query = ""; filter = null; soon = false }) { Text("Show all") }
                                 }
-                                val hint = when {
-                                    noMatches -> "Try another name or storage location."
-                                    else -> "Add your first food to track how much you have and when to use it."
+                                val groups = rows.groupBy {
+                                    when {
+                                        soon -> "Use soon"
+                                        it.out -> "Out of stock"
+                                        else -> it.place.name
+                                    }
                                 }
-                                InfoPanel(title, hint)
-                                if (noMatches) TextButton(onClick = { query = ""; filter = null; soon = false }) { Text("Show all") }
-                            }
-                            val groups = rows.groupBy {
-                                when {
-                                    soon -> "Use soon"
-                                    it.out -> "Out of stock"
-                                    else -> it.place.name
-                                }
-                            }
-                            for ((heading, foods) in groups) {
-                                if (heading.isNotEmpty()) item { SectionTitle(heading) }
-                                items(foods, key = { it.id }) { item ->
-                                    PantryRow(item, today, ready, kitchen) { editing = item.id }
+                                for ((heading, foods) in groups) {
+                                    if (heading.isNotEmpty()) item { SectionTitle(heading) }
+                                    items(foods, key = { it.id }) { item ->
+                                        PantryRow(item, today, ready, kitchen) { editing = item.id }
+                                    }
                                 }
                             }
                         }
@@ -327,7 +350,22 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                 }
             }
         }
+    }
+}
 
+@Composable
+private fun TabIcon(tab: Page, count: Int) {
+    if (tab == Page.Shopping) {
+        BadgedBox(badge = { if (count > 0) Badge { Text(if (count > 99) "99+" else count.toString()) } }) {
+            Icon(Icons.Default.ShoppingCart, null)
+        }
+    } else {
+        Icon(painterResource(when (tab) {
+            Page.Pantry -> R.drawable.pantry
+            Page.Recipes -> R.drawable.recipes
+            Page.Cook -> R.drawable.cook
+            else -> R.drawable.community
+        }), null)
     }
 }
 

@@ -16,6 +16,18 @@ import org.robolectric.annotation.GraphicsMode
 class KitchenFlowTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
+    @org.junit.Before fun openKitchen() {
+        ui.waitUntil(10_000) {
+            ui.onAllNodesWithText("Start cooking").fetchSemanticsNodes().isNotEmpty() ||
+                ui.onAllNodesWithContentDescription("Settings").fetchSemanticsNodes().isNotEmpty()
+        }
+        if (ui.onAllNodesWithText("Start cooking").fetchSemanticsNodes().isNotEmpty()) {
+            tap("Start cooking")
+            tap("Continue")
+            tap("Not now")
+        }
+    }
+
     private fun await(text: String) {
         try {
             ui.waitUntil(10_000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
@@ -27,6 +39,26 @@ class KitchenFlowTest {
     private fun tap(text: String) {
         await(text)
         ui.onNodeWithText(text).performClick()
+    }
+
+    @Test fun settingsPreserveNotificationChoiceAndWindow() {
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Notifications")
+        ui.onNodeWithText("Daily expiry reminder").assertIsOff()
+        tap("7 days")
+        ui.activityRule.scenario.recreate()
+        await("7 days")
+        ui.onNodeWithText("7 days").assertIsSelected()
+        ui.onNodeWithText("Daily expiry reminder").assertIsOff()
+        ui.onNodeWithContentDescription("Back").performClick()
+        tap("Community")
+        await("No blocked cooks")
+        ui.onNodeWithContentDescription("Back").performClick()
+        tap("Welcome tour")
+        tap("Start cooking")
+        tap("Continue")
+        tap("Not now")
+        await("Settings")
     }
 
     @Test fun groceriesSurviveRecreationAndMoveIntoTheFridge() {
@@ -73,6 +105,7 @@ class KitchenFlowTest {
         ui.onNodeWithText("Remove").performScrollTo().performClick()
         await("What do you need?")
         ui.onNodeWithContentDescription("Dismiss undo").performClick()
+        ui.onNodeWithContentDescription("Settings").performClick()
         tap("Household")
         ui.onNodeWithText("Open CloudKit test").assertExists()
     }

@@ -1,0 +1,219 @@
+package com.georgevina.souschef
+
+import android.Manifest
+import android.app.TimePickerDialog
+import android.content.*
+import android.os.Build
+import android.provider.Settings
+import android.text.format.DateFormat
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import java.util.Calendar
+
+// Record the decision before KitchenStore first opens. Creating an empty
+// database during setup must not count as an upgrade after process death.
+internal class FirstLaunch(context: Context) {
+    private val prefs = context.getSharedPreferences("setup", Context.MODE_PRIVATE)
+    var finished by mutableStateOf(prefs.getBoolean("finished", false))
+        private set
+    init {
+        if (!prefs.contains("finished")) {
+            finished = context.getDatabasePath("kitchen.db").exists() ||
+                java.io.File(context.noBackupFilesDir, "selected-kitchen").exists()
+            prefs.edit { putBoolean("finished", finished) }
+        }
+    }
+    fun complete() {
+        prefs.edit { putBoolean("finished", true) }
+        finished = true
+    }
+}
+
+@Composable
+private fun notificationRequest(result: (Boolean) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        result(it && ExpiryAlerts.available(context))
+    }
+    return {
+        if (ExpiryAlerts.available(context)) result(true)
+        else if (Build.VERSION.SDK_INT >= 33) launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else result(false)
+    }
+}
+
+@Composable
+internal fun Welcome(settings: PantrySettings, finish: () -> Unit) {
+    var step by rememberSaveable { mutableIntStateOf(0) }
+    var denied by rememberSaveable { mutableStateOf(false) }
+    val request = notificationRequest {
+        if (it) { settings.notifications(true); finish() } else denied = true
+    }
+    BackHandler(step > 0) { step-- }
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.Center) {
+            Column(Modifier.widthIn(max = 500.dp).verticalScroll(rememberScrollState()).padding(28.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                Image(painterResource(R.drawable.sous_chef), null, Modifier.size(104.dp).align(Alignment.CenterHorizontally))
+                Text(listOf("Sous Chef", "Your kitchen, your data", "A timely reminder")[step],
+                    style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold)
+                when (step) {
+                    0 -> {
+                        Text("Know what’s in your kitchen. Cook what you have.", style = MaterialTheme.typography.titleLarge)
+                        listOf(R.drawable.pantry to "Track your pantry, fridge and freezer.",
+                            R.drawable.cook to "Find recipes you can cook with what’s on hand.",
+                            R.drawable.recipes to "Scan recipes and plan meals for the week.").forEach { (icon, label) ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(painterResource(icon), null, tint = MaterialTheme.colorScheme.primary)
+                                Text(label, Modifier.padding(start = 16.dp))
+                            }
+                        }
+                    }
+                    1 -> {
+                        Text("Your kitchen works offline. Food, recipes and shopping lists are stored on this device. Uninstalling the app removes them.")
+                        Text("Browse Community when you’re online. Searches go to the community service. Your pantry stays private.")
+                        Text("You can use Sous Chef without an account.")
+                    }
+                    else -> {
+                        Text("Get a reminder around 9 AM on days when food is close to its date. Change the time or turn reminders off in Settings.")
+                        Text("Notifications also let cooking timers alert you when you leave the app.")
+                        if (denied) Text("Notifications are off. You can allow them later in Settings.")
+                    }
+                }
+                Button(onClick = { if (step < 2) step++ else if (denied) finish() else request() },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                    Text(when (step) {
+                        0 -> "Start cooking"
+                        1 -> "Continue"
+                        else -> if (denied) "Open pantry" else "Turn on notifications"
+                    })
+                }
+                if (step == 2 && !denied) TextButton(finish, Modifier.fillMaxWidth()) { Text("Not now") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(title: String, description: String, action: () -> Unit) {
+    Surface(onClick = action, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            Text(description, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun Notifications(settings: PantrySettings) {
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(ExpiryAlerts.available(context)) }
+    var denied by rememberSaveable { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        allowed = ExpiryAlerts.available(context)
+        onPauseOrDispose {}
+    }
+    val request = notificationRequest {
+        allowed = it
+        denied = !it
+        if (it) settings.notifications(true)
+    }
+    val time = DateFormat.getTimeFormat(context).format(Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, settings.minute / 60)
+        set(Calendar.MINUTE, settings.minute % 60)
+    }.time)
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().toggleable(settings.remind, role = Role.Switch) {
+            if (it) request() else settings.notifications(false)
+        }, verticalAlignment = Alignment.CenterVertically) {
+            Text("Daily expiry reminder", Modifier.weight(1f))
+            Switch(settings.remind, null)
+        }
+        Text("Only on days with food to use up. Delivery may be delayed by Android power saving.")
+        if (!allowed && (settings.remind || denied)) Text("Android is blocking reminders.", color = MaterialTheme.colorScheme.error)
+        SettingRow("Remind me around", time) {
+            TimePickerDialog(context, { _, h, m -> settings.at(h * 60 + m) }, settings.minute / 60,
+                settings.minute % 60, DateFormat.is24HourFormat(context)).show()
+        }
+        SectionTitle("Use soon")
+        Text("Include food expiring within this many days in Pantry, Cook and reminders.")
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(1, 2, 3, 5, 7).forEach { n ->
+                FilterChip(settings.days == n, { settings.window(n) }, { Text(if (n == 1) "1 day" else "$n days") })
+            }
+        }
+        SettingRow("Android notification settings", "Cooking timers and expiry reminders") {
+            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        }
+    }
+}
+
+@Composable
+internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: PantrySettings, close: () -> Unit) {
+    val context = LocalContext.current
+    var detail by rememberSaveable { mutableStateOf("") }
+    var build by rememberSaveable { mutableStateOf(false) }
+    var linkError by remember { mutableStateOf(false) }
+    fun link(url: String) {
+        try {
+            context.startActivity(Intent(if (url.startsWith("mailto:")) Intent.ACTION_SENDTO else Intent.ACTION_VIEW, url.toUri()))
+        } catch (_: ActivityNotFoundException) { linkError = true }
+    }
+    val back = { if (detail.isEmpty()) close() else detail = "" }
+    BackHandler(onBack = back)
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.safeDrawingPadding().widthIn(max = 640.dp).padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                Text(detail.ifEmpty { "Settings" }, style = MaterialTheme.typography.headlineMedium,
+                    fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+            }
+            when (detail) {
+                "Household" -> Household(kitchen, state)
+                "Notifications" -> Notifications(prefs)
+                "Community" -> CommunityPreferences()
+                "Welcome" -> Welcome(prefs, back)
+                else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionTitle("Your kitchen, your data")
+                    SettingRow("Household", if (state.selected == "local") "On this device" else "Development kitchen") { detail = "Household" }
+                    SettingRow("Notifications", "Expiry reminders and cooking timers") { detail = "Notifications" }
+                    SettingRow("Community", "Recipe source and hidden content") { detail = "Community" }
+                    SectionTitle("About Sous Chef")
+                    SettingRow("Welcome tour", "Review how Sous Chef works") { detail = "Welcome" }
+                    SettingRow("Website", "souschefkitchen.app") { link("https://souschefkitchen.app") }
+                    SettingRow("Contact", "contact@souschefkitchen.app") { link("mailto:contact@souschefkitchen.app") }
+                    SettingRow("Source code", "GitHub · AGPL-3.0") { link("https://github.com/gamerg21/sous-chef") }
+                    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0) }
+                    @Suppress("DEPRECATION")
+                    SettingRow("Version", if (build) "${version.versionName} (${version.versionCode})" else version.versionName.orEmpty()) { build = !build }
+                    if (linkError) Text("No app can open this link.")
+                }
+            }
+        }
+    }
+}

@@ -179,6 +179,7 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
                     Text(facts.joinToString(" · "))
                 }
                 if (recipe.notes.isNotBlank()) { SectionTitle("Notes"); Text(recipe.notes) }
+                if (recipe.communityAuthor.isNotBlank()) Text("Shared by " + recipe.communityAuthor)
                 if (recipe.sourceURL.isNotBlank()) { SectionTitle("Source"); Text(recipe.sourceURL) }
                 TextButton({ deleting = true }, enabled = !state.busy) {
                     Text("Delete recipe", color = MaterialTheme.colorScheme.error)

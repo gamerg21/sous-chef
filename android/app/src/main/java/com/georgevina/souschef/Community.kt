@@ -1,0 +1,152 @@
+package com.georgevina.souschef
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.util.Base64
+import androidx.core.content.edit
+import androidx.core.database.sqlite.transaction
+import okhttp3.HttpUrl
+import org.json.JSONObject
+import java.io.File
+import kotlin.math.roundToInt
+
+internal const val COMMUNITY = "https://silent-gerbil-530.convex.site"
+
+internal fun communityOrigin(raw: String): String? {
+    val text = raw.trim().ifEmpty { COMMUNITY }
+    if (!text.startsWith("https://", true) || '#' in text || '?' in text) return null
+    val url = RecipeWeb.link(text) ?: return null
+    if (url.host.contains(':') || url.host.all { it.isDigit() || it == '.' }) return null
+    return url.toString().trimEnd('/')
+}
+
+internal class CommunityConfig(context: Context) {
+    private val prefs = context.getSharedPreferences("community", Context.MODE_PRIVATE)
+    val origin get() = prefs.getString("origin", COMMUNITY) ?: COMMUNITY
+    fun select(value: String) {
+        prefs.edit { putString("origin", requireNotNull(communityOrigin(value))) }
+    }
+    fun hidden(cooks: Boolean): Map<String, String> {
+        val prefix = "$origin|$cooks|"
+        return prefs.all.filterKeys { it.startsWith(prefix) }.mapKeys { it.key.removePrefix(prefix) }
+            .mapValues { it.value.toString() }
+    }
+    fun hide(cooks: Boolean, id: String, label: String?) {
+        val key = "$origin|$cooks|$id"
+        prefs.edit { if (label == null) remove(key) else putString(key, label) }
+    }
+}
+
+internal data class PublicCook(val id: String, val name: String, val bio: String = "",
+                               val recipes: Int = 0, val followers: Int = 0)
+internal data class Publication(val id: String, val revision: Int, val author: PublicCook, val title: String,
+    val description: String, val tags: List<String>, val ingredients: List<String>, val photo: String,
+    val likes: Int, val saves: Int, val made: Int, val minutes: Int?, val rating: Double?)
+internal data class PublicTip(val author: PublicCook, val rating: Int, val text: String)
+internal data class PublishedRecipe(val origin: String, val listing: Publication, val recipe: Recipe,
+                                    val image: ByteArray?, val tips: List<PublicTip>)
+internal data class CommunityPage(val rows: List<Publication>, val cursor: String?)
+internal data class Feed(val sort: String = "new", val search: String = "", val author: String = "", val tag: String = "")
+
+private fun JSONObject.text(key: String, limit: Int = 4096) =
+    (opt(key) as? String).orEmpty().trim().also { require(it.length <= limit && '\u0000' !in it) }
+private fun JSONObject.required(key: String, limit: Int = 256) = text(key, limit).also { require(it.isNotEmpty()) }
+private fun JSONObject.number(key: String) = if (isNull(key)) null else getDouble(key).also {
+    require(it.isFinite() && it > 0 && it <= 1e9)
+}
+private fun JSONObject.id() = required("id").also { require(it.matches(Regex("[A-Za-z0-9_-]+"))) }
+private fun JSONObject.strings(key: String): List<String> {
+    val a = optJSONArray(key) ?: return emptyList()
+    require(a.length() <= 200)
+    return List(a.length()) { a.getString(it).also { s -> require(s.length <= 500) } }
+}
+private fun <T> JSONObject.rows(key: String, limit: Int, decode: (JSONObject) -> T): List<T> {
+    val a = getJSONArray(key)
+    require(a.length() <= limit)
+    return List(a.length()) { decode(a.getJSONObject(it)) }
+}
+private fun JSONObject.cook() = PublicCook(id(), required("name"), text("bio"), optInt("recipeCount"), optInt("followerCount"))
+private fun JSONObject.listing() = Publication(id(), getInt("revision"), getJSONObject("author").cook(),
+    required("title", 500), text("description", 10000), strings("tags"), strings("ingredientNames"), text("photoUrl"),
+    optInt("likeCount"), optInt("saveCount"), optInt("madeCount"), number("totalTimeMinutes")?.roundToInt(),
+    optDouble("rating").takeIf { it in 1.0..5.0 })
+
+// Anonymous reads only. No account, household data or local matching results
+// are part of a request. Encode every search term and cursor as a query value.
+internal class CommunityClient(val origin: String, private val cache: File,
+    private val get: suspend (HttpUrl) -> JSONObject = { JSONObject(RecipeWeb.json(it)) }) {
+    private val base = requireNotNull(RecipeWeb.link(origin)).also { require(communityOrigin(origin) == origin) }
+    private fun path(vararg components: String) = base.newBuilder().addPathSegments("api/v2").apply {
+        components.forEach {
+            require(it.matches(Regex("[A-Za-z0-9_-]+")))
+            addPathSegment(it)
+        }
+    }
+    suspend fun page(feed: Feed, cursor: String? = null): CommunityPage {
+        val url = path("recipes").addQueryParameter("limit", "20")
+        if (feed.search.isNotBlank()) url.addQueryParameter("search", feed.search.trim())
+        else {
+            url.addQueryParameter("sort", feed.sort)
+            if (feed.author.isNotBlank()) url.addQueryParameter("author", feed.author)
+            else if (feed.tag.isNotBlank()) url.addQueryParameter("tag", feed.tag)
+        }
+        if (!cursor.isNullOrEmpty()) url.addQueryParameter("cursor", cursor)
+        val response = get(url.build())
+        return CommunityPage(response.rows("recipes", 50) { it.listing() },
+            response.text("cursor", 16384).takeIf { it.isNotEmpty() && it != cursor })
+    }
+    suspend fun tags() = get(path("tags").build()).rows("tags", 50) { it.required("tag") to it.getInt("count") }
+    suspend fun cook(id: String) = get(path("cooks", id).build()).cook().also { require(it.id == id) }
+
+    suspend fun detail(id: String): PublishedRecipe {
+        val response = get(path("recipes", id).addQueryParameter("photo", "inline").build())
+        val listing = response.listing()
+        require(listing.id == id && !response.optBoolean("removed"))
+        val snap = response.getJSONObject("snapshot")
+        require(snap.getInt("version") == 1)
+        val recipe = Recipe(title = snap.required("title", 500), summary = snap.text("description", 10000),
+            servings = snap.number("servings")?.roundToInt()?.coerceAtLeast(1),
+            totalTimeMinutes = snap.number("totalTimeMinutes")?.roundToInt(), tags = snap.strings("tags"),
+            sourceURL = snap.text("sourceUrl").takeIf { RecipeWeb.link(it) != null }.orEmpty(),
+            communityAuthor = listing.author.name,
+            ingredients = snap.rows("ingredients", 200) {
+                Ingredient(it.required("name", 500), it.number("quantity"), it.text("unit", 128), it.text("note", 1000))
+            }, steps = snap.rows("steps", 150) { RecipeStep(it.required("text", 8000)) })
+        require(RecipeCodec.encode(recipe).toByteArray().size <= 500_000)
+        val image = (snap.opt("photoDataUrl") as? String)?.let {
+            try {
+                require(it.startsWith("data:image/") && it.substringBefore(',').endsWith(";base64"))
+                val bytes = Base64.decode(it.substringAfter(','), Base64.DEFAULT)
+                PhotoCodec.fromStream(bytes.inputStream(), cache)
+            } catch (_: Exception) { null }
+        }
+        val tips = if (response.isNull("tips")) emptyList() else response.rows("tips", 50) {
+            PublicTip(it.getJSONObject("author").cook(), it.getInt("rating"), it.text("tip"))
+        }
+        return PublishedRecipe(origin, listing, recipe, image, tips)
+    }
+}
+
+internal fun SQLiteDatabase.addCommunityLinks() {
+    execSQL("""CREATE TABLE community_links (origin TEXT NOT NULL, remote TEXT NOT NULL,
+        revision INTEGER NOT NULL, recipe TEXT NOT NULL UNIQUE, PRIMARY KEY(origin, remote))""")
+    execSQL("""CREATE TRIGGER unlink_community AFTER DELETE ON recipes BEGIN
+        DELETE FROM community_links WHERE recipe=OLD.id; END""")
+}
+
+internal fun KitchenStore.communityLinks(): Map<Pair<String, String>, String> =
+    readableDatabase.rawQuery("SELECT origin,remote,recipe FROM community_links", null).use {
+        buildMap { while (it.moveToNext()) put(it.getString(0) to it.getString(1), it.getString(2)) }
+    }
+
+// Local attribution survives edits. Repeated saves open that copy, even if a
+// later community revision is available. Only the recipe enters sync.
+internal fun KitchenStore.copyPublication(detail: PublishedRecipe): String = writableDatabase.transaction {
+    val entry = detail.listing
+    val existing = communityLinks()[detail.origin to entry.id]
+    if (existing != null) return@transaction existing
+    val copy = detail.recipe.copy(id = newId(), photo = detail.image?.let { photos.stage(it) })
+    importRecipe(copy, null)
+    execSQL("INSERT INTO community_links VALUES(?,?,?,?)", arrayOf<Any>(detail.origin, entry.id, entry.revision, copy.id))
+    copy.id
+}

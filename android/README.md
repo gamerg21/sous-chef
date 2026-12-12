@@ -5,6 +5,24 @@ The app starts with an empty local kitchen. It needs no account to use Pantry,
 Recipes, Cook and Shopping. The release build keeps data on the device.
 Uninstalling deletes the local kitchen.
 
+- First launch explains local storage and offers notifications. Existing
+  kitchens skip setup. Use **Settings → Welcome tour** to replay it.
+  The five tabs move to a side rail on larger screens. The Shopping
+  badge counts outstanding purchases.
+- In **Settings → Notifications**, choose the reminder time and how many
+  days ahead to look. The same window applies to Pantry and Cook. The
+  daily reminder is optional. It includes items through the day after
+  expiry and opens **Use soon**. Android may delay delivery.
+- **Community** browses public recipes without an account. Search by text,
+  filter by tag or cook, or switch between New, Trending and Most liked.
+  Tap a card for ingredients, steps and tips. **Save recipe** creates an
+  editable copy in the selected kitchen. **Open saved copy** preserves any
+  changes. Open the copy from **Recipes** when offline.
+- **Settings → Community** manages blocked cooks, hidden recipes and a
+  custom public HTTPS service. Clear the address to restore the default.
+  Requests include searches and public content identifiers. Photos can
+  load from a separate public image host. Pantry matching runs locally.
+  This build sends no likes, save counts, posts or reports.
 - Add, edit, search and remove pantry items. Choose a storage location or
   accept the suggestion from the same food vocabulary as iOS and the web.
   Tap a row to edit brand, category, barcode, notes or expiry. Open its
@@ -95,12 +113,12 @@ build machine. Keep it for future updates that preserve the device database.
 ## CloudKit on a test phone
 
 For native test records, follow [Native debug sync over USB](../docs/ANDROID_CLOUDKIT_PROBE.md#native-debug-sync-over-usb)
-and use **Household → Connect test household**. The one-use listener on
+and use **Settings → Household → Connect test household**. The one-use listener on
 the phone exchanges test kitchen records with the paired browser.
 
 The older browser-only experiment remains separate.
 The token restricted to `https://localhost:8794` fails on the HTTP page opened
-by **Household → Open CloudKit test**. Use that page only to check the local
+by **Settings → Household → Open CloudKit test**. Use that page only to check the local
 UI. Leave the Household screen before forwarding the port over USB.
 
 For the browser-only UI check, the debug app serves four static files on IPv4 loopback port

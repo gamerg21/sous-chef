@@ -26,7 +26,7 @@ release builds.
 1. Prepare the separate test zone and marker as described below. Start
    the trusted HTTPS workstation server and USB forwarding in step 4 of
    the live test. Only use a workstation you control.
-2. In the debug app open **Household → Connect test household**. Use only
+2. In the debug app open **Settings → Household → Connect test household**. Use only
    the page just opened by the app. The sign-in window belongs to Apple.
    The app waits up to four minutes for the first browser response.
 3. Enter the development API token in the local page and sign in. For a
@@ -35,7 +35,7 @@ release builds.
 4. Return to the app after the browser confirms the transfer. Test records
    appear in the ordinary native tabs. Leave the pantry marker in place.
    Check off a test purchase, close and reopen the app and verify the
-   pending count. **Household → Sync test household** sends pending changes.
+   pending count. **Settings → Household → Sync test household** sends pending changes.
    A returning guest can check the saved zone without the invitation.
 5. Choose **Switch to local kitchen** to return to the untouched local
    database. This keeps the test cache and any unsent changes for the

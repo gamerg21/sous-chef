@@ -29,7 +29,7 @@ class RecipeInboxTest {
         assertNull(share(" ").recipeInput())
     }
 
-    @Test fun sixToSevenUpgradeAndInboxAreLocalOrderedAndAtomic() {
+    @Test fun sixToCurrentUpgradeAndInboxAreLocalOrderedAndAtomic() {
         val key = HouseholdKey("guest", "owner", "SousChefAndroidTest", true, "development")
         val previous = Recipe(title = "Original")
         val food = Food(name = "Local bread")
@@ -37,10 +37,12 @@ class RecipeInboxTest {
             db.saveRecipe(previous)
             db.save(food)
             db.writableDatabase.execSQL("DROP TABLE recipe_inbox")
+            db.writableDatabase.execSQL("DROP TRIGGER unlink_community")
+            db.writableDatabase.execSQL("DROP TABLE community_links")
             db.writableDatabase.version = 6
         }
         val id = KitchenStore(app).use { db ->
-            assertEquals(7, db.writableDatabase.version)
+            assertEquals(8, db.writableDatabase.version)
             assertEquals(food, db.items().single())
             assertEquals(previous, db.recipes().single())
             assertTrue(db.enqueueRecipe("First"))

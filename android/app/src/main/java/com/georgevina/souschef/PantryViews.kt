@@ -15,12 +15,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
-internal class PantrySettings(context: Context) {
+internal class PantrySettings(context: Context, private val reschedule: () -> Unit = {}) {
     private val prefs = context.getSharedPreferences("pantry", Context.MODE_PRIVATE)
     var sort by mutableStateOf(PantrySort.entries.find { it.name == prefs.getString("sort", "") } ?: PantrySort.Name)
         private set
     var days by mutableIntStateOf(prefs.getInt("days", 3))
         private set
+    var remind by mutableStateOf(prefs.getBoolean("remind", false))
+        private set
+    var minute by mutableIntStateOf(prefs.getInt("minute", 540))
+        private set
+    fun notifications(value: Boolean) {
+        remind = value
+        prefs.edit { putBoolean("remind", value) }
+        reschedule()
+    }
+    fun at(value: Int) {
+        require(value in 0..1439)
+        minute = value
+        prefs.edit { putInt("minute", value) }
+        reschedule()
+    }
     fun order(value: PantrySort) {
         sort = value
         prefs.edit { putString("sort", value.name) }
@@ -28,6 +43,7 @@ internal class PantrySettings(context: Context) {
     fun window(value: Int) {
         days = value
         prefs.edit { putInt("days", value) }
+        reschedule()
     }
 }
 

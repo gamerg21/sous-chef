@@ -65,7 +65,7 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
         val fromWeb = web
         val fromScan = scan
         val selectedPages = pages
-        job = scope.launch {
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 val parsed = withContext(Dispatchers.IO) {
                     when {
@@ -98,6 +98,7 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
             catch (_: Exception) { error = "Couldn’t read this recipe. Try just the title, ingredients and steps." }
             finally { if (isActive) job = null }
         }
+        job?.start()
     }
 
     val draft = remember(review) { review?.let(RecipeCodec::decode) }

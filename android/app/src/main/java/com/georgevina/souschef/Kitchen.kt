@@ -45,7 +45,7 @@ data class Food(
 
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
 internal class KitchenStore(context: Context, val household: HouseholdKey? = null) :
-    SQLiteOpenHelper(context, household?.database ?: "kitchen.db", null, 7) {
+    SQLiteOpenHelper(context, household?.database ?: "kitchen.db", null, 8) {
     val photos by lazy { Photos(writableDatabase) }
     internal val planner by lazy { CookingPlanner(IngredientMatch(context.assets)) }
 
@@ -64,6 +64,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
         db.addPhotos()
         db.addCookTimers()
         db.addRecipeInbox()
+        db.addCommunityLinks()
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -78,6 +79,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
         if (oldVersion < 5) db.addPhotos()
         if (oldVersion < 6) db.addCookTimers()
         if (oldVersion < 7) db.addRecipeInbox()
+        if (oldVersion < 8) db.addCommunityLinks()
     }
 
     fun items(): List<Food> = readableDatabase.rawQuery(
@@ -174,6 +176,7 @@ data class KitchenState(
     val syncStatus: String? = null,
     val syncing: Boolean = false,
     val sharedRecipe: SharedRecipe? = null,
+    val communityLinks: Map<Pair<String, String>, String> = emptyMap(),
     val removedGroceries: List<Food> = emptyList(),
 )
 
@@ -181,6 +184,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     // Keep uncommitted incoming intents through activity recreation. Once
     // accepted, the kitchen's SQLite inbox owns the text until review.
     internal val incomingRecipes = androidx.compose.runtime.mutableStateListOf<String>()
+    internal val setup = FirstLaunch(application)
     private val selection = KitchenSelection(application)
     private var store = KitchenStore(application, runCatching { selection.current() }.getOrNull())
     private var connection: HouseholdConnection? = null
@@ -195,7 +199,12 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    internal fun refreshExpiry() {
+        viewModelScope.launch(Dispatchers.IO) { ExpiryAlerts.sync(getApplication()) }
+    }
+
     internal fun refreshTimers() {
+        refreshExpiry()
         val current = mutable.value.session
         if (current != null && !current.showing && !current.active(System.currentTimeMillis())) session(null)
         else viewModelScope.launch(Dispatchers.IO) { TimerAlerts.sync(getApplication()) }
@@ -268,6 +277,11 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
             this@change.saveRecipe(recipe.copy(updatedAt = System.currentTimeMillis()))
         }
     }
+    internal fun savePublication(detail: PublishedRecipe, open: (String) -> Unit) {
+        var id = ""
+        change({ open(id) }) { id = copyPublication(detail) }
+    }
+
     internal fun saveImport(recipe: Recipe, sharedId: String?, onSuccess: () -> Unit) =
         change(onSuccess) { importRecipe(recipe, sharedId) }
 
@@ -293,6 +307,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                         else load(store, rules)
                     if (before.placement == null || before.session?.timers != after.session?.timers)
                         TimerAlerts.sync(getApplication())
+                    if (before.items != after.items) ExpiryAlerts.sync(getApplication())
                     after
                 }
                 onSuccess()
@@ -310,7 +325,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
         db.photos.prune(items, recipes)
         val plans = recipes.associate { it.id to db.planner.plan(it.ingredients, items) }
         return KitchenState(items, recipes, plans, db.cookSession(), db.meals(), db.outcomes(), placement = rules,
-            selected = db.household?.database ?: "local", sharedRecipe = db.nextImport(),
+            selected = db.household?.database ?: "local", sharedRecipe = db.nextImport(), communityLinks = db.communityLinks(),
             pending = if (db.household == null) 0 else CloudSync(db, rules).pending())
     }
 
