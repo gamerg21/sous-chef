@@ -121,7 +121,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
     }
 
     // Re-read inside the transaction. A repeated tap can't stock a purchase twice.
-    // Keep distinct lots separate if their dates, locations or units differ.
+    // Like iOS, refill only an empty placeholder. Existing stock stays a separate lot.
     fun putAway(review: List<Purchase>? = null) {
         writableDatabase.transaction {
             val all = items()
@@ -145,22 +145,10 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
                     remove(purchase)
                     continue
                 }
-                val index = stock.indexOfFirst {
-                    it.name.equals(purchase.name, ignoreCase = true) && it.place == purchase.place &&
-                        it.expires == purchase.expires && it.unit == unit
-                }
-                if (index < 0) {
-                    val incoming = purchase.copy(id = newId(), shopping = false, checked = false,
-                        unit = unit, recipeId = null, unspecified = false, source = "manual", createdAt = System.currentTimeMillis())
-                    save(incoming)
-                    remove(purchase)
-                    stock.add(incoming)
-                } else {
-                    val previous = stock[index]
-                    stock[index] = previous.copy(quantity = previous.quantity + purchase.quantity)
-                    save(stock[index])
-                    remove(purchase)
-                }
+                save(purchase.copy(id = newId(), shopping = false, checked = false,
+                    unit = unit, recipeId = null, unspecified = false, source = "manual",
+                    note = MealPlanner.withoutPlanNote(purchase.note), createdAt = System.currentTimeMillis()))
+                remove(purchase)
             }
         }
     }

@@ -97,7 +97,7 @@ class PantryTest {
     }
 
     @Test fun purchaseReviewIsAnAtomicSnapshotOfCheckedItems() {
-        val first = milk.asPurchase().copy(checked = true)
+        val first = milk.asPurchase().copy(checked = true, note = "Whole; plus 1 L for planned meals")
         val second = Food(name = "Flour", shopping = true, checked = true, unit = "", unspecified = true)
         val skip = Food(name = "Lemons", shopping = true)
         val reviewed = listOf(Purchase(first).copy(amount = "2.5", expires = today),
@@ -113,6 +113,7 @@ class PantryTest {
             db.putAway(reviewed)
             val after = db.items()
             assertEquals(skip, after.single { it.shopping })
+            assertEquals("Whole", after.single { it.name == "Milk" }.note)
             assertEquals("2.5 L", after.single { it.name == "Milk" && it.expires == today }.amount)
             assertEquals("500 g", after.single { it.place == Place.Freezer }.amount)
             assertThrows(android.database.SQLException::class.java) { db.putAway(reviewed) }

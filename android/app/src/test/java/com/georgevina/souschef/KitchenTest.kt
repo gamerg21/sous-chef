@@ -29,12 +29,15 @@ class KitchenTest {
             db.putAway()
         }
         KitchenStore(context).use { db ->
-            assertEquals(5, db.items().size)
+            assertEquals(7, db.items().size)
             assertEquals(pending, db.items().single { it.shopping })
-            assertEquals("0.3 L", db.items().single { it.id == milk.id }.amount)
+            assertEquals(milk, db.items().single { it.id == milk.id })
+            val lots = db.items().filter { !it.shopping && it.unit == "L" && it.place == Place.Fridge && it.expires == null }
+            assertEquals(3, lots.size)
+            assertEquals("0.3", lots.sumOf { it.quantity }.toPlainString())
             assertTrue(db.items().none { it.checked })
             db.remove(pending)
-            assertEquals(4, db.items().size)
+            assertEquals(6, db.items().size)
         }
     }
 

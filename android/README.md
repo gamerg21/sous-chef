@@ -32,8 +32,8 @@ Uninstalling deletes the local kitchen.
 - Add purchases with quantities and storage locations. Check off the ones
   you bought, then tap **Put away**. Review amounts, units, locations and
   dates, then tap **Add to pantry**. One SQLite transaction moves the checked
-  rows into the pantry. Matching names, dates, units and locations combine.
-  Different units remain separate. Unchecked rows stay on the list.
+  rows into the pantry. A matching empty pantry entry is refilled first.
+  Other purchases become separate lots. Unchecked rows stay on the list.
 - The debug build can open a separate test household through Chrome and
   CloudKit JS. Edits persist offline. A manual foreground connection syncs
   the development zone. Production iCloud access remains unavailable.

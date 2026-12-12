@@ -63,9 +63,9 @@ does not give the installed app access to iCloud.
   in the freezer refilled a single pantry entry. The test item was removed.
   Tests cover ambiguous and incompatible refills, failed outcome writes,
   review cancellation, activity recreation and stale checked sets.
-- Android still combines matching in-stock lots with identical name, unit,
-  location and expiry during stocking. iOS creates a fresh lot when it
-  cannot refill an empty one. The pantry uses an overflow menu for quick
+- Stocking reuses the newest matching empty entry and keeps individual
+  purchases separate from existing stock, including same-date lots. The
+  pantry uses an overflow menu for quick
   adjustments and an explicit Use soon filter.
 - The browser test used two accounts in a development zone. Whether a newly
   created web-only Apple Account can join remains unverified. Keep production

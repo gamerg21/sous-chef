@@ -65,7 +65,7 @@ internal fun PurchaseReview(checked: List<Food>, state: KitchenState, close: () 
                     fun update(value: Purchase) {
                         drafts = drafts.map { if (it.id == value.id) value else it }
                     }
-                    Card {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(name, style = MaterialTheme.typography.titleMedium)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

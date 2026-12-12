@@ -89,6 +89,8 @@ internal object MealPlanner {
         return WeekNeeds(combine(plan.missing), plan.checks, count)
     }
 
+    fun withoutPlanNote(note: String) = note.replace(Regex("""(?i)(^|;\s*)plus [^;]+ for planned meals\s*$"""), "")
+
     // Checked groceries also cover demand. Only unchecked rows can be changed.
     fun gap(missing: List<Ingredient>, items: List<Food>, placement: Placement): ListGap {
         val original = items.filter { it.shopping }.associateBy { it.id }
@@ -124,7 +126,7 @@ internal object MealPlanner {
         }
         for ((index, amounts) in extras) {
             val row = rows[index]
-            val userNote = row.note.replace(Regex("""(?i)(^|;\s*)plus [^;]+ for planned meals\s*$"""), "")
+            val userNote = withoutPlanNote(row.note)
             val note = listOf(userNote, "plus ${amounts.joinToString(" and ")} for planned meals")
                 .filter(String::isNotBlank).joinToString("; ")
             if (note == row.note) covered += amounts.size else rows[index] = row.copy(note = note)
