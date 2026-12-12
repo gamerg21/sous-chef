@@ -32,11 +32,10 @@ build machine. Keep it for future updates that preserve the device database.
 
 ## CloudKit on a test phone
 
-With the debug APK installed, open **Household → Open CloudKit test**.
-Use a trusted test phone and browser. Follow the [account and invitation
-checklist](../docs/ANDROID_CLOUDKIT_PROBE.md). The app handles hosting the
-page on the phone, so skip the workstation server and USB forwarding.
-Don't run both methods at the same time.
+For live sign-in, use the [HTTPS workstation test over USB](../docs/ANDROID_CLOUDKIT_PROBE.md).
+The token restricted to `https://localhost:8794` fails on the HTTP page opened
+by **Household → Open CloudKit test**. Use that page only to check the local
+UI. Leave the Household screen before forwarding the port over USB.
 
 The debug app temporarily serves four static files on IPv4 loopback port
 8794 under a random path. The listener stops after two minutes or when

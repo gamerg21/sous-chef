@@ -16,6 +16,11 @@ kitchen write is creation of a new test shopping item in that share.
   `cloudkit.zoneshare` for `CKRecordNameZoneWideShare`.
 - Chromium loaded CloudKit JS from Apple and reached the development
   `users/caller` endpoint. A deliberately invalid token returned HTTP 401.
+- On a Mac, the same development token restricted to `https://localhost:8794`
+  returned `AUTHENTICATION_FAILED` on HTTP and reached the Apple sign-in
+  prompt on HTTPS. Chrome on a physical Pixel 9 Pro XL running Android 16
+  also displayed the Apple sign-in button using the HTTPS probe over USB.
+  This verifies the token setup only.
 - With simulated Apple responses, mobile Chromium passed the sign-in popup,
   invitation, zone read, photo decode, offline queue, create, readback,
   owner check-off and removal scenario. The fixture checks the requests
@@ -38,25 +43,24 @@ kitchen write is creation of a new test shopping item in that share.
    account on iOS during the test.
 3. Use a dedicated [CloudKit web API token](https://developer.apple.com/documentation/cloudkit/obtaining-an-api-token-for-an-icloud-container)
    for `iCloud.com.georgevina.souschef` with the default sign-in callback.
-   Restrict the allowed origin to the test origin. Only enter this token
-   into the local page. Keep management tokens, signing keys and Apple
-   passwords out of the probe. Use Apple's popup for account sign-in.
-4. In the [Android debug app](../android/README.md), open **Household →
-   Open CloudKit test**. This serves the test page on the phone without USB
-   forwarding. Proceed to step 5 in the browser tab that opens.
-
-   Alternatively, on a trusted workstation with Node 22.18+ run the following from the
-   repository root. The server listens only on IPv4 loopback. For Chrome
-   on a USB-connected Android device forward its localhost port to the
-   workstation. Leave the server running during the test.
+   Restrict the allowed origin to `https://localhost:8794`. Keep management
+   tokens, signing keys and Apple passwords out of the probe. Use Apple's
+   popup for account sign-in.
+4. Set `ANDROID_SERIAL` to the USB serial from `adb devices`.
+   Use a trusted workstation with Node 22.18+ and a localhost TLS certificate
+   trusted by the test browser. Keep the certificate and private key outside
+   the repository. Close the debug app's HTTP listener before forwarding the
+   same port over USB. Run the server from the repository root.
 
    ```sh
-   node scripts/cloudkit-probe/serve.mjs
+   node scripts/cloudkit-probe/serve.mjs /path/to/localhost-cert.pem /path/to/localhost-key.pem
    # In another terminal with Android platform tools
-   adb reverse tcp:8794 tcp:8794
+   adb -s "$ANDROID_SERIAL" reverse --no-rebind tcp:8794 tcp:8794
    ```
 
-5. If using the workstation, open [the probe](http://localhost:8794/) in Chrome on Android. In either case, allow
+   The server only listens on IPv4 loopback. It serves four static files.
+5. Open [the HTTPS probe](https://localhost:8794/) in Chrome on Android.
+   Enter the development web token, choose **Connect to Apple** and allow
    the sign-in popup. Paste the invitation into the link field after sign-in.
    Verify the development share before choosing **Accept invitation**.
    Use **Already joined** to recheck an existing membership. A rejected
@@ -73,8 +77,8 @@ kitchen write is creation of a new test shopping item in that share.
    cleared names, photo and pending item, then verify that reopening the
    invitation cannot read the zone. An offline error alone proves nothing.
 8. Sign out, close the test tab and remove only the test items on the owner's
-   device. If using a workstation, stop its server and remove the test port forward with
-   `adb reverse --remove tcp:8794`. Revoke the temporary API token when done.
+   device. Stop the server and remove the test port forward with
+   `adb -s "$ANDROID_SERIAL" reverse --remove tcp:8794`. Revoke the temporary API token when done.
    Keep tokens, share links, signed asset URLs and account identifiers out
    of reports, screenshots and network captures.
 
@@ -89,7 +93,8 @@ conflicts, photo uploads and native Android integration need separate tests.
 
 Run the unit checks from the repository root with
 `node --test scripts/cloudkit-probe/probe.test.mjs`. For the mobile browser
-test, start the loopback server as above and run these commands in another
+test, start `node scripts/cloudkit-probe/serve.mjs` without arguments for
+the HTTP fixture and run these commands in another
 terminal. This keeps Playwright outside the project dependency tree. The
 test downloads Apple's SDK and simulates the account and database endpoints.
 
