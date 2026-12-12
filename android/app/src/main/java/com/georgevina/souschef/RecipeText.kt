@@ -23,15 +23,15 @@ internal data class ImportedRecipe(val draft: Recipe, val image: String? = null,
 
 internal object RecipeText {
     private enum class Part { Intro, Ingredients, Steps, Notes, Nutrition }
-    private val ingredients = Regex("""(?i)(?:the\s+)?ingredients?(?:\s+(?:list|for\b.*))?""")
-    private val steps = Regex("""(?i)(?:the\s+)?(?:instructions?|directions?|method|steps?|preparation|how to make(?: it| them)?)""")
-    private val notes = Regex("""(?i)(?:recipe\s+)?(?:notes?|tips|cook'?s notes)""")
-    private val nutrition = Regex("""(?i)(?:nutrition(?:al)?(?:\s+(?:facts|information|info))?|per serving)(?:\s*\(?per serving\)?)?""")
-    private val nutrient = Regex("""(?i)(calories|energy|protein|total carbohydrates|carbohydrates?|carbs|total fat|fat|saturated fat|fiber|fibre|sugars?|sodium|cholesterol)\s*:?\s*(\d{1,8}(?:\.\d+)?)\s*(?:g|mg|kcal|cal)?""")
-    private val dietary = Regex("""(?i)(?:(?:dairy|gluten|grain|nut|egg|soy|sugar|refined[- ]sugar)[- ]free|vegan|vegetarian|paleo|keto|whole30|low[- ]carb)""")
+    internal val ingredients = Regex("""(?i)(?:the\s+)?ingredients?(?:\s+(?:list|for\b.*))?""")
+    internal val steps = Regex("""(?i)(?:the\s+)?(?:instructions?|directions?|method|steps?|preparation|how to make(?: it| them)?)""")
+    internal val notes = Regex("""(?i)(?:recipe\s+)?(?:notes?|tips|cook'?s notes)""")
+    internal val nutrition = Regex("""(?i)(?:nutrition(?:al)?(?:\s+(?:facts|information|info))?|per serving)(?:\s*\(?per serving\)?)?""")
+    internal val nutrient = Regex("""(?i)(calories|energy|protein|total carbohydrates|carbohydrates?|carbs|total fat|fat|saturated fat|fiber|fibre|sugars?|sodium|cholesterol)\s*:?\s*(\d{1,8}(?:\.\d+)?)\s*(?:g|mg|kcal|cal)?""")
+    internal val dietary = Regex("""(?i)(?:(?:dairy|gluten|grain|nut|egg|soy|sugar|refined[- ]sugar)[- ]free|vegan|vegetarian|paleo|keto|whole30|low[- ]carb)""")
     private val number = Regex("""(?i)^(?:step\s*\d+\s*[:.)-]?|\d+[.)](?=\s))\s*""")
     private val inline = Regex("""\s+(?=\d{1,3}[.)]\s)""")
-    private val meta = Regex("""(?i)^(?:servings?|serves|yield|makes|prep(?:aration)? time|cook(?:ing)? time|total time|active time)\b""")
+    internal val meta = Regex("""(?i)^(?:servings?|serves|yield|makes|prep(?:aration)? time|cook(?:ing)? time|total time|active time)\b""")
     private val serves = Regex("""(?i)^(?:servings?|serves|yield|makes)\s*:?\s*(\d+)""")
     private val hour = Regex("""(?i)(\d{1,4}(?:\.\d{1,4})?)\s*(?:h|hr|hrs|hours?)\b""")
     private val minute = Regex("""(?i)(\d{1,5})\s*(?:m|min|mins|minutes?)\b""")
@@ -49,7 +49,7 @@ internal object RecipeText {
         line.split(inline).map { it.trim().replaceFirst(number, "").trim() }
     }.filter { it.any(Char::isLetter) }
 
-    private fun looksMeasured(line: String): Boolean {
+    internal fun looksMeasured(line: String): Boolean {
         if (line.length > 140 || number.containsMatchIn(line)) return false
         val words = line.count { it == ' ' } + 1
         return words <= 16 && (line.first().isDigit() || line.first() in "¼½¾⅓⅔⅛⅜⅝⅞" ||

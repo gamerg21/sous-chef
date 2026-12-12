@@ -11,13 +11,13 @@ does not give the installed app access to iCloud.
 | --- | --- | --- |
 | App, Onboarding, Settings | Native light and dark colors, bottom navigation, device-local status, debug Household entry | Welcome and setup, settings, Community tab, move Household to settings, tablet layouts, typography, large-text and screen-reader review |
 | Pantry | Add, edit, delete, name and category placement rules, photos, notes, brand, barcode, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills and monthly outcomes | Undo, barcode and label scanning, package and nutrition editing, multi-item import and insight details |
-| Recipes | Adaptive grid, search, favorites, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares | Scan and AI workflows, statistics and wide layouts |
+| Recipes | Adaptive grid, search, favorites, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans | Physical cookbook verification, AI workflows, statistics and wide layouts |
 | Cook | Ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
 | Plan | Local calendar and editor, day and slot changes, portions, meal notes, history, weekly shortages and list reconciliation | Drag and drop, wide planner layouts, undo, deeper links and household sync |
 | Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, shopping insights and purchase review | AI recategorization, suggested refills and physical folding layout checks |
 | Community | No native client yet | Browse, search, accounts, save and publish, profiles, social actions, moderation and updates |
 | Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges and photo transfer | Live native exchange, production authentication, background delivery, roles, share management, server connection and migration |
-| Platform integrations | Android share sheet for recipe text, native date picker, camera intent, single-image picker, Android timer alarms and countdown notifications | Physical camera and gallery verification, expiry reminders, widgets, shortcuts, app links, voice actions and background refresh |
+| Platform integrations | Android share sheet for recipe text, native date picker, camera intent, single and multiple image pickers, Android timer alarms and countdown notifications | Physical camera and gallery verification, expiry reminders, widgets, shortcuts, app links, voice actions and background refresh |
 
 ## Evidence and boundaries
 
@@ -119,6 +119,17 @@ does not give the installed app access to iCloud.
   update, then was removed. The library was empty afterward.
   These tests used Android intents directly and did not
   exercise the system chooser in another app.
+- Scans use a bundled English model and support six pages. Page images
+  stay in private cache outside the recipe database. Removing a page,
+  canceling the import or saving the recipe deletes the corresponding
+  temporary files. The next import prunes abandoned pages after 24 hours.
+  Page layout tests reuse the iOS two-column and orphaned-number fixtures.
+- On the Pixel, two generated page images were reordered, read, reviewed,
+  read again after canceling review, and saved as one recipe. The result
+  contained all three ingredients, two servings and all three steps.
+  Cook offered a three-minute timer for the first step. The test recipe
+  was removed. Real photos, camera capture and the system picker remain
+  unverified. The debug sample is absent from the release APK.
 - The browser test used two accounts in a development zone. Whether a newly
   created web-only Apple Account can join remains unverified. Keep production
   households separate from development and local fixtures.

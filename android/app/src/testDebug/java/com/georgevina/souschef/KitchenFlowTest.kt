@@ -2,6 +2,7 @@ package com.georgevina.souschef
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -194,6 +195,28 @@ class KitchenFlowTest {
         ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
         tap("Delete")
         await("Your recipe book")
+    }
+
+    @Test fun scanPagesSurviveRecreationAndAreRemovedOnCancel() {
+        tap("Recipes")
+        tap("Import recipe")
+        tap("Scan")
+        val cache = java.io.File(ui.activity.cacheDir, "recipe-pages")
+        val before = cache.list().orEmpty().toSet()
+        for (i in 1..2) {
+            tap("Add page")
+            tap("Use test page")
+            await("Page $i")
+        }
+        assertEquals(2, cache.list().orEmpty().toSet().minus(before).size)
+        ui.activityRule.scenario.recreate()
+        await("Page 2")
+        ui.onNodeWithContentDescription("Move Page 2 up").performClick()
+        ui.onNodeWithContentDescription("Remove Page 1").performClick()
+        ui.onNodeWithText("Page 2").assertDoesNotExist()
+        tap("Cancel")
+        await("Your recipe book")
+        assertEquals(before, cache.list().orEmpty().toSet())
     }
 
     @Test fun writeScaleFavoriteEditAndRemoveRecipe() {

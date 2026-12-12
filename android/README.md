@@ -31,6 +31,11 @@ Uninstalling deletes the local kitchen.
   may download a photo. It uses HTTPS on the standard port, upgrades HTTP
   links and skips private network destinations. For a sign-in page or a
   site without readable recipe data, copy the text and paste it instead.
+- Under **Import recipe**, choose **Scan** to photograph or select up to
+  six English recipe pages. Put them in reading order, then tap **Read
+  recipe**. Check quantities, units and step order before saving. Cancel
+  in review to change the pages. The debug menu includes **Use test page**
+  for a two-page sample that needs no personal photos.
 - Cook ranks recipes by readiness. Use it up highlights ingredients expiring
   within the selected window. Check off ingredients, close and resume a recipe, then
   review stock changes before marking it cooked. A session with progress
@@ -104,3 +109,13 @@ leaving the Household screen. Reopen the test from the app if loading fails.
 Once loaded, the browser talks to Apple directly. Close the browser tab
 after sign-out. The release build omits the listener, browser assets and
 test entry point.
+
+## Offline recipe scanning
+
+Recognition uses [Tesseract4Android 4.9.0](https://github.com/adaptech-cz/Tesseract4Android/tree/4.9.0)
+from a Gradle repository restricted to that library group. The app bundles
+the [English model](https://github.com/tesseract-ocr/tessdata_fast/blob/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata)
+from tessdata_fast. Its SHA-256 is
+`7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2`.
+The model and notices are under `app/src/main/assets/tessdata/`.
+This software is based in part on the work of the Independent JPEG Group.

@@ -1,0 +1,16 @@
+Offline English recipe recognition
+
+Tesseract4Android 4.9.0
+Copyright 2019 Adaptech s.r.o., Robert Pösel
+https://github.com/adaptech-cz/Tesseract4Android/tree/4.9.0
+
+Tesseract OCR 5.5.1
+https://github.com/tesseract-ocr/tesseract
+English recognition data from tessdata_fast
+https://github.com/tesseract-ocr/tessdata_fast/blob/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata
+Distributed under the Apache License, Version 2.0 (see LICENSE).
+
+Leptonica 1.85.0 (see LEPTONICA.txt)
+libpng 1.6.48 (see PNG.txt)
+libjpeg 9f (see JPEG.txt)
+This software is based in part on the work of the Independent JPEG Group.

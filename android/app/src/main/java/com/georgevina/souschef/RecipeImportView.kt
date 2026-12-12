@@ -1,6 +1,7 @@
 package com.georgevina.souschef
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,12 +21,21 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
+private enum class InputMode(val label: String) { Text("Paste text"), Link("From a link"), Scan("Scan") }
+
 @Composable
 internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitchen: Kitchen,
                               close: () -> Unit, saved: (Recipe) -> Unit) {
     var link by rememberSaveable { mutableStateOf(shared?.link.orEmpty()) }
     var text by rememberSaveable { mutableStateOf(if (shared?.link == null) shared?.text.orEmpty() else "") }
-    var web by rememberSaveable { mutableStateOf(shared?.link != null) }
+    var mode by rememberSaveable { mutableStateOf(if (shared?.link != null) InputMode.Link else InputMode.Text) }
+    val web = mode == InputMode.Link
+    val scan = mode == InputMode.Scan
+    val app = LocalContext.current.applicationContext
+    val storage = remember(app) { ScanPages(app) }
+    var pages by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    LaunchedEffect(storage) { withContext(Dispatchers.IO) { storage.prune() } }
     var review by rememberSaveable { mutableStateOf<String?>(null) }
     var guidance by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
@@ -39,6 +49,13 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
         job?.cancel()
         job = null
     }
+    fun leave() {
+        if (working) stop()
+        else if (!state.busy && !loading) {
+            storage.clear(pages)
+            close()
+        }
+    }
     fun start() {
         if (working || state.busy) return
         focus.clearFocus()
@@ -46,13 +63,20 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
         val address = link
         val paste = text
         val fromWeb = web
+        val fromScan = scan
+        val selectedPages = pages
         job = scope.launch {
             try {
                 val parsed = withContext(Dispatchers.IO) {
-                    if (fromWeb) RecipeWeb.fromLink(address) else RecipeImporter.paste(paste)
+                    when {
+                        fromWeb -> RecipeWeb.fromLink(address)
+                        fromScan -> ImportedRecipe(RecipeText.read(storage.read(selectedPages)))
+                        else -> RecipeImporter.paste(paste)
+                    }
                 }
                 var draft = parsed.draft
                 var hint = parsed.guidance
+                if (fromScan) hint = "Check the scanned amounts, units and steps. $hint".trim()
                 if (fromWeb && parsed.image != null && photos != null) {
                     try {
                         val digest = withContext(Dispatchers.IO) {
@@ -69,6 +93,7 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
                 guidance = hint
                 review = RecipeCodec.encode(draft)
             } catch (e: CancellationException) { throw e }
+            catch (_: LinkageError) { error = "Scanning is unavailable on this device. Paste the recipe text instead." }
             catch (e: RecipeReadError) { error = e.message }
             catch (_: Exception) { error = "Couldn’t read this recipe. Try just the title, ingredients and steps." }
             finally { if (isActive) job = null }
@@ -78,15 +103,15 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
     val draft = remember(review) { review?.let(RecipeCodec::decode) }
     if (draft != null) {
         RecipeEditor(draft, state, { review = null }, importHint = guidance) { result ->
-            kitchen.saveImport(result, shared?.id) { saved(result) }
+            kitchen.saveImport(result, shared?.id) { storage.clear(pages); saved(result) }
         }
         return
     }
-    BackHandler { if (working) stop() else if (!state.busy) close() }
+    BackHandler { leave() }
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 20.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton({ if (working) stop() else close() }, enabled = !state.busy) {
+                TextButton({ leave() }, enabled = !state.busy && !loading) {
                     Text(if (working) "Stop" else if (shared != null) "Dismiss" else "Cancel")
                 }
                 Spacer(Modifier.weight(1f))
@@ -97,11 +122,16 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(if (shared == null) "Import recipe" else "Shared recipe",
                     style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilterChip(!web, { web = false; error = null }, { Text("Paste text") }, enabled = !working)
-                    FilterChip(web, { web = true; error = null }, { Text("From a link") }, enabled = !working)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    InputMode.entries.forEach { choice ->
+                        FilterChip(mode == choice, { mode = choice; error = null }, { Text(choice.label) },
+                            enabled = !working && !loading)
+                    }
                 }
-                if (web) {
+                if (scan) {
+                    ScanInput(storage, pages, working || loading, { pages = it; error = null },
+                        { loading = it }, { error = it })
+                } else if (web) {
                     Text("Open a public recipe page to bring in its ingredients, steps and photo. You can edit everything before saving.")
                     OutlinedTextField(link, {
                         if (it.length > 4096) error = "This link is too long."
@@ -126,13 +156,13 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
                     else -> error
                 }
                 if (message != null) Text(message, color = MaterialTheme.colorScheme.error)
-                if (working) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (working || loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             Button({ if (working) stop() else start() },
-                enabled = working || (!state.busy && !state.error &&
-                    if (web) link.isNotBlank() && link.length <= 4096 else text.isNotBlank() && text.length <= MAX_RECIPE_INPUT),
+                enabled = working || (!state.busy && !state.error && !loading &&
+                    if (scan) pages.isNotEmpty() else if (web) link.isNotBlank() && link.length <= 4096 else text.isNotBlank() && text.length <= MAX_RECIPE_INPUT),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp).heightIn(min = 52.dp)) {
-                Text(if (working) "Stop reading" else if (web) "Import from link" else "Review recipe")
+                Text(if (working) "Stop reading" else if (scan) "Read recipe" else if (web) "Import from link" else "Review recipe")
             }
         }
     }

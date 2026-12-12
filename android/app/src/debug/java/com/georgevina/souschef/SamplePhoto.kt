@@ -14,3 +14,33 @@ internal fun SamplePhoto(importPhoto: (() -> ByteArray) -> Unit) {
         importPhoto { PhotoCodec.encode(requireNotNull(context.getDrawable(R.drawable.sous_chef)).toBitmap(800, 800)) }
     })
 }
+
+@Composable
+internal fun SampleScan(index: Int, add: (() -> ByteArray) -> Unit) {
+    DropdownMenuItem({ Text("Use test page") }, onClick = {
+        add {
+            val bitmap = androidx.core.graphics.createBitmap(1200, 1500)
+            val page = android.graphics.Canvas(bitmap)
+            page.drawColor(android.graphics.Color.WHITE)
+            val font = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            fun line(text: String, y: Int, size: Float = 48f) {
+                font.textSize = size
+                page.drawText(text, 100f, y.toFloat(), font)
+            }
+            if (index == 0) {
+                line("Pixel Lemon Toast", 200, 88f)
+                line("Serves 2", 320)
+                line("Ingredients", 480, 64f)
+                line("2 slices bread", 590)
+                line("1 tbsp butter", 685)
+                line("1 lemon", 780)
+            } else {
+                line("Instructions", 220, 64f)
+                line("1. Toast the bread for 3 minutes.", 350)
+                line("2. Spread butter on both slices.", 450)
+                line("3. Sprinkle the lemon zest on top.", 550)
+            }
+            try { PhotoCodec.encode(bitmap) } finally { bitmap.recycle() }
+        }
+    })
+}
