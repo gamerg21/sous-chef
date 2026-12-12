@@ -20,15 +20,15 @@ kitchen write is creation of a new test shopping item in that share.
   returned `AUTHENTICATION_FAILED` on HTTP and reached the Apple sign-in
   prompt on HTTPS. Chrome on a physical Pixel 9 Pro XL running Android 16
   completed Apple sign-in over USB and reached the invitation step. The
-  tester reported that this account had never used iCloud on an Apple device.
+  Pixel and Mac used the same Apple Account. This confirms browser sign-in
+  for an existing account. Web-only eligibility is still unknown.
 - A development-signed Mac test host created an isolated zone and verified
   the pantry marker, test recipe and photo by reading them back from CloudKit.
 - With simulated Apple responses, mobile Chromium passed the sign-in popup,
   invitation, zone read, photo decode, offline queue, create, readback,
   owner check-off and removal scenario. The fixture checks the requests
   that the real SDK sends. It cannot establish what Apple will accept.
-- No signed-in Android device or web-only account has completed the live
-  test. No real invitation was accepted. Web-only eligibility, the metadata
+- No real invitation was accepted. Web-only eligibility, the metadata
   shape of a live zone-wide share, photo delivery, device timing and
   revocation all remain unverified.
 
