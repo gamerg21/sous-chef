@@ -1,5 +1,7 @@
 export const containerIdentifier = "iCloud.com.georgevina.souschef";
 export const marker = "Sous Chef Android Test";
+// The private database already scopes this zone to the signed-in owner.
+export const ownerTestZone = Object.freeze({ zoneName: "SousChefAndroidTest" });
 const types = ["ShoppingItem", "Recipe", "PantryItem"];
 const keys = ["name", "title", "checked", "photo", "sourceRaw"];
 
@@ -29,7 +31,7 @@ export async function inspect(container, code, isolated = false) {
     info.environment !== "development" ||
     info.databaseScope !== "SHARED" ||
     info.share?.recordName !== "cloudkit.zoneshare" ||
-    zone?.zoneName !== (isolated ? "SousChefAndroidTest" : "Kitchen") ||
+    zone?.zoneName !== (isolated ? ownerTestZone.zoneName : "Kitchen") ||
     !zone.ownerRecordName ||
     zone.ownerRecordName === "_defaultOwner"
   ) {
@@ -39,7 +41,7 @@ export async function inspect(container, code, isolated = false) {
 }
 
 function sameZone(a, b) {
-  return a?.zoneName === b.zoneName && a.ownerRecordName === b.ownerRecordName;
+  return a?.zoneName === b.zoneName && (b === ownerTestZone || a.ownerRecordName === b.ownerRecordName);
 }
 
 export async function join(container, code, zone, isolated = false) {

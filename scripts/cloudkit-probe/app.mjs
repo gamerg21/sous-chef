@@ -6,6 +6,7 @@ import {
   readKitchen,
   canWrite,
   marker,
+  ownerTestZone,
   newItem,
   sendItem,
 } from "./probe.mjs";
@@ -14,9 +15,21 @@ const el = (id) => document.getElementById(id);
 // Pin the mode for the lifetime of this page, including the second check before joining.
 const isolated = location.hash === "#isolated";
 if (isolated) document.querySelector("header small").textContent = "Isolated Android test";
+const owner = location.hash === "#owner";
+if (owner) {
+  document.querySelector("header small").textContent = "Development only";
+  document.querySelector("h1").textContent = "Owner sync test";
+  document.querySelector("main > p").textContent =
+    "Use the same Apple Account as the Mac. Only the separate Android test kitchen will open.";
+  el("photo").alt = "Test recipe photo";
+  el("kitchen").querySelector("h2").textContent = "2. Check test data";
+  el("write").querySelector("h2").textContent = "3. Test a shopping item";
+  el("write").querySelector("p").textContent = "Queue one test item, send it, then check the result on the Mac.";
+  el("invitation").remove();
+}
 let container, code, zone, pending;
 let busy = false;
-const db = () => container.sharedCloudDatabase;
+const db = () => (owner ? container.privateCloudDatabase : container.sharedCloudDatabase);
 
 function report(text, error = false) {
   el("status").textContent = text;
@@ -39,8 +52,10 @@ function discard() {
   pending = code = zone = undefined;
   el("queue").hidden = false;
   el("send").hidden = true;
-  el("pending").textContent = el("invite").value = "";
-  el("verified").hidden = el("kitchen").hidden = true;
+  el("pending").textContent = "";
+  if (!owner) el("invite").value = "";
+  if (!owner) el("verified").hidden = true;
+  el("kitchen").hidden = true;
   clearResults();
 }
 
@@ -68,8 +83,8 @@ function action(id, task) {
         ].includes(reason)
       ) {
         discard();
-        el("invitation").hidden = false;
-        report("Access denied or expired. Shared data and queue cleared. " + reason, true);
+        if (!owner) el("invitation").hidden = false;
+        report("Access denied or expired. Test data and queue cleared. " + reason, true);
       } else {
         if (!el("kitchen").hidden) clearResults();
         report(
@@ -120,36 +135,45 @@ action("start", async () => {
     discard();
     location.reload();
   });
+  if (owner) {
+    zone = ownerTestZone;
+    el("kitchen").hidden = false;
+    await refresh();
+    return;
+  }
   el("invitation").hidden = false;
   report("Signed in. Check a test invitation.");
 });
 
-el("invite").oninput = () => {
-  el("verified").hidden = true;
-};
-action("inspect", async () => {
-  const link = el("invite").value;
-  discard();
-  code = inviteCode(link);
-  zone = await inspect(container, code, isolated);
-  el("verified").hidden = false;
-  report("Development share verified.");
-});
+if (!owner) {
+  el("invite").oninput = () => {
+    el("verified").hidden = true;
+  };
+  action("inspect", async () => {
+    const link = el("invite").value;
+    discard();
+    code = inviteCode(link);
+    zone = await inspect(container, code, isolated);
+    el("verified").hidden = false;
+    report("Development share verified.");
+  });
 
-async function openKitchen(accept) {
-  if (accept) await join(container, code, zone, isolated);
-  code = undefined;
-  el("invitation").hidden = true;
-  el("kitchen").hidden = false;
-  await refresh();
+  async function openKitchen(accept) {
+    if (accept) await join(container, code, zone, isolated);
+    code = undefined;
+    el("invitation").hidden = true;
+    el("kitchen").hidden = false;
+    await refresh();
+  }
+  action("join", () => openKitchen(true));
+  action("resume", () => openKitchen(false));
 }
-action("join", () => openKitchen(true));
-action("resume", () => openKitchen(false));
 action("refresh", refresh);
 
 async function refresh() {
   clearResults();
   const records = await readKitchen(db(), zone);
+  if (owner && !canWrite(records)) throw new Error("TEST_MARKER_REQUIRED");
   for (const [type, label] of [
     ["PantryItem", "Pantry"],
     ["Recipe", "Recipes"],
@@ -189,7 +213,8 @@ async function refresh() {
     photo.src = asset.downloadURL.replace("${f}", "photo.jpg");
   }
   el("write").hidden = !canWrite(records);
-  report(canWrite(records) ? "Shared kitchen loaded." : "Read only. Missing pantry marker “" + marker + "”.");
+  const loaded = owner ? "Owner test kitchen loaded." : "Shared kitchen loaded.";
+  report(canWrite(records) ? loaded : "Read only. Missing pantry marker “" + marker + "”.");
 }
 
 action("queue", () => {
@@ -207,6 +232,6 @@ action("send", async () => {
   el("queue").hidden = false;
   el("send").hidden = true;
   el("pending").textContent = "";
-  report("Shopping item verified by ID in the shared zone.");
+  report("Shopping item verified by ID in the test kitchen.");
   await refresh();
 });

@@ -6,6 +6,7 @@ import {
   inviteCode,
   join,
   marker,
+  ownerTestZone,
   newItem,
   readKitchen,
   sendItem,
@@ -144,4 +145,16 @@ test("isolated test and regular kitchen invitations cannot cross between modes",
   current = isolatedZone;
   await join(container, "code", zone, true);
   assert.equal(accepted, 1);
+});
+
+test("the private owner check requests only the isolated zone and rejects other results", async () => {
+  assert.deepEqual(ownerTestZone, { zoneName: "SousChefAndroidTest" });
+  assert.ok(Object.isFrozen(ownerTestZone));
+  const db = {
+    fetchRecordZoneChanges: async ([request]) => {
+      assert.deepEqual(request.zoneID, ownerTestZone);
+      return { zones: [{ zoneID, records: [testMarker] }] };
+    },
+  };
+  await assert.rejects(readKitchen(db, ownerTestZone), /UNEXPECTED_ZONE/);
 });

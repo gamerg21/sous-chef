@@ -6,15 +6,19 @@ import assert from "node:assert/strict";
 import { containerIdentifier, marker } from "./probe.mjs";
 const { chromium, devices } = createRequire(import.meta.url)("playwright");
 
-test("mobile Chromium: CloudKit JS through the shared database with simulated Apple responses", async (t) => {
+test("mobile Chromium: CloudKit JS database flow with simulated Apple responses", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage(devices["Pixel 7"]);
   page.setDefaultTimeout(6000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  const owner = process.env.PROBE_OWNER === "1";
   const isolated = process.env.PROBE_ISOLATED === "1";
-  const zoneID = { zoneName: isolated ? "SousChefAndroidTest" : "Kitchen", ownerRecordName: "test-owner" };
+  const zoneID = owner
+    ? { zoneName: "SousChefAndroidTest" }
+    : { zoneName: isolated ? "SousChefAndroidTest" : "Kitchen", ownerRecordName: "test-owner" };
+  const scope = owner ? "private" : "shared";
   const share = {
     zoneID,
     containerIdentifier,
@@ -91,8 +95,8 @@ test("mobile Chromium: CloudKit JS through the shared database with simulated Ap
         if (endpoint.endsWith("accept")) accepted = true;
         json = { results: [share] };
         break;
-      case "shared/changes/zone":
-        assert.ok(accepted);
+      case scope + "/changes/zone":
+        assert.equal(accepted, !owner);
         assert.deepEqual(body.zones[0].zoneID, zoneID);
         json = {
           zones: [
@@ -100,7 +104,7 @@ test("mobile Chromium: CloudKit JS through the shared database with simulated Ap
           ],
         };
         break;
-      case "shared/records/modify": {
+      case scope + "/records/modify": {
         assert.deepEqual(body.zoneID, zoneID);
         assert.equal(body.operations.length, 1);
         const { operationType, record } = body.operations[0];
@@ -115,7 +119,7 @@ test("mobile Chromium: CloudKit JS through the shared database with simulated Ap
         json = { records: [record] };
         break;
       }
-      case "shared/records/lookup":
+      case scope + "/records/lookup":
         assert.deepEqual(body.zoneID, zoneID);
         assert.deepEqual(body.records, [{ recordName: records.at(-1).recordName }]);
         json = { records: [records.at(-1)] };
@@ -127,16 +131,21 @@ test("mobile Chromium: CloudKit JS through the shared database with simulated Ap
     return route.fulfill({ json, headers });
   });
   try {
-    await page.goto("http://localhost:8794/" + (isolated ? "#isolated" : ""));
-    if (isolated) assert.equal(await page.innerText("header small"), "Isolated Android test");
+    await page.goto("http://localhost:8794/" + (owner ? "#owner" : isolated ? "#isolated" : ""));
+    if (owner) assert.equal(await page.innerText("h1"), "Owner sync test");
+    else if (isolated) assert.equal(await page.innerText("header small"), "Isolated Android test");
     await page.fill("#token", "fixture-only");
     await page.click("#start");
     await page.click("#apple-sign-in-button .apple-auth-button");
-    await page.fill("#invite", "https://souschefkitchen.app/join#Test_code-123");
-    await page.click("#inspect");
-    await page.waitForSelector("#join");
-    assert.equal(accepted, false);
-    await page.click("#join");
+    if (owner) {
+      assert.equal(await page.locator("#invite").count(), 0);
+    } else {
+      await page.fill("#invite", "https://souschefkitchen.app/join#Test_code-123");
+      await page.click("#inspect");
+      await page.waitForSelector("#join");
+      assert.equal(accepted, false);
+      await page.click("#join");
+    }
     await page.waitForSelector("#photo");
     assert.match(await page.innerText("#results"), /Test soup/);
     assert.equal(writes, 0);
@@ -168,6 +177,7 @@ test("mobile Chromium: CloudKit JS through the shared database with simulated Ap
     assert.equal(await page.innerText("#results"), "");
     assert.equal(await page.innerText("#pending"), "");
     assert.equal(await page.isVisible("#photo"), false);
+    if (owner) assert.equal(requests.some((r) => r.startsWith("public/records/")), false);
     assert.deepEqual(errors, []);
   } catch (error) {
     t.diagnostic(JSON.stringify({ requests, errors, status: await page.textContent("#status") }));

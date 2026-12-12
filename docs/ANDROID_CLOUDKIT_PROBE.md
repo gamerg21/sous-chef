@@ -32,6 +32,18 @@ kitchen write is creation of a new test shopping item in that share.
   shape of a live zone-wide share, photo delivery, device timing and
   revocation all remain unverified.
 
+## Same-account Mac and Android test
+
+With the Mac fixtures already in place, use the workstation HTTPS server in
+step 4 and open [Owner sync test](https://localhost:8794/#owner) in a new
+tab. Sign in on the Pixel with the Mac owner's Apple Account. This mode
+has no invitation step. It uses the private development database and
+requests only `SousChefAndroidTest`. The pantry marker must be present
+before results or write controls appear. Test the image and shopping item
+as in step 6, using the Mac test host to check the write. This cannot prove
+household sharing or web-only sign-in. Set `PROBE_OWNER=1` for the simulated
+browser test of this path.
+
 ## Isolated Mac owner test
 
 When the owner already has a kitchen, keep that zone private. For the Mac
