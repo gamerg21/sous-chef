@@ -45,7 +45,8 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
 
     fun stage(store: KitchenStore, rules: Placement, now: Long = System.currentTimeMillis(), prune: Boolean): () -> Unit {
         require(store.source == key)
-        check(store.readableDatabase.serverPending() == null)
+        val refreshingCook = store.serverCookState() == ServerCookState.Refreshing
+        check(store.readableDatabase.serverPending() == null || refreshingCook && prune)
         val base = store.serverBase()
         val linked = base.entries.associate { it.value.remoteId to it.key }
         fun serverId(type: String, id: String) = linked[id] ?: serverUuid(type, id)
@@ -210,6 +211,7 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                         put("received", now)
                     })
                 }
+                if (refreshingCook) execSQL("UPDATE server_writes SET pending=NULL")
                 execSQL("INSERT OR REPLACE INTO server_refresh VALUES (1, ?, ?, ?, ?)",
                     arrayOf<Any>(now, home.id, home.name, home.role))
             }

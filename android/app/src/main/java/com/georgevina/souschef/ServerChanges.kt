@@ -96,6 +96,10 @@ internal fun serverChanges(base: Map<String, ServerBase>, local: Map<String, Clo
                 if (changes.has("unit")) changes.put("quantity", args.getDouble("quantity"))
                 else if (changes.has("quantity")) {
                     changes.remove("quantity")
+                    // The server clears the expiry itself if the final stock
+                    // reaches zero. Keep a concurrent refill's new expiry.
+                    if (args.getDouble("quantity") == 0.0 && changes.isNull("expiresOn"))
+                        changes.remove("expiresOn")
                     changes.put("quantityDelta", args.getDouble("quantity") - before.getDouble("quantity"))
                     op.put("expectedUnit", before.getString("unit"))
                 }

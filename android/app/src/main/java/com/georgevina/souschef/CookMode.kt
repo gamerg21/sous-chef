@@ -83,23 +83,48 @@ private fun Gather(recipe: Recipe, session: CookSession, step: RecipeStep?, busy
 }
 
 @Composable
-private fun FinishPage(session: CookSession, plan: CookingPlan, busy: Boolean, kitchen: Kitchen) {
+private fun FinishPage(session: CookSession, plan: CookingPlan, busy: Boolean, kitchen: Kitchen,
+                       state: KitchenState, mealChanged: Boolean) {
+    if (state.serverName != null) {
+        val status by kitchen.serverStatus
+        if (status.syncing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (status.needsAttention && (session.added == null || state.serverCook != ServerCookState.None)) status.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        when (state.serverCook) {
+            ServerCookState.Unconfirmed -> {
+                SectionTitle("Check the server before continuing")
+                Text("The server may already have updated the pantry. Check the result to avoid deducting twice.")
+                return
+            }
+            ServerCookState.Refreshing -> {
+                SectionTitle("Saved on the server")
+                Text("Refresh to download the updated stock. This won’t cook the recipe again.")
+                return
+            }
+            ServerCookState.None -> Unit
+        }
+        if (session.added == null && mealChanged) {
+            SectionTitle("The planned meal changed")
+            Text("It was already cooked or its portions changed. Return to the planner to review it.")
+            return
+        }
+    }
     val added = session.added
     if (added != null) {
-        SectionTitle("Your pantry is updated.")
+        SectionTitle(if (session.serverToken != null) "Your shared pantry is updated." else "Your pantry is updated.")
         if (added > 0) Text("Updated $added shopping " + if (added == 1) "item." else "items.")
         if (session.timers.isNotEmpty()) Text("Your timers will stop when you finish cooking.")
         return
     }
     SectionTitle("Pantry changes")
+    if (state.serverName != null) Text("This preview uses the stock on your phone. Cooking on the server uses the latest shared amounts.")
     if (plan.deductions.isEmpty()) Text("Nothing to deduct.")
     for ((food, left) in plan.deductions) {
         Text("${food.name} · ${food.amount} → ${Units.amount(left, food.unit)}")
         food.expires?.let { Text("Use by $it", style = MaterialTheme.typography.bodySmall) }
     }
     plan.checks.forEach { Text(it) }
-    if (plan.missing.isNotEmpty()) {
-        SectionTitle("Missing")
+    if (plan.missing.isNotEmpty() || state.serverName != null) {
+        if (plan.missing.isNotEmpty()) SectionTitle("Missing")
         plan.missing.forEach { Text(it.line()) }
         CheckRow(session.addMissing, "Add missing items to shopping", !busy) {
             kitchen.session(session.copy(addMissing = it))
@@ -148,9 +173,33 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
     val scope = rememberCoroutineScope()
     val plan = remember(recipe, state.items, session.scale) { kitchen.preview(recipe, session.scale, state.items) }
     var ending by rememberSaveable { mutableStateOf(false) }
+    var choosing by remember(recipe.id, session.mealId) { mutableStateOf(false) }
+    val pending = state.serverCook != ServerCookState.None
+    val mealChanged = state.serverName != null && session.mealId != null && state.meals.none {
+        it.id == session.mealId && it.recipeId == recipe.id && it.cookedAt == null && it.scale(recipe) == session.scale
+    }
     val ready = !state.busy && !pager.isScrollInProgress && session.page == page
     LaunchedEffect(page, state.busy) {
         if (!state.busy && !state.error && session.page != page) kitchen.session(session.copy(page = page))
+    }
+    fun cookLocally() {
+        choosing = false
+        kitchen.applyPlan(recipe, session.scale, plan, true, session.addMissing) {}
+    }
+    if (choosing && state.serverName != null && !pending && !mealChanged) {
+        AlertDialog(onDismissRequest = { choosing = false },
+            title = { Text("Update ${state.serverName}?") },
+            text = { Text("Cooking on the server sends your offline edits, including photos and deletions, then deducts from current shared stock. Updating offline uses this preview and shares the changes at the next sync.") },
+            confirmButton = {
+                TextButton({
+                    choosing = false
+                    kitchen.server(ServerCommand.Cook(recipe, session, plan))
+                }, enabled = ready && !kitchen.serverStatus.value.syncing) { Text("Cook on server") }
+            },
+            dismissButton = {
+                TextButton(::cookLocally, enabled = ready) { Text("Update offline") }
+                TextButton({ choosing = false }) { Text("Cancel") }
+            })
     }
     fun close() {
         if (!state.busy) kitchen.session(session.copy(page = page, showing = false))
@@ -166,7 +215,7 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
             TextButton(::close, enabled = !state.busy) { Text("Close") }
             Text(recipe.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Serif)
-            if (session.added == null) TextButton({ ending = true }, enabled = !state.busy) { Text("End cooking") }
+            if (session.added == null && !pending) TextButton({ ending = true }, enabled = !state.busy) { Text("End cooking") }
         }
         LinearProgressIndicator(progress = { (page + 1f) / (last + 1) }, modifier = Modifier.fillMaxWidth())
         if (state.error) Text("Couldn’t update the kitchen. Close and reload before retrying.",
@@ -182,7 +231,7 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
                     color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 when (number) {
                     0 -> Gather(recipe, session, null, !ready, kitchen)
-                    last -> FinishPage(session, plan, !ready, kitchen)
+                    last -> FinishPage(session, plan, !ready, kitchen, state, mealChanged)
                     else -> {
                         val step = recipe.steps[number - 1]
                         Text(step.text, style = MaterialTheme.typography.headlineMedium)
@@ -203,8 +252,12 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
             when {
                 page < last -> Button({ scope.launch { pager.animateScrollToPage(pager.settledPage + 1) } },
                     enabled = ready) { Text("Next") }
-                session.added != null -> Button({ kitchen.session(null) }, enabled = ready) { Text("Finish") }
-                else -> Button({ kitchen.applyPlan(recipe, session.scale, plan, true, session.addMissing) {} },
+                pending -> Button({ kitchen.server(ServerCommand.CheckCook) },
+                    enabled = ready && !kitchen.serverStatus.value.syncing) {
+                    Text(if (state.serverCook == ServerCookState.Refreshing) "Refresh pantry" else "Check result")
+                }
+                session.added != null || mealChanged -> Button({ kitchen.session(null) }, enabled = ready) { Text("Finish") }
+                else -> Button({ if (state.serverName == null) cookLocally() else choosing = true },
                     enabled = ready) { Text("Update my pantry") }
             }
         }

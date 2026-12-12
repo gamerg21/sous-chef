@@ -7,6 +7,8 @@ internal sealed interface ServerCommand {
     class Connect(val address: String, val email: String, val password: String, val create: Boolean, val name: String) : ServerCommand
     class Open(val home: ServerHome) : ServerCommand
     class Automatic(val homeId: String, val enabled: Boolean) : ServerCommand
+    class Cook(val recipe: Recipe, val session: CookSession, val plan: CookingPlan) : ServerCommand
+    data object CheckCook : ServerCommand
     data object Sync : ServerCommand
     data object Refresh : ServerCommand
     data object Disconnect : ServerCommand
@@ -40,6 +42,7 @@ internal class CompanionServer(private val context: Context, private val vault: 
     fun run(command: ServerCommand, original: KitchenStore, rules: Placement,
             activate: (KitchenStore) -> Unit): ServerStatus {
         require(original.household == null)
+        require(command !is ServerCommand.Cook && command != ServerCommand.CheckCook)
         if (command == ServerCommand.Restore) return restore(original)
         if (command is ServerCommand.Automatic) {
             val session = vault.load() ?: throw ServerSessionEnded()
@@ -100,18 +103,36 @@ internal class CompanionServer(private val context: Context, private val vault: 
 
     // Foreground sync never switches databases or signs in. Check the actual
     // saved session and selected kitchen again before using any offline data.
-    suspend fun automatic(store: KitchenStore, rules: Placement, publish: ServerPublish): ServerStatus {
+    suspend fun automatic(store: KitchenStore, rules: Placement, publish: ServerPublish) =
+        withActiveKitchen(store, automatic = true) { it.exchange(store, rules, true, publish) }
+
+    suspend fun cook(store: KitchenStore, rules: Placement, command: ServerCommand): ServerStatus =
+        withActiveKitchen(store, automatic = false) { sync ->
+            when (command) {
+                is ServerCommand.Cook -> sync.cook(store, rules, command.recipe, command.session, command.plan)
+                ServerCommand.CheckCook -> {
+                    require(store.serverCookState() != ServerCookState.None)
+                    sync.exchange(store, rules, false) { apply -> apply() }
+                }
+                else -> error("Unexpected cooking command")
+            }
+        }
+
+    private suspend fun withActiveKitchen(store: KitchenStore, automatic: Boolean,
+                                          exchange: suspend (ServerSync) -> Unit): ServerStatus {
         val session = vault.load() ?: throw ServerSessionEnded()
         val home = requireNotNull(store.serverHome())
-        require(store.source == session.key(home) && store.scopeId in session.automatic)
+        require(store.source == session.key(home))
+        val enabled = store.scopeId in session.automatic
+        if (automatic) require(enabled)
         val client = writer(session)
         try {
             val homes = client.homes()
             val current = homes.singleOrNull { it.id == home.id }
                 ?: throw ServerIssue("This kitchen is no longer available. Choose another kitchen in Settings.")
-            ServerSync(client, current).exchange(store, rules, true, publish)
+            exchange(ServerSync(client, current))
             return ServerStatus(true, session.base.toString(), session.email, current, homes,
-                store.lastServerRefresh(), automatic = true)
+                store.lastServerRefresh(), automatic = enabled)
         } catch (error: ServerSessionEnded) {
             vault.clear()
             throw error
@@ -124,6 +145,7 @@ internal class CompanionServer(private val context: Context, private val vault: 
 }
 
 internal fun serverError(error: Exception) = when (error) {
+    is StalePlan -> "Your kitchen changed. Review the ingredients and servings again."
     is ServerSessionEnded -> "Your server session ended. Sign in again. Your offline copy is still here."
     is ServerIssue -> error.explanation
     is IOException -> "Can’t reach this server. Check the address and connection. Your offline data is still here."

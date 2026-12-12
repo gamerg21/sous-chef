@@ -46,10 +46,14 @@ internal fun KitchenStore.applyPlan(recipe: Recipe, scale: Double, preview: Cook
     if (session?.added != null || (keepResult && session == null)) throw StalePlan()
     val mealId = session?.mealId
     if (cook) {
+        if (serverCookState() != ServerCookState.None || session?.serverToken != null) throw StalePlan()
         for ((food, remaining) in preview.deductions) {
             if (remaining <= CookingPlanner.EPS) {
                 if (food.expires != null) recordOutcome(PantryOutcome(food.name, false, java.time.LocalDate.now(), food.expires))
-                remove(food)
+                // A server kitchen might have been restocked by another cook
+                // while offline. Sync the deduction, never delete their refill.
+                if (source is ServerKey) save(food.copy(quantity = BigDecimal.ZERO, expires = null))
+                else remove(food)
             } else save(food.copy(quantity = remaining.toBigDecimal().stripTrailingZeros()))
         }
         val now = System.currentTimeMillis()

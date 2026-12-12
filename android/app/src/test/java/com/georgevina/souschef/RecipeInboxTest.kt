@@ -43,7 +43,7 @@ class RecipeInboxTest {
             db.writableDatabase.version = 6
         }
         val id = KitchenStore(app).use { db ->
-            assertEquals(13, db.writableDatabase.version)
+            assertEquals(14, db.writableDatabase.version)
             assertEquals(food, db.items().single())
             assertEquals(previous, db.recipes().single())
             assertTrue(db.enqueueRecipe("First"))

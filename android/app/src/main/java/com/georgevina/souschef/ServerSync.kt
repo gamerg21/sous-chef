@@ -28,7 +28,10 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
     suspend fun exchange(store: KitchenStore, rules: Placement, upload: Boolean, publish: ServerPublish) {
         require(store.source == api.session.key(home))
         val db = store.writableDatabase
-        db.serverPending()?.let { finish(store, JSONObject(it), true, publish) }
+        val pending = db.serverPending()?.let(::JSONObject)
+        if (pending != null && !pending.has("refreshCook")) finish(store, pending, true, publish)
+        val refreshCook = store.serverCookState() == ServerCookState.Refreshing
+        if (refreshCook) publish(ServerMirror(api, home).stage(store, rules, prune = true))
         if (upload) {
             if (api.rows(home, "companion:capabilities").optInt("version") != 1)
                 throw ServerIssue("Update your server to sync edits. Downloads still work.")
@@ -41,16 +44,35 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
                 finish(store, request, false, publish)
             }
         }
-        publish(ServerMirror(api, home).stage(store, rules, prune = upload))
+        if (!refreshCook || upload) publish(ServerMirror(api, home).stage(store, rules, prune = upload))
     }
 
-    private fun prepare(store: KitchenStore, changes: List<ServerChange>): JSONObject {
+    suspend fun cook(store: KitchenStore, rules: Placement, recipe: Recipe, session: CookSession, plan: CookingPlan) {
+        require(store.source == api.session.key(home))
+        val db = store.writableDatabase
+        if (store.serverCookState() != ServerCookState.None)
+            throw ServerIssue("Check the previous cook before updating stock again.")
+        db.serverPending()?.let { finish(store, JSONObject(it), true) { apply -> apply() } }
+        val capability = api.rows(home, "companion:capabilities")
+        if (capability.optInt("version") != 1 || !capability.optBoolean("cooking"))
+            throw ServerIssue("Update your server for shared cooking, or update the offline copy.")
+        val (changes, cook) = db.transaction {
+            val base = store.serverBase()
+            serverChanges(base, store.serverRows()) to store.cookRequest(recipe, session, plan, base)
+        }
+        val request = prepare(store, changes, cook, session)
+        finish(store, request, false) { apply -> apply() }
+        ServerMirror(api, home).refresh(store, rules, prune = true)
+    }
+
+    private fun prepare(store: KitchenStore, changes: List<ServerChange>, cook: JSONObject? = null,
+                        session: CookSession? = null): JSONObject {
         val db = store.writableDatabase
         val (device, sequence) = db.rawQuery("SELECT device,sequence FROM server_writes", null).use {
             if (it.moveToFirst()) it.getString(0) to it.getLong(1) else newId() to 1L
         }
         val request = JSONObject().put("householdId", home.id).put("device", device)
-            .put("sequence", sequence).put("changes", JSONArray(changes.map { it.op }))
+            .put("sequence", sequence).put("changes", JSONArray(changes.map { it.op })).put("cook", cook)
         // Never split a cook, restock, or linked recipe across transactions.
         if (changes.size > 200 || request.toString().toByteArray().size > 950_000)
             throw ServerIssue("Too many changes for one sync. Your offline changes are still on this device.")
@@ -64,6 +86,10 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
         require(body.toByteArray().size <= 1_040_000)
         db.transaction {
             check(serverPending() == null)
+            if (cook != null) {
+                if (session == null || session != store.cookSession()) throw StalePlan()
+                store.updateSession(session.copy(serverToken = cook.getString("token")))
+            }
             for ((_, row) in changes) if (row != null) {
                 val snapshot = row.wire().toString()
                 require(snapshot.toByteArray().size <= 1_500_000)
@@ -119,7 +145,8 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
                         arrayOf(local, remote, snapshot, System.currentTimeMillis()))
                 }
                 delete("server_sent", null, null)
-                execSQL("UPDATE server_writes SET pending=NULL, sequence=sequence+1")
+                val refresh = request.optJSONObject("cook")?.let { store.recordCookReceipt(it, reply, applied) }
+                execSQL("UPDATE server_writes SET pending=?, sequence=sequence+1", arrayOf(refresh))
             }
         }
         if (!applied && !settle) throw ServerIssue("The server cancelled the interrupted sync. Try again.")

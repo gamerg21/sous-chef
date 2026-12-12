@@ -101,6 +101,9 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
                     }.getOrNull() else null
                     throw ServerIssue(when (detail) {
                         "Unknown operation" -> "Update your Sous Chef server to sync edits. Downloads still work."
+                        "This meal is already marked cooked" -> "Another cook already marked this meal cooked. Check the result to refresh your kitchen."
+                        "Planned meal changed", "Planned meal not found", "Recipe not found" ->
+                            "The meal or recipe changed. Check the result and review the current plan."
                         "Pantry unit changed" -> "A pantry unit changed on the server. Review your local amount and unit before syncing again."
                         "Server item removed" -> "An edited item was deleted on the server. Keep a new copy or remove the local item before syncing."
                         "Invalid email or password" -> "Check your email and password."

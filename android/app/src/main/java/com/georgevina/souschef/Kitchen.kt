@@ -65,7 +65,7 @@ internal fun SQLiteDatabase.foodRows(): List<Food> = rawQuery(
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
 internal class KitchenStore(context: Context, val source: KitchenSource? = null,
                             val deletions: DeletionHistory = DeletionHistory(source)) :
-    SQLiteOpenHelper(context, source?.database ?: "kitchen.db", null, 13) {
+    SQLiteOpenHelper(context, source?.database ?: "kitchen.db", null, 14) {
     val household get() = source as? HouseholdKey
     val scopeId get() = source?.database ?: "local"
 
@@ -93,6 +93,7 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
         db.addHouseholdImports()
         db.addServerRecords()
         db.addServerWrites()
+        db.addServerCookToken()
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -113,6 +114,7 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
         if (oldVersion < 11) db.addHouseholdImports()
         if (oldVersion < 12) db.addServerRecords()
         if (oldVersion < 13) db.addServerWrites()
+        if (oldVersion < 14) db.addServerCookToken()
     }
 
     private fun SQLiteDatabase.addFoodLabels() {
@@ -202,6 +204,7 @@ data class KitchenState(
     val pending: Int = 0,
     val awaitingReceipt: Boolean = false,
     val serverName: String? = null,
+    val serverCook: ServerCookState = ServerCookState.None,
     val householdNotice: String? = null,
     val people: List<HouseholdPerson>? = null,
     val syncStatus: String? = null,
@@ -412,6 +415,7 @@ class Kitchen internal constructor(application: Application, private val compani
         val sync = db.household?.let { CloudSync(db, rules) }
         return KitchenState(items, recipes, plans, db.cookSession(), db.meals(), db.outcomes(), placement = rules,
             serverName = if (db.source is ServerKey) db.serverHome()?.name else null,
+            serverCook = db.serverCookState(),
             selected = db.scopeId, sharedRecipe = db.nextImport(), copies = db.communityCopies(),
             deletion = db.deletions.latest,
             people = mutable.value.takeIf { it.selected == db.household?.database }?.people,
@@ -476,19 +480,29 @@ class Kitchen internal constructor(application: Application, private val compani
         val before = mutable.value
         val rules = before.placement ?: return
         if (before.busy || serverStatus.value.syncing || store.household != null || before.selected != store.scopeId) return
-        if (command != ServerCommand.Restore && (before.session?.keep == true || before.sharedRecipe != null)) {
+        val cooking = command is ServerCommand.Cook || command == ServerCommand.CheckCook
+        if (cooking && (store.source !is ServerKey || before.session?.showing != true)) return
+        val recovering = before.serverCook != ServerCookState.None &&
+            (command is ServerCommand.Connect || command == ServerCommand.Disconnect ||
+                command == ServerCommand.Refresh || command is ServerCommand.Open)
+        if (!cooking && !recovering && command != ServerCommand.Restore &&
+            (before.session?.keep == true || before.sharedRecipe != null)) {
             serverStatus.value = serverStatus.value.copy(message = "Finish cooking or reviewing a shared recipe first.")
             return
         }
         val previous = serverStatus.value
-        if (command == ServerCommand.Sync || command == ServerCommand.Refresh)
+        if (cooking || command == ServerCommand.Sync || command == ServerCommand.Refresh)
             serverStatus.value = previous.copy(syncing = true, message = null, needsAttention = false)
         mutable.value = before.copy(busy = true)
         viewModelScope.launch {
             var after = before
             try {
                 val status = withContext(Dispatchers.IO) {
-                    companionServer.run(command, store, rules) { next ->
+                    if (cooking) {
+                        val result = companionServer.cook(store, rules, command)
+                        after = load(store, rules)
+                        result
+                    } else companionServer.run(command, store, rules) { next ->
                         val loaded = load(next, rules)
                         if (next !== store) {
                             selection.select(next.source)
@@ -504,7 +518,13 @@ class Kitchen internal constructor(application: Application, private val compani
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                val restored = withContext(Dispatchers.IO) { companionServer.restore(store) }
+                val restored = withContext(Dispatchers.IO) {
+                    // A receipt can be durable even when the following download
+                    // fails. Never show an editable pre-commit cook in that case.
+                    if (cooking || before.serverCook != ServerCookState.None)
+                        after = runCatching { load(store, rules) }.getOrElse { before.copy(error = true) }
+                    companionServer.restore(store)
+                }
                 serverStatus.value = restored.copy(message = serverError(error), needsAttention = true)
             } finally {
                 mutable.value = after

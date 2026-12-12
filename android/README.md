@@ -270,8 +270,31 @@ data excluding photos. Larger batches remain local. A server unit change
 can block a relative quantity edit. Review the amount and unit before
 retrying. If another member deleted a row you changed, save a new copy
 of any edits you want to keep and remove the obsolete row before retrying.
-Importing a local kitchen and cooking directly against
-server stock are pending. Production builds require HTTPS.
+Importing a local kitchen is pending. Production builds require HTTPS.
+
+### Cooking in a server kitchen
+
+The preview uses the phone’s last known stock. On the last recipe step,
+tap **Update my pantry** and choose how to apply the meal.
+
+- **Cook on server** sends the kitchen’s pending edits and uses current
+  shared stock. It can use a recipe or meal created offline. A planned
+  meal uses its saved portions and is marked cooked in the same transaction.
+  Check **Add missing items to shopping** to include any shortages the
+  server finds, even when the phone predicts none. This requires a server
+  advertising the `cooking` capability.
+- **Update offline** uses the displayed amounts and sends the changes
+  with the next sync. If you use up an item, the offline server copy keeps
+  it at zero so syncing can preserve a refill added by another member.
+  Coordinate offline cooking with other members to avoid independently
+  logging the same meal.
+
+If a reply is lost, choose **Check result**. The server returns the original
+receipt or cancels the interrupted operation before you can try again.
+**Refresh pantry** means cooking succeeded and only the download remains.
+These recovery steps also work after reopening the app. When a session
+expires, close the cooking screen and sign in to the same server kitchen
+in Settings to retrieve its receipt.
 
 ### Isolated server test
 
@@ -284,12 +307,13 @@ account and two test kitchens, uses a separate Android Keystore alias and
 database filenames, and verifies sign-out. Keep the screen unlocked for
 the Compose test. The second test runs without a visible activity and
 exercises the foreground scheduler against a separate disposable account.
-Both tests require the opt-in argument.
+The third covers shared cooking, receipt recovery and an offline refill.
+All three tests require the opt-in argument.
 
 ```sh
 adb reverse --no-rebind tcp:18064 tcp:18064
 adb shell am instrument -w -e disposableServer true \
-  -e class com.georgevina.souschef.CompanionServerDeviceTest,com.georgevina.souschef.ServerAutoSyncDeviceTest \
+  -e class com.georgevina.souschef.CompanionServerDeviceTest,com.georgevina.souschef.ServerAutoSyncDeviceTest,com.georgevina.souschef.ServerCookDeviceTest \
   com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
 adb reverse --remove tcp:18064
 ```

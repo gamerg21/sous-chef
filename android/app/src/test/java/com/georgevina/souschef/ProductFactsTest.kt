@@ -91,7 +91,7 @@ class ProductFactsTest {
         val updated = stock.copy(nutritionJSON = nutrition, foodFactsJSON = facts)
         KitchenStore(app).use { db ->
             assertEquals(stock, db.items().single())
-            assertEquals(13, db.readableDatabase.version)
+            assertEquals(14, db.readableDatabase.version)
             db.saveEdit(updated)
         }
         KitchenStore(app).use { db -> assertEquals(updated, db.items().single()) }

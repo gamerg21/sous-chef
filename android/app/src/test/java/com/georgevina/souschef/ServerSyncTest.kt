@@ -28,6 +28,8 @@ class ServerSyncTest {
         var hide = false
         var removed = false
         var supportsSync = true
+        var cooking = true
+        var failPull = false
         var calls = 0
         val batches = mutableListOf<JSONObject>()
         var answer: (JSONObject) -> JSONObject = { error("Unexpected commit") }
@@ -41,9 +43,10 @@ class ServerSyncTest {
         }
         override fun rows(home: ServerHome, operation: String, month: String?): JSONObject {
             calls++
+            if (failPull && operation == "inventory:list") throw IOException("Lost download")
             val result = JSONObject()
             return when (operation) {
-                "companion:capabilities" -> result.put("version", if (supportsSync) 1 else 0)
+                "companion:capabilities" -> result.put("version", if (supportsSync) 1 else 0).put("cooking", cooking)
                 "inventory:list" -> result.put("items", JSONArray().apply {
                     if (!hide) put(JSONObject().put("id", "stock").put("name", "Oats").put("unit", unit)
                         .put("locationId", "pantry").put("quantity", quantity).put("notes", "From server"))
@@ -217,6 +220,84 @@ class ServerSyncTest {
             assertNull(db.readableDatabase.serverPending())
             assertEquals(2, api.batches.size)
             assertEquals(450, db.items().single().quantity.toInt())
+        }
+    }
+
+    private val porridge = Recipe(title = "Porridge", ingredients = listOf(Ingredient("Oats", 100.0, "g")))
+    private val serving = CookSession(porridge.id, 1.0, page = 1)
+
+    private fun startCook(db: KitchenStore, api: Api): CookingPlan {
+        ServerMirror(api, home).refresh(db, rules)
+        db.saveRecipe(porridge)
+        db.updateSession(serving)
+        return db.planner.plan(porridge.ingredients, db.items(), 1.0)
+    }
+
+    @Test fun oldServersAndStalePreviewsCannotSendCooks() {
+        val api = Api()
+        KitchenStore(app, key).use { db ->
+            val plan = startCook(db, api)
+            fun send() = kotlinx.coroutines.runBlocking {
+                ServerSync(api, home).cook(db, rules, porridge, serving, plan)
+            }
+            api.cooking = false
+            assertThrows(ServerIssue::class.java) { send() }
+            api.cooking = true
+            db.save(db.items().single().copy(quantity = 300.toBigDecimal()))
+            assertThrows(StalePlan::class.java) { send() }
+            assertTrue(api.batches.isEmpty())
+            assertEquals(ServerCookState.None, db.serverCookState())
+            assertNull(db.cookSession()?.serverToken)
+        }
+    }
+
+    @Test fun committedCookWithFailedDownloadSurvivesReopenAndOnlyRefreshes() {
+        val api = Api()
+        val sync = ServerSync(api, home)
+        KitchenStore(app, key).use { db ->
+            val plan = startCook(db, api)
+            api.answer = {
+                val receipt = reply(it).put("shoppingChanges", 2)
+                receipt.getJSONArray("results").getJSONObject(0).put("id", "remoteRecipe")
+                api.quantity = 400
+                api.failPull = true
+                receipt
+            }
+            assertThrows(IOException::class.java) {
+                kotlinx.coroutines.runBlocking { sync.cook(db, rules, porridge, serving, plan) }
+            }
+            assertEquals(ServerCookState.Refreshing, db.serverCookState())
+            assertEquals(2, db.cookSession()?.added)
+            assertThrows(StalePlan::class.java) { db.applyPlan(porridge, 1.0, plan, true, true, rules, true) }
+        }
+        KitchenStore(app, key).use { db ->
+            assertTrue(requireNotNull(db.cookSession()).keep)
+            api.failPull = false
+            sync.run(db, rules, false)
+            assertEquals(1, api.batches.size)
+            assertEquals(400, db.items().single().quantity.toInt())
+            assertEquals(ServerCookState.None, db.serverCookState())
+            assertEquals(2, db.cookSession()?.added)
+        }
+    }
+
+    @Test fun cancelledCookAllowsAnOfflineUpdateOnlyAfterSettlement() {
+        val api = Api()
+        val sync = ServerSync(api, home)
+        KitchenStore(app, key).use { db ->
+            val plan = startCook(db, api)
+            api.answer = { throw IOException("Lost request") }
+            assertThrows(IOException::class.java) {
+                kotlinx.coroutines.runBlocking { sync.cook(db, rules, porridge, serving, plan) }
+            }
+            assertEquals(ServerCookState.Unconfirmed, db.serverCookState())
+            assertTrue(requireNotNull(db.cookSession(Long.MAX_VALUE)).keep)
+            assertThrows(StalePlan::class.java) { db.applyPlan(porridge, 1.0, plan, true, true, rules, true) }
+            api.answer = { assertTrue(it.getBoolean("settle")); reply(it, false) }
+            sync.run(db, rules, false)
+            assertNull(db.cookSession()?.serverToken)
+            db.applyPlan(porridge, 1.0, plan, true, true, rules, true)
+            assertEquals(400, db.items().single().quantity.toInt())
         }
     }
 

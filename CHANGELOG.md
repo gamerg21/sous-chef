@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android server kitchens offer cooking with shared stock or an offline preview. Schema 14 preserves the cook receipt token for recovery, and a confirmed update can retry its download independently. Offline depletion sends a relative deduction and preserves concurrent refills. Added Compose, migration, error recovery and disposable Pixel checks.
+
 - Self-hosted companion sync can commit a cook with a batch of pending edits. The server validates kitchen scope, planned meal, servings and recipe links, then deducts from current stock and records the shopping change count in the same SQLite transaction. The receipt digest covers the cook and retains compatibility with earlier batches.
 
 - Android companion kitchens add opt-in automatic foreground sync, debounced edits, bounded offline retry and pull-to-refresh on Pantry, Recipes and Shopping. The encrypted session stores separate choices for each kitchen. Downloads stage before publishing so local editing can continue during a transfer. Added scheduler, Compose, SQLite and disposable server device tests.

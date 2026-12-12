@@ -16,9 +16,12 @@ data class CookSession(
     val timers: List<CookTimer> = emptyList(),
     // A non-null result means the pantry transaction has already committed.
     val added: Int? = null,
+    // Links this session to the durable server request, even after a restart.
+    val serverToken: String? = null,
 ) {
-    val keep get() = added == null && (page > 1 || gathered.isNotEmpty() || timers.isNotEmpty())
-    fun active(now: Long) = now - maxOf(touchedAt, timers.maxOfOrNull { it.ends } ?: touchedAt) <= 12 * 60 * 60 * 1000L
+    val keep get() = (serverToken != null && (added == null || showing)) ||
+        (added == null && (page > 1 || gathered.isNotEmpty() || timers.isNotEmpty()))
+    fun active(now: Long) = serverToken != null && added == null || now - maxOf(touchedAt, timers.maxOfOrNull { it.ends } ?: touchedAt) <= 12 * 60 * 60 * 1000L
 }
 
 internal fun SQLiteDatabase.createCookTable() {
@@ -34,15 +37,22 @@ internal fun SQLiteDatabase.addCookTimers() {
     execSQL("ALTER TABLE cook ADD COLUMN added INTEGER")
 }
 
+internal fun SQLiteDatabase.addServerCookToken() {
+    val existing = rawQuery("PRAGMA table_info(cook)", null).use { c ->
+        generateSequence { if (c.moveToNext()) c.getString(1) else null }.toSet()
+    }
+    if (existing.isNotEmpty() && "serverToken" !in existing) execSQL("ALTER TABLE cook ADD COLUMN serverToken TEXT")
+}
+
 internal fun KitchenStore.cookSession(now: Long = System.currentTimeMillis()) = readableDatabase.rawQuery(
-    "SELECT recipeId,scale,page,gathered,addMissing,showing,touchedAt,mealId,timers,added FROM cook", null
+    "SELECT recipeId,scale,page,gathered,addMissing,showing,touchedAt,mealId,timers,added,serverToken FROM cook", null
 ).use { cursor ->
     if (!cursor.moveToFirst()) return@use null
     val ids = JSONArray(cursor.getString(3))
     CookSession(cursor.getString(0), cursor.getDouble(1), cursor.getInt(2),
         List(ids.length()) { ids.getString(it) }.toSet(), cursor.getInt(4) == 1,
         cursor.getInt(5) == 1, cursor.getLong(6), cursor.getString(7),
-        CookTimer.decode(cursor.getString(8)), if (cursor.isNull(9)) null else cursor.getInt(9)).takeIf { it.active(now) }
+        CookTimer.decode(cursor.getString(8)), if (cursor.isNull(9)) null else cursor.getInt(9), cursor.getString(10)).takeIf { it.active(now) }
 }
 
 internal fun KitchenStore.updateSession(next: CookSession?) {
@@ -62,5 +72,6 @@ internal fun KitchenStore.updateSession(next: CookSession?) {
         put("touchedAt", next.touchedAt)
         put("timers", CookTimer.encode(next.timers))
         put("added", next.added)
+        put("serverToken", next.serverToken)
     })
 }
