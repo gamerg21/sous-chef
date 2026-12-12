@@ -844,6 +844,76 @@ class KitchenFlowTest {
         ui.runOnIdle { models.clear() }
     }
 
+    @Test fun householdPeopleSurviveRotationAndOfflineEditsButClearOnSwitchOrFailedRefresh() {
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val member = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val personal = member.copy(account = member.owner, shared = false)
+        var guest = true
+        var fail = false
+        val link = object : HouseholdConnection {
+            override fun open() = object : CloudGateway {
+                override val key = if (guest) member else personal
+                override val people = if (guest) listOf(
+                    HouseholdPerson("Sam Rivera", true, false, false),
+                    HouseholdPerson("Alex", false, false, true),
+                    HouseholdPerson("Invited person", false, true, false, named = false)
+                ) else listOf(
+                    HouseholdPerson("Robin", true, false, true),
+                    HouseholdPerson("Bea", false, true, false, "bea@example.org")
+                )
+                override fun snapshot(): Map<String, CloudRecord> {
+                    if (fail) throw CloudFailure("NETWORK_UNAVAILABLE")
+                    return emptyMap()
+                }
+                override fun commit(operations: List<CloudOperation>) = error("Unexpected upload")
+            }
+            override fun finish(success: Boolean) = Unit
+            override fun close() = Unit
+        }
+        fun ready() = ui.waitUntil(10000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        fun openPeople(summary: String) {
+            ui.onNodeWithContentDescription("Settings").performClick()
+            await(summary)
+            tap("Household")
+            await("People")
+        }
+        ui.runOnIdle { kitchen.exchange(link) }
+        ready()
+        openPeople("Sam’s kitchen")
+        await("Sam Rivera")
+        await("Owner")
+        await("You")
+        await("Invited")
+        await("Waiting to join")
+        ui.activityRule.scenario.recreate()
+        await("Sam Rivera")
+        ui.runOnIdle { kitchen.save(Food(name = "Offline apples")) }
+        ready()
+        await("Sam Rivera")
+        assertEquals(1, kitchen.state.value.pending)
+        fail = true
+        ui.runOnIdle { kitchen.exchange(link) }
+        ready()
+        ui.onNodeWithText("Sam Rivera").assertDoesNotExist()
+        assertEquals(null, kitchen.state.value.people)
+        assertEquals(1, kitchen.state.value.pending)
+        ui.runOnIdle { kitchen.useLocal() }
+        ready()
+        assertEquals(null, kitchen.state.value.people)
+        guest = false
+        fail = false
+        ui.runOnIdle { kitchen.exchange(link) }
+        ready()
+        openPeople("Invite waiting")
+        await("Owner · You")
+        await("Waiting to join · bea@example.org")
+        ui.onNodeWithText("Sam Rivera").assertDoesNotExist()
+        ui.onNodeWithText("Switch to local kitchen").performScrollTo().performClick()
+        ready()
+        assertEquals(null, kitchen.state.value.people)
+        ui.onNodeWithText("Waiting to join · bea@example.org").assertDoesNotExist()
+    }
+
     @Test fun bringLocalReviewCanBeDeclinedReopenedAndConfirmedOffline() {
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
         val own = Food(name = "Local pears")

@@ -225,7 +225,7 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                 else -> Column(Modifier.verticalScroll(listScroll).padding(bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionTitle("Your kitchen, your data")
-                    SettingRow("Household", state.kitchenLabel) { detail = "Household" }
+                    SettingRow("Household", state.householdSummary ?: state.kitchenLabel) { detail = "Household" }
                     SettingRow("Notifications", "Expiry reminders and cooking timers") { detail = "Notifications" }
                     SettingRow("Community", "Account, recipe source and hidden content") { detail = "Community" }
                     SectionTitle("Barcode lookups")

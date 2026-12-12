@@ -76,7 +76,11 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
 
-    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation(compose)
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    // Compose's transitive Espresso 3.5 calls an input API missing on Android 16.
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")

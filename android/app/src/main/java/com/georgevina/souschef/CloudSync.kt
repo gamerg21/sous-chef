@@ -25,6 +25,7 @@ internal data class CloudOperation(val record: CloudRecord, val kind: String, va
 
 internal interface CloudGateway {
     val key: HouseholdKey
+    val people: List<HouseholdPerson>? get() = null
     // Return the whole zone or throw. Partial pages must never become deletions.
     fun snapshot(): Map<String, CloudRecord>
     fun leave(): Unit = throw CloudFailure("WRONG_HOUSEHOLD")

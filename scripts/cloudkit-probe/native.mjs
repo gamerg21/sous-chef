@@ -118,6 +118,46 @@ async function project(record, photos) {
   return { recordName, recordType, recordChangeTag, deleted, zoneID, fields };
 }
 
+// Share records contain lookup information, opaque identifiers and a share
+// URL. Pass only display values for the current household, never the record.
+function visiblePeople(participants, owner, account) {
+  if (!Array.isArray(participants) || !participants.length || participants.length > 100) return;
+  function label(value) {
+    if (typeof value !== "string") return "";
+    return value
+      .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, " ")
+      .trim()
+      .slice(0, 160);
+  }
+  const people = [];
+  for (const row of participants) {
+    if (row.acceptanceStatus === "REMOVED") continue;
+    const isOwner = row.type === "OWNER";
+    if (!isOwner && !["PRIVATE_USER", "PUBLIC_USER"].includes(row.type)) return;
+    if (!isOwner && !["ACCEPTED", "PENDING"].includes(row.acceptanceStatus)) return;
+    const identity = row.userIdentity ?? row;
+    const id = identity.userRecordName;
+    if (id && id !== "_defaultOwner" && (id === owner) !== isOwner) return;
+    const me = isOwner ? owner === account : id === account;
+    const invited = !isOwner && row.acceptanceStatus === "PENDING";
+    if (me && invited) return;
+    const components = identity.nameComponents;
+    const name = [label(components?.givenName), label(components?.familyName)].filter(Boolean).join(" ");
+    const lookup = identity.lookupInfo;
+    const address =
+      invited && account === owner && (label(lookup?.emailAddress) || label(lookup?.phoneNumber));
+    people.push({
+      owner: isOwner,
+      me,
+      invited,
+      ...(name && { name }),
+      ...(address && address !== name && { address }),
+    });
+  }
+  if (people.filter((p) => p.owner).length !== 1 || people.filter((p) => p.me).length > 1) return;
+  return people;
+}
+
 export async function nativeSync(container, endpoint, zone, post = postLocal) {
   return exchange(container, zone, (message) => post(endpoint, message), "development");
 }
@@ -228,6 +268,35 @@ export async function exchange(container, zone, post, environment, expectedAccou
     return { left, zoneID, account };
   }
 
+  // Fetch the zone share once after a complete, marked snapshot. A missing
+  // share or roster permission never implies a revoked kitchen.
+  async function readPeople(zoneID) {
+    const recordName = "cloudkit.zoneshare";
+    let people;
+    try {
+      const result = check(await db.fetchRecords([recordName], { zoneID }));
+      if (result.records?.length === 1) {
+        const share = check(result.records[0]);
+        if (share.zoneID) verify(share.zoneID);
+        if (share.recordName === recordName && share.recordType === "cloudkit.share" && !share.deleted)
+          people = visiblePeople(share.participants, owner, account);
+      }
+    } catch (error) {
+      const code = error.serverErrorCode || error.ckErrorCode || error.message;
+      if (code === "UNEXPECTED_ZONE" || code === "ACCOUNT_CHANGED") throw error;
+      if (!shared && code === "UNKNOWN_ITEM" && error.recordName === recordName)
+        people = [{ owner: true, me: true, invited: false }];
+    }
+    try {
+      await checkCaller();
+    } catch (error) {
+      // Do not translate a caller error into evidence of a removed zone.
+      if (error.message === "ACCOUNT_CHANGED") throw error;
+      throw new Error("IDENTITY_UNAVAILABLE");
+    }
+    return people;
+  }
+
   async function readPage(request) {
     try {
       const result = await db.fetchRecordZoneChanges([request]);
@@ -297,12 +366,15 @@ export async function exchange(container, zone, post, environment, expectedAccou
       if (records.some((r) => r.recordType === "PantryItem" && r.fields.name?.value === marker))
         marked = true;
       complete = page.moreComing === false;
+      const people =
+        complete && marked && body.includePeople === true ? await readPeople(request.zoneID) : undefined;
       return {
         zones: [
           {
             zoneID: page.zoneID,
             moreComing: page.moreComing,
             syncToken: page.syncToken,
+            ...(people && { people }),
             records,
           },
         ],

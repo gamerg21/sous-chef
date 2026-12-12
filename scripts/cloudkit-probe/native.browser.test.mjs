@@ -131,6 +131,7 @@ async function transfer(t, variant, leaving = false) {
         {
           path: "shared/changes/zone",
           body: {
+            includePeople: true,
             zones: [{ zoneID, desiredRecordTypes: ["PantryItem", "ShoppingItem"] }],
           },
         },
@@ -250,10 +251,30 @@ async function transfer(t, variant, leaving = false) {
           json: { tokens: [{ url: "https://test.icloud-content.com/upload" }] },
         });
       case "shared/records/lookup":
-        if (!leaving) return route.abort();
         return route.fulfill({
           headers,
-          json: { records: [{ ...share.share, recordChangeTag: "share-v1", zoneID }] },
+          json: {
+            records: [
+              {
+                ...share.share,
+                recordChangeTag: "share-v1",
+                zoneID,
+                participants: [
+                  {
+                    type: "OWNER",
+                    userIdentity: { userRecordName: "test-owner", nameComponents: { givenName: "Sam" } },
+                  },
+                  { type: "PRIVATE_USER", userRecordName: "test-guest", acceptanceStatus: "ACCEPTED" },
+                  {
+                    type: "PRIVATE_USER",
+                    userRecordName: "another-identity",
+                    acceptanceStatus: "PENDING",
+                    lookupInfo: { emailAddress: "hidden@example.org" },
+                  },
+                ],
+              },
+            ],
+          },
         });
       case "shared/records/modify":
         if (leaving)
@@ -392,6 +413,16 @@ async function transfer(t, variant, leaving = false) {
     assert.equal(messages[1].response.userRecordName, "test-guest");
     assert.equal(messages[2].response.zones[0].records[0].fields.photo.value, digest);
     assert.equal(messages[2].response.zones[0].moreComing, false);
+    assert.deepEqual(messages[2].response.zones[0].people, [
+      { owner: true, invited: false, me: false, name: "Sam" },
+      { owner: false, invited: false, me: true },
+      { owner: false, invited: true, me: false },
+    ]);
+    assert.doesNotMatch(JSON.stringify(messages), /share-v1|hidden@example|another-identity/);
+    const lookup = calls.filter((c) => c.path === "shared/records/lookup");
+    assert.equal(lookup.length, 1);
+    assert.deepEqual(lookup[0].body.zoneID, zoneID);
+    assert.deepEqual(lookup[0].body.records, [{ recordName: "cloudkit.zoneshare" }]);
     assert.equal(messages[6].response.records[0].recordChangeTag, "v4");
     assert.equal(messages[6].response.records[1].deleted, true);
     assert.equal(messages[3].response.data, image.toString("base64"));

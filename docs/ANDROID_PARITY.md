@@ -16,7 +16,7 @@ requires a provisioned site and live verification.
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | AI recategorization and physical folding layout checks |
 | Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service | Apple-only accounts, live login and recovery, production report delivery and companion moderation sync |
-| Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer, optional local kitchen copy, member leave confirmation and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in and leave, production authentication, background delivery, owner invitations and participant management, server connection and migration |
+| Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer, member list and invitation status, optional local kitchen copy, member leave confirmation and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, owner invitations and participant management, server connection and migration |
 | Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four launcher shortcuts and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen equivalents, voice actions and background household refresh |
 
 ## Evidence and boundaries
@@ -69,6 +69,15 @@ requires a provisioned site and live verification.
   arrived once. A Mac check-off, note and subsequent deletion appeared on
   the Pixel after manual sync. The Mac supplied the Apple session through
   a temporary test adapter. The live guest test was browser-only.
+- [Household details on iOS](../ios/SousChef/Features/Settings/HouseholdView.swift)
+  show the owner, accepted members and outstanding invitations. Android
+  displays the [people returned during sync](ANDROID_CLOUDKIT_PROBE.md#people-in-a-household)
+  with Owner, You and Invited badges. It uses role labels when names are
+  absent. The owner can see pending addresses if supplied. Only the current
+  session retains this list. Compose tests cover rotation, failed refresh,
+  switching kitchens and offline edits. A Pixel test opened a six-person
+  list with a pending invitation. Owner actions and live participant
+  visibility remain open.
 - [Join choices on iOS](../ios/SousChef/Features/Settings/JoinHouseholdSheet.swift)
   appear before accepting. Android verifies the destination and opens the
   shared cache first. A member can then

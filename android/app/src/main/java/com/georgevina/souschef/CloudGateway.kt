@@ -94,6 +94,8 @@ internal class CloudKitGateway(
         return CloudRecords.canonical(parsed)
     }
 
+    override var people: List<HouseholdPerson>? = null
+        private set
     private var verified = false
     // A separate, one-shot member session. Never send a client-selected
     // record operation or a private database request to leave a household.
@@ -121,15 +123,17 @@ internal class CloudKitGateway(
     override fun snapshot(): Map<String, CloudRecord> {
         cloudCheck(!leaving, "WRONG_HOUSEHOLD")
         verified = false
+        people = null
         verifyCaller()
         val records = mutableMapOf<String, CloudRecord>()
         val cursors = mutableSetOf<String>()
         var token: String? = null
+        var participants: JSONArray?
         val types = CloudType.entries.map { it.name }
         do {
             val request = JSONObject().put("zoneID", zoneId()).put("resultsLimit", 10)
                 .put("desiredRecordTypes", JSONArray(types)).put("syncToken", token)
-            val body = JSONObject().put("zones", JSONArray().put(request))
+            val body = JSONObject().put("zones", JSONArray().put(request)).put("includePeople", true)
             val response = try {
                 val reply = transport.request("$scope/changes/zone", body)
                 val zones = reply.optJSONArray("zones")
@@ -149,13 +153,17 @@ internal class CloudKitGateway(
                 if (record.optBoolean("deleted")) records.remove(id)
                 else if (record.getString("recordType") in types) records[id] = decode(record)
             }
-            if (!response.getBoolean("moreComing")) break
+            if (!response.getBoolean("moreComing")) {
+                participants = response.optJSONArray("people")
+                break
+            }
             token = response.optString("syncToken")
             cloudCheck(token.isNotBlank() && cursors.add(token), "INCOMPLETE_SNAPSHOT")
         } while (true)
         if (key.zone == TEST_ZONE) cloudCheck(records.values.any {
             it.type == CloudType.PantryItem && it.string("name") == TEST_MARKER
         }, "TEST_MARKER_REQUIRED")
+        people = householdPeople(participants, key)
         verified = true
         return records
     }

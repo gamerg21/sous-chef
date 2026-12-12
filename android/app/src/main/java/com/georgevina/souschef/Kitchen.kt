@@ -195,6 +195,7 @@ data class KitchenState(
     val pending: Int = 0,
     val awaitingReceipt: Boolean = false,
     val householdNotice: String? = null,
+    val people: List<HouseholdPerson>? = null,
     val syncStatus: String? = null,
     val syncing: Boolean = false,
     val sharedRecipe: SharedRecipe? = null,
@@ -390,6 +391,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
         return KitchenState(items, recipes, plans, db.cookSession(), db.meals(), db.outcomes(), placement = rules,
             selected = db.household?.database ?: "local", sharedRecipe = db.nextImport(), copies = db.communityCopies(),
             deletion = db.deletions.latest,
+            people = mutable.value.takeIf { it.selected == db.household?.database }?.people,
             pending = sync?.pending() ?: 0, awaitingReceipt = sync?.awaitingReceipt() == true)
     }
 
@@ -497,7 +499,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
         transferReview.value = null
         connection = channel
         undo.dismiss()
-        mutable.value = before.copy(busy = true, syncing = channel != null, syncStatus = null)
+        mutable.value = before.copy(busy = true, syncing = channel != null, syncStatus = null, people = null)
         viewModelScope.launch {
             try {
                 var offerCopy = false
@@ -529,7 +531,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                         selection.select(key)
                         store.close()
                         store = db
-                        state.copy(syncStatus = when (key?.environment) {
+                        state.copy(people = api?.people, syncStatus = when (key?.environment) {
                             null -> "Local kitchen open."
                             "development" -> "Test kitchen synced."
                             else -> "iCloud household synced."
@@ -555,7 +557,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                 } else {
                     // A fetch can succeed before a send fails. Refresh native rows and pending counts.
                     withContext(Dispatchers.IO) {
-                        runCatching { load(store, rules) }.getOrDefault(before).copy(syncStatus = syncMessage(e))
+                        runCatching { load(store, rules) }.getOrDefault(before).copy(people = null, syncStatus = syncMessage(e))
                     }
                 }
                 withContext(Dispatchers.IO) { runCatching { channel?.finish(false) } }

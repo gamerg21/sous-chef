@@ -6,7 +6,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
@@ -14,6 +16,41 @@ internal val KitchenState.kitchenLabel get() = when {
     selected == "local" -> "On this device"
     BuildConfig.DEBUG -> "Test kitchen"
     else -> "iCloud household"
+}
+
+internal val KitchenState.householdSummary get() = people?.let { rows ->
+    rows.kitchenSummary(shared = rows.any { it.owner && !it.me })
+}
+
+@Composable
+internal fun HouseholdPeople(state: KitchenState) {
+    SectionTitle("People")
+    val people = state.people
+    if (people == null) {
+        Text("Sync to check who’s in this kitchen. Names are available during this session when iCloud shares them.",
+            style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    var expanded by remember(people, state.selected) { mutableStateOf(false) }
+    val visible = if (expanded) people else people.take(5)
+    Card(Modifier.fillMaxWidth()) {
+        visible.forEachIndexed { index, person ->
+            if (index != 0) HorizontalDivider()
+            Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(person.name, style = MaterialTheme.typography.titleMedium)
+                    if (person.invited) Text(listOfNotNull("Waiting to join", person.detail).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                if (person.badge.isNotEmpty()) Text(person.badge, style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary, modifier = Modifier.widthIn(max = 108.dp))
+            }
+        }
+        if (people.size > 5) TextButton({ expanded = !expanded }, Modifier.fillMaxWidth()) {
+            Text(if (expanded) "Show fewer" else "Show all ${people.size} people")
+        }
+    }
 }
 
 @Composable
@@ -29,7 +66,9 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
     } else {
         InfoPanel(if (development) "Development household" else "iCloud household",
             (if (current.shared) "Member" else "Owner") + " · " + state.pending + " pending changes")
+        state.householdSummary?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
         if (state.awaitingReceipt) Text("Sync to verify the last update before leaving this kitchen.")
+        if (!state.syncing) HouseholdPeople(state)
         Text("You can work offline. Sync to send changes and check for updates from your household.")
     }
     state.syncStatus?.let { Text(it) }
@@ -105,7 +144,8 @@ internal fun BringKitchen(review: KitchenTransferReview, state: KitchenState, jo
         title = { Text(if (joining) "Bring my kitchen along?" else "Copy local items?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Your local kitchen stays on this phone. Copies go to ${state.kitchenLabel} and are shared with all members the next time you sync.")
+                val destination = state.householdSummary?.let { "$it (${state.kitchenLabel})" } ?: state.kitchenLabel
+                Text("Your local kitchen stays on this phone. Copies go to $destination and are shared with all members the next time you sync.")
                 if (review.total > 0) {
                     val pantry = review.items.count { !it.shopping }
                     val shopping = review.items.size - pantry + review.combined

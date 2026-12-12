@@ -294,6 +294,13 @@ The site is unprovisioned. An unsuccessful verification keeps the current
 kitchen open. Production sync is disabled by default. Use the USB option
 below for the separate development test.
 
+**Settings → Household → People** shows the owner, members and pending
+invitations that iCloud returns during sync. Tap **Show all** on larger
+households. You may see a role label when a name is unavailable. Only the
+owner can see the contact address for a pending invitation. The list stays
+in memory while you work offline. Sync again after restarting the app to
+refresh it. Inviting and removing people still require the Apple app.
+
 After a member first opens a shared kitchen, **Start fresh with theirs**
 keeps both kitchens separate. To share a copy instead, review the list and
 choose **Copy to household**. This includes notes, labels, photos, favorites

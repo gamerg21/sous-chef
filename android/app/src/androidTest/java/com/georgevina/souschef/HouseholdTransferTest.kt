@@ -159,8 +159,12 @@ class HouseholdTransferTest {
                             val id = body.getJSONArray("zones").getJSONObject(0).getJSONObject("zoneID")
                             assertEquals(key.owner, id.getString("ownerRecordName"))
                             assertEquals(TEST_ZONE, id.getString("zoneName"))
+                            assertTrue(body.getBoolean("includePeople"))
+                            val people = JSONArray().put(JSONObject().put("owner", true).put("me", false)
+                                .put("invited", false).put("name", "Fixture owner"))
+                                .put(JSONObject().put("owner", false).put("invited", false).put("me", true))
                             response.put("zones", JSONArray().put(JSONObject().put("zoneID", zone)
-                                .put("records", rows).put("moreComing", false)))
+                                .put("records", rows).put("people", people).put("moreComing", false)))
                         }
                         "shared/photos/read" -> {
                             assertEquals(photo, body.getString("digest"))
@@ -197,6 +201,8 @@ class HouseholdTransferTest {
                     } else {
                         assertEquals(0, sync.sync(api))
                         assertEquals(0, sync.pending())
+                        assertEquals("Fixture owner", api.people?.first()?.name)
+                        assertEquals("You", api.people?.last()?.name)
                         assertArrayEquals(bytes, db.photos.read(photo))
                         assertEquals("Soup", db.recipes().single().title)
                         if (!first) assertEquals("Peppers", db.items().single { it.shopping }.name)

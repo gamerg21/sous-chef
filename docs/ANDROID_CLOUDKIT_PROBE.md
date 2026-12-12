@@ -38,14 +38,41 @@ separate database. Connecting alone never imports them.
 
 The app uses [Chrome's verified messaging channel](https://developer.chrome.com/docs/android/post-message-twa).
 It pins the source and target origin and checks the protocol, environment,
-zone, account and owner. Native messages contain kitchen data and opaque
-identifiers. The Apple session and signed asset URLs stay in Chrome.
+zone, account and owner. Native messages contain kitchen data, member labels and
+opaque identifiers. The Apple session and signed asset URLs stay in Chrome.
 Remembering the Apple session is opt-in. The foreground page and the
 Android app exchange numbered fragments of up to 32,768 base64 characters.
 Each nonfinal fragment waits for a receipt. Each JSON message is limited
 to 8 MiB. Asset transfers retain the 1,500,000 byte per-photo limit.
 The browser contacts Apple directly. This path needs no loopback port,
 workstation or personal kitchen server.
+
+### People in a household
+
+Android requests participant details with the kitchen snapshot. The
+browser looks them up after the final page. In development the correct pantry
+marker must also be present. The browser fetches only the zone-wide
+share from the selected private or shared database and rechecks the
+signed-in account. It uses the [share participants](https://developer.apple.com/documentation/cloudkitjs/cloudkit.share)
+when available. A failed share lookup alone cannot remove the local cache.
+A wrong account or zone stops the transfer.
+
+The page returns display names, role, invitation status and a current-user
+flag. It includes an available pending invitation address only for the
+owner. Other participant IDs, share links and change tags stay in Chrome.
+Android sorts the list by role, status and name. It holds these display
+values in memory across device rotation and offline edits, clears them
+when another exchange begins and never saves them to SQLite or preferences.
+A restarted app needs another sync to show people. No permission or access
+decision uses the labels.
+
+Mobile Chromium tests pass simulated shares through the Apple SDK for
+USB, development and production site fixtures. The Pixel received
+fictional people through the simulated tab. A separate device test
+expanded and collapsed a six-person list and checked that the guest
+view omitted the pending address. Verify which participant names and
+pending invitations the live Apple service exposes to each role before
+enabling production. The Android list is read-only.
 
 ### Bringing a local kitchen along
 

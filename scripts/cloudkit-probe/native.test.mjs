@@ -332,3 +332,136 @@ test("only a confirmed loss of the selected shared zone ends membership", async 
     assert.equal(failure, reason, scenario);
   }
 });
+
+async function householdSnapshot({ guest = true, marked = true, fetch, changed = false, paginated = false }) {
+  const account = guest ? "guest" : "owner";
+  const api = container([], []);
+  const db = api.sharedCloudDatabase;
+  if (!guest) {
+    api.privateCloudDatabase = db;
+    delete api.sharedCloudDatabase;
+  }
+  const zone = guest ? zoneID : { zoneName: zoneID.zoneName };
+  let lookups = 0;
+  api.fetchCurrentUserIdentity = async () => ({
+    userRecordName: changed && lookups ? "other" : account,
+  });
+  const pages = paginated ? [true, false] : [false];
+  db.fetchRecordZoneChanges = async () => ({
+    zones: [{ zoneID: zone, records: marked ? [fixture] : [item], moreComing: pages.shift() }],
+  });
+  db.fetchRecords = async (names, options) => {
+    lookups++;
+    assert.deepEqual(options, { zoneID: zone });
+    assert.deepEqual(names, ["cloudkit.zoneshare"]);
+    return fetch(zone);
+  };
+  const command = {
+    path: (guest ? "shared" : "private") + "/changes/zone",
+    body: { zones: [{ zoneID: zone }], includePeople: true },
+  };
+  const messages = [];
+  await exchange(
+    api,
+    guest ? "resume" : null,
+    async (message) => {
+      messages.push(message);
+      if (message.sequence === 0 || (paginated && message.sequence === 1))
+        return { ...command, sequence: message.sequence + 1 };
+      return { done: true, success: true };
+    },
+    "development",
+    account,
+  );
+  return { messages, lookups, people: messages.at(-1).response?.zones[0].people };
+}
+
+const sharePeople = (zone, participants) => ({
+  records: [
+    {
+      recordName: "cloudkit.zoneshare",
+      recordType: "cloudkit.share",
+      zoneID: zone,
+      participants,
+      shareURL: "discard-this-share-url",
+      recordChangeTag: "discard-this-tag",
+    },
+  ],
+});
+
+const participants = [
+  {
+    type: "OWNER",
+    userIdentity: { userRecordName: "owner", nameComponents: { givenName: "Sam", familyName: "Rivera" } },
+  },
+  {
+    type: "PRIVATE_USER",
+    acceptanceStatus: "ACCEPTED",
+    userRecordName: "guest",
+    lookupInfo: { emailAddress: "accepted@example.org" },
+    nameComponents: { givenName: "Alex" },
+  },
+  {
+    type: "PRIVATE_USER",
+    acceptanceStatus: "PENDING",
+    userIdentity: {
+      userRecordName: "discard-this-id",
+      nameComponents: { givenName: "Bea" },
+      lookupInfo: { phoneNumber: "+15550108" },
+    },
+  },
+  { type: "PRIVATE_USER", acceptanceStatus: "REMOVED", nameComponents: { givenName: "discard-this-user" } },
+];
+
+test("share names arrive on the final verified page and only the owner sees pending contact details", async () => {
+  for (const guest of [true, false]) {
+    const { messages, lookups, people } = await householdSnapshot({
+      guest,
+      paginated: true,
+      fetch: (zone) => sharePeople(zone, participants),
+    });
+    assert.equal(lookups, 1);
+    assert.equal(messages[1].response.zones[0].people, undefined);
+    assert.deepEqual(people, [
+      { name: "Sam Rivera", owner: true, invited: false, me: !guest },
+      { name: "Alex", owner: false, invited: false, me: guest },
+      { name: "Bea", owner: false, invited: true, me: false, ...(!guest && { address: "+15550108" }) },
+    ]);
+    assert.doesNotMatch(JSON.stringify(messages), /discard-this|accepted@example/);
+  }
+});
+
+test("a missing or malformed share cannot remove or replace kitchen data", async () => {
+  for (const fetch of [
+    () => {
+      throw { serverErrorCode: "ZONE_NOT_FOUND" };
+    },
+    () => {
+      throw { serverErrorCode: "PERMISSION_FAILURE" };
+    },
+    (zone) => sharePeople(zone, [participants[0], participants[0]]),
+    (zone) => sharePeople(zone, [{ ...participants[0], userIdentity: { userRecordName: "other" } }]),
+    (zone) => sharePeople(zone, Array(101).fill(participants[0])),
+    (zone) => sharePeople(zone, [{ ...participants[0], type: "UNKNOWN" }]),
+  ]) {
+    const { messages, people } = await householdSnapshot({ fetch });
+    assert.equal(people, undefined);
+    assert.equal(messages[1].response.zones[0].records[0].fields.name.value, marker);
+  }
+  const privateOwner = await householdSnapshot({
+    guest: false,
+    fetch: () => {
+      throw { serverErrorCode: "UNKNOWN_ITEM", recordName: "cloudkit.zoneshare" };
+    },
+  });
+  assert.deepEqual(privateOwner.people, [{ owner: true, me: true, invited: false }]);
+});
+
+test("an account change, missing test marker or misrouted share never returns a member list", async () => {
+  const fetch = (zone) => sharePeople(zone, participants);
+  assert.equal((await householdSnapshot({ marked: false, fetch })).lookups, 0);
+  const changed = await householdSnapshot({ changed: true, fetch });
+  assert.equal(changed.messages.at(-1).error, "ACCOUNT_CHANGED");
+  const wrong = await householdSnapshot({ fetch: (zone) => fetch({ ...zone, ownerRecordName: "other" }) });
+  assert.equal(wrong.messages.at(-1).error, "UNEXPECTED_ZONE");
+});
