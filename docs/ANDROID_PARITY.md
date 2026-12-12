@@ -9,7 +9,7 @@ requires a provisioned site and live verification.
 
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
-| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, settings for Household, Notifications, Community, barcode lookup, Undo and About, light and dark colors | What’s New, server and intelligence settings, typography, large-text and screen-reader review |
+| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, settings for Household, Notifications, Community, barcode lookup, Undo and About, light and dark colors | Server and intelligence settings, typography, large-text and screen-reader review |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, photos, notes, brand, live and still-photo barcode scanning, offline label scanning, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, AI label extraction, multi-item import and physical folding display review |
 | Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, popular, recent, quick, almost-ready, expiry and tag filters, wide library and detail views | Physical cookbook verification, AI workflows and physical folding display review |
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
@@ -21,6 +21,18 @@ requires a provisioned site and live verification.
 
 ## Evidence and boundaries
 
+- [What’s new](../ios/SousChef/Features/Onboarding/WhatsNew.swift)
+  follows the iOS major/minor update rule on Android’s own version track.
+  New installs see the welcome tour instead. The release marker stays
+  in app preferences, separate from every kitchen. Connecting a household
+  from this screen requires a production build with the connection enabled
+  and no active household. The current builds omit that shortcut.
+- Tests cover fresh setup, older kitchens, patches, unknown versions,
+  timer and recipe intent priority, activity recreation on a narrow screen
+  and the Settings replay. On the Pixel an Add groceries link opened
+  the editor first. A normal cold launch showed the highlights once.
+  Another cold launch opened Pantry directly. Settings replay and Back
+  worked without creating a grocery.
 - SQLite schema 2 adds recipes, recipe references on groceries, unspecified
   shopping amounts and one local cook session. The version 1 upgrade test
   opens a populated database and checks IDs, quantities, dates, locations

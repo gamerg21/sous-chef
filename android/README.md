@@ -7,6 +7,8 @@ Uninstalling deletes the local kitchen.
 
 - First launch explains local storage and offers notifications. Existing
   kitchens skip setup. Use **Settings → Welcome tour** to replay it.
+  Existing users see **What’s new** once when a major or minor update
+  includes highlights. Replay them under **Settings → What’s new**.
   The five tabs move to a side rail on larger screens. The Shopping
   badge counts outstanding purchases.
 - **Settings → Undo deletions** offers two independent options, both off

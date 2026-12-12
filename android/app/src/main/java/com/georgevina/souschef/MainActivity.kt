@@ -39,7 +39,11 @@ import java.time.temporal.ChronoUnit
 class MainActivity : ComponentActivity() {
     private var timerRequest by mutableStateOf<String?>(null)
 
-    private val kitchen by viewModels<Kitchen>()
+    // Keep the kitchen and setup preferences on this application's storage.
+    // The default factory can retain another Application across test runs.
+    private val kitchen by viewModels<Kitchen> {
+        androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application)
+    }
     private val incoming get() = kitchen.incomingRecipes
 
     private fun showMessage(message: String) {
@@ -47,6 +51,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receive(intent: Intent) {
+        kitchen.setup.onLaunch(intent.action)
         KitchenRequest.from(intent)?.let {
             if (it.destination != KitchenLink.Cooking || kitchen.state.value.session?.showing != true)
                 kitchen.navigation.value = it
@@ -153,6 +158,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     val tabs = rememberSaveableStateHolder()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var openHousehold by rememberSaveable { mutableStateOf(false) }
     val layout = glanceLayout(page == Page.Pantry)
     var glance by rememberSaveable { mutableStateOf(false) }
     var soon by rememberSaveable { mutableStateOf(false) }
@@ -255,7 +261,22 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             }
         }
         if (showSettings) {
-            KitchenSettings(kitchen, state, settings) { showSettings = false }
+            KitchenSettings(kitchen, state, settings, openHousehold) {
+                showSettings = false
+                openHousehold = false
+            }
+            return@MaterialTheme
+        }
+        if (kitchen.setup.showHighlights && !state.error && state.session == null &&
+            state.sharedRecipe == null && request == null && !state.syncing) {
+            LaunchedEffect(kitchen.setup) { kitchen.setup.markSeen() }
+            val offerHousehold = BuildConfig.CLOUD_TAB && !BuildConfig.DEBUG && kitchen.currentHousehold == null
+            WhatsNewScreen(BuildConfig.VERSION_NAME, kitchen.setup::hideHighlights,
+                household = if (!offerHousehold) null else ({
+                    kitchen.setup.hideHighlights()
+                    openHousehold = true
+                    showSettings = true
+                }))
             return@MaterialTheme
         }
         val wide = androidx.compose.ui.platform.LocalConfiguration.current.let {

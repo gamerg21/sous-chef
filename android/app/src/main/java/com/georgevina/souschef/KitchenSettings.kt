@@ -32,19 +32,37 @@ import java.util.Calendar
 
 // Record the decision before KitchenStore first opens. Creating an empty
 // database during setup must not count as an upgrade after process death.
-internal class FirstLaunch(context: Context) {
+internal class FirstLaunch(context: Context, version: String = BuildConfig.VERSION_NAME) {
+    private val release = WhatsNew.release(version)
+    private val seenKey = "whatsNew.seenRelease"
     private val prefs = context.getSharedPreferences("setup", Context.MODE_PRIVATE)
-    var finished by mutableStateOf(prefs.getBoolean("finished", false))
-        private set
-    init {
-        if (!prefs.contains("finished")) {
-            finished = context.getDatabasePath("kitchen.db").exists() ||
-                java.io.File(context.noBackupFilesDir, "selected-kitchen").exists()
-            prefs.edit { putBoolean("finished", finished) }
+    private val onboarded = if (prefs.contains("finished")) prefs.getBoolean("finished", false)
+        else (context.getDatabasePath("kitchen.db").exists() ||
+            java.io.File(context.noBackupFilesDir, "selected-kitchen").exists()).also { existing ->
+            prefs.edit { putBoolean("finished", existing) }
         }
+    private val unseen = onboarded && prefs.getString(seenKey, null) != release
+    var finished by mutableStateOf(onboarded)
+        private set
+    var showHighlights by mutableStateOf(unseen && WhatsNew.features(version).isNotEmpty())
+        private set
+
+    init {
+        if (unseen && !showHighlights) markSeen()
     }
+
+    // Remember presentation separately from dismissal. Rotation keeps the
+    // screen open, and an external launch can defer it without consuming it.
+    fun onLaunch(action: String?) {
+        if (action != null && action != Intent.ACTION_MAIN) hideHighlights()
+    }
+
+    fun markSeen() { prefs.edit { putString(seenKey, release) } }
+    fun hideHighlights() { showHighlights = false }
+
     fun complete() {
-        prefs.edit { putBoolean("finished", true) }
+        prefs.edit { putBoolean("finished", true); putString(seenKey, release) }
+        hideHighlights()
         finished = true
     }
 }
@@ -172,11 +190,11 @@ private fun Notifications(settings: PantrySettings) {
 }
 
 @Composable
-internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: PantrySettings, close: () -> Unit) {
+internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: PantrySettings, openHousehold: Boolean, close: () -> Unit) {
     val context = LocalContext.current
     val products = remember { ProductSettings(context) }
     var lookups by remember { mutableStateOf(products.enabled) }
-    var detail by rememberSaveable { mutableStateOf("") }
+    var detail by rememberSaveable { mutableStateOf(if (openHousehold) "Household" else "") }
     var build by rememberSaveable { mutableStateOf(false) }
     var linkError by remember { mutableStateOf(false) }
     fun link(url: String) {
@@ -185,6 +203,11 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
         } catch (_: ActivityNotFoundException) { linkError = true }
     }
     val back = { if (detail.isEmpty()) close() else detail = "" }
+    val listScroll = rememberScrollState()
+    if (detail == "What’s new") {
+        WhatsNewScreen(BuildConfig.VERSION_NAME, back)
+        return
+    }
     BackHandler(onBack = back)
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.safeDrawingPadding().widthIn(max = 640.dp).padding(horizontal = 20.dp),
@@ -199,7 +222,7 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                 "Notifications" -> Notifications(prefs)
                 "Community" -> CommunityPreferences(kitchen.community)
                 "Welcome" -> Welcome(prefs, back)
-                else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+                else -> Column(Modifier.verticalScroll(listScroll).padding(bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionTitle("Your kitchen, your data")
                     SettingRow("Household", state.kitchenLabel) { detail = "Household" }
@@ -217,6 +240,11 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                         style = MaterialTheme.typography.bodySmall)
                     UndoSettings(kitchen.undo)
                     SectionTitle("About Sous Chef")
+                    if (WhatsNew.features(BuildConfig.VERSION_NAME).isNotEmpty()) {
+                        SettingRow("What’s new", "Highlights in Sous Chef ${WhatsNew.release(BuildConfig.VERSION_NAME)}") {
+                            detail = "What’s new"
+                        }
+                    }
                     SettingRow("Welcome tour", "Review how Sous Chef works") { detail = "Welcome" }
                     SettingRow("Website", "souschefkitchen.app") { link("https://souschefkitchen.app") }
                     SettingRow("Contact", "contact@souschefkitchen.app") { link("mailto:contact@souschefkitchen.app") }
