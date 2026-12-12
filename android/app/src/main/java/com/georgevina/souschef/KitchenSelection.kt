@@ -48,7 +48,9 @@ internal fun syncMessage(error: Throwable): String = when ((error as? CloudFailu
     "WRITE_DENIED", "PERMISSION_FAILURE" -> "You don’t have permission to change this kitchen."
     "AUTHENTICATION_REQUIRED", "AUTHENTICATION_FAILED", "NOT_AUTHENTICATED" -> "Sign in again to refresh this kitchen."
     "UNCONFIRMED_WRITE" -> "Couldn’t verify the last update. Sync paused to avoid applying it twice."
-    "BATCH_TOO_LARGE" -> "More than 200 edits are waiting. Sync paused to keep related changes together."
+    "BATCH_TOO_LARGE" -> "Too many edits or photos in one sync. Changes are still saved locally."
+    "PHOTO_UNAVAILABLE", "PHOTO_MISMATCH", "INVALID_PHOTO_URL", "PHOTO_TOO_LARGE" ->
+        "Couldn’t verify a kitchen photo. Check the photo and retry sync."
     "CANCELLED" -> "Sync cancelled."
     else -> "Couldn’t finish syncing. Your local changes are saved. Retry from Household."
 }

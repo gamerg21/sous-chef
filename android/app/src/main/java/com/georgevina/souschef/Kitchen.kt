@@ -35,15 +35,17 @@ data class Food(
     val category: String = "",
     val barcode: String = "",
     val source: String = if (recipeId == null) "manual" else "from-recipe",
+    val photo: String? = null,
 ) {
     val amount: String get() = if (unspecified) unit else (quantity.stripTrailingZeros().toPlainString() + " " + unit).trim()
-    fun asPurchase() = copy(id = newId(), shopping = true, expires = null, checked = false,
+    fun asPurchase() = copy(id = newId(), photo = null, shopping = true, expires = null, checked = false,
         quantity = if (quantity.signum() > 0) quantity else BigDecimal.ONE, createdAt = System.currentTimeMillis())
 }
 
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
 internal class KitchenStore(context: Context, val household: HouseholdKey? = null) :
-    SQLiteOpenHelper(context, household?.database ?: "kitchen.db", null, 4) {
+    SQLiteOpenHelper(context, household?.database ?: "kitchen.db", null, 5) {
+    val photos by lazy { Photos(writableDatabase) }
     internal val planner by lazy { CookingPlanner(IngredientMatch(context.assets)) }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -58,6 +60,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
         )""")
         db.addMealPlanning()
         db.addHouseholdRecords()
+        db.addPhotos()
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -69,10 +72,11 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
         }
         if (oldVersion < 3) db.addMealPlanning()
         if (oldVersion < 4) db.addHouseholdRecords()
+        if (oldVersion < 5) db.addPhotos()
     }
 
     fun items(): List<Food> = readableDatabase.rawQuery(
-        """SELECT id,name,quantity,unit,place,expires,shopping,checked,recipeId,unspecified,note,createdAt,brand,category,barcode,source FROM food
+        """SELECT id,name,quantity,unit,place,expires,shopping,checked,recipeId,unspecified,note,createdAt,brand,category,barcode,source,photo FROM food
            ORDER BY checked, expires IS NULL, expires, name COLLATE NOCASE, id""", null
     ).use { cursor ->
         buildList {
@@ -81,7 +85,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
                 cursor.getString(3), Place.valueOf(cursor.getString(4)),
                 cursor.getString(5)?.let(LocalDate::parse), cursor.getInt(6) == 1, cursor.getInt(7) == 1,
                 cursor.getString(8), cursor.getInt(9) == 1, cursor.getString(10), cursor.getLong(11),
-                cursor.getString(12), cursor.getString(13), cursor.getString(14), cursor.getString(15)
+                cursor.getString(12), cursor.getString(13), cursor.getString(14), cursor.getString(15), cursor.getString(16)
             ))
         }
     }
@@ -107,6 +111,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
             put("category", item.category)
             put("barcode", item.barcode)
             put("source", item.source)
+            put("photo", item.photo)
         }
         writableDatabase.replaceOrThrow("food", null, values)
     }
@@ -210,11 +215,19 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     }
 
     fun reload() = change {}
-    fun save(item: Food) = change { save(item) }
+    fun save(item: Food, done: () -> Unit = {}) = change(done) {
+        writableDatabase.transaction {
+            photos.attach(item.photo)
+            save(item)
+        }
+    }
     fun delete(item: Food) = change { remove(item) }
     fun putAway() = change { putAway() }
     fun saveRecipe(recipe: Recipe, onSuccess: () -> Unit = {}) = change(onSuccess) {
-        this.saveRecipe(recipe.copy(updatedAt = System.currentTimeMillis()))
+        writableDatabase.transaction {
+            photos.attach(recipe.photo)
+            this@change.saveRecipe(recipe.copy(updatedAt = System.currentTimeMillis()))
+        }
     }
     fun removeRecipe(id: String, onSuccess: () -> Unit) = change(onSuccess) { removeRecipe(id) }
 
@@ -242,12 +255,14 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     private fun load(db: KitchenStore, rules: Placement): KitchenState {
         val items = db.items()
         val recipes = db.recipes()
+        db.photos.prune(items, recipes)
         val plans = recipes.associate { it.id to db.planner.plan(it.ingredients, items) }
         return KitchenState(items, recipes, plans, db.cookSession(), db.meals(), db.outcomes(), placement = rules,
             selected = db.household?.database ?: "local",
             pending = if (db.household == null) 0 else CloudSync(db, rules).pending())
     }
 
+    internal val photos get() = store.photos
     internal val currentHousehold get() = store.household
     fun useLocal() = exchange(null)
     fun cancelSync() { connection?.close() }

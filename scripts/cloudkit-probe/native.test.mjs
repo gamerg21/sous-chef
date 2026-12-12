@@ -15,7 +15,7 @@ const fixture = {
   recordType: "PantryItem",
   fields: {
     name: { value: marker },
-    photo: { value: { downloadURL: "secret" } },
+    other: { type: "ASSET", value: { downloadURL: "secret" } },
   },
 };
 
@@ -69,7 +69,7 @@ test("browser bridge forwards the checked batch and strips photo URLs", async ()
   });
   assert.equal(messages[0].owner, "owner");
   assert.equal(messages[1].response.userRecordName, "guest");
-  assert.equal(messages[2].response.zones[0].records[0].fields.photo, undefined);
+  assert.equal(messages[2].response.zones[0].records[0].fields.other, undefined);
   assert.deepEqual(messages[3].response.records[0].fields, item.fields);
   assert.deepEqual(writes, [item]);
 });
@@ -125,4 +125,41 @@ test("a returning guest checks the saved zone without resolving a revoked invita
     }),
     /CHECK_PHONE/,
   );
+});
+
+test("the photo bridge rejects untrusted URLs, missing uploads, wrong hashes and oversized images", async () => {
+  const invalid = {
+    ...fixture,
+    fields: {
+      ...fixture.fields,
+      photo: { type: "ASSET", value: { downloadURL: "https://evil.example/image.jpg" } },
+    },
+  };
+  const missing = structuredClone(modify);
+  missing.body.operations[0].record = {
+    ...item,
+    recordType: "Recipe",
+    fields: { photo: { type: "ASSET", value: "0".repeat(64) } },
+  };
+  const stage = (data) => ({ path: "shared/photos/stage", body: { digest: "0".repeat(64), data } });
+  for (const [rows, commands, reason] of [
+    [[invalid], [fetchZone], "INVALID_PHOTO_URL"],
+    [[fixture], [fetchZone, missing], "PHOTO_UNAVAILABLE"],
+    [[fixture], [fetchZone, stage(btoa("image"))], "PHOTO_MISMATCH"],
+    [[fixture], [fetchZone, stage("a".repeat(2_000_001))], "PHOTO_TOO_LARGE"],
+    [[fixture], [stage("")], "INVALID_REQUEST"],
+  ]) {
+    const writes = [];
+    await assert.rejects(
+      nativeSync(container(rows, writes), "fixture", zoneID, async (_, data) => {
+        if (data.sequence === commands.length) {
+          assert.equal(data.error, reason);
+          return { done: true, success: false };
+        }
+        return { ...commands[data.sequence], sequence: data.sequence + 1 };
+      }),
+      /CHECK_PHONE/,
+    );
+    assert.deepEqual(writes, []);
+  }
 });

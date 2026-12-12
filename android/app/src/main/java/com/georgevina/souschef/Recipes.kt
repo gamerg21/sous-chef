@@ -44,6 +44,7 @@ data class Recipe(
     val communityAuthor: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
+    val photo: String? = null,
 ) {
     fun matches(query: String) = (listOf(title) + tags + ingredients.map { it.name })
         .any { it.contains(query.trim(), ignoreCase = true) }
@@ -75,6 +76,7 @@ internal object RecipeCodec {
             put("id", id)
             put("title", title)
             put("summary", summary)
+            put("photo", photo)
             put("servings", servings)
             put("totalTimeMinutes", totalTimeMinutes)
             put("ingredients", ingredients(ingredients))
@@ -96,7 +98,7 @@ internal object RecipeCodec {
 
     fun decode(text: String) = with(JSONObject(text)) {
         Recipe(
-            id = getString("id"), title = getString("title"), summary = optString("summary"),
+            id = getString("id"), title = getString("title"), photo = optString("photo").ifEmpty { null }, summary = optString("summary"),
             servings = optionalInt("servings"), totalTimeMinutes = optionalInt("totalTimeMinutes"),
             ingredients = getJSONArray("ingredients").read {
                 Ingredient(it.getString("name"), it.optionalDouble("quantity"), it.optString("unit"),

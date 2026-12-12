@@ -8,6 +8,10 @@ Uninstalling deletes the local kitchen.
 - Add, edit, search and remove pantry items. Choose a storage location or
   accept the suggestion from the same food vocabulary as iOS and the web.
   Optional expiry dates sort first. Tap a row to edit or copy it to Shopping.
+- Choose **Add photo** while editing a recipe or pantry item. Take a photo
+  with a camera app or select a single image with the system picker.
+  Change or remove it before saving. The debug build also offers **Use test
+  image** to exercise the flow without accessing personal media.
 - Write recipes, paste ingredient and step lines, and tap parsed lines to edit
   their amounts, notes or pantry links. Search by name, ingredient or tag.
   Filter by favorite or readiness, scale portions and share recipe text.

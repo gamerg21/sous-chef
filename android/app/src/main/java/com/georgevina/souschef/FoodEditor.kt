@@ -21,9 +21,11 @@ internal fun amountFrom(text: String) = Units.parse(text)?.takeIf { it.signum() 
 
 @Composable
 internal fun FoodEditor(
-    original: Food?, shopping: Boolean, initialPlace: Place?, placement: Placement?,
+    original: Food?, shopping: Boolean, initialPlace: Place?, placement: Placement?, busy: Boolean, error: Boolean,
     dismiss: () -> Unit, save: (Food) -> Unit, remove: () -> Unit, buy: (Food) -> Unit
 ) {
+    var photo by rememberSaveable { mutableStateOf(original?.photo) }
+    var loading by remember { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf(original?.name.orEmpty()) }
     var amount by rememberSaveable { mutableStateOf(original?.quantity?.toPlainString() ?: "1") }
     var unit by rememberSaveable { mutableStateOf(original?.unit?.ifBlank { "each" } ?: "each") }
@@ -35,18 +37,19 @@ internal fun FoodEditor(
     val quantity = amountFrom(amount)
     val context = LocalContext.current
     val date = expiry?.let(LocalDate::ofEpochDay)
-    BackHandler { if (deleting) deleting = false else dismiss() }
+    BackHandler { if (!busy) { if (deleting) deleting = false else dismiss() } }
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 20.dp, vertical = 8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = dismiss) { Text("Cancel") }
-                Button(enabled = quantity != null && unit.isNotBlank() && name.isNotBlank(),
+                TextButton(onClick = dismiss, enabled = !busy) { Text("Cancel") }
+                Button(enabled = !loading && !busy && quantity != null && unit.isNotBlank() && name.isNotBlank(),
                     onClick = {
                         save((original ?: Food(name = "", shopping = shopping)).copy(
-                            name = name.trim(), note = note.trim(), quantity = requireNotNull(quantity), unspecified = false, unit = unit.trim(), place = place, expires = date
+                            name = name.trim(), photo = photo, note = note.trim(), quantity = requireNotNull(quantity), unspecified = false, unit = unit.trim(), place = place, expires = date
                         ))
                     }) { Text("Save") }
             }
+            if (error) Text("Couldn’t save. Check your storage and retry.", color = MaterialTheme.colorScheme.error)
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(if (original != null) "Edit item" else if (shopping) "New shopping item" else "New food",
                     style = MaterialTheme.typography.headlineMedium)
@@ -77,11 +80,12 @@ internal fun FoodEditor(
                     if (date != null) TextButton(onClick = { expiry = null }) { Text("Clear") }
                 }
                 OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Notes") })
-                if (original != null) {
+                if (!shopping) PhotoEditor(photo, loading || busy, { loading = it }) { photo = it }
+                if (original != null && !busy) {
                     if (!shopping) {
                         OutlinedButton(onClick = { buy(original) }, enabled = name == original.name &&
                             quantity == original.quantity && unit == original.unit && place == original.place &&
-                            date == original.expires && note == original.note, modifier = Modifier.fillMaxWidth()) {
+                            date == original.expires && note == original.note && photo == original.photo && !loading, modifier = Modifier.fillMaxWidth()) {
                             Text("Copy to shopping list")
                         }
                     }

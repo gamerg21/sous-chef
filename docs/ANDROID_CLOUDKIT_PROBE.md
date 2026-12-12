@@ -59,14 +59,26 @@ derives pending changes from a per-household SQLite baseline, sends changed
 fields with record change tags and journals an attempted atomic write.
 A failed acknowledgement can be reconciled on the next sync. An ambiguous
 conflicting edit pauses the transfer. The current batch limit is 200 edits.
-Photo transfer, unattended sync, permanent sign-in and production access
-are still outstanding.
+Unattended sync, permanent sign-in and production access remain outstanding.
+
+For recipe and pantry photos the browser downloads the asset and passes a
+SHA-256 digest with each record. Android requests missing images one at a
+time and validates each digest and image before merging. On upload it sends
+changed images to the paired browser, which hands blobs to Apple's SDK for
+the atomic record batch. A null photo clears the asset. Unchanged images
+are omitted from patches. Signed URLs stay in the browser. The development
+bridge permits 1.5 MB per photo and 24 MB of staged uploads per exchange.
+An unreadable image or oversized transfer stops the sync. Each fresh
+snapshot still downloads photos in Chrome, even for cached records.
 
 **Verification boundary.** The physical Pixel imported a simulated test
 pantry and shopping item via the browser handoff, retained an offline check
 across relaunch, sent that check, and returned to the local kitchen after
-simulated access removal with an unsent edit. A separate Chromium test ran
-Apple’s SDK against simulated server and app endpoints. Live Apple testing
+simulated access removal with an unsent edit. A simulated household photo
+appeared in the Pixel pantry. Replacing the image survived an interrupted
+handoff and uploaded when reconnected. A separate Chromium test ran
+Apple’s SDK against simulated server and app endpoints, including a
+recipe image upload, asset receipt and download. Live Apple testing
 described below covered the original browser experiment. A live end-to-end
 run through the new native exchange remains outstanding.
 

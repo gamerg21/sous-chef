@@ -47,6 +47,7 @@ internal fun RecipeEditor(original: Recipe?, state: KitchenState, close: () -> U
     var ingredient by rememberSaveable { mutableStateOf("") }
     var step by rememberSaveable { mutableStateOf("") }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(false) }
     var discard by rememberSaveable { mutableStateOf(false) }
     val additions = remember(ingredient) {
         ingredient.lines().filter(String::isNotBlank).map(IngredientParser::parse)
@@ -74,12 +75,13 @@ internal fun RecipeEditor(original: Recipe?, state: KitchenState, close: () -> U
                 verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = ::leave) { Text("Cancel") }
                 Text(if (original == null) "New recipe" else "Edit recipe", style = MaterialTheme.typography.titleMedium)
-                Button(onClick = { save(result()) }, enabled = valid && !state.busy) { Text("Save") }
+                Button(onClick = { save(result()) }, enabled = valid && !loading && !state.busy) { Text("Save") }
             }
             if (state.error) Text("Couldn’t save. Check your storage and retry.", color = MaterialTheme.colorScheme.error)
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Field("Recipe title", draft.title) { draft = draft.copy(title = it) }
+                PhotoEditor(draft.photo, loading || state.busy, { loading = it }) { draft = draft.copy(photo = it) }
                 Field("Description", draft.summary, multiline = true) { draft = draft.copy(summary = it) }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Field("Servings", servings, Modifier.weight(1f), KeyboardType.Number, invalid = servings.invalidInt()) { servings = it }

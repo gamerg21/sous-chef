@@ -16,12 +16,103 @@ function check(response) {
   return response;
 }
 
-function project(record) {
+const maxBytes = 1_500_000;
+async function digest(bytes) {
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Keep signed URLs inside the paired page. Bound both the wire size and
+// memory use even if the host omits Content-Length or sends chunked data.
+async function readImage(url) {
+  const res = await fetch(url, {
+    credentials: "omit",
+    cache: "no-store",
+    redirect: "error",
+    referrerPolicy: "no-referrer",
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!res.ok || !res.body) throw new Error("PHOTO_UNAVAILABLE");
+  const reader = res.body.getReader();
+  const parts = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > maxBytes) throw new Error("PHOTO_TOO_LARGE");
+      parts.push(value);
+    }
+  } finally {
+    await reader.cancel();
+  }
+  if (!size) throw new Error("PHOTO_UNAVAILABLE");
+  return new Uint8Array(await new Blob(parts).arrayBuffer());
+}
+
+function photoBridge() {
+  const urls = new Map(),
+    cache = new Map(),
+    staged = new Map();
+  let total = 0;
+  return {
+    async project(asset) {
+      if (typeof asset.downloadURL !== "string") throw new Error("PHOTO_UNAVAILABLE");
+      const url = new URL(asset.downloadURL.replace("${f}", "photo.jpg"));
+      if (
+        url.protocol !== "https:" ||
+        url.port ||
+        url.username ||
+        url.password ||
+        ![".icloud-content.com", ".icloud.com", ".apple-cloudkit.com"].some((s) => url.hostname.endsWith(s))
+      )
+        throw new Error("INVALID_PHOTO_URL");
+      const bytes = await readImage(url);
+      const key = await digest(bytes);
+      urls.set(key, url);
+      cache.set(key, bytes);
+      if (cache.size > 8) cache.delete(cache.keys().next().value);
+      return { type: "ASSET", value: key };
+    },
+    async read(key) {
+      if (!urls.has(key)) throw new Error("PHOTO_UNAVAILABLE");
+      const bytes = cache.get(key) ?? (await readImage(urls.get(key)));
+      if ((await digest(bytes)) !== key) throw new Error("PHOTO_MISMATCH");
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += 16384)
+        binary += String.fromCharCode(...bytes.subarray(i, i + 16384));
+      return { data: btoa(binary) };
+    },
+    async stage(key, data) {
+      if (typeof data !== "string" || data.length > 2_000_000) throw new Error("PHOTO_TOO_LARGE");
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      if (!bytes.length || (await digest(bytes)) !== key) throw new Error("PHOTO_MISMATCH");
+      total += bytes.length;
+      if (total > 24_000_000) throw new Error("BATCH_TOO_LARGE");
+      staged.set(key, new Blob([bytes], { type: "image/jpeg" }));
+      return { digest: key };
+    },
+    prepare(record) {
+      const field = record.fields?.photo;
+      if (!field) return;
+      if (!["PantryItem", "Recipe"].includes(record.recordType) || field.type !== "ASSET")
+        throw new Error("INVALID_REQUEST");
+      if (field.value === null) return;
+      if (!staged.has(field.value)) throw new Error("PHOTO_UNAVAILABLE");
+      field.value = staged.get(field.value);
+    },
+  };
+}
+
+async function project(record, photos) {
   check(record);
   const { recordName, recordType, recordChangeTag, deleted, zoneID } = record;
   const fields = {};
   for (const [key, field] of Object.entries(record.fields ?? {})) {
-    if (key !== "photo" && field.type !== "ASSET" && field.type !== "ASSET_LIST")
+    if (key === "photo" && ["Recipe", "PantryItem"].includes(recordType) && field.value != null) {
+      fields.photo = await photos.project(field.value);
+    } else if (key !== "photo" && field.type !== "ASSET" && field.type !== "ASSET_LIST")
       fields[key] = { type: field.type, value: field.value };
   }
   return { recordName, recordType, recordChangeTag, deleted, zoneID, fields };
@@ -54,6 +145,15 @@ export async function nativeSync(container, endpoint, zone, post = postLocal) {
     )
       throw new Error("UNEXPECTED_ZONE");
   }
+  const photos = photoBridge();
+  async function projectAll(rows) {
+    const projected = [];
+    for (const row of rows) {
+      if (row.zoneID) verify(row.zoneID);
+      projected.push(await project(row, photos));
+    }
+    return projected;
+  }
   let marked = false;
   let complete = false;
   async function execute(path, body) {
@@ -70,7 +170,7 @@ export async function nativeSync(container, endpoint, zone, post = postLocal) {
       if (result.zones?.length !== 1) throw new Error("UNEXPECTED_ZONE");
       const page = check(result.zones[0]);
       verify(page.zoneID);
-      const records = page.records.map(project);
+      const records = await projectAll(page.records);
       if (records.some((r) => r.recordType === "PantryItem" && r.fields.name?.value === marker))
         marked = true;
       complete = page.moreComing === false;
@@ -85,6 +185,8 @@ export async function nativeSync(container, endpoint, zone, post = postLocal) {
         ],
       };
     }
+    if (complete && marked && path === scope + "/photos/read") return photos.read(body.digest);
+    if (complete && marked && path === scope + "/photos/stage") return photos.stage(body.digest, body.data);
     if (path !== scope + "/records/modify" || !complete || !marked || body.atomic !== true)
       throw new Error("INVALID_REQUEST");
     verify(body.zoneID);
@@ -98,10 +200,11 @@ export async function nativeSync(container, endpoint, zone, post = postLocal) {
         (operationType !== "create" && !record.recordChangeTag)
       )
         throw new Error("INVALID_REQUEST");
+      photos.prepare(record);
       batch[operationType](record);
     }
     const result = check(await batch.commit());
-    return { records: result.records.map(project) };
+    return { records: await projectAll(result.records) };
   }
   let next = await post(endpoint, {
     sequence: 0,

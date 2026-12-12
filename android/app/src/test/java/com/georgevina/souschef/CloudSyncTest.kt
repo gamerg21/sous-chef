@@ -50,7 +50,7 @@ class CloudSyncTest {
         for (row in rows) {
             val wire = row.wire()
             wire.getJSONObject("fields").put("serverID", JSONObject().put("value", "server"))
-                .put("photo", JSONObject().put("value", JSONObject().put("downloadURL", "private")))
+                .put("nutrition", JSONObject().put("value", "private"))
             val projected = CloudRecords.canonical(CloudRecords.fromWire(wire))
             assertEquals(row, projected)
             remote.set(projected)

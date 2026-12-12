@@ -37,7 +37,7 @@ server.on("request", async (req, res) => {
       "form-action 'none'",
       "script-src 'self' https://cdn.apple-cloudkit.com",
       "style-src 'self' 'unsafe-inline'",
-      "connect-src https://api.apple-cloudkit.com http://127.0.0.1:*",
+      "connect-src https://*.apple-cloudkit.com https://*.icloud.com https://*.icloud-content.com http://127.0.0.1:*",
       "img-src data: https://*.apple-cloudkit.com https://*.icloud.com https://*.icloud-content.com",
     ].join("; "),
   });

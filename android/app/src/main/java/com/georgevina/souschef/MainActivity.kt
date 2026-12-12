@@ -62,7 +62,11 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
         surface = Color.White, onSurface = Color(0xFF1B3025)
     )
     val state by kitchen.state.collectAsStateWithLifecycle()
-    if (state.placement != null || state.error) key(state.selected) { KitchenScreens(kitchen, state, colors) }
+    if (state.placement != null || state.error) key(state.selected) {
+        CompositionLocalProvider(LocalPhotos provides if (state.placement == null) null else kitchen.photos) {
+            KitchenScreens(kitchen, state, colors)
+        }
+    }
 }
 
 @Composable
@@ -108,13 +112,14 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         }
         editing?.let { id ->
             val original = state.items.find { it.id == id }
-            if (ready && (id == "new" || original != null)) {
-                FoodEditor(original, shopping, if (shopping) null else filter, state.placement,
+            if (state.placement != null && (id == "new" || original != null)) {
+                FoodEditor(original, shopping, if (shopping) null else filter, state.placement, state.busy, state.error,
                     dismiss = { editing = null },
                     save = { item ->
-                        kitchen.save(item)
-                        if (!shopping) { query = ""; if (filter != null) filter = item.place }
-                        editing = null
+                        kitchen.save(item) {
+                            if (!shopping) { query = ""; if (filter != null) filter = item.place }
+                            editing = null
+                        }
                     },
                     remove = { original?.let(kitchen::delete); editing = null },
                     buy = { item -> kitchen.save(item.asPurchase()); editing = null; page = Page.Shopping }
@@ -258,6 +263,7 @@ private fun FoodRow(item: Food, today: LocalDate, ready: Boolean, edit: () -> Un
             verticalAlignment = Alignment.CenterVertically) {
             if (item.shopping) Checkbox(item.checked, { toggle() }, enabled = ready,
                 modifier = Modifier.semantics { contentDescription = "Bought ${item.name}" })
+            KitchenPhoto(item.photo, 200, Modifier.padding(end = 12.dp).size(56.dp))
             Column(Modifier.weight(1f)) {
                 Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     textDecoration = if (item.checked) TextDecoration.LineThrough else null)

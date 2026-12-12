@@ -84,6 +84,7 @@ internal fun RecipeLibrary(state: KitchenState, open: (Recipe) -> Unit, save: (R
         items(recipes, key = { it.id }) { recipe ->
             Surface(onClick = { open(recipe) }, shape = RoundedCornerShape(18.dp)) {
                 Column {
+                    KitchenPhoto(recipe.photo, 550, Modifier.fillMaxWidth().aspectRatio(1.4f))
                     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer).padding(start = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(if (recipe.ingredients.size == 1) "1 ingredient" else "${recipe.ingredients.size} ingredients", Modifier.weight(1f),
@@ -138,6 +139,7 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
             }
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                KitchenPhoto(recipe.photo, 1600, Modifier.fillMaxWidth().aspectRatio(1.6f), recipe.title + " photo")
                 Text(recipe.title, style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold)
                 if (state.error) Text("Couldn’t update recipe. Try again.", color = MaterialTheme.colorScheme.error)

@@ -1,5 +1,6 @@
 // Runs the actual CloudKit JS SDK, with both the Apple service and the
 // native phone endpoint intercepted. No account or test household required.
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -40,6 +41,21 @@ test("a paired browser passes the complete Apple SDK snapshot and tagged operati
     recordChangeTag: "v1",
     fields: { checked: { type: "INT64", value: 1 } },
   };
+  const image = Buffer.from("test-image");
+  const digest = createHash("sha256").update(image).digest("hex");
+  const photo = {
+    type: "ASSET",
+    value: { downloadURL: "https://test.icloud-content.com/private/photo.jpg" },
+  };
+  const recipe = {
+    recordType: "Recipe",
+    recordName: "7CCAADB8-5884-4AFD-8A33-5312305DDFA2",
+    fields: {
+      photo: { type: "ASSET", value: digest },
+      title: { type: "STRING", value: "Soup" },
+    },
+  };
+  let uploaded = false;
   const operations = [
     { operationType: "update", record: change },
     {
@@ -50,6 +66,7 @@ test("a paired browser passes the complete Apple SDK snapshot and tagged operati
         recordChangeTag: "v2",
       },
     },
+    { operationType: "create", record: recipe },
   ];
   const commands = [
     { path: "public/users/caller", body: {} },
@@ -58,6 +75,11 @@ test("a paired browser passes the complete Apple SDK snapshot and tagged operati
       body: {
         zones: [{ zoneID, desiredRecordTypes: ["PantryItem", "ShoppingItem"] }],
       },
+    },
+    { path: "shared/photos/read", body: { digest } },
+    {
+      path: "shared/photos/stage",
+      body: { digest, data: image.toString("base64") },
     },
     { path: "public/users/caller", body: {} },
     {
@@ -101,6 +123,15 @@ test("a paired browser passes the complete Apple SDK snapshot and tagged operati
         json: { sequence, ...commands[sequence - 1] },
       });
     }
+    if (url.href === photo.value.downloadURL)
+      return route.fulfill({ headers, body: image, contentType: "image/jpeg" });
+    if (url.href === "https://test.icloud-content.com/upload") {
+      uploaded = request.postDataBuffer().includes(image);
+      return route.fulfill({
+        headers,
+        json: { singleFile: { fileChecksum: "receipt" } },
+      });
+    }
     const prefix = "/database/1/" + containerIdentifier + "/development/";
     if (url.hostname !== "api.apple-cloudkit.com" || !url.pathname.startsWith(prefix)) {
       errors.push("Unexpected origin or path " + url.pathname);
@@ -142,16 +173,18 @@ test("a paired browser passes the complete Apple SDK snapshot and tagged operati
                     recordChangeTag: "v3",
                     fields: {
                       name: { value: marker, type: "STRING" },
-                      photo: {
-                        value: { downloadURL: "private" },
-                        type: "ASSET",
-                      },
+                      photo,
                     },
                   },
                 ],
               },
             ],
           },
+        });
+      case "shared/assets/upload":
+        return route.fulfill({
+          headers,
+          json: { tokens: [{ url: "https://test.icloud-content.com/upload" }] },
         });
       case "shared/records/modify":
         return route.fulfill({
@@ -160,6 +193,11 @@ test("a paired browser passes the complete Apple SDK snapshot and tagged operati
             records: [
               { ...change, recordChangeTag: "v4" },
               { recordName: remove, deleted: true },
+              {
+                ...recipe,
+                recordChangeTag: "v5",
+                fields: { ...recipe.fields, photo },
+              },
             ],
           },
         });
@@ -183,17 +221,23 @@ test("a paired browser passes the complete Apple SDK snapshot and tagged operati
     assert.deepEqual(errors, []);
     assert.equal(messages[0].account, "test-guest");
     assert.equal(messages[1].response.userRecordName, "test-guest");
-    assert.equal(messages[2].response.zones[0].records[0].fields.photo, undefined);
+    assert.equal(messages[2].response.zones[0].records[0].fields.photo.value, digest);
     assert.equal(messages[2].response.zones[0].moreComing, false);
-    assert.equal(messages[4].response.records[0].recordChangeTag, "v4");
-    assert.equal(messages[4].response.records[1].deleted, true);
+    assert.equal(messages[6].response.records[0].recordChangeTag, "v4");
+    assert.equal(messages[6].response.records[1].deleted, true);
+    assert.equal(messages[3].response.data, image.toString("base64"));
+    assert.equal(messages[4].response.digest, digest);
+    assert.equal(messages[6].response.records[2].fields.photo.value, digest);
+    assert.ok(!JSON.stringify(messages).includes("downloadURL"));
+    assert.ok(uploaded);
     const body = calls.find((c) => c.path === "shared/records/modify").body;
     assert.equal(body.atomic, true);
     assert.deepEqual(body.zoneID, zoneID);
     assert.deepEqual(
       body.operations.map((o) => o.operationType),
-      ["update", "delete"],
+      ["update", "delete", "create"],
     );
+    assert.equal(body.operations[2].record.fields.photo.value.fileChecksum, "receipt");
     assert.equal(body.operations[1].record.recordChangeTag, "v2");
   } catch (error) {
     t.diagnostic(

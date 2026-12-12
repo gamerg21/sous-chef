@@ -1,5 +1,6 @@
 package com.georgevina.souschef
 
+import java.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -101,7 +102,7 @@ internal class CloudKitGateway(
         var token: String? = null
         val types = CloudType.entries.map { it.name }
         do {
-            val request = JSONObject().put("zoneID", zoneId()).put("resultsLimit", 100)
+            val request = JSONObject().put("zoneID", zoneId()).put("resultsLimit", 10)
                 .put("desiredRecordTypes", JSONArray(types)).put("syncToken", token)
             val body = JSONObject().put("zones", JSONArray().put(request))
             val response = try {
@@ -129,6 +130,21 @@ internal class CloudKitGateway(
         }, "TEST_MARKER_REQUIRED")
         verified = true
         return records
+    }
+
+    override fun downloadPhoto(digest: String): ByteArray {
+        cloudCheck(verified, "SNAPSHOT_REQUIRED")
+        val reply = transport.request("$scope/photos/read", JSONObject().put("digest", digest)).checked()
+        val data = reply.getString("data")
+        cloudCheck(data.length <= 2_000_000, "PHOTO_TOO_LARGE")
+        return Base64.getDecoder().decode(data)
+    }
+
+    override fun uploadPhoto(digest: String, bytes: ByteArray) {
+        cloudCheck(verified, "SNAPSHOT_REQUIRED")
+        val body = JSONObject().put("digest", digest).put("data", Base64.getEncoder().encodeToString(bytes))
+        val reply = transport.request("$scope/photos/stage", body).checked()
+        cloudCheck(reply.getString("digest") == digest, "PHOTO_MISMATCH")
     }
 
     override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {

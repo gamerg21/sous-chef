@@ -27,6 +27,8 @@ internal interface CloudGateway {
     val key: HouseholdKey
     // Return the whole zone or throw. Partial pages must never become deletions.
     fun snapshot(): Map<String, CloudRecord>
+    fun downloadPhoto(digest: String): ByteArray = throw CloudFailure("PHOTO_UNAVAILABLE")
+    fun uploadPhoto(digest: String, bytes: ByteArray): Unit = throw CloudFailure("PHOTO_UNAVAILABLE")
     fun commit(operations: List<CloudOperation>): Map<String, CloudRecord>
 }
 
@@ -117,6 +119,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
     }
 
     private fun apply(row: CloudRecord, food: Food?) {
+        store.photos.attach(row.fields["photo"] as? String)
         when (row.type) {
             CloudType.PantryItem, CloudType.ShoppingItem -> store.save(CloudRecords.toFood(row, food, placement))
             CloudType.Recipe -> store.saveRecipe(CloudRecords.toRecipe(row))
@@ -193,9 +196,25 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
     fun sync(gateway: CloudGateway): Int {
         cloudCheck(store.household == gateway.key, "WRONG_HOUSEHOLD")
         val remote = gateway.snapshot()
+        // Validate all missing bytes before merging any records. Images staged
+        // during an interrupted snapshot are unreferenced and expire automatically.
+        for (key in remote.values.mapNotNull { it.fields["photo"] as? String }.distinct()) {
+            if (store.photos.read(key) != null) continue
+            val bytes = gateway.downloadPhoto(key)
+            cloudCheck(photoDigest(bytes) == key, "PHOTO_MISMATCH")
+            PhotoCodec.decode(bytes, 200).recycle()
+            store.photos.stage(bytes)
+        }
         val changes = reconcile(remote)
         if (changes.isEmpty()) return 0
         val saved = try {
+            val photos = changes.filter { "photo" in it.keys }
+                .mapNotNull { it.record.fields["photo"] as? String }.distinct()
+            for (key in photos) {
+                val bytes = store.photos.read(key) ?: throw CloudFailure("PHOTO_UNAVAILABLE")
+                cloudCheck(photoDigest(bytes) == key, "PHOTO_MISMATCH")
+                gateway.uploadPhoto(key, bytes)
+            }
             gateway.commit(changes)
         } catch (e: CloudFailure) {
             // Only definitive rejection of the atomic request clears the

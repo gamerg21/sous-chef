@@ -10,14 +10,14 @@ does not give the installed app access to iCloud.
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
 | App, Onboarding, Settings | Native light and dark colors, bottom navigation, device-local status, debug Household entry | Welcome and setup, settings, Community tab, move Household to settings, tablet layouts, typography, large-text and screen-reader review |
-| Pantry | Add, edit, delete, place suggestions from shared vocabulary, notes, expiry ordering, search and location filter, copy to list | Categories, amounts and low-stock thresholds, out of stock, use soon, outcomes, refill matching, undo, scan and multi-item import |
-| Recipes | Adaptive grid, search, favorites, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, nutrition, notes, text sharing | Photos and assets, review flows for URLs, text, scans and AI, incoming Android shares, statistics and wide layouts |
+| Pantry | Add, edit, delete, place suggestions from shared vocabulary, photos, notes, expiry ordering, search and location filter, copy to list | Categories, amounts and low-stock thresholds, out of stock, use soon, outcomes, refill matching, undo, scan and multi-item import |
+| Recipes | Adaptive grid, search, favorites, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, nutrition, notes, photos, text sharing | Review flows for URLs, text, scans and AI, incoming Android shares, statistics and wide layouts |
 | Cook | Ranked suggestions, use it up, ingredient checklist, step navigation, screen stays awake, saved progress, stock preview and transactional deduction | Timers, alerts, resume outside Cook, expiring food settings, outcomes and companion-server cooking |
 | Plan | Local calendar and editor, day and slot changes, portions, meal notes, history, weekly shortages and list reconciliation | Drag and drop, wide planner layouts, undo, deeper links and household sync |
 | Shopping | Check off, edit, remove, notes, recipe and weekly shortages, put away checked items together | Purchase review, categories, multi-select, clear and undo, insights and suggested refills |
 | Community | No native client yet | Browse, search, accounts, save and publish, profiles, social actions, moderation and updates |
-| Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and field merges | Live native exchange, production authentication, background delivery, roles, share management, photo assets, server connection and migration |
-| Platform integrations | Android share sheet for recipe text and native date picker | Camera and photo picker, notifications, widgets, shortcuts, app links, voice actions, background refresh and timer controls |
+| Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges and photo transfer | Live native exchange, production authentication, background delivery, roles, share management, server connection and migration |
+| Platform integrations | Android share sheet for recipe text, native date picker, camera intent and single-image picker | Physical camera and gallery verification, notifications, widgets, shortcuts, app links, voice actions, background refresh and timer controls |
 
 ## Evidence and boundaries
 
@@ -51,6 +51,12 @@ does not give the installed app access to iCloud.
   to the environment, Apple Account, owner and zone. On the Pixel, simulated
   Apple responses exercised the Chrome handoff, offline edit, relaunch,
   check-off upload and revocation with a pending change.
+- SQLite schema 5 stores recipe and pantry images by digest within the
+  selected kitchen. Android downsamples new images to 1,600 pixels, applies
+  orientation and writes JPEG without original metadata. A staged draft
+  expires after 24 hours on the next kitchen load. The Pixel displayed both
+  test photos after an in-place update and retained the original image after
+  discarding a removal. No personal camera or library content was used.
 - The browser test used two accounts in a development zone. Whether a newly
   created web-only Apple Account can join remains unverified. Keep production
   households separate from development and local fixtures.

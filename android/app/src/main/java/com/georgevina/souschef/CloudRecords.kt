@@ -40,7 +40,7 @@ internal data class CloudRecord(
 }
 
 // Only fields represented by Android are sent, and updates patch changed keys.
-// Omitted photo assets, server IDs and nutrition blobs remain on the server.
+// Unchanged photos, server IDs and nutrition blobs remain on the server.
 internal object CloudRecords {
     private val types = mapOf(
         "STRING" to "name brand locationRaw unit category notes barcode title summary sourceURL communityAuthor note sourceRaw recipeUUID day slotRaw outcomeRaw on",
@@ -49,6 +49,7 @@ internal object CloudRecords {
         "INT64" to "checked favorited servings totalTimeMinutes",
         "BYTES" to "ingredientsJSON stepsJSON",
         "STRING_LIST" to "tags",
+        "ASSET" to "photo",
     ).flatMap { (kind, keys) -> keys.split(' ').map { it to kind } }.toMap()
 
     fun fieldType(key: String, type: CloudType? = null) =
@@ -67,6 +68,13 @@ internal object CloudRecords {
                 val field = wire.getJSONObject(key)
                 if (field.isNull("value")) continue
                 put(key, when (fieldType(key, type)) {
+                    "ASSET" -> {
+                        // The bridge replaces signed URLs with content digests.
+                        require(type == CloudType.Recipe || type == CloudType.PantryItem)
+                        val digest = field.get("value")
+                        require(digest is String && digest.matches(Regex("[a-f0-9]{64}")))
+                        digest
+                    }
                     "DOUBLE" -> field.getDouble("value").also { require(it.isFinite()) }
                     "TIMESTAMP", "INT64" -> field.getLong("value")
                     "STRING_LIST" -> field.getJSONArray("value").let { a -> List(a.length()) { a.getString(it) } }
@@ -97,12 +105,14 @@ internal object CloudRecords {
             text("notes", row.note)
             text("barcode", row.barcode)
             text("brand", row.brand)
+            text("photo", row.photo)
             row.expires?.let { put("expiresOn", it.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()) }
         }
     })
 
     fun recipe(row: Recipe) = CloudRecord(row.id, CloudType.Recipe, buildMap {
         put("title", row.title)
+        text("photo", row.photo)
         put("createdAt", row.createdAt)
         put("updatedAt", row.updatedAt)
         put("favorited", if (row.favorited) 1L else 0L)
@@ -157,7 +167,7 @@ internal object CloudRecords {
             }, shopping, shopping && flag("checked"), string("recipeUUID").ifEmpty { null },
             shopping && amount == null, string(if (shopping) "note" else "notes"),
             number("createdAt")?.toLong() ?: 0L, string("brand"), string("category"),
-            string("barcode"), string("sourceRaw").ifBlank { "manual" })
+            string("barcode"), string("sourceRaw").ifBlank { "manual" }, string("photo").ifEmpty { null })
     }
 
     fun toRecipe(record: CloudRecord): Recipe = with(record) {
