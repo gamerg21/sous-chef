@@ -3,6 +3,7 @@ package com.georgevina.souschef
 import android.os.Bundle
 import android.content.Intent
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
@@ -39,7 +40,24 @@ import java.time.temporal.ChronoUnit
 class MainActivity : ComponentActivity() {
     private var timerRequest by mutableStateOf<String?>(null)
 
-    private fun fromAlert(intent: Intent) {
+    private val kitchen by viewModels<Kitchen>()
+    private val incoming get() = kitchen.incomingRecipes
+
+    private fun showMessage(message: String) {
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    private fun receive(intent: Intent) {
+        if (intent.action == Intent.ACTION_SEND) {
+            val text = intent.recipeInput()
+            when {
+                kitchen.state.value.syncing -> showMessage("Finish switching kitchens, then share again.")
+                text == null -> showMessage("Share a recipe link or up to 50,000 characters of recipe text.")
+                text in incoming -> Unit
+                incoming.size >= 12 -> showMessage("Review your pending recipes before sharing more.")
+                else -> incoming.add(text)
+            }
+        }
         if (intent.action == TimerAlerts.OPEN) {
             timerRequest = intent.getStringExtra(TimerAlerts.TIMER_ID)
             intent.removeExtra(TimerAlerts.TIMER_ID)
@@ -48,16 +66,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        fromAlert(intent)
+        receive(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        fromAlert(intent)
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) receive(intent)
         setContent {
-            val kitchen: Kitchen = viewModel()
             val state by kitchen.state.collectAsStateWithLifecycle()
+            LaunchedEffect(incoming.firstOrNull(), state.busy, state.placement, state.error) {
+                if (state.busy || state.error || state.placement == null) return@LaunchedEffect
+                val text = incoming.firstOrNull() ?: return@LaunchedEffect
+                kitchen.acceptShare(text) { accepted ->
+                    incoming.remove(text)
+                    if (!accepted) showMessage("Review your pending recipes before sharing more.")
+                }
+            }
             LaunchedEffect(timerRequest, state.busy, state.placement) {
                 val id = timerRequest ?: return@LaunchedEffect
                 if (!state.busy && state.placement != null) {
@@ -112,6 +137,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     var recipeId by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
     var planning by rememberSaveable { mutableStateOf(false) }
+    var importing by rememberSaveable { mutableStateOf(false) }
     var writing by rememberSaveable { mutableStateOf(false) }
     val tabs = rememberSaveableStateHolder()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
@@ -133,6 +159,19 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         if (writing && (recipeId == null || recipe != null)) {
             RecipeEditor(recipe, state, { writing = false }) { result ->
                 kitchen.saveRecipe(result) { writing = false; recipeId = result.id }
+            }
+            return@MaterialTheme
+        }
+        val shared = if (importing) null else state.sharedRecipe
+        if ((importing || shared != null) && editing == null && !reviewing && !planning && state.placement != null) {
+            key(shared?.id) {
+                RecipeImportView(shared, state, kitchen, close = {
+                    if (shared != null) kitchen.discardShare(shared.id) else importing = false
+                }, saved = {
+                    importing = false
+                    page = Page.Recipes
+                    recipeId = it.id
+                })
             }
             return@MaterialTheme
         }
@@ -221,9 +260,14 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                     }
                     return@Column
                 }
-                Text(page.name, Modifier.padding(vertical = 12.dp),
-                    style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(page.name, Modifier.weight(1f).padding(vertical = 12.dp),
+                        style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold)
+                    if (page == Page.Recipes) OutlinedButton({ importing = true }, enabled = ready) {
+                        Text("Import recipe")
+                    }
+                }
                 if (page == Page.Household) {
                     Household(kitchen, state)
                 } else if (state.error) {

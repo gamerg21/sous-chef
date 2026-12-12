@@ -21,6 +21,16 @@ Uninstalling deletes the local kitchen.
 - Write recipes, paste ingredient and step lines, and tap parsed lines to edit
   their amounts, notes or pantry links. Search by name, ingredient or tag.
   Filter by favorite or readiness, scale portions and share recipe text.
+- In **Recipes**, choose **Import recipe** to paste recipe text or
+  schema.org JSON, or open a public recipe page. Android also accepts
+  shared text and links from other apps. Tap **Review recipe** or **Import
+  from link**, edit the result and choose **Save**. Cancel in the editor
+  takes you back to the original input. Dismiss removes that shared input.
+  Pending shares stay in the selected kitchen on this device.
+- Text imports work offline. Link import contacts the recipe site and
+  may download a photo. It uses HTTPS on the standard port, upgrades HTTP
+  links and skips private network destinations. For a sign-in page or a
+  site without readable recipe data, copy the text and paste it instead.
 - Cook ranks recipes by readiness. Use it up highlights ingredients expiring
   within the selected window. Check off ingredients, close and resume a recipe, then
   review stock changes before marking it cooked. A session with progress

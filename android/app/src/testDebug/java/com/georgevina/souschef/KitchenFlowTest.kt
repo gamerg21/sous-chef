@@ -145,6 +145,57 @@ class KitchenFlowTest {
         await("What do you need?")
     }
 
+    @Test fun importReviewReturnsToInputAndSavesOnceAfterRotation() {
+        tap("Recipes")
+        tap("Import recipe")
+        val source = "Tea bread\nServes 3\nIngredients\n2 cups flour\nMethod\nMix flour.\nBake."
+        ui.onNode(hasSetTextAction()).performTextReplacement(source)
+        tap("Review recipe")
+        await("2 cups flour")
+        tap("Cancel")
+        await(source)
+        tap("Review recipe")
+        await("Tea bread")
+        ui.onAllNodes(hasSetTextAction())[0].performTextReplacement("Edited bread")
+        ui.activityRule.scenario.recreate()
+        await("Edited bread")
+        tap("Save")
+        await("Bake.")
+        ui.onNodeWithText("Edited bread").assertExists()
+        ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
+        tap("Delete")
+        await("Your recipe book")
+    }
+
+    @Test fun incomingSharesWaitForEditsAndAreConsumedOnceInOrder() {
+        await("What’s in your kitchen?")
+        ui.onNodeWithContentDescription("Add food").performClick()
+        ui.onAllNodes(hasSetTextAction())[0].performTextInput("Unsaved fruit")
+        fun send(text: String) {
+            ui.runOnIdle {
+                androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(
+                    ui.activity, android.content.Intent(android.content.Intent.ACTION_SEND)
+                        .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text))
+            }
+        }
+        send("Toast\nIngredients\n2 slices bread\nSteps\nToast it.")
+        send("Kitchen test https://example.org/toast")
+        ui.waitForIdle()
+        ui.onNodeWithText("Unsaved fruit").assertExists()
+        tap("Cancel")
+        tap("Review recipe")
+        await("2 slices bread")
+        tap("Save")
+        await("https://example.org/toast")
+        ui.activityRule.scenario.recreate()
+        await("https://example.org/toast")
+        tap("Dismiss")
+        await("Toast it.")
+        ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
+        tap("Delete")
+        await("Your recipe book")
+    }
+
     @Test fun writeScaleFavoriteEditAndRemoveRecipe() {
         tap("Recipes")
         await("Your recipe book")

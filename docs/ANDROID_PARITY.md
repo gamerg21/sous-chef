@@ -11,7 +11,7 @@ does not give the installed app access to iCloud.
 | --- | --- | --- |
 | App, Onboarding, Settings | Native light and dark colors, bottom navigation, device-local status, debug Household entry | Welcome and setup, settings, Community tab, move Household to settings, tablet layouts, typography, large-text and screen-reader review |
 | Pantry | Add, edit, delete, name and category placement rules, photos, notes, brand, barcode, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills and monthly outcomes | Undo, barcode and label scanning, package and nutrition editing, multi-item import and insight details |
-| Recipes | Adaptive grid, search, favorites, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, nutrition, notes, photos, text sharing | Review flows for URLs, text, scans and AI, incoming Android shares, statistics and wide layouts |
+| Recipes | Adaptive grid, search, favorites, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares | Scan and AI workflows, statistics and wide layouts |
 | Cook | Ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
 | Plan | Local calendar and editor, day and slot changes, portions, meal notes, history, weekly shortages and list reconciliation | Drag and drop, wide planner layouts, undo, deeper links and household sync |
 | Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, shopping insights and purchase review | AI recategorization, suggested refills and physical folding layout checks |
@@ -99,6 +99,26 @@ does not give the installed app access to iCloud.
   checked states. Both rows survived an in-place update. A left swipe
   removed the apple row and Undo restored it. Clearing the two disposable
   groceries left an empty list. No share was sent.
+- SQLite schema 7 adds a device-only inbox to each kitchen. Up to 12
+  distinct shared inputs of 50,000 characters each wait in arrival order.
+  A save inserts a new recipe and consumes the corresponding input in one
+  transaction. The original stays queued if the photo or insert fails.
+  Tests cover a populated schema 6 upgrade, account isolation, duplicate
+  delivery, recreation, canceling review and preserving a pantry draft.
+- The parser tests use the iOS app’s pancake HTML, fenced recipe JSON,
+  omelette and cookbook fixtures. The Android link reader uses HTTPS,
+  checks redirect destinations and caps a page at 4 MB and a photo at
+  8 MB. Pasting text never fetches remote images. The Android review
+  form requires a tap to contact the site after receiving a link.
+- On the Pixel an Android SEND intent delivered a public bread recipe
+  link. The editor showed the photo, title, servings, time, ingredients
+  and an amount warning. Canceling returned to the URL, which remained
+  queued across relaunch. Dismissing it saved no recipe. A separate
+  synthetic text share edited to contain JSON saved two ingredients
+  and two steps. The only saved test recipe survived an in-place
+  update, then was removed. The library was empty afterward.
+  These tests used Android intents directly and did not
+  exercise the system chooser in another app.
 - The browser test used two accounts in a development zone. Whether a newly
   created web-only Apple Account can join remains unverified. Keep production
   households separate from development and local fixtures.

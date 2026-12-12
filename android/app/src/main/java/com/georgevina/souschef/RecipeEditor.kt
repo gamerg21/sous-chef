@@ -34,8 +34,8 @@ private fun String.invalidNutrition() = isNotBlank() && nutrient() == null
 private fun Double?.editable() = this?.toBigDecimal()?.stripTrailingZeros()?.toPlainString().orEmpty()
 
 @Composable
-internal fun RecipeEditor(original: Recipe?, state: KitchenState, close: () -> Unit, save: (Recipe) -> Unit) {
-    val initial = rememberSaveable(saver = recipeSaver) { original ?: Recipe() }
+internal fun RecipeEditor(original: Recipe?, state: KitchenState, close: () -> Unit, importHint: String? = null, save: (Recipe) -> Unit) {
+    val initial = if (importHint != null) requireNotNull(original) else rememberSaveable(saver = recipeSaver) { original ?: Recipe() }
     var draft by rememberSaveable(stateSaver = recipeSaver) { mutableStateOf(initial) }
     var servings by rememberSaveable { mutableStateOf(initial.servings?.toString().orEmpty()) }
     var minutes by rememberSaveable { mutableStateOf(initial.totalTimeMinutes?.toString().orEmpty()) }
@@ -74,12 +74,13 @@ internal fun RecipeEditor(original: Recipe?, state: KitchenState, close: () -> U
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = ::leave) { Text("Cancel") }
-                Text(if (original == null) "New recipe" else "Edit recipe", style = MaterialTheme.typography.titleMedium)
+                Text(if (importHint != null) "Review recipe" else if (original == null) "New recipe" else "Edit recipe", style = MaterialTheme.typography.titleMedium)
                 Button(onClick = { save(result()) }, enabled = valid && !loading && !state.busy) { Text("Save") }
             }
             if (state.error) Text("Couldn’t save. Check your storage and retry.", color = MaterialTheme.colorScheme.error)
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!importHint.isNullOrBlank()) Text(importHint, color = MaterialTheme.colorScheme.primary)
                 Field("Recipe title", draft.title) { draft = draft.copy(title = it) }
                 PhotoEditor(draft.photo, loading || state.busy, { loading = it }) { draft = draft.copy(photo = it) }
                 Field("Description", draft.summary, multiline = true) { draft = draft.copy(summary = it) }

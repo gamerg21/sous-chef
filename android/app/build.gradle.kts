@@ -44,6 +44,8 @@ kotlin { jvmToolchain(17) }
 dependencies {
     val compose = platform("androidx.compose:compose-bom:2025.05.01")
     implementation(compose)
+    implementation("org.jsoup:jsoup:1.21.2")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation("androidx.window:window:1.4.0")
