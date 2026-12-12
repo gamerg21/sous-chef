@@ -43,7 +43,8 @@ internal fun RecipeImportFlow(shared: SharedRecipe?, state: KitchenState, initia
     var text by rememberSaveable { mutableStateOf(if (shared?.link == null) shared?.text.orEmpty() else "") }
     var mode by rememberSaveable { mutableStateOf(if (shared?.link != null) RecipeInput.Link else initial) }
     val ideas = mode == RecipeInput.Ideas
-    val model = if (ideas) activeDeviceModel() else null
+    val reader = activeDeviceModel()
+    val model = if (ideas) reader else null
     var status by remember(model) { mutableStateOf<ModelStatus?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     val hasServer = serverKitchen != null
@@ -133,9 +134,12 @@ internal fun RecipeImportFlow(shared: SharedRecipe?, state: KitchenState, initia
                 }
                 val parsed = withContext(Dispatchers.IO) {
                     when {
-                        fromWeb -> RecipeWeb.fromLink(address)
-                        fromScan -> ImportedRecipe(RecipeText.read(storage.read(selectedPages)))
-                        else -> RecipeImporter.paste(paste)
+                        fromWeb -> RecipeWeb.fromLink(address, reader)
+                        fromScan -> {
+                            val source = storage.read(selectedPages)
+                            ImportedRecipe(RecipeText.read(source), readingText = source).withDeviceReading(reader)
+                        }
+                        else -> RecipeImporter.paste(paste).withDeviceReading(reader)
                     }
                 }
                 var draft = parsed.draft

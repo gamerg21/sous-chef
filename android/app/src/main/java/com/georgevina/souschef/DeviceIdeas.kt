@@ -63,7 +63,7 @@ Input: $inputs"""
 
 internal data class IdeaProgress(val title: String = "", val summary: String = "", val lines: List<String> = emptyList())
 
-private fun JsonReader.fields(read: (String) -> Unit) {
+internal fun JsonReader.fields(read: (String) -> Unit) {
     val names = mutableSetOf<String>()
     beginObject()
     while (hasNext()) {
@@ -79,7 +79,7 @@ private fun JsonReader.text(limit: Int): String {
     return nextString().trim().also { require(it.length in 1..limit && it.none(Char::isISOControl)) }
 }
 
-private fun JsonReader.integer(range: IntRange): Int {
+internal fun JsonReader.integer(range: IntRange): Int {
     require(peek() == JsonToken.NUMBER)
     return nextInt().also { require(it in range) }
 }

@@ -103,6 +103,8 @@ internal object IngredientParser {
     private const val number = """\d+\s+\d+\s*/\s*\d+|\d+\s*/\s*\d+|\d+(?:[.,]\d+)?"""
     private val range = Regex("""^($number)\s*(?:-|–|—|to|or)\s*($number)\s+(.+)$""", RegexOption.IGNORE_CASE)
     private val measured = Regex("""^($number)\s+(.+)$""")
+    private val measuredWords = Regex("""(?i)^(?:(?:a|an|one|two|three|half)\s+(?:$unitPattern|large|medium|small|few|couple)|pinch|dash|handful|sprig)\b""")
+    fun startsWithMeasure(line: String) = measuredWords.containsMatchIn(line)
     private val unitPrefix = Regex("""^($unitPattern)\.?(?:\s+of)?\s+(.+)$""", RegexOption.IGNORE_CASE)
     private val attached = Regex("""^(\d+(?:[.,]\d+)?)($unitPattern)\b\.?\s*""", RegexOption.IGNORE_CASE)
     private val prep = Regex("""\b(diced|chopped|minced|sliced|softened|melted|divided|to taste|peeled|room temperature|optional|drained|rinsed|beaten|grated|shredded|crushed|cut|halved|quartered|thinly|finely|roughly|coarsely|packed|sifted|cubed|cooked|uncooked|trimmed|skin[- ]on|skinless|bone[- ]in|boneless|seeded|cored|julienned|torn|zested|juiced|toasted|warmed|cold|chilled|thawed|at room|plus more|or more|for serving|for garnish|to serve|serving|about|such as|like)\b""", RegexOption.IGNORE_CASE)

@@ -146,10 +146,10 @@ internal object RecipeImporter {
             best(sequenceOf(text), null)?.let { return it }
         if ("<script" in text.lowercase()) best(scripts(Jsoup.parse(text)), null)?.let { return it }
         require(!text.startsWith('{') && !text.startsWith("<script", true))
-        return ImportedRecipe(RecipeText.read(text))
+        return ImportedRecipe(RecipeText.read(text), readingText = text)
     }
 
-    fun page(html: String, url: String): ImportedRecipe? {
+    fun page(html: String, url: String, allowReading: Boolean = false): ImportedRecipe? {
         val doc = Jsoup.parse(html)
         val title = listOf(doc.selectFirst("meta[property=og:title],meta[name=twitter:title]")?.attr("content"),
             doc.selectFirst("h1")?.text(), doc.title()).firstOrNull { !it.isNullOrBlank() }.orEmpty()
@@ -164,6 +164,7 @@ internal object RecipeImporter {
             .joinToString("\n").take(MAX_RECIPE_INPUT)
         if (section.isBlank()) return null
         val recipe = RecipeText.read(section, title, url)
-        return if (recipe.ingredients.isEmpty()) null else ImportedRecipe(recipe, fallback = true)
+        return if (!allowReading && recipe.ingredients.isEmpty()) null
+            else ImportedRecipe(recipe, fallback = true, readingText = section)
     }
 }

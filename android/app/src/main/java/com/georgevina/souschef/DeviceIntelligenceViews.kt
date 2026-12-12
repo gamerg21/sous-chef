@@ -64,7 +64,7 @@ internal fun DeviceIntelligenceSettings() {
         Text("Use Gemini Nano", Modifier.weight(1f))
         Switch(enabled, null, enabled = !preparing)
     }
-    Text("Draft recipes, sort groceries and suggest storage on this device. Recipe ideas can use your request and pantry amounts. Sorting and storage use only food names. Built-in rules work without the model.")
+    Text("Read recipe and package text, draft recipes, sort groceries and suggest storage on this device. Recipe ideas can use your request and pantry amounts. Sorting and storage use only food names. Built-in rules work without the model.")
     if (!enabled) return
     val label = when (status) {
         ModelStatus.Available -> "Ready on this device"

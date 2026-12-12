@@ -10,8 +10,8 @@ requires a provisioned site and live verification.
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Undo and About, light and dark colors | Live model verification, typography, large-text and screen-reader review |
-| Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, AI label extraction and physical folding display review |
-| Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library and detail views | Physical cookbook verification, live provider and on-device output, AI extraction and physical folding display review |
+| Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, live label inference and physical folding display review |
+| Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library and detail views | Recipe-specific chat in detail and Cook, physical cookbook verification, live provider and on-device output, physical folding display review |
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, unlocked Pixel cooking UI |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | Live model and physical folding layout checks |
@@ -118,8 +118,7 @@ requires a provisioned site and live verification.
   With the real model unavailable, the Pixel preserved pasted text across
   the Ideas tab and opened the manual recipe review. A separate live
   generation check skipped because Android reported `Downloadable`.
-  Private Cloud Compute is Apple-specific. AI-assisted
-  scanning and live model output remain open.
+  Private Cloud Compute is Apple-specific.
 - [On-device grocery suggestions](../android/README.md#on-device-grocery-suggestions)
   use ML Kit’s prompt API. Like [iOS](../ios/SousChef/AI/KitchenAI.swift),
   Android uses 14 aisles and the first 80 open items. It shows a review
@@ -314,6 +313,34 @@ requires a provisioned site and live verification.
   transaction. The original stays queued if the photo or insert fails.
   Tests cover a populated schema 6 upgrade, account isolation, duplicate
   delivery, recreation, canceling review and preserving a pantry draft.
+- [On-device reading](../android/app/src/main/java/com/georgevina/souschef/DeviceReading.kt)
+  follows the [iOS merge rules](../ios/SousChef/Domain/RecipeParsing.swift)
+  for paste, scanned text and unstructured web imports. Android gives
+  Gemini Nano numbered lines and accepts groups of consecutive line
+  numbers. Quantities, instructions and metadata come from the source.
+  Structured data bypasses inference. Beyond 6,000 characters or 400
+  nonempty lines Android uses the full plain reader. It preserves longer
+  ingredient and step lists from a clearly divided recipe. An introductory
+  sentence like “A quick lunch” no longer starts the ingredient list.
+- The [package reader](../android/app/src/main/java/com/georgevina/souschef/PackageReading.kt)
+  checks the printed brand and name, restricts categories, parses net amounts,
+  and computes nutrition from printed values with one unambiguous basis.
+  This extends offline label reading to devices without an available model.
+  Scanned nutrients stay in the batch’s existing `foodFactsJSON` field. Both
+  platforms use explicit nutrition first. Manual edits retain the existing
+  same-name sharing behavior. The companion upload sends shared nutrition
+  only. A [round-trip test](../android/app/src/test/java/com/georgevina/souschef/DeviceReadingTest.kt)
+  covers the CloudKit record codec without contacting Apple.
+- The [Pixel scan tests](../android/app/src/androidTest/java/com/georgevina/souschef/ReadingDeviceTest.kt)
+  used real English OCR and controlled model responses on generated photos.
+  A two-page recipe kept both servings, three ingredients and three steps.
+  The 500 g oat package yielded 375 kcal per 100 g. Saving and reopening
+  preserved the manually chosen place, note and another batch’s nutrition.
+  With Gemini Nano disabled, correcting the same scan to a drink with
+  90 kcal per 200 ml updated the preview to 45 kcal per 100 ml. Opting out
+  of nutrition preserved the entered name and quantity and saved the
+  corrected note without nutrients. Temporary pages were removed.
+  Live extraction remains unverified because the Pixel reported `Downloadable`.
 - The parser tests use the iOS app’s pancake HTML, fenced recipe JSON,
   omelette and cookbook fixtures. The Android link reader uses HTTPS,
   checks redirect destinations and caps a page at 4 MB and a photo at

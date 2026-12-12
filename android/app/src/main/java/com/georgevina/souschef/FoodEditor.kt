@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -35,6 +36,7 @@ internal fun FoodEditor(
     var suggestedName by rememberSaveable { mutableStateOf(false) }
     var suggestedBrand by rememberSaveable { mutableStateOf(false) }
     var suggestedAisle by rememberSaveable { mutableStateOf(false) }
+    var editedAmount by rememberSaveable { mutableStateOf(false) }
     var suggestedAmount by rememberSaveable { mutableStateOf(false) }
     var suggestedNutrition by rememberSaveable { mutableStateOf(false) }
     var preferredPlace by rememberSaveable { mutableStateOf<Place?>(null) }
@@ -42,9 +44,15 @@ internal fun FoodEditor(
         ProductLookup.digits(original.barcode) != ProductLookup.digits(barcode)
     val productText = lookupData ?: original?.foodFactsJSON?.takeUnless { changedProduct }
     val facts = remember(productText) { productText.labelObject() }
-    var nutrients by rememberSaveable { mutableStateOf<List<String>>(original?.nutritionJSON.labelObject().nutrients().inputs()) }
+    var nutrients by rememberSaveable {
+        val values = if (facts.packageScan) original?.effectiveNutrition().orEmpty()
+            else original?.nutritionJSON.labelObject().nutrients()
+        mutableStateOf<List<String>>(values.inputs())
+    }
     val nutrition = if (shopping) emptyMap() else nutrients.nutritionValues()
-    val nutritionText = nutrition?.edit(original?.nutritionJSON)
+    val scannedFacts = facts?.takeIf { it.packageScan }?.optJSONObject("nutrition").nutrients()
+    val nutritionText = if (facts.packageScan && original?.nutritionJSON == null && nutrition == scannedFacts)
+        null else nutrition?.edit(original?.nutritionJSON)
     var aisle by rememberSaveable { mutableStateOf(original?.category) }
     var asking by rememberSaveable { mutableStateOf(false) }
     var photo by rememberSaveable { mutableStateOf(original?.photo) }
@@ -78,6 +86,10 @@ internal fun FoodEditor(
     // Never show a previous product’s ingredients or package as the new
     // barcode’s. Reset only defaults supplied in this draft, keeping user edits.
     fun changeBarcode(next: String) {
+        if (ProductLookup.digits(next) != ProductLookup.digits(barcode) && facts.packageScan &&
+            original?.nutritionJSON == null && nutrition == scannedFacts) {
+            nutrients = emptyMap<Nutrient, Double>().inputs()
+        }
         if (ProductLookup.digits(next) != ProductLookup.digits(barcode) && hasSuggestions) {
             hasSuggestions = false
             previewCode = null
@@ -141,7 +153,9 @@ internal fun FoodEditor(
         val draft = (original ?: Food(name = "", shopping = shopping)).copy(
             name = name.trim(), note = note.trim(), photo = photo, quantity = quantity, unspecified = unspecified,
             unit = unit.trim(), place = place, expires = date, brand = brand.trim(), category = category, barcode = barcode.trim(),
-            nutritionJSON = nutritionText, foodFactsJSON = productText)
+            nutritionJSON = nutritionText, foodFactsJSON = productText?.takeUnless {
+                facts.packageScan && nutrition.isEmpty()
+            })
         if (wasted == null && original != null && !original.out && !shopping && draft.out && date != null && date < today) {
             asking = true
             return
@@ -169,10 +183,10 @@ internal fun FoodEditor(
                     label = { Text("Food name") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(amount, { suggestedAmount = false; amount = it.take(20) }, Modifier.weight(1f),
+                    OutlinedTextField(amount, { editedAmount = true; suggestedAmount = false; amount = it.take(20) }, Modifier.weight(1f),
                         label = { Text("Quantity") }, isError = quantity == null, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                    OutlinedTextField(unit, { suggestedAmount = false; unit = it.take(20) }, Modifier.weight(1f),
+                    OutlinedTextField(unit, { editedAmount = true; suggestedAmount = false; unit = it.take(20) }, Modifier.weight(1f),
                         label = { Text("Unit") }, singleLine = true)
                 }
                 if (quantity == null) Text(if (shopping) "Use a number greater than zero." else "Enter zero or a positive amount.", color = MaterialTheme.colorScheme.error)
@@ -209,7 +223,9 @@ internal fun FoodEditor(
                     OutlinedButton({ scanLabel = true }, enabled = !loading && !productLoading && !busy) { Text("Scan label") }
                     if (changedProduct) Text("Barcode changed. Check the name, quantity and shared nutrition before saving.",
                         style = MaterialTheme.typography.bodySmall)
-                    if (facts != null) ProductDetails(facts, previewCode)
+                    if (facts.packageScan) Text("Scanned nutrition belongs to this package. Editing the values shares them with batches of the same name.",
+                        style = MaterialTheme.typography.bodySmall)
+                    else if (facts != null) ProductDetails(facts, previewCode)
                     NutritionEditor(nutrients, facts?.labelText("nutritionBasis") == "100ml") { suggestedNutrition = false; nutrients = it }
                 }
                 if (original != null && !busy) {
@@ -244,16 +260,32 @@ internal fun FoodEditor(
         applyScan(scan)
         if (scan.label) scanLabel = true
     }
-    if (scanLabel) androidx.compose.ui.window.Dialog(
-        onDismissRequest = {}, properties = androidx.compose.ui.window.DialogProperties(
-            usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)
-    ) {
-        LabelScanner({ scanLabel = false }) { text ->
-            if (name.isBlank()) {
-                name = text.labelName()
-                suggestedName = false
+    if (scanLabel) {
+        val context = LocalContext.current.applicationContext
+        val storage = remember(context) { ScanPages(context) }
+        val reader = activeDeviceModel()
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = {}, properties = androidx.compose.ui.window.DialogProperties(
+                usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)
+        ) {
+            LabelScanner(storage, reader, { scanLabel = false }) { text, reading ->
+                if (name.isBlank()) name = reading.name
+                if (note.isBlank()) note = text.take(1000)
+                if (brand.isBlank()) brand = reading.brand
+                if (aisle.isNullOrBlank()) aisle = reading.category
+                if (chosen == null && preferredPlace == null) preferredPlace = reading.place
+                if (!editedAmount && original == null && amount == "1" && unit == "each" && reading.amount != null) {
+                    amount = reading.amount.amount.inputText()
+                    unit = reading.amount.unit
+                }
+                if (reading.nutrition.isNotEmpty() && productText == null && nutrients.all(String::isBlank) &&
+                    original?.nutritionJSON == null) {
+                    lookupData = reading.facts()
+                    nutrients = reading.nutrition.inputs()
+                    hasSuggestions = true
+                    suggestedNutrition = true
+                }
             }
-            if (note.isBlank()) note = text
         }
     }
 }

@@ -32,6 +32,10 @@ internal fun SampleScan(index: Int, product: Boolean, add: (() -> ByteArray) -> 
                 line("Rolled oats", 400, 60f)
                 line("Keep in a cool dry place", 510)
                 line("Net weight 500 g", 640)
+                line("Serving size 40 g", 780)
+                line("Calories 150", 910)
+                line("Protein 5 g", 1040)
+                line("Sodium 80 mg", 1170)
             } else if (index == 0) {
                 line("Pixel Lemon Toast", 200, 88f)
                 line("Serves 2", 320)

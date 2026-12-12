@@ -1,0 +1,187 @@
+package com.georgevina.souschef
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.content.edit
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.time.LocalDate
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+// Use the debug image generator, production OCR and an isolated offline
+// database. Never select a real household or open the camera or gallery.
+@RunWith(AndroidJUnit4::class)
+class ReadingDeviceTest {
+    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+    private val model = object : DeviceModel {
+        override suspend fun status() = ModelStatus.Available
+        override suspend fun download(progress: (Long) -> Unit) = error("Unexpected download")
+        override suspend fun generate(prompt: String, tokens: Int): String {
+            val lines = JSONObject(prompt.substringAfter("Printed lines: "))
+            fun find(word: String) = (1..lines.length()).firstOrNull {
+                lines.getString(it.toString()).contains(word, ignoreCase = true)
+            } ?: 0
+            if (prompt.startsWith("Identify a food package")) {
+                val nutrients = listOf("Calories", "Protein", "Sodium").map(::find).filter { it > 0 }
+                return """{"name":"Rolled oats","brand":"Pixel Test Oats","category":"Grains & Rice",
+                    "net":${find("Net weight")},"storage":${find("cool dry")},"serving":${find("Serving size")},
+                    "nutrition":$nutrients}"""
+            }
+            return """{"title":${find("Lemon Toast")},"summary":[],
+                "ingredients":[[${find("slices bread")}],[${find("butter")}],[${find("1 lemon")}]],
+                "steps":[[${find("3 minutes")}],[${find("Spread")}],[${find("Sprinkle")}]]}"""
+        }
+    }
+
+    private fun node(text: String, partial: Boolean = false): SemanticsNodeInteraction {
+        ui.waitUntil(20_000) { ui.onAllNodesWithText(text, substring = partial).fetchSemanticsNodes().isNotEmpty() }
+        return ui.onNodeWithText(text, substring = partial)
+    }
+
+    private fun tap(text: String) = node(text).assertIsEnabled().performClick()
+
+    private fun fixture(block: (Context, HouseholdKey, KitchenStore) -> Unit) {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        val tag = "read-${newId()}"
+        val root = File(app.cacheDir, tag)
+        check(root.mkdir())
+        val context = object : ContextWrapper(ui.activity) {
+            override fun getApplicationContext(): Context = this
+            override fun getCacheDir(): File = root
+            override fun getNoBackupFilesDir(): File = root
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+                super.getSharedPreferences(if (name == "device-intelligence") tag else name, mode)
+        }
+        try {
+            KitchenStore(app, key).use { db -> block(context, key, db) }
+            assertTrue(File(root, "recipe-pages").list().orEmpty().isEmpty())
+        } finally {
+            app.deleteDatabase(key.database)
+            app.deleteSharedPreferences(tag)
+            root.deleteRecursively()
+        }
+    }
+
+    private fun render(context: Context, content: @Composable () -> Unit) {
+        ui.setContent {
+            CompositionLocalProvider(LocalContext provides context, LocalDeviceModel provides model) {
+                MaterialTheme { content() }
+            }
+        }
+    }
+
+    @Test fun readPackageReviewAndSaveWithoutOverwritingPriorNutrition() = fixture { context, key, db ->
+        val existing = Food(name = "Rolled oats", nutritionJSON = """{"energyKcal":88}""")
+        db.save(existing)
+        val state = KitchenState(db.items(), placement = Placement(context.assets), selected = key.database)
+        render(context) {
+            FoodEditor(null, false, Place.Fridge, state, LocalDate.now(), false, {},
+                { item, _ -> db.saveEdit(item) }, {}, {})
+        }
+        node("Notes").performScrollTo().performTextReplacement("Keep my note")
+        node("Scan label").performScrollTo().performClick()
+        tap("Add label photo")
+        tap("Use test label")
+        node("Page 1").assertExists()
+        tap("Read label")
+        node("Read with Gemini Nano").assertExists()
+        node("Use nutrition per 100 g").assertIsOn().performClick()
+        node("Use nutrition per 100 g").assertIsOff().performClick()
+        node("Calories 375 kcal", true).assertExists()
+        tap("Use label")
+        node("Rolled oats").assertExists()
+        node("Fridge").assertIsSelected()
+        node("Keep my note").assertExists()
+        assertEquals(listOf(existing), db.items())
+        tap("Save")
+        ui.waitForIdle()
+        KitchenStore(context, key).use { reopened ->
+            assertEquals(existing, reopened.items().single { it.id == existing.id })
+            val row = reopened.items().single { it.id != existing.id }
+            assertEquals("500 g", row.amount)
+            assertEquals("Rolled oats", row.name)
+            assertEquals("Pixel Test Oats", row.brand)
+            assertEquals("Grains & Rice", row.category)
+            assertEquals(Place.Fridge, row.place)
+            assertEquals("Keep my note", row.note)
+            assertEquals(375.0, row.effectiveNutrition()[Nutrient.Energy])
+            assertNull(row.nutritionJSON)
+        }
+    }
+
+    @Test fun offlineCorrectionAndOptOutKeepManualEntries() = fixture { context, key, db ->
+        context.intelligenceSettings().edit { putBoolean("enabled", false) }
+        val state = KitchenState(placement = Placement(context.assets), selected = key.database)
+        render(context) {
+            FoodEditor(null, false, null, state, LocalDate.now(), false, {},
+                { item, _ -> db.saveEdit(item) }, {}, {})
+        }
+        node("Food name").performTextReplacement("My oats")
+        node("Quantity").performTextReplacement("2")
+        node("Scan label").performScrollTo().performClick()
+        tap("Add label photo")
+        tap("Use test label")
+        node("Page 1").assertExists()
+        tap("Read label")
+        node("Read from label text").assertExists()
+        node("Calories 375 kcal", true).assertExists()
+        val corrected = "Oat drink\nNet volume 500 ml\nServing size 200 ml\nCalories 90\nProtein 4g"
+        node("Label text").performScrollTo().performTextReplacement(corrected)
+        node("Calories 45 kcal", true).assertExists()
+        node("Use nutrition per 100 ml").performScrollTo().assertIsOn().performClick()
+        tap("Use label")
+        node("My oats").assertExists()
+        tap("Save")
+        ui.waitForIdle()
+        val item = db.items().single()
+        assertEquals("My oats", item.name)
+        assertEquals("2 each", item.amount)
+        assertEquals(corrected, item.note)
+        assertNull(item.foodFactsJSON)
+        assertNull(item.nutritionJSON)
+    }
+
+    @Test fun scanTwoPagesReviewAndReopen() = fixture { context, key, db ->
+        val state = KitchenState(placement = Placement(context.assets), selected = key.database)
+        val history = IdeaHistory()
+        render(context) {
+            RecipeImportFlow(null, state, RecipeInput.Scan, history, null, {},
+                save = { recipe, finish -> db.importRecipe(recipe, null); finish() })
+        }
+        for (index in 1..2) {
+            tap("Add page")
+            tap("Use test page")
+            node("Page $index").assertExists()
+        }
+        tap("Read recipe")
+        node("Organized by Gemini Nano", true).assertExists()
+        node("Review recipe").assertExists()
+        assertTrue(db.recipes().isEmpty())
+        tap("Save")
+        ui.waitForIdle()
+        KitchenStore(context, key).use { reopened ->
+            val recipe = reopened.recipes().single()
+            assertEquals("Pixel Lemon Toast", recipe.title)
+            assertEquals(2, recipe.servings)
+            assertEquals(3, recipe.ingredients.size)
+            assertEquals(2.0, recipe.ingredients.first().quantity)
+            assertEquals(3, recipe.steps.size)
+            assertTrue(recipe.steps.first().text.contains("3 minutes"))
+        }
+    }
+}

@@ -3,14 +3,18 @@ package com.georgevina.souschef
 import kotlin.math.roundToInt
 
 internal const val MAX_RECIPE_INPUT = 50_000
-internal data class ImportedRecipe(val draft: Recipe, val image: String? = null, val fallback: Boolean = false) {
+internal data class ImportedRecipe(
+    val draft: Recipe, val image: String? = null, val fallback: Boolean = false,
+    val readingText: String? = null, val assisted: Boolean = false
+) {
     init {
         // Keep editable text and the saved-state copy small enough for recreation.
         require(RecipeCodec.encode(draft).length <= 65_000)
     }
 
     val guidance: String get() = buildList {
-        if (fallback) add("Read from page text. Check the ingredients and steps.")
+        if (assisted) add("Organized by Gemini Nano on this device. Check the original amounts and steps.")
+        else if (fallback) add("Read from page text. Check the ingredients and steps.")
         if (draft.title.isBlank()) add("Add a title.")
         if (draft.ingredients.isEmpty()) add("Add ingredients.")
         if (draft.steps.isEmpty()) add("Add instructions.")
@@ -53,7 +57,7 @@ internal object RecipeText {
         if (line.length > 140 || number.containsMatchIn(line)) return false
         val words = line.count { it == ' ' } + 1
         return words <= 16 && (line.first().isDigit() || line.first() in "¼½¾⅓⅔⅛⅜⅝⅞" ||
-            IngredientParser.parse(line).quantity != null) || words <= 8 && hint.containsMatchIn(line)
+            IngredientParser.startsWithMeasure(line)) || words <= 8 && hint.containsMatchIn(line)
     }
 
     fun read(text: String, title: String? = null, source: String = ""): Recipe {

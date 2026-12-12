@@ -110,9 +110,17 @@ Uninstalling deletes the local kitchen.
   Check the brand, ingredients, allergens and amounts.
   Choose a count or weight and use **+** or **−** for multiple packages.
   Turn off **Open Food Facts lookups** in **Settings → Intelligence and Lookups** to hide the online action.
-- **Scan label** reads up to six English package photos offline. Review and
-  edit the text, then tap **Use label**. The first line suggests a name and
-  up to 1,000 characters go into empty notes. Save the food separately.
+- **Scan label** reads up to six English package photos offline. Review up
+  to 6,000 characters of text. Correcting the text refreshes suggestions.
+  A ready Gemini Nano model can identify the printed brand, name and aisle.
+  Without it the first line suggests the name. Both paths can read explicit
+  net contents, storage instructions and nutrient rows with a serving size.
+  Check the calculated values per 100 g or 100 ml and uncheck nutrition to
+  skip it. **Use text only** skips the suggestions while the reader is busy.
+  **Use label** fills missing details and copies up to 1,000 characters into
+  empty notes. Existing amounts, chosen locations and notes take priority.
+  The scan stays with this batch. Editing nutrition manually shares the
+  change across matching food names. Save the food separately.
   Debug builds offer **Use test label**, **Use test barcode** and
   **Use test camera frames** for testing without personal images.
 - Open **Nutrition per 100 g** or **Nutrition per 100 ml** to edit values
@@ -153,7 +161,13 @@ Uninstalling deletes the local kitchen.
   from link**, edit the result and choose **Save**. Cancel in the editor
   takes you back to the original input. Dismiss removes that shared input.
   Pending shares stay in the selected kitchen on this device.
-- Text imports work offline. Link import contacts the recipe site and
+- Text imports work offline. Structured recipe JSON has priority.
+  When **Use Gemini Nano** is enabled and ready, the app can organize
+  plain text, web recipe sections and scanned pages into ingredient and
+  instruction lines. The model selects lines from the text. The app reads
+  the original amounts. The built-in parser handles longer recipes and
+  unrecognized responses. No extraction request goes to your server.
+  Link import contacts the recipe site and
   may download a photo. It uses HTTPS on the standard port, upgrades HTTP
   links and skips private network destinations. For a sign-in page or a
   site without readable recipe data, copy the text and paste it instead.
@@ -521,6 +535,13 @@ to exercise the live preview, both pantry modes, cancellation, edits and
 offline save with a controlled response. It uses isolated preferences and
 a disposable household database for generation. It also checks actual
 availability and verifies that a manual import survives a visit to Ideas.
+
+Run `com.georgevina.souschef.ReadingDeviceTest` with the screen unlocked
+for a two-page recipe and a food package. The test uses debug images, real
+offline text recognition, controlled model responses and disposable local
+files. To check real on-device extraction, use `DeviceModelTest` with
+`-e liveReading true`. Look for “Live recipe and label extraction validated”
+in the output. The runner skips that check when the model is unavailable.
 
 For an explicit preparation test, pass `-e prepareModel true` before
 `-e class`. It requires unmetered Wi-Fi and 8 GiB of free storage.

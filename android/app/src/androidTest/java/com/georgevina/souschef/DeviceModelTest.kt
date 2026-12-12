@@ -67,6 +67,27 @@ class DeviceModelTest {
         assertEquals(Place.Fridge, storage)
     }
 
+    @Test fun liveTextReading() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("liveReading") == "true")
+        val status = runBlocking { GeminiNano.status() }
+        report("Model before text extraction: $status")
+        assumeTrue(status == ModelStatus.Available)
+        val recipe = runBlocking {
+            RecipeImporter.paste("Berry salad\nIngredients\n1 cup berries\n2 apples\nMethod\nChop apples.\nMix fruit.")
+                .withDeviceReading(GeminiNano)
+        }
+        assertTrue(recipe.assisted)
+        assertEquals(2, recipe.draft.ingredients.size)
+        assertEquals(2, recipe.draft.steps.size)
+        val reading = runBlocking {
+            readPackage("HILL FARM\nGreek yogurt\nNet weight 400 g\nKeep refrigerated\nServing size 200 g\nProtein 18 g", GeminiNano)
+        }
+        assertTrue(reading.assisted)
+        assertEquals(Place.Fridge, reading.place)
+        assertEquals(9.0, reading.nutrition[Nutrient.Protein])
+        report("Live recipe and label extraction validated")
+    }
+
     @Test fun liveRecipeDraft() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("liveRecipe") == "true")
         val status = runBlocking { GeminiNano.status() }

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android now uses optional on-device line selection for pasted recipes, cookbook scans and unstructured web pages. The local reader keeps original measurements, metadata and longer lists. Label review can fill printed product details, scale nutrition and retain package-specific values without changing other batches. Added tests for malformed answers, OCR, conversions, offline reopen and CloudKit record encoding.
+
 - Added streaming on-device recipe ideas on Android with optional pantry context, recent titles, cancellation and an editable draft. Device and server prompts stay separate. Validated quantities, times and recipe fields before review. Added coverage for delayed responses, provider changes and a Pixel editor workflow using a disposable offline kitchen.
 
 - Added ML Kit GenAI Prompt 1.0.0 for Android shopping aisle suggestions and fallback storage placement. Intelligence and Lookups shows the device model status and offers an explicit download with a status recheck. A Pixel host test verifies that the expiry and dinner widgets retain framework icon tints after adding the dependency. Confirmed aisle changes validate the selected kitchen and original rows in one transaction. Built-in sorting and placement rules remain available offline.

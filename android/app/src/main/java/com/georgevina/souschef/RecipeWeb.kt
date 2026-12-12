@@ -112,12 +112,13 @@ internal object RecipeWeb {
             })
         }
 
-    suspend fun fromLink(input: String): ImportedRecipe {
+    suspend fun fromLink(input: String, model: DeviceModel? = null): ImportedRecipe {
         val url = link(input) ?: throw RecipeReadError("Enter a full public recipe link starting with https://")
         val (finalUrl, bytes) = try { fetch(url, false) } catch (_: IOException) {
             throw RecipeReadError("Couldn’t open ${url.host}. Check the link or paste the recipe text.")
         }
-        return RecipeImporter.page(bytes.toString(Charsets.UTF_8), finalUrl)
+        return RecipeImporter.page(bytes.toString(Charsets.UTF_8), finalUrl, allowReading = model != null)
+            ?.withDeviceReading(model)?.takeIf { it.draft.ingredients.isNotEmpty() }
             ?: throw RecipeReadError("No recipe found on ${url.host}. Try pasting the ingredients and steps.")
     }
 
