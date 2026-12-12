@@ -180,8 +180,9 @@ export async function cookRecipeInTransaction(ctx: MutationCtx, args: CookArgs) 
     else await ctx.db.patch(item.id as Id<"inventoryItems">, { quantity: item.remaining });
   }
   await ctx.db.patch(args.recipeId, { lastCookedAt: Date.now() });
-  if (args.addMissingToShoppingList) await addShortages(ctx, recipe.householdId, args.recipeId, plan.missingIngredients);
-  return { cooked: true, missingIngredients: plan.missingIngredients, manualChecks: plan.checks };
+  const shoppingChanges = args.addMissingToShoppingList
+    ? await addShortages(ctx, recipe.householdId, args.recipeId, plan.missingIngredients) : 0;
+  return { cooked: true, shoppingChanges, missingIngredients: plan.missingIngredients, manualChecks: plan.checks };
 }
 
 export const cookRecipe = mutation({

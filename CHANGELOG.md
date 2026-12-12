@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Self-hosted companion sync can commit a cook with a batch of pending edits. The server validates kitchen scope, planned meal, servings and recipe links, then deducts from current stock and records the shopping change count in the same SQLite transaction. The receipt digest covers the cook and retains compatibility with earlier batches.
+
 - Android companion kitchens add opt-in automatic foreground sync, debounced edits, bounded offline retry and pull-to-refresh on Pantry, Recipes and Shopping. The encrypted session stores separate choices for each kitchen. Downloads stage before publishing so local editing can continue during a transfer. Added scheduler, Compose, SQLite and disposable server device tests.
 
 - Android adds confirmed two-way companion sync for pantry, recipes, photos, meals, shopping and outcomes. SQLite schema 13 persists in-flight edits and snapshots for recovery after interruption. Manual downloads preserve unsent changes. The disposable Pixel test checks conflicting stock deductions, linked rows, missing replies and deletions.

@@ -45,7 +45,7 @@ export const capabilities = query({
   args: { householdId: v.id("households") },
   handler: async (ctx, { householdId }) => {
     await authorize(ctx, householdId);
-    return { version: 1 };
+    return { version: 1, cooking: true };
   },
 });
 
@@ -138,22 +138,54 @@ async function apply(ctx: MutationCtx, home: Home, op: Change, recipes: Map<stri
   return { localId, id, merged };
 }
 
+const cook = v.object({
+  token: v.string(),
+  recipe: v.string(), // Server ID, or local UUID created in this transaction.
+  meal: v.optional(v.string()),
+  scale: v.number(),
+  addMissing: v.boolean(),
+});
+
+async function cookInBatch(ctx: MutationCtx, home: Home, args: Infer<typeof cook>, results: Result[]) {
+  const resolve = (ref: string) => results.find(row => row.localId === ref)?.id ?? ref;
+  if (!uuid.test(args.token) || !Number.isFinite(args.scale) || args.scale <= 0 || args.scale > 100)
+    throw new Error("Invalid cooking request");
+  const recipeId = resolve(args.recipe);
+  if (!await target(ctx, home, "Recipe", recipeId)) throw new Error("Recipe not found");
+  const options = { addMissingToShoppingList: args.addMissing, acknowledgeManualChecks: true };
+  if (args.meal !== undefined) {
+    const id = resolve(args.meal);
+    if (!await target(ctx, home, "PlannedMeal", id)) throw new Error("Planned meal not found");
+    const meal = await ctx.db.get(id as Id<"mealPlanEntries">);
+    const recipe = await ctx.db.get(recipeId as Id<"recipes">);
+    if (!meal || !recipe || meal.recipeId !== recipe._id) throw new Error("Planned meal changed");
+    const scale = meal.servings && recipe.servings ? meal.servings / recipe.servings : 1;
+    if (Math.abs(scale - args.scale) > 1e-8) throw new Error("Planned meal changed");
+    return ctx.runMutation<Record<string, unknown>, { shoppingChanges: number }>(
+      { path: "mealPlan:cook" }, { ...options, id });
+  }
+  return ctx.runMutation<Record<string, unknown>, { shoppingChanges: number }>(
+    { path: "cooking:cookRecipe" }, { ...options, recipeId, householdId: home, scale: args.scale });
+}
+
 export const commit = mutation({
   args: {
     householdId: v.id("households"), device: v.string(), sequence: v.number(),
-    changes: v.array(change), settle: v.optional(v.boolean()),
+    changes: v.array(change), cook: v.optional(cook), settle: v.optional(v.boolean()),
   },
-  handler: async (ctx, { householdId, device, sequence, changes, settle }) => {
+  handler: async (ctx, { householdId, device, sequence, changes, cook, settle }) => {
     const userId = await authorize(ctx, householdId);
     if (!uuid.test(device) || !Number.isSafeInteger(sequence) || sequence < 1 ||
-        !changes.length || changes.length > 200 || new Set(changes.map(c => c.localId)).size !== changes.length)
+        (!changes.length && !cook) || changes.length > 200 || new Set(changes.map(c => c.localId)).size !== changes.length)
       throw new Error("Invalid sync batch");
     const previous = await ctx.db.query("companionReceipts").withIndex("by_household_user_device", q =>
       q.eq("householdId", householdId).eq("userId", userId).eq("device", device)).unique();
-    const digest = createHash("sha256").update(JSON.stringify(changes)).digest("hex");
+    // Preserve the digest of outstanding requests from clients without cooking.
+    const digest = createHash("sha256").update(JSON.stringify(cook ? [changes, cook] : changes)).digest("hex");
     if (previous?.sequence === sequence) {
       if (previous.digest !== digest) throw new Error("Different sync batch");
-      return { device, sequence, householdId, applied: previous.applied, results: previous.results };
+      return { device, sequence, householdId, applied: previous.applied, results: previous.results,
+        ...(previous.shoppingChanges !== undefined ? { shoppingChanges: previous.shoppingChanges } : {}) };
     }
     if (sequence !== (previous?.sequence ?? 0) + 1) throw new Error("Unexpected sync sequence");
     // After an interrupted upload, settle returns the committed receipt or
@@ -161,8 +193,12 @@ export const commit = mutation({
     const results: Result[] = [];
     const recipes = new Map<string, string>();
     if (!settle) for (const op of changes) results.push(await apply(ctx, householdId, op, recipes));
-    const receipt = { householdId, device, sequence, applied: !settle, results };
-    if (previous) await ctx.db.patch(previous._id, { digest, sequence, applied: !settle, results });
+    const cooked = cook && !settle ? await cookInBatch(ctx, householdId, cook, results) : undefined;
+    const receipt = { householdId, device, sequence, applied: !settle, results,
+      ...(cooked ? { shoppingChanges: cooked.shoppingChanges } : {}) };
+    if (previous) await ctx.db.patch(previous._id, {
+      digest, sequence, applied: !settle, results, shoppingChanges: cooked?.shoppingChanges,
+    });
     else await ctx.db.insert("companionReceipts", { ...receipt, digest, userId });
     return receipt;
   },

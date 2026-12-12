@@ -70,3 +70,72 @@ test('linked creations, duplicate shopping rows and deletes use normal kitchen m
   const records = [{ kind: item.kind, id: result.results[2].id }, { kind: recipe.kind, id: result.results[0].id }];
   expect(await client.query(api.companion.absent, { ...args, records })).toEqual({ ids: [result.results[2].id] });
 });
+
+async function cookingSetup() {
+  const kitchen = await setup();
+  const { batch, client } = kitchen;
+  const recipe = await client.mutation(api.recipes.create, {
+    householdId: batch.householdId, title: 'Oatmeal', servings: 2,
+    ingredients: [{ name: 'Oats', quantity: 100, unit: 'g' }, { name: 'Milk', quantity: 200, unit: 'ml' }], steps: [],
+  });
+  const cook = { token: randomUUID(), recipe, scale: 1, addMissing: true };
+  return { ...kitchen, cook };
+}
+
+test('two cooks on separate devices use current stock, late receipts never cook twice', async () => {
+  const { batch, client, remaining, cook, t } = await cookingSetup();
+  const member = await t.run(async ctx => {
+    const userId = await ctx.db.insert('users', { name: 'Another cook' });
+    await ctx.db.insert('householdMembers', { householdId: batch.householdId, userId, role: 'member' });
+    return userId;
+  });
+  const second = t.withIdentity({ subject: member });
+  const first = { ...batch, changes: [], cook };
+  const other = { ...first, device: randomUUID(), cook: { ...cook, token: randomUUID(), scale: 2, addMissing: false } };
+  const [one, two] = await Promise.all([
+    client.mutation(api.companion.commit, first),
+    second.mutation(api.companion.commit, other),
+  ]);
+  expect(one.shoppingChanges).toBe(1);
+  expect(two.shoppingChanges).toBe(0);
+  expect(await client.mutation(api.companion.commit, { ...first, settle: true })).toEqual(one);
+  await expect(client.mutation(api.companion.commit, { ...first, cook: other.cook })).rejects.toThrow('Different sync batch');
+  expect(await remaining()).toBe(200);
+  expect((await client.query(api.shoppingList.get, { householdId: batch.householdId })).items).toHaveLength(1);
+});
+
+test('planned meal, pending edits, servings, stock and receipt commit together', async () => {
+  const { batch, client, remaining, cook } = await cookingSetup();
+  const args = { householdId: batch.householdId };
+  const { id: meal } = await client.mutation(api.mealPlan.add, {
+    ...args, recipeId: cook.recipe, date: '2026-12-11', slot: 'dinner', servings: 4,
+  });
+  const planned = { ...batch, cook: { ...cook, meal, scale: 2 } };
+  await expect(client.mutation(api.companion.commit, { ...batch, cook: { ...cook, meal } })).rejects.toThrow('Planned meal changed');
+  expect(await remaining()).toBe(500);
+  const first = await client.mutation(api.companion.commit, planned);
+  expect(first.shoppingChanges).toBe(1);
+  expect(await remaining()).toBe(200);
+  expect((await client.query(api.mealPlan.list, args)).entries[0].cooked).toBe(true);
+  await expect(client.mutation(api.companion.commit, { ...planned, device: randomUUID() })).rejects.toThrow('already');
+  expect(await remaining()).toBe(200);
+  expect(await client.mutation(api.companion.commit, planned)).toEqual(first);
+});
+
+test('cook references created in the same batch, validate household scope and settle before a late cook', async () => {
+  const { batch, client, remaining, cook, other } = await cookingSetup();
+  await expect(client.mutation(api.companion.commit, { ...batch, householdId: other, changes: [], cook })).rejects.toThrow('Permission');
+  const recipe = { kind: 'Recipe' as const, localId: randomUUID(), fields: {
+    title: 'Oatmeal', servings: 1, ingredients: [{ name: 'Oats', quantity: 150, unit: 'g' }], steps: [],
+  } };
+  const meal = { kind: 'PlannedMeal' as const, localId: randomUUID(), recipeLocalId: recipe.localId,
+    fields: { date: '2026-12-12', slot: 'breakfast', servings: 2 } };
+  const create = { ...batch, changes: [recipe, meal], cook: { ...cook, recipe: recipe.localId, meal: meal.localId, scale: 2 } };
+  await expect(client.mutation(api.companion.commit, { ...create, cook: { ...create.cook, recipe: cook.recipe } })).rejects.toThrow('Planned meal changed');
+  expect((await client.mutation(api.companion.commit, create)).shoppingChanges).toBe(0);
+  expect(await remaining()).toBe(200);
+  const late = { ...batch, changes: [], sequence: 2, cook };
+  expect((await client.mutation(api.companion.commit, { ...late, settle: true })).applied).toBe(false);
+  expect((await client.mutation(api.companion.commit, late)).applied).toBe(false);
+  expect(await remaining()).toBe(200);
+});
