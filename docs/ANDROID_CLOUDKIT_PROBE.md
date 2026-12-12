@@ -41,7 +41,11 @@ kitchen write is creation of a new test shopping item in that share.
    Restrict the allowed origin to the test origin. Only enter this token
    into the local page. Keep management tokens, signing keys and Apple
    passwords out of the probe. Use Apple's popup for account sign-in.
-4. On a trusted workstation with Node 22.18+ run the following from the
+4. In the [Android debug app](../android/README.md), open **Household →
+   Open CloudKit test**. This serves the test page on the phone without USB
+   forwarding. Proceed to step 5 in the browser tab that opens.
+
+   Alternatively, on a trusted workstation with Node 22.18+ run the following from the
    repository root. The server listens only on IPv4 loopback. For Chrome
    on a USB-connected Android device forward its localhost port to the
    workstation. Leave the server running during the test.
@@ -52,7 +56,7 @@ kitchen write is creation of a new test shopping item in that share.
    adb reverse tcp:8794 tcp:8794
    ```
 
-5. Open [the probe](http://localhost:8794/) in Chrome on Android and allow
+5. If using the workstation, open [the probe](http://localhost:8794/) in Chrome on Android. In either case, allow
    the sign-in popup. Paste the invitation into the link field after sign-in.
    Verify the development share before choosing **Accept invitation**.
    Use **Already joined** to recheck an existing membership. A rejected
@@ -68,8 +72,8 @@ kitchen write is creation of a new test shopping item in that share.
    wait for the change to sync. Refresh on Android. Verify the access error,
    cleared names, photo and pending item, then verify that reopening the
    invitation cannot read the zone. An offline error alone proves nothing.
-8. Sign out, close the test tab, remove only the test items on the owner's
-   device, stop the server and remove the test port forward with
+8. Sign out, close the test tab and remove only the test items on the owner's
+   device. If using a workstation, stop its server and remove the test port forward with
    `adb reverse --remove tcp:8794`. Revoke the temporary API token when done.
    Keep tokens, share links, signed asset URLs and account identifiers out
    of reports, screenshots and network captures.

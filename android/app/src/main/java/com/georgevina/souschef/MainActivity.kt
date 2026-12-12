@@ -1,0 +1,230 @@
+package com.georgevina.souschef
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent { SousChef() }
+    }
+}
+
+private enum class Page { Pantry, Shopping, Household }
+
+@Composable
+fun SousChef(kitchen: Kitchen = viewModel()) {
+    val colors = if (isSystemInDarkTheme()) darkColorScheme(
+        primary = Color(0xFF88DFB5), onPrimary = Color(0xFF003923),
+        primaryContainer = Color(0xFF15523D), onPrimaryContainer = Color(0xFFC2F5D9),
+        secondaryContainer = Color(0xFF274C3E), onSecondaryContainer = Color(0xFFCEF3DF),
+        background = Color(0xFF101613), surface = Color(0xFF19221D)
+    ) else lightColorScheme(
+        primary = Color(0xFF006A47), primaryContainer = Color(0xFFD8F3E3),
+        onPrimaryContainer = Color(0xFF124630), secondaryContainer = Color(0xFFD8F3E3),
+        onSecondaryContainer = Color(0xFF124630), background = Color(0xFFF7F8F2),
+        surface = Color.White, onSurface = Color(0xFF1B3025)
+    )
+    val state by kitchen.state.collectAsStateWithLifecycle()
+    var page by rememberSaveable { mutableStateOf(Page.Pantry) }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var filter by rememberSaveable { mutableStateOf<Place?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LifecycleResumeEffect(Unit) {
+        today = LocalDate.now()
+        onPauseOrDispose {}
+    }
+    val shopping = page == Page.Shopping
+    val visible = state.items.filter { it.shopping == shopping }
+    val checked = visible.count { it.checked }
+    val ready = !state.busy && !state.error
+    MaterialTheme(colorScheme = colors) {
+        editing?.let { id ->
+            val original = state.items.find { it.id == id }
+            if (ready && (id == "new" || original != null)) {
+                FoodEditor(original, shopping, if (shopping) null else filter, state.placement,
+                    dismiss = { editing = null },
+                    save = { item ->
+                        kitchen.save(item)
+                        if (!shopping) { query = ""; if (filter != null) filter = item.place }
+                        editing = null
+                    },
+                    remove = { original?.let(kitchen::delete); editing = null },
+                    buy = { item -> kitchen.save(item.asPurchase()); editing = null; page = Page.Shopping }
+                )
+                return@MaterialTheme
+            }
+        }
+        Scaffold(
+            bottomBar = {
+                NavigationBar(containerColor = colors.surface) {
+                    Page.entries.forEach { tab ->
+                        NavigationBarItem(
+                            selected = page == tab,
+                            onClick = { page = tab; query = "" },
+                            label = { Text(tab.name) },
+                            icon = {
+                                Icon(when (tab) {
+                                    Page.Pantry -> Icons.Default.Home
+                                    Page.Shopping -> Icons.Default.ShoppingCart
+                                    Page.Household -> Icons.Default.Person
+                                }, null)
+                            }
+                        )
+                    }
+                }
+            },
+            floatingActionButton = {
+                if (page != Page.Household && ready) {
+                    ExtendedFloatingActionButton(
+                        onClick = { editing = "new" }, containerColor = colors.primary,
+                        modifier = Modifier.semantics { contentDescription = if (shopping) "Add to list" else "Add food" },
+                        contentColor = colors.onPrimary, icon = { Icon(Icons.Default.Add, null) },
+                        text = { Text(if (shopping) "Add to list" else "Add food") }
+                    )
+                }
+            }
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp)) {
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Image(painterResource(R.drawable.sous_chef), null, Modifier.size(32.dp))
+                    Text("Sous Chef", Modifier.padding(start = 9.dp).weight(1f),
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("On this device", color = colors.primary, style = MaterialTheme.typography.labelMedium)
+                }
+                Text(page.name, Modifier.padding(vertical = 12.dp),
+                    style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold)
+                if (page == Page.Household) {
+                    Household()
+                } else if (state.error) {
+                    Text("Couldn’t access your kitchen. Check device storage and try again.")
+                    TextButton(onClick = { kitchen.reload() }) { Text("Reload kitchen") }
+                } else {
+                    key(page) {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(bottom = 104.dp)) {
+                            if (visible.isNotEmpty()) item {
+                                if (shopping) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("$checked of ${visible.size} bought", Modifier.weight(1f))
+                                        Button(onClick = { kitchen.putAway() }, enabled = ready && checked > 0) {
+                                            Text("Put away ($checked)")
+                                        }
+                                    }
+                                } else {
+                                    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
+                                        placeholder = { Text("Search your pantry") }, singleLine = true,
+                                        leadingIcon = { Icon(Icons.Default.Search, null) },
+                                        shape = RoundedCornerShape(18.dp))
+                                    Row(Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        FilterChip(filter == null, { filter = null }, { Text("All") })
+                                        Place.entries.forEach { place ->
+                                            FilterChip(place == filter, { filter = place }, { Text(place.name) })
+                                        }
+                                    }
+                                }
+                            }
+                            val rows = visible.filter { shopping || ((filter == null || filter == it.place)
+                                && it.name.contains(query.trim(), ignoreCase = true)) }
+                            if (rows.isEmpty() && !state.busy) item {
+                                val noMatches = visible.isNotEmpty()
+                                val title = when {
+                                    noMatches -> "No matches"
+                                    shopping -> "What do you need?"
+                                    else -> "What’s in your kitchen?"
+                                }
+                                val hint = when {
+                                    noMatches -> "Try another name or storage location."
+                                    shopping -> "Add groceries, check them off at the store, then put them away in your pantry."
+                                    else -> "Add your first food to track how much you have and when to use it."
+                                }
+                                InfoPanel(title, hint)
+                                if (noMatches) TextButton(onClick = { query = ""; filter = null }) { Text("Show all") }
+                            }
+                            items(rows, key = { it.id }) { item ->
+                                FoodRow(item, today, ready, edit = { editing = item.id },
+                                    toggle = { kitchen.save(item.copy(checked = !item.checked)) })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+    }
+}
+
+@Composable
+internal fun InfoPanel(title: String, hint: String) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().background(colors.primaryContainer, RoundedCornerShape(24.dp)).padding(22.dp)) {
+        Text(title, color = colors.onPrimaryContainer, style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
+        Text(hint, color = colors.onPrimaryContainer)
+    }
+}
+
+@Composable
+private fun FoodRow(item: Food, today: LocalDate, ready: Boolean, edit: () -> Unit, toggle: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.clickable(enabled = ready, onClick = edit).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (item.shopping) Checkbox(item.checked, { toggle() }, enabled = ready,
+                modifier = Modifier.semantics { contentDescription = "Bought ${item.name}" })
+            Column(Modifier.weight(1f)) {
+                Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    textDecoration = if (item.checked) TextDecoration.LineThrough else null)
+                val days = item.expires?.let { ChronoUnit.DAYS.between(today, it) }
+                val expiry = when (days) {
+                    null -> ""
+                    0L -> " · Expires today"
+                    1L -> " · Expires tomorrow"
+                    else -> if (days < 0) " · Expired" else " · Use by " + item.expires?.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))
+                }
+                Text(item.place.name + expiry, style = MaterialTheme.typography.bodySmall,
+                    color = if (days != null && days <= 1) colors.error else colors.onSurfaceVariant)
+            }
+            Text(item.amount, Modifier.padding(start = 8.dp).widthIn(max = 112.dp),
+                color = colors.primary, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}

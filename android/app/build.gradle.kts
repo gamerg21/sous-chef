@@ -1,0 +1,62 @@
+plugins {
+    id("com.android.application") version "8.10.1"
+    id("org.jetbrains.kotlin.android") version "2.1.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.1.21"
+}
+
+val probeAssets = tasks.register<Sync>("prepareProbe") {
+    from("../../scripts/cloudkit-probe") {
+        include("index.html", "style.css", "app.mjs", "probe.mjs")
+    }
+    into(layout.buildDirectory.dir("generated/probeAssets"))
+}
+
+val foodAssets = tasks.register<Sync>("prepareFoodStorage") {
+    from("../../src/lib/food-storage.json")
+    into(layout.buildDirectory.dir("generated/foodAssets"))
+}
+
+android {
+    namespace = "com.georgevina.souschef"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "com.georgevina.souschef"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+    buildTypes {
+        debug { applicationIdSuffix = ".debug" }
+    }
+    sourceSets.getByName("main").assets.srcDir(foodAssets)
+    sourceSets.getByName("debug").assets.srcDir(probeAssets)
+    buildFeatures { compose = true }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    testOptions.unitTests.isIncludeAndroidResources = true
+}
+
+kotlin { jvmToolchain(17) }
+
+dependencies {
+    val compose = platform("androidx.compose:compose-bom:2025.05.01")
+    implementation(compose)
+    implementation("androidx.core:core-ktx:1.16.0")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// Android merges these directories by path, so explicitly wire the producers.
+tasks.named("preBuild") { dependsOn(foodAssets) }
+tasks.matching { it.name == "preDebugBuild" }.configureEach { dependsOn(probeAssets) }

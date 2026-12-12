@@ -46,6 +46,8 @@ See [deployment](DEPLOYMENT.md), [Docker settings](DOCKER.md), and
 - Hosted-demo mode with an isolated, temporary sample kitchen for each visitor.
 - A native [iOS and iPadOS app](ios/README.md) that works on its own with iCloud
   sync and Apple Intelligence, or as an offline-capable companion to your server.
+- An experimental [Android app](android/README.md) with an offline pantry and
+  shopping list. Its CloudKit test is separate from local kitchen data.
 
 Community sharing requires a configured, separately operated service. Community
 comments, federation, and automatic community recipe synchronization are not

@@ -76,3 +76,6 @@ data/
 *.sqlite-wal
 *.sqlite-shm
 .backups/
+
+# Native Android sources and local build outputs
+android/
