@@ -122,3 +122,26 @@ When working on Convex code, **always read `convex/_generated/ai/guidelines.md` 
 
 Convex agent skills for common tasks can be installed by running `npx convex ai-files install`.
 <!-- convex-ai-end -->
+
+## Machine routing
+
+Two machines share this repo through GitHub: t3-dev (Linux) is the primary
+machine for web, server, Convex, docs and shared code; George's MacBook handles
+everything that needs Xcode.
+
+- iOS work starts on the MacBook: `ios/` (`ios/SousChef.xcodeproj` with the
+  SousChef, ShareExtension and SousChefWidgets targets and the SousChefTests and
+  SousChefUITests suites), simulators, device testing, signing, TestFlight, App
+  Store Connect and App Store metadata, screenshots and submission.
+- Mac-only commands: the `xcodebuild -scheme SousChef` simulator build and
+  test commands in [ios/README.md](ios/README.md) (run from `ios/`), and
+  `pnpm ios:testflight upload`, `notes`, `status` and `review`.
+- Mixed work: change and commit the web/server side on t3-dev, push the branch,
+  then hand off to the MacBook environment (T3 Linked environments) naming the
+  branch and what to build, run or verify. The Mac pulls from GitHub; never
+  assume files that exist only on t3-dev. The iOS release-branch rules above
+  still apply.
+- If the MacBook is unreachable (asleep or off Tailscale), stop and report;
+  never attempt iOS builds, simulators or uploads on Linux.
+- Never put credentials or secrets in the repo or in handoff messages. The App
+  Store Connect key stays on the Mac in `~/.appstoreconnect/`.
