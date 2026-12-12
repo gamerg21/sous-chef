@@ -205,6 +205,11 @@ class CloudSyncTest {
         for (line in listOf(last, second, first)) remote.set(CloudRecords.food(line))
         KitchenStore(app, key).use { db ->
             val sync = CloudSync(db, placement)
+            assertEquals(0, sync.sync(remote))
+            assertEquals(0, remote.requests)
+            assertEquals(3, db.items().size)
+            assertEquals(0, sync.sync(remote))
+            remote.set(CloudRecords.food(last.copy(note = "Updated on iOS")))
             assertEquals(3, sync.sync(remote))
             val keeper = db.items().single()
             assertEquals(first.id, keeper.id)

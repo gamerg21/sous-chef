@@ -119,11 +119,29 @@ async function project(record, photos) {
 }
 
 export async function nativeSync(container, endpoint, zone, post = postLocal) {
+  return exchange(container, zone, (message) => post(endpoint, message), "development");
+}
+
+// The Custom Tab uses a verified message port, never a URL from the page.
+// The USB probe above always retains the development zone and marker.
+export async function exchange(container, zone, post, environment, expectedAccount) {
+  if (!["production", "development"].includes(environment)) throw new Error("INVALID_ENVIRONMENT");
+  const production = environment === "production";
+  const zoneName = production ? "Kitchen" : ownerTestZone.zoneName;
   const identity = await container.fetchCurrentUserIdentity();
   const account = identity.userRecordName;
+  if (expectedAccount && account !== expectedAccount) throw new Error("ACCOUNT_CHANGED");
   const resume = zone === "resume";
   const shared = !!zone;
-  if (!account || (shared && !resume && (zone.zoneName !== ownerTestZone.zoneName || !zone.ownerRecordName)))
+  if (
+    !account ||
+    (shared &&
+      !resume &&
+      (zone.zoneName !== zoneName ||
+        !zone.ownerRecordName ||
+        zone.ownerRecordName === "_defaultOwner" ||
+        zone.ownerRecordName === account))
+  )
     throw new Error("INVALID_SESSION");
   let owner = resume ? undefined : shared ? zone.ownerRecordName : account;
   const scope = shared ? "shared" : "private";
@@ -138,7 +156,7 @@ export async function nativeSync(container, endpoint, zone, post = postLocal) {
     )
       owner = id.ownerRecordName;
     if (
-      id?.zoneName !== ownerTestZone.zoneName ||
+      id?.zoneName !== zoneName ||
       (shared
         ? !owner || id.ownerRecordName !== owner
         : ![undefined, "_defaultOwner", owner].includes(id.ownerRecordName))
@@ -154,14 +172,15 @@ export async function nativeSync(container, endpoint, zone, post = postLocal) {
     }
     return projected;
   }
-  let marked = false;
+  let marked = production;
   let complete = false;
+  async function checkCaller() {
+    const user = await container.fetchCurrentUserIdentity();
+    if (user?.userRecordName !== account) throw new Error("ACCOUNT_CHANGED");
+    return { userRecordName: account };
+  }
   async function execute(path, body) {
-    if (path === "public/users/caller") {
-      const user = await container.fetchCurrentUserIdentity();
-      if (user.userRecordName !== account) throw new Error("ACCOUNT_CHANGED");
-      return { userRecordName: account };
-    }
+    if (path === "public/users/caller") return checkCaller();
     if (path === scope + "/changes/zone") {
       if (body.zones?.length !== 1 || complete) throw new Error("INVALID_REQUEST");
       const request = body.zones[0];
@@ -191,6 +210,7 @@ export async function nativeSync(container, endpoint, zone, post = postLocal) {
       throw new Error("INVALID_REQUEST");
     verify(body.zoneID);
     if (!body.operations?.length || body.operations.length > 200) throw new Error("INVALID_REQUEST");
+    await checkCaller();
     const batch = db.newRecordsBatch({ zoneID: body.zoneID, atomic: true });
     for (const { operationType, record } of body.operations) {
       if (
@@ -200,14 +220,17 @@ export async function nativeSync(container, endpoint, zone, post = postLocal) {
         (operationType !== "create" && !record.recordChangeTag)
       )
         throw new Error("INVALID_REQUEST");
+      if (record.zoneID) verify(record.zoneID);
       photos.prepare(record);
       batch[operationType](record);
     }
     const result = check(await batch.commit());
     return { records: await projectAll(result.records) };
   }
-  let next = await post(endpoint, {
+  let next = await post({
     sequence: 0,
+    environment,
+    zone: zoneName,
     account,
     shared,
     owner,
@@ -226,7 +249,7 @@ export async function nativeSync(container, endpoint, zone, post = postLocal) {
         error: /^[A-Z_]{3,60}$/.test(code) ? code : "REQUEST_FAILED",
       };
     }
-    next = await post(endpoint, answer);
+    next = await post(answer);
   }
   if (!next.success) throw new Error("CHECK_PHONE");
 }

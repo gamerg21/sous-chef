@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nativeEndpoint, nativeSync } from "./native.mjs";
+import { exchange, nativeEndpoint, nativeSync } from "./native.mjs";
 import { marker } from "./probe.mjs";
 
 const zoneID = { zoneName: "SousChefAndroidTest", ownerRecordName: "owner" };
@@ -158,6 +158,45 @@ test("the photo bridge rejects untrusted URLs, missing uploads, wrong hashes and
         }
         return { ...commands[data.sequence], sequence: data.sequence + 1 };
       }),
+      /CHECK_PHONE/,
+    );
+    assert.deepEqual(writes, []);
+  }
+});
+
+test("the browser pins the signed-in account before pairing and rechecks it on submission", async () => {
+  const writes = [];
+  const api = container([fixture], writes);
+  await assert.rejects(
+    exchange(api, zoneID, () => assert.fail("Unexpected pairing"), "development", "other"),
+    /ACCOUNT_CHANGED/,
+  );
+  await assert.rejects(
+    exchange(api, zoneID, () => assert.fail("Unexpected pairing"), "production", "guest"),
+    /INVALID_SESSION/,
+  );
+  const badZone = structuredClone(modify);
+  badZone.body.operations[0].record.zoneID = { ...zoneID, ownerRecordName: "other" };
+  for (const [command, code] of [
+    [badZone, "UNEXPECTED_ZONE"],
+    [modify, "ACCOUNT_CHANGED"],
+  ]) {
+    await assert.rejects(
+      exchange(
+        api,
+        zoneID,
+        async (message) => {
+          if (message.sequence === 0) return { ...fetchZone, sequence: 1 };
+          if (message.sequence === 1) {
+            if (command === modify) api.fetchCurrentUserIdentity = async () => ({ userRecordName: "other" });
+            return { ...command, sequence: 2 };
+          }
+          assert.equal(message.error, code);
+          return { done: true, success: false };
+        },
+        "development",
+        "guest",
+      ),
       /CHECK_PHONE/,
     );
     assert.deepEqual(writes, []);

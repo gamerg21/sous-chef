@@ -51,6 +51,11 @@ internal fun syncMessage(error: Throwable): String = when ((error as? CloudFailu
     "BATCH_TOO_LARGE" -> "Too many edits or photos in one sync. Changes are still saved locally."
     "PHOTO_UNAVAILABLE", "PHOTO_MISMATCH", "INVALID_PHOTO_URL", "PHOTO_TOO_LARGE" ->
         "Couldn’t verify a kitchen photo. Check the photo and retry sync."
+    "SITE_UNAVAILABLE" -> "Chrome couldn’t verify the Sous Chef iCloud site for this build. No household data was exchanged."
+    "BROWSER_UNAVAILABLE" -> "Chrome is required to connect to iCloud on this phone."
+    "CHANNEL_CLOSED", "INVALID_FRAME" -> "The browser connection was interrupted. Open Household and retry sync."
+    "TIMEOUT" -> "The connection timed out. Start again from Household."
+    "ZONE_NOT_FOUND" -> "This Apple Account has no matching kitchen. Check the account or use a household invitation."
     "CANCELLED" -> "Sync cancelled."
     else -> "Couldn’t finish syncing. Your local changes are saved. Retry from Household."
 }

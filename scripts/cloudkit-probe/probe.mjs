@@ -22,20 +22,29 @@ function check(response) {
 
 // Resolve before accepting. Never infer the owner from a list of shared kitchens.
 export async function inspect(container, code, isolated = false) {
+  return inspectKitchen(container, code, "development", isolated ? ownerTestZone.zoneName : "Kitchen");
+}
+
+export async function inspectKitchen(container, code, environment, zoneName) {
+  if (
+    !["development", "production"].includes(environment) ||
+    !(zoneName === "Kitchen" || (environment === "development" && zoneName === ownerTestZone.zoneName))
+  )
+    throw new Error("INVALID_ENVIRONMENT");
   const results = check(await container.fetchRecordInfos([code])).results;
   const info = results[0];
   const zone = info?.zoneID;
   if (
     results.length !== 1 ||
     info.containerIdentifier !== containerIdentifier ||
-    info.environment !== "development" ||
+    info.environment !== environment ||
     info.databaseScope !== "SHARED" ||
     info.share?.recordName !== "cloudkit.zoneshare" ||
-    zone?.zoneName !== (isolated ? ownerTestZone.zoneName : "Kitchen") ||
+    zone?.zoneName !== zoneName ||
     !zone.ownerRecordName ||
     zone.ownerRecordName === "_defaultOwner"
   ) {
-    throw new Error("NOT_DEVELOPMENT_KITCHEN");
+    throw new Error(environment === "development" ? "NOT_DEVELOPMENT_KITCHEN" : "INVALID_INVITE");
   }
   return { zoneName: zone.zoneName, ownerRecordName: zone.ownerRecordName };
 }

@@ -210,7 +210,9 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         }
         // Finish merging all devices before choosing keepers. Only the final
         // projection reaches SQLite and the atomic change-tagged write batch.
-        if (touchedShopping) CloudMerge.collapseShopping(result)
+        // A first pull into a pristine cache must not rewrite an existing
+        // household simply because another device has duplicate groceries.
+        if (touchedShopping && (before.isNotEmpty() || local.isNotEmpty())) CloudMerge.collapseShopping(result)
         for (id in ids) {
             val previous = local[id]
             val merged = result[id]

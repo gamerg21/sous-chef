@@ -271,8 +271,8 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         Text(when {
                             state.selected == "local" -> "On this device"
                             state.syncing -> "Syncing…"
-                            state.pending > 0 -> "Test · " + state.pending + " pending"
-                            else -> "Test kitchen"
+                            state.pending > 0 -> state.kitchenLabel + " · " + state.pending + " pending"
+                            else -> state.kitchenLabel
                         }, color = colors.primary, style = MaterialTheme.typography.labelMedium)
                         IconButton({ showSettings = true }) { Icon(Icons.Default.Settings, "Settings") }
                     }

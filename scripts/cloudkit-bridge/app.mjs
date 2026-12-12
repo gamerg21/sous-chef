@@ -1,0 +1,221 @@
+import { site } from "./site.mjs";
+import { openPort } from "./port.mjs";
+import { containerIdentifier, inspectKitchen, inviteCode } from "./probe.mjs";
+import { exchange } from "./native.mjs";
+
+const el = (id) => document.getElementById(id);
+const status = (text) => {
+  el("status").textContent = text;
+};
+let channel, container, invitation, account;
+let working = false,
+  transferring = false,
+  done = false;
+
+function clearInvitation() {
+  invitation = undefined;
+  el("link").value = "";
+  el("verified").hidden = true;
+}
+
+async function stop(text, reason) {
+  if (done) return;
+  done = true;
+  clearTimeout(timeout);
+  clearInvitation();
+  for (const id of ["setup", "actions", "cancel", "apple-sign-in-button"]) el(id).hidden = true;
+  status(text);
+  if (reason && channel && !transferring) {
+    try {
+      await channel.post({ sequence: 0, error: reason });
+    } catch {
+      /* The app may have closed. */
+    }
+  }
+  channel?.close();
+}
+
+const timeout = setTimeout(
+  () => stop("This connection expired. Start again from Household.", "TIMEOUT"),
+  280000,
+);
+
+function pair(event) {
+  if (
+    done ||
+    channel ||
+    window.top !== window ||
+    location.origin !== site.origin ||
+    location.pathname !== "/" ||
+    location.search ||
+    location.hash
+  )
+    return;
+  channel = openPort(event, site);
+  if (!channel) return;
+  window.removeEventListener("message", pair);
+  el("setup").hidden = el("cancel").hidden = false;
+  const development = site.environment === "development";
+  el("scope").textContent = development ? "Development" : "Household";
+  status(
+    development
+      ? "Only the separate Android test kitchen can sync here."
+      : "Continue with the Apple Account you use for this kitchen.",
+  );
+}
+window.addEventListener("message", pair);
+window.addEventListener("pagehide", () => {
+  if (!done) void stop("Connection closed. Start again from Household.", "CANCELLED");
+});
+el("cancel").onclick = () => stop("Connection cancelled. Return to Sous Chef.", "CANCELLED");
+el("link").oninput = () => {
+  invitation = undefined;
+  el("verified").hidden = true;
+};
+
+function action(id, handler) {
+  el(id).onclick = async () => {
+    if (working || !channel || done) return;
+    working = true;
+    el(id).disabled = true;
+    try {
+      await handler();
+    } catch (error) {
+      if (done) return;
+      if (id === "verify" && error?.message !== "ACCOUNT_CHANGED") {
+        clearInvitation();
+        status("Couldn’t verify this invitation. Check the account, link and kitchen, then try again.");
+      } else {
+        const code =
+          error?.message === "ACCOUNT_CHANGED"
+            ? "ACCOUNT_CHANGED"
+            : error?.message === "INVITATION_CHANGED"
+              ? "INVALID_INVITATION"
+              : "REQUEST_FAILED";
+        await stop("Sync didn’t finish. Return to Household in Sous Chef for details.", code);
+      }
+    } finally {
+      working = false;
+      el(id).disabled = false;
+    }
+  };
+}
+
+async function verifyAccount() {
+  const identity = await container.fetchCurrentUserIdentity();
+  if (done || !identity?.userRecordName || identity.userRecordName !== account)
+    throw new Error("ACCOUNT_CHANGED");
+}
+
+action("connect", async () => {
+  status("Connecting to Apple…");
+  const persist = el("remember").checked;
+  el("setup").hidden = true;
+  await new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://cdn.apple-cloudkit.com/ck/2/cloudkit.js";
+    script.onload = resolve;
+    script.onerror = reject;
+    document.head.append(script);
+  });
+  if (done) return;
+  const ck = window.CloudKit;
+  ck.configure({
+    containers: [
+      {
+        containerIdentifier,
+        environment: site.environment,
+        apiTokenAuth: { apiToken: site.apiToken, persist },
+      },
+    ],
+  });
+  container = ck.getDefaultContainer();
+  const identity = await container.setUpAuth();
+  if (!identity) {
+    status("Sign in with Apple to continue.");
+    await container.whenUserSignsIn();
+  }
+  if (done) return;
+  account = (await container.fetchCurrentUserIdentity())?.userRecordName;
+  if (!account) throw new Error("MISSING_IDENTITY");
+  container.whenUserSignsOut().then(() => {
+    if (!done) stop("Signed out. Return to Sous Chef.", "AUTHENTICATION_REQUIRED");
+  });
+  el("actions").hidden = false;
+  el("invitation").hidden = channel.mode !== "connect";
+  if (channel.mode !== "connect") el("sync").textContent = "Sync kitchen";
+  status(
+    channel.mode === "connect"
+      ? "Open your own kitchen or check a private invitation."
+      : "Sync your changes and check for household updates.",
+  );
+});
+
+async function transfer(target) {
+  await verifyAccount();
+  el("actions").hidden = el("cancel").hidden = true;
+  clearInvitation();
+  clearTimeout(timeout);
+  status("Syncing with this phone. Keep this tab open.");
+  await exchange(
+    container,
+    target,
+    async (message) => {
+      transferring = true;
+      try {
+        return await channel.post(message);
+      } catch (error) {
+        if (error.message !== "BATCH_TOO_LARGE") throw error;
+        return channel.post({ sequence: message.sequence, error: "BATCH_TOO_LARGE" });
+      }
+    },
+    site.environment,
+    account,
+  );
+  await stop("Kitchen synced. Return to Sous Chef.");
+}
+
+action("sync", () => transfer(channel.mode === "guest" ? "resume" : null));
+
+async function inspect(code) {
+  await verifyAccount();
+  const zone = await inspectKitchen(container, code, site.environment, site.zone);
+  if (zone.ownerRecordName === account) throw new Error("OWN_HOUSEHOLD");
+  return zone;
+}
+
+action("verify", async () => {
+  if (channel.mode !== "connect") throw new Error("INVALID_INVITATION");
+  const code = inviteCode(el("link").value);
+  clearInvitation();
+  status("Checking the invitation with Apple…");
+  const zone = await inspect(code);
+  if (done || el("link").value) return;
+  invitation = { code, zone };
+  el("verified").hidden = false;
+  status("Sous Chef household verified. Only accept a link from someone you know.");
+});
+
+async function join(accept) {
+  if (!invitation || channel.mode !== "connect") throw new Error("INVALID_INVITATION");
+  const saved = invitation;
+  const fresh = await inspect(saved.code);
+  if (saved !== invitation || saved.zone.ownerRecordName !== fresh.ownerRecordName)
+    throw new Error("INVITATION_CHANGED");
+  if (accept) {
+    await verifyAccount();
+    if (saved !== invitation) throw new Error("INVITATION_CHANGED");
+    const result = await container.acceptShares([saved.code]);
+    if (
+      result.hasErrors ||
+      result.errors?.length ||
+      result.serverErrorCode ||
+      result.results?.length !== 1 ||
+      result.results[0]?.serverErrorCode
+    )
+      throw new Error("ACCEPT_FAILED");
+  }
+  return transfer(fresh);
+}
+action("join", () => join(true));
+action("open", () => join(false));

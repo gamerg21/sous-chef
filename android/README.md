@@ -143,6 +143,12 @@ build machine. Keep it for future updates that preserve the device database.
 
 ## CloudKit on a test phone
 
+**Connect with iCloud** uses the [direct Chrome connection](../docs/ANDROID_CLOUDKIT_PROBE.md#direct-chrome-connection).
+It requires a dedicated verified site and a matching app signing certificate.
+The site is unprovisioned. An unsuccessful verification keeps the current
+kitchen open. Production sync is disabled by default. Use the USB option
+below for the separate development test.
+
 For native test records, follow [Native debug sync over USB](../docs/ANDROID_CLOUDKIT_PROBE.md#native-debug-sync-over-usb)
 and use **Settings → Household → Connect test household**. The one-use listener on
 the phone exchanges test kitchen records with the paired browser.

@@ -2,8 +2,8 @@
 
 The reference is the native iOS 1.3.2 app, build 40. Android is a separate
 Kotlin and Jetpack Compose app. Its private SQLite kitchen works offline.
-It has no production household sync yet. A successful browser experiment
-does not give the installed app access to iCloud.
+Production household sync is disabled. The [direct Chrome connection](ANDROID_CLOUDKIT_PROBE.md#direct-chrome-connection)
+requires a provisioned site and live verification.
 
 ## Screen and integration audit
 
@@ -16,7 +16,7 @@ does not give the installed app access to iCloud.
 | Plan | Local calendar and editor, day and slot changes, portions, meal notes, history, stock readiness, swipe and long press, delete and undo, weekly shortages and list reconciliation | Drag and drop, wide planner layouts, deeper links and household sync |
 | Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, shopping insights and purchase review | AI recategorization, suggested refills and physical folding layout checks |
 | Community | Anonymous public feed, search, tags, sorting, pagination, cook profiles, tips in detail, local matching and saving, block and hide, custom HTTPS service | Account access, publishing, full tips, social actions, profile editing, reporting, moderation and updates |
-| Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges and photo transfer | Direct CloudKit JS sign-in with native transfer, production authentication, background delivery, roles, share management, server connection and migration |
+| Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer and a gated Chrome Custom Tab connection | Hosted verification and live native guest sign-in, production authentication, background delivery, roles, share management, server connection and migration |
 | Platform integrations | Android share sheet for recipe text, native date picker, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications and daily expiry reminders | Physical camera, gallery and reminder delivery verification, widgets, shortcuts, app links, voice actions and background refresh |
 
 ## Evidence and boundaries
@@ -57,6 +57,12 @@ does not give the installed app access to iCloud.
   arrived once. A Mac check-off, note and subsequent deletion appeared on
   the Pixel after manual sync. The Mac supplied the Apple session through
   a temporary test adapter. The live guest test was browser-only.
+- The browser fixtures exercise both site configurations with Apple's SDK
+  and intercepted responses. The Pixel rejected a site without a verified
+  association. A separate device test connected the native exchange to a
+  simulated tab and verified a generated recipe photo, offline shopping
+  addition, database reopen and lost receipt recovery. The initial download
+  preserves existing duplicate groceries without writing to the household.
 - Sync tests cover iOS-style grocery merging, a lost reply after an atomic
   delete, database reopen and a failed photo upload before submission. The
   next sync can incorporate a concurrent owner edit after that failure.

@@ -116,7 +116,7 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
                     Text(if (working) "Stop" else if (shared != null) "Dismiss" else "Cancel")
                 }
                 Spacer(Modifier.weight(1f))
-                Text(if (state.selected == "local") "On this device" else "Test kitchen",
+                Text(state.kitchenLabel,
                     color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),

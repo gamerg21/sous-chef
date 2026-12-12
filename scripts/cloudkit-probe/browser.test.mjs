@@ -53,6 +53,8 @@ test("mobile Chromium: CloudKit JS database flow with simulated Apple responses"
   await page.context().route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    if (process.env.CLOUDKIT_SDK && url.href === "https://cdn.apple-cloudkit.com/ck/2/cloudkit.js")
+      return route.fulfill({ path: process.env.CLOUDKIT_SDK, contentType: "text/javascript" });
     if (url.href === popup) {
       return route.fulfill({
         contentType: "text/html",

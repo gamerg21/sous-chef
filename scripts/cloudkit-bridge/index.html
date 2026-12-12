@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Household · Sous Chef</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <header><strong>Sous Chef</strong><span id="scope">Household</span></header>
+      <h1 id="title">Your iCloud kitchen</h1>
+      <p id="status" role="status">Open this page from Household in the Sous Chef Android app.</p>
+      <section id="setup" hidden>
+        <p>Your Apple sign-in stays in Chrome. Household changes sync both ways with this phone.</p>
+        <label><input type="checkbox" id="remember" /> Keep me signed in on this browser</label>
+        <button id="connect">Continue to Apple</button>
+      </section>
+      <div id="apple-sign-in-button"></div>
+      <div id="apple-sign-out-button"></div>
+      <section id="actions" hidden>
+        <button id="sync">Open my own kitchen</button>
+        <section id="invitation" hidden>
+          <h2>Joining a household?</h2>
+          <label for="link">Private invitation link</label>
+          <input
+            type="url"
+            id="link"
+            autocomplete="off"
+            spellcheck="false"
+            autocapitalize="none"
+            maxlength="320"
+            placeholder="Paste your invitation"
+          />
+          <button id="verify" class="secondary">Check invitation</button>
+          <div id="verified" hidden>
+            <p>
+              Joining gives this Apple Account access to the shared kitchen. Changes will sync with household
+              members.
+            </p>
+            <button id="join">Accept and sync</button>
+            <button id="open" class="secondary">I already joined</button>
+          </div>
+        </section>
+      </section>
+      <button id="cancel" class="secondary" hidden>Cancel</button>
+    </main>
+  </body>
+</html>

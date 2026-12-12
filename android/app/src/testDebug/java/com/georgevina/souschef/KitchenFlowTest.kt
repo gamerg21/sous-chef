@@ -172,6 +172,7 @@ class KitchenFlowTest {
         ui.onNodeWithContentDescription("Dismiss undo").assertDoesNotExist()
         ui.onNodeWithContentDescription("Settings").performClick()
         tap("Household")
+        ui.onNodeWithText("Connect with iCloud").assertExists()
         ui.onNodeWithText("Open CloudKit test").assertExists()
     }
 

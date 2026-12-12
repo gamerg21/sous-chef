@@ -15,6 +15,79 @@ account, or migration step. It only targets the development environment.
 An invitation joins the test Apple Account to the owner's share. In the original
 browser-only mode, the only kitchen write is creation of a new test shopping item in that share.
 
+## Direct Chrome connection
+
+**Implementation status.** Settings → Household → Connect with iCloud opens
+a Chrome Custom Tab only after site verification. The two hosts below are
+proposed deployment targets. Neither site has been provisioned as part of
+this change. Release builds disable this connection by default.
+
+| Build | Required origin | Package | CloudKit zone |
+| --- | --- | --- | --- |
+| Debug | `https://icloud-dev.souschefkitchen.app` | `com.georgevina.souschef.debug` | Development `SousChefAndroidTest` with pantry marker |
+| Opt-in release | `https://icloud.souschefkitchen.app` | `com.georgevina.souschef` | Production `Kitchen` |
+
+An owner opens an existing private kitchen. A member pastes a private
+invitation in Chrome, checks it, then explicitly accepts or opens the
+already joined kitchen. Returning members sync the previously selected
+zone. Sync runs in the foreground. An account change switches to local
+storage and retains the previous offline kitchen. A confirmed shared-zone
+removal discards that shared cache, including unsent changes. Network
+failures leave the kitchen available offline. Local-only items stay in a
+separate database. Connecting to a household never imports them.
+
+The app uses [Chrome's verified messaging channel](https://developer.chrome.com/docs/android/post-message-twa).
+It pins the source and target origin and checks the protocol, environment,
+zone, account and owner. Native messages contain kitchen data and opaque
+identifiers. The Apple session and signed asset URLs stay in Chrome.
+Remembering the Apple session is opt-in. The foreground page and the
+Android app exchange numbered fragments of up to 32,768 base64 characters.
+Each nonfinal fragment waits for a receipt. Each JSON message is limited
+to 8 MiB. Asset transfers retain the 1,500,000 byte per-photo limit.
+The browser contacts Apple directly. This path needs no loopback port,
+workstation or personal kitchen server.
+
+### Preparing a site
+
+1. Use separate dedicated HTTPS hosts. Restrict a separate CloudKit web
+   API token for each environment to the exact origin above. The localhost
+   token is only for the USB test. The web API token is public client
+   configuration. Never supply a server key, password or user session.
+2. Set `CLOUDKIT_WEB_API_TOKEN` and `ANDROID_SIGNING_SHA256` in the build
+   environment. The fingerprint is the colon-separated SHA-256 of the
+   installed APK signing certificate. For Play distribution use the app
+   signing certificate. Generate a new directory outside this repository
+   with `node scripts/cloudkit-bridge/build.mjs development /path/to/new-site`.
+   The generator accepts `production` for a separate production build.
+   It prepares files only. Keep generated settings out of source control.
+3. Serve the files at the root of the matching host. Apply the response
+   headers in `_headers`, preserve JavaScript module MIME types and serve
+   `/.well-known/assetlinks.json` directly as JSON without redirects.
+   Check that only the intended package and certificate have the
+   `delegate_permission/common.use_as_origin` relationship. Keep this
+   origin isolated from other apps, analytics and service workers.
+4. On the debug Pixel use the development zone only. Verify the Apple
+   popup, owner and invited-member reads, offline edit, resume, photo
+   transfer, account change and removal against disposable records.
+   Verify revocation from a second account. Keep production disabled
+   until live development verification and signing checks are complete.
+   The opt-in build flag is `-PsousChefCloudKit=true`.
+
+### Verification boundaries
+
+Mobile Chromium tests build both site variants with synthetic settings,
+load Apple's CloudKit JS SDK and intercept account, invitation, photo and
+database requests. They exercise the browser end of the channel with a
+simulated phone. The Pixel rejected an unverified site and stayed local.
+A separate instrumented test on the Pixel used a simulated tab and a
+fresh random SQLite household. It transferred a generated recipe photo,
+reopened offline, added a purchase, lost the write receipt and retried
+without a duplicate. The test removes its own database at the end.
+Run `./gradlew :app:connectedDebugAndroidTest` from `android/` with a
+dedicated test device. These tests leave successful Digital Asset Links
+verification, real Chrome port delivery and live hosted sign-in unverified.
+The previous Mac-backed and browser-only results are separate.
+
 ## Native Pixel and signed Mac owner test
 
 **Live result, December 12, 2026.** The native Pixel app exchanged real
@@ -246,11 +319,12 @@ conflicts, photo uploads and native Android integration need separate tests.
 ## Repeatable checks
 
 Run the unit checks from the repository root with
-`node --test scripts/cloudkit-probe/{probe,native}.test.mjs`. For the mobile browser
+`node --test scripts/cloudkit-probe/{probe,native}.test.mjs scripts/cloudkit-bridge/port.test.mjs`. For the mobile browser
 test, start `node scripts/cloudkit-probe/serve.mjs` without arguments for
 the HTTP fixture and run these commands in another
 terminal. This keeps Playwright outside the project dependency tree. The
 test downloads Apple's SDK and simulates the account and database endpoints.
+Set `CLOUDKIT_SDK` to a local copy of the SDK for offline browser tests.
 
 ```sh
 probe_tools="$(mktemp -d)"

@@ -1,0 +1,257 @@
+package com.georgevina.souschef
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.browser.customtabs.*
+import androidx.core.net.toUri
+import java.util.Base64
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+
+// Each app variant is bound to exactly one site and one CloudKit zone.
+// No URL, deep link, page message or remote property selects the environment.
+internal enum class CloudSite(val origin: String, val environment: String, val zone: String) {
+    Development("https://icloud-dev.souschefkitchen.app", "development", TEST_ZONE),
+    Production("https://icloud.souschefkitchen.app", "production", "Kitchen");
+
+    fun accepts(key: HouseholdKey) = key.environment == environment && key.zone == zone
+    companion object {
+        val current get() = if (BuildConfig.DEBUG) Development else Production
+    }
+}
+
+// Binder transactions are shared with other activities. Use small frames
+// with backpressure even for multi-megabyte photos. The writer runs on IO,
+// and callbacks on the main thread only deposit the next frame in the queue.
+internal class TabMessages(private val post: (String) -> Unit) {
+    private val queue = ArrayBlockingQueue<String>(2)
+    private var outbound = 0
+    private var inbound = 0
+    @Volatile private var failure: String? = null
+    val closed get() = failure != null
+
+    companion object {
+        private const val FRAME = 32_768
+        private const val LIMIT = 8_388_608
+    }
+
+    @Synchronized fun fail(code: String) {
+        if (closed) return
+        failure = code
+        queue.clear()
+        queue.offer("")
+    }
+
+    fun accept(frame: String) {
+        if (!closed && (frame.length > FRAME + 64 || !queue.offer(frame))) fail("INVALID_FRAME")
+    }
+
+    private fun next(wait: Long = 30): String {
+        failure?.let { throw CloudFailure(it) }
+        val frame = queue.poll(wait, TimeUnit.SECONDS) ?: throw CloudFailure("TIMEOUT")
+        failure?.let { throw CloudFailure(it) }
+        return frame
+    }
+
+    fun send(value: JSONObject) {
+        failure?.let { throw CloudFailure(it) }
+        val bytes = value.toString().toByteArray()
+        cloudCheck(bytes.size <= LIMIT, "BATCH_TOO_LARGE")
+        val data = Base64.getEncoder().encodeToString(bytes)
+        var offset = 0
+        var part = 0
+        while (offset < data.length) {
+            val end = minOf(offset + FRAME, data.length)
+            val last = end == data.length
+            post("sc1:$outbound:$part:${if (last) 1 else 0}:${data.substring(offset, end)}")
+            if (!last) cloudCheck(next() == "ok:$outbound:$part", "INVALID_FRAME")
+            offset = end
+            part++
+        }
+        outbound++
+    }
+
+    fun receive(wait: Long = 90): JSONObject {
+        val encoded = StringBuilder()
+        var part = 0
+        while (true) {
+            val frame = next(if (part == 0) wait else 30)
+            val prefix = "sc1:$inbound:$part:"
+            cloudCheck(frame.startsWith(prefix) && frame.length > prefix.length + 2, "INVALID_FRAME")
+            val flag = frame.substring(prefix.length, prefix.length + 2)
+            val data = frame.substring(prefix.length + 2)
+            cloudCheck((flag == "1:" || (flag == "0:" && data.length == FRAME)) && data.length <= FRAME &&
+                data.length % 4 == 0, "INVALID_FRAME")
+            encoded.append(data)
+            cloudCheck(encoded.length <= (LIMIT + 2) / 3 * 4, "BATCH_TOO_LARGE")
+            if (flag == "1:") break
+            post("ok:$inbound:$part")
+            part++
+        }
+        inbound++
+        val bytes = try { Base64.getDecoder().decode(encoded.toString()) }
+            catch (_: IllegalArgumentException) { throw CloudFailure("INVALID_FRAME") }
+        cloudCheck(bytes.size <= LIMIT, "BATCH_TOO_LARGE")
+        return try {
+            JSONObject(bytes.decodeToString(throwOnInvalidSequence = true))
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            throw CloudFailure("INVALID_FRAME")
+        } catch (_: org.json.JSONException) {
+            throw CloudFailure("INVALID_FRAME")
+        }
+    }
+}
+
+internal class TabExchange(
+    private val site: CloudSite,
+    private val current: HouseholdKey?,
+    private val messages: TabMessages,
+    private val disconnect: () -> Unit = {},
+) : HouseholdConnection, CloudTransport {
+    init { require(current == null || site.accepts(current)) }
+    override val environment = site.environment
+    private var sequence = 0
+    private var connected = false
+
+    fun startMessage(): String = JSONObject()
+        .put("protocol", "souschef.cloudkit.1")
+        .put("environment", environment)
+        .put("mode", when (current?.shared) { null -> "connect"; true -> "guest"; false -> "owner" })
+        .toString()
+
+    private fun response(wait: Long): JSONObject {
+        val value = messages.receive(wait)
+        cloudCheck(value.getInt("sequence") == sequence, "INVALID_FRAME")
+        connected = true
+        if (value.has("error")) throw CloudFailure(value.getString("error"))
+        return value
+    }
+
+    override fun open(): CloudGateway {
+        val hello = response(300)
+        cloudCheck(hello.getString("environment") == environment && hello.getString("zone") == site.zone,
+            "WRONG_HOUSEHOLD")
+        val account = hello.getString("account")
+        cloudCheck(account.isNotBlank() && account != "_defaultOwner", "MISSING_IDENTITY")
+        if (current != null) cloudCheck(current.account == account, "ACCOUNT_CHANGED")
+        val shared = hello.getBoolean("shared")
+        val resume = hello.getBoolean("resume")
+        val key = if (current?.shared == true) {
+            cloudCheck(shared && resume && !hello.has("owner"), "WRONG_HOUSEHOLD")
+            current
+        } else {
+            cloudCheck(!resume && (current == null || !shared), "WRONG_HOUSEHOLD")
+            val owner = hello.getString("owner")
+            cloudCheck(owner.isNotBlank() && owner != "_defaultOwner" && shared == (owner != account), "WRONG_HOUSEHOLD")
+            HouseholdKey(account, owner, site.zone, shared, environment)
+        }
+        return CloudKitGateway(key, this)
+    }
+
+    override fun request(path: String, body: JSONObject): JSONObject {
+        messages.send(JSONObject().put("sequence", ++sequence).put("path", path).put("body", body))
+        return response(120).getJSONObject("response")
+    }
+
+    override fun finish(success: Boolean) {
+        if (connected && !messages.closed) {
+            connected = false
+            messages.send(JSONObject().put("done", true).put("success", success))
+        }
+    }
+
+    override fun close() {
+        messages.fail("CANCELLED")
+        disconnect()
+    }
+}
+
+internal class CloudTab(context: Context, current: HouseholdKey?) {
+    private val app = context.applicationContext
+    private val site = CloudSite.current
+    private val origin = site.origin.toUri()
+    private val main = Handler(Looper.getMainLooper())
+    private var bound = false
+    private var verified = false
+    private var requested = false
+    private var ready = false
+    @Volatile private var session: CustomTabsSession? = null
+    private val messages = TabMessages { data ->
+        cloudCheck(session?.postMessage(data, null) == CustomTabsService.RESULT_SUCCESS, "CHANNEL_CLOSED")
+    }
+    private val exchange = TabExchange(site, current, messages) { main.post { release() } }
+    private val timeout = Runnable { if (!ready) messages.fail("SITE_UNAVAILABLE") }
+
+    private fun release() {
+        main.removeCallbacks(timeout)
+        session = null
+        if (bound) {
+            bound = false
+            app.unbindService(connection)
+        }
+    }
+
+    private val callback = object : CustomTabsCallback() {
+        override fun onRelationshipValidationResult(relation: Int, requestedOrigin: Uri, result: Boolean, extras: Bundle?) {
+            if (messages.closed || verified) return
+            if (!result || relation != CustomTabsService.RELATION_USE_AS_ORIGIN || requestedOrigin != origin) {
+                messages.fail("SITE_UNAVAILABLE")
+                return
+            }
+            verified = true
+            try {
+                val tab = CustomTabsIntent.Builder(session).setShowTitle(true).build()
+                tab.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                tab.launchUrl(app, origin.buildUpon().path("/").build())
+            } catch (_: RuntimeException) { messages.fail("BROWSER_UNAVAILABLE") }
+        }
+
+        override fun onNavigationEvent(navigationEvent: Int, extras: Bundle?) {
+            if (messages.closed || !verified || requested || navigationEvent != NAVIGATION_FINISHED) return
+            requested = true
+            if (session?.requestPostMessageChannel(origin, origin, Bundle()) != true) messages.fail("CHANNEL_CLOSED")
+        }
+
+        override fun onMessageChannelReady(extras: Bundle?) {
+            if (!requested || ready || messages.closed) return
+            ready = true
+            if (session?.postMessage(exchange.startMessage(), null) != CustomTabsService.RESULT_SUCCESS)
+                messages.fail("CHANNEL_CLOSED")
+        }
+
+        override fun onPostMessage(message: String, extras: Bundle?) {
+            if (ready) messages.accept(message)
+        }
+    }
+
+    private val connection = object : CustomTabsServiceConnection() {
+        override fun onCustomTabsServiceConnected(name: ComponentName, client: CustomTabsClient) {
+            if (messages.closed) return
+            client.warmup(0)
+            session = client.newSession(callback)
+            if (session?.validateRelationship(CustomTabsService.RELATION_USE_AS_ORIGIN, origin, null) != true)
+                messages.fail("SITE_UNAVAILABLE")
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) { messages.fail("CHANNEL_CLOSED") }
+    }
+
+    fun start(): HouseholdConnection {
+        if (!BuildConfig.CLOUD_TAB) {
+            messages.fail("SITE_UNAVAILABLE")
+            return exchange
+        }
+        main.postDelayed(timeout, 25_000)
+        bound = try {
+            CustomTabsClient.bindCustomTabsService(app, "com.android.chrome", connection)
+        } catch (_: SecurityException) { false }
+        if (!bound) messages.fail("BROWSER_UNAVAILABLE")
+        return exchange
+    }
+}

@@ -373,7 +373,11 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                         selection.select(key)
                         store.close()
                         store = db
-                        state.copy(syncStatus = if (key == null) "Local kitchen open." else "Test kitchen synced.")
+                        state.copy(syncStatus = when (key?.environment) {
+                            null -> "Local kitchen open."
+                            "development" -> "Test kitchen synced."
+                            else -> "iCloud household synced."
+                        })
                     } catch (e: Exception) {
                         db.close()
                         throw e

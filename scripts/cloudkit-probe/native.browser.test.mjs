@@ -1,5 +1,9 @@
 // Runs the actual CloudKit JS SDK, with both the Apple service and the
 // native phone endpoint intercepted. No account or test household required.
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
@@ -7,7 +11,52 @@ import { test } from "node:test";
 import { containerIdentifier, marker } from "./probe.mjs";
 const { chromium, devices } = createRequire(import.meta.url)("playwright");
 
-test("a paired browser passes the complete Apple SDK snapshot and tagged operations to Android", async (t) => {
+for (const variant of ["usb", "development", "production"])
+  test(variant + " passes the complete Apple SDK snapshot and tagged operations to Android", (t) =>
+    transfer(t, variant),
+  );
+
+async function transfer(t, variant) {
+  const hosted = variant !== "usb";
+  const production = variant === "production";
+  const environment = production ? "production" : "development";
+  const origin = !hosted
+    ? "https://localhost:8794"
+    : production
+      ? "https://icloud.souschefkitchen.app"
+      : "https://icloud-dev.souschefkitchen.app";
+  const temp = await mkdtemp(join(tmpdir(), "bridge-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const site = join(temp, "site");
+  const policy = {};
+  if (hosted) {
+    const fingerprint = Array(32).fill("AB").join(":");
+    execFileSync(
+      process.execPath,
+      [new URL("../cloudkit-bridge/build.mjs", import.meta.url).pathname, environment, site],
+      {
+        env: {
+          ...process.env,
+          ANDROID_SIGNING_SHA256: fingerprint,
+          CLOUDKIT_WEB_API_TOKEN: "synthetic-test-token",
+        },
+      },
+    );
+    const links = JSON.parse(await readFile(join(site, ".well-known/assetlinks.json"), "utf8"));
+    assert.deepEqual(links, [
+      {
+        relation: ["delegate_permission/common.use_as_origin"],
+        target: {
+          namespace: "android_app",
+          package_name: "com.georgevina.souschef" + (production ? "" : ".debug"),
+          sha256_cert_fingerprints: [fingerprint],
+        },
+      },
+    ]);
+    for (const line of (await readFile(join(site, "_headers"), "utf8")).split("\n")) {
+      if (line.includes(": ")) policy[line.split(": ")[0].trim()] = line.substring(line.indexOf(": ") + 2);
+    }
+  }
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage(devices["Pixel 7"]);
@@ -15,20 +64,20 @@ test("a paired browser passes the complete Apple SDK snapshot and tagged operati
   const errors = [];
   const calls = [];
   const messages = [];
-  const origin = "https://localhost:8794";
+
   const popup = "https://sign-in.invalid/fixture";
   const headers = {
     "access-control-allow-origin": origin,
     "access-control-allow-credentials": "true",
   };
   const zoneID = {
-    zoneName: "SousChefAndroidTest",
+    zoneName: production ? "Kitchen" : "SousChefAndroidTest",
     ownerRecordName: "test-owner",
   };
   const share = {
     zoneID,
     containerIdentifier,
-    environment: "development",
+    environment,
     databaseScope: "SHARED",
     share: { recordName: "cloudkit.zoneshare", recordType: "cloudkit.share" },
   };
@@ -41,7 +90,7 @@ test("a paired browser passes the complete Apple SDK snapshot and tagged operati
     recordChangeTag: "v1",
     fields: { checked: { type: "INT64", value: 1 } },
   };
-  const image = Buffer.from("test-image");
+  const image = Buffer.alloc(100001, 97);
   const digest = createHash("sha256").update(image).digest("hex");
   const photo = {
     type: "ASSET",
@@ -94,10 +143,15 @@ test("a paired browser passes the complete Apple SDK snapshot and tagged operati
     const url = new URL(request.url());
     if (
       url.origin === origin &&
-      ["/", "/style.css", "/app.mjs", "/native.mjs", "/probe.mjs"].includes(url.pathname)
+      ["/", "/style.css", "/app.mjs", "/native.mjs", "/probe.mjs", "/site.mjs", "/port.mjs"].includes(
+        url.pathname,
+      )
     ) {
       return route.fulfill({
-        path: new URL("." + (url.pathname === "/" ? "/index.html" : url.pathname), import.meta.url).pathname,
+        headers: policy,
+        path: hosted
+          ? join(site, url.pathname === "/" ? "index.html" : url.pathname)
+          : new URL("." + (url.pathname === "/" ? "/index.html" : url.pathname), import.meta.url).pathname,
         contentType:
           url.pathname === "/" ? "text/html" : url.pathname.endsWith(".css") ? "text/css" : "text/javascript",
       });
@@ -105,7 +159,7 @@ test("a paired browser passes the complete Apple SDK snapshot and tagged operati
     if (url.href === popup)
       return route.fulfill({
         contentType: "text/html",
-        body: '<script>opener.postMessage({ckSession:"fixture"},"https://localhost:8794");window.close()</script>',
+        body: '<script>opener.postMessage({ckSession:"fixture"},"' + origin + '");window.close()</script>',
       });
     if (url.href === "https://cdn.apple-cloudkit.com/ck/2/cloudkit.js")
       return process.env.CLOUDKIT_SDK
@@ -132,7 +186,7 @@ test("a paired browser passes the complete Apple SDK snapshot and tagged operati
         json: { singleFile: { fileChecksum: "receipt" } },
       });
     }
-    const prefix = "/database/1/" + containerIdentifier + "/development/";
+    const prefix = "/database/1/" + containerIdentifier + "/" + environment + "/";
     if (url.hostname !== "api.apple-cloudkit.com" || !url.pathname.startsWith(prefix)) {
       errors.push("Unexpected origin or path " + url.pathname);
       return route.abort();
@@ -172,7 +226,7 @@ test("a paired browser passes the complete Apple SDK snapshot and tagged operati
                     recordType: "PantryItem",
                     recordChangeTag: "v3",
                     fields: {
-                      name: { value: marker, type: "STRING" },
+                      name: { value: production ? "Peas" : marker, type: "STRING" },
                       photo,
                     },
                   },
@@ -207,18 +261,71 @@ test("a paired browser passes the complete Apple SDK snapshot and tagged operati
     }
   });
   try {
-    await page.goto(origin + "/#native=" + pair);
-    await page.fill("#token", "fixture");
-    await page.click("#start");
+    if (hosted) {
+      await page.goto(origin + "/");
+      await page.evaluate(
+        ({ environment, commands }) => {
+          const pair = (name) => {
+            const bus = new MessageChannel();
+            window.postMessage(
+              JSON.stringify({ protocol: "souschef.cloudkit.1", environment: name, mode: "connect" }),
+              location.origin,
+              [bus.port2],
+            );
+            return bus.port1;
+          };
+          window.pair = pair;
+          pair("wrong").close();
+          window.received = [];
+          window.start = () => {
+            const peer = pair(environment);
+            let input = "";
+            let parts;
+            peer.onmessage = ({ data }) => {
+              const [kind, n, p, last, chunk] = data.split(":");
+              const index = Number(n);
+              const part = Number(p);
+              function send(i) {
+                peer.postMessage(["sc1", index, i, Number(i === parts.length - 1), parts[i]].join(":"));
+              }
+              if (kind === "ok") return send(part + 1);
+              if (kind !== "sc1" || index !== window.received.length) throw Error("Unexpected message");
+              input += chunk;
+              if (last === "0") return peer.postMessage(["ok", index, part].join(":"));
+              window.received.push(JSON.parse(atob(input)));
+              input = "";
+              parts = btoa(JSON.stringify({ sequence: index + 1, ...commands[index] })).match(/.{1,32768}/g);
+              send(0);
+            };
+          };
+        },
+        { environment, commands },
+      );
+      await page.evaluate(
+        () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+      );
+      assert.equal(await page.isVisible("#connect"), false);
+      assert.equal(calls.length, 0);
+      await page.evaluate(() => window.start());
+      await page.click("#connect");
+    } else {
+      await page.goto(origin + "/#native=" + pair);
+      await page.fill("#token", "fixture");
+      await page.click("#start");
+    }
     await page.click("#apple-sign-in-button .apple-auth-button");
-    await page.fill("#invite", "https://souschefkitchen.app/join#test_fixture");
-    await page.click("#inspect");
+    await page.fill(hosted ? "#link" : "#invite", "https://souschefkitchen.app/join#test_fixture");
+    await page.click(hosted ? "#verify" : "#inspect");
     await page.click("#join");
     await page
-      .getByText(/Sync finished/)
+      .getByText(hosted ? /Kitchen synced/ : /Sync finished/)
       .first()
       .waitFor();
+    if (hosted) messages.push(...(await page.evaluate(() => window.received)));
     assert.deepEqual(errors, []);
+    assert.equal(messages[0].environment, environment);
+    assert.equal(messages[0].zone, zoneID.zoneName);
+    assert.equal(calls.filter((c) => c.path === "public/records/accept").length, 1);
     assert.equal(messages[0].account, "test-guest");
     assert.equal(messages[1].response.userRecordName, "test-guest");
     assert.equal(messages[2].response.zones[0].records[0].fields.photo.value, digest);
@@ -242,12 +349,14 @@ test("a paired browser passes the complete Apple SDK snapshot and tagged operati
   } catch (error) {
     t.diagnostic(
       JSON.stringify({
-        calls,
-        messages,
+        calls: calls.map((c) => c.path),
+        messages: hosted
+          ? await page.evaluate(() => window.received?.map((m) => m.error || m.sequence))
+          : messages.map((m) => m.error || m.sequence),
         errors,
         status: await page.textContent("#status"),
       }),
     );
     throw error;
   }
-});
+}
