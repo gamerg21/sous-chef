@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Companion servers can preview household matches and check the reviewed catalog again inside the import transaction. The existing sync receipt also covers match-only imports and interrupted replies. Added SQLite tests for stale reviews, access boundaries and preservation of existing records.
+
 - Android server kitchens offer cooking with shared stock or an offline preview. Schema 14 preserves the cook receipt token for recovery, and a confirmed update can retry its download independently. Offline depletion sends a relative deduction and preserves concurrent refills. Added Compose, migration, error recovery and disposable Pixel checks.
 
 - Self-hosted companion sync can commit a cook with a batch of pending edits. The server validates kitchen scope, planned meal, servings and recipe links, then deducts from current stock and records the shopping change count in the same SQLite transaction. The receipt digest covers the cook and retains compatibility with earlier batches.

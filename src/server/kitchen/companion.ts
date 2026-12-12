@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { v, type Infer } from "convex/values";
 import { mutation, query, type MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { getAuthUserId, getHouseholdMembership } from "./helpers";
+import { getAuthUserId, getHouseholdMembership, locationNameToId } from "./helpers";
 
 // Keep this list closed. Nested mutations still validate their own arguments
 // and permissions in the same SQLite transaction as the receipt.
@@ -48,6 +48,63 @@ export const capabilities = query({
     return { version: 1, cooking: true };
   },
 });
+
+// Match against the whole household in one read, including older outcomes
+// and meals outside any list limits. Only the pairing fields leave the server.
+async function importCatalog(ctx: MutationCtx, home: Home) {
+  const household = await ctx.db.get(home);
+  if (!household) throw new Error("Permission denied");
+  const entries: { id: string; kind: Change["kind"]; name: string; [key: string]: unknown }[] = [];
+  const locations = await ctx.db.query("kitchenLocations").withIndex("by_householdId", q => q.eq("householdId", home)).collect();
+  const names = new Map(locations.map(row => [row._id, row.name]));
+  for (const row of await ctx.db.query("inventoryItems").withIndex("by_householdId", q => q.eq("householdId", home)).collect()) {
+    const food = await ctx.db.get(row.foodItemId);
+    entries.push({ id: row._id, kind: "PantryItem", name: food?.name ?? "Unknown",
+      location: locationNameToId(names.get(row.locationId) ?? "Pantry"), unit: row.unit });
+  }
+  for (const row of await ctx.db.query("recipes").withIndex("by_householdId", q => q.eq("householdId", home)).collect())
+    entries.push({ id: row._id, kind: "Recipe", name: row.title, photo: !!row.photoUrl });
+  for (const list of await ctx.db.query("shoppingLists").withIndex("by_householdId", q => q.eq("householdId", home)).collect()) {
+    for (const row of await ctx.db.query("shoppingListItems").withIndex("by_shoppingListId", q => q.eq("shoppingListId", list._id)).collect())
+      entries.push({ id: row._id, kind: "ShoppingItem", name: row.name, checked: row.checked });
+  }
+  for (const row of await ctx.db.query("mealPlanEntries").withIndex("by_householdId_and_date", q => q.eq("householdId", home)).collect())
+    entries.push({ id: row._id, kind: "PlannedMeal", name: row.date, slot: row.slot, recipeId: row.recipeId });
+  for (const row of await ctx.db.query("pantryOutcomes").withIndex("by_householdId_and_on", q => q.eq("householdId", home)).collect())
+    entries.push({ id: row._id, kind: "PantryOutcome", name: row.name, on: row.on, outcome: row.outcome, expiresOn: row.expiresOn });
+  entries.sort((a, b) => a.id.localeCompare(b.id));
+  const revision = createHash("sha256").update(JSON.stringify([home, household.name, entries])).digest("hex");
+  return { householdId: home, name: household.name, revision, entries };
+}
+
+export const importPreview = query({
+  args: { householdId: v.id("households") },
+  handler: async (ctx, { householdId }) => {
+    await authorize(ctx, householdId);
+    return importCatalog(ctx, householdId);
+  },
+});
+
+// Import can add a missing recipe image. All other matched data belongs
+// to the destination, including nutrition shared by its existing stock.
+async function validateImport(ctx: MutationCtx, home: Home, revision: string, changes: Change[]) {
+  const catalog = await importCatalog(ctx, home);
+  if (catalog.revision !== revision) throw new Error("Import review changed");
+  const byId = new Map(catalog.entries.map(row => [row.id, row]));
+  const pantry = new Set(catalog.entries.filter(row => row.kind === "PantryItem").map(row => row.name));
+  for (const op of changes) {
+    if (op.deleted) throw new Error("Cannot delete during import");
+    if (op.remoteId !== undefined) {
+      const row = byId.get(op.remoteId);
+      if (op.kind !== "Recipe" || row?.kind !== "Recipe" || row.photo || !op.photoId ||
+          op.favorite !== undefined || Object.keys(op.fields ?? {}).length || op.recipeLocalId !== undefined)
+        throw new Error("Cannot overwrite during import");
+    }
+    if (op.kind === "ShoppingItem" && op.fields?.mergeDuplicate) throw new Error("Cannot merge during import");
+    if (op.kind === "PantryItem" && op.fields?.nutritionPer100g && pantry.has(op.fields.name))
+      throw new Error("Cannot overwrite during import");
+  }
+}
 
 // A user can belong to several kitchens. Checking membership on the item
 // alone is insufficient when the caller selected a different kitchen.
@@ -171,17 +228,18 @@ async function cookInBatch(ctx: MutationCtx, home: Home, args: Infer<typeof cook
 export const commit = mutation({
   args: {
     householdId: v.id("households"), device: v.string(), sequence: v.number(),
-    changes: v.array(change), cook: v.optional(cook), settle: v.optional(v.boolean()),
+    changes: v.array(change), cook: v.optional(cook), importRevision: v.optional(v.string()), settle: v.optional(v.boolean()),
   },
-  handler: async (ctx, { householdId, device, sequence, changes, cook, settle }) => {
+  handler: async (ctx, { householdId, device, sequence, changes, cook, importRevision, settle }) => {
     const userId = await authorize(ctx, householdId);
     if (!uuid.test(device) || !Number.isSafeInteger(sequence) || sequence < 1 ||
-        (!changes.length && !cook) || changes.length > 200 || new Set(changes.map(c => c.localId)).size !== changes.length)
+        (importRevision !== undefined && (cook || !/^[a-f0-9]{64}$/.test(importRevision))) ||
+        (!changes.length && !cook && !importRevision) || changes.length > 200 || new Set(changes.map(c => c.localId)).size !== changes.length)
       throw new Error("Invalid sync batch");
     const previous = await ctx.db.query("companionReceipts").withIndex("by_household_user_device", q =>
       q.eq("householdId", householdId).eq("userId", userId).eq("device", device)).unique();
     // Preserve the digest of outstanding requests from clients without cooking.
-    const digest = createHash("sha256").update(JSON.stringify(cook ? [changes, cook] : changes)).digest("hex");
+    const digest = createHash("sha256").update(JSON.stringify(importRevision ? [changes, importRevision] : cook ? [changes, cook] : changes)).digest("hex");
     if (previous?.sequence === sequence) {
       if (previous.digest !== digest) throw new Error("Different sync batch");
       return { device, sequence, householdId, applied: previous.applied, results: previous.results,
@@ -190,6 +248,7 @@ export const commit = mutation({
     if (sequence !== (previous?.sequence ?? 0) + 1) throw new Error("Unexpected sync sequence");
     // After an interrupted upload, settle returns the committed receipt or
     // closes this sequence without writing. A late original cannot run again.
+    if (importRevision && !settle) await validateImport(ctx, householdId, importRevision, changes);
     const results: Result[] = [];
     const recipes = new Map<string, string>();
     if (!settle) for (const op of changes) results.push(await apply(ctx, householdId, op, recipes));

@@ -139,3 +139,31 @@ test('cook references created in the same batch, validate household scope and se
   expect((await client.mutation(api.companion.commit, late)).applied).toBe(false);
   expect(await remaining()).toBe(200);
 });
+
+test('import reviews cover matching fields, stale writes roll back, old receipts still settle', async () => {
+  const { client, batch, remaining, edit } = await setup();
+  const args = { householdId: batch.householdId };
+  const preview = await client.query(api.companion.importPreview, args);
+  expect(preview.entries).toEqual([{ kind: 'PantryItem', id: edit.remoteId, name: 'Oats', unit: 'g', location: 'pantry' }]);
+  const add = { kind: 'ShoppingItem' as const, localId: randomUUID(), fields: { name: 'Oranges' } };
+  const request = { ...batch, changes: [add], importRevision: preview.revision };
+  for (const blocked of [edit, { ...edit, deleted: true }, { ...add, localId: randomUUID(), fields: { ...add.fields, mergeDuplicate: true } },
+    { kind: 'PantryItem' as const, localId: randomUUID(), fields: { name: 'Oats', locationId: 'fridge', quantity: 10, unit: 'g', nutritionPer100g: { proteinG: 11 } } }]) {
+    await expect(client.mutation(api.companion.commit, { ...request, changes: [add, blocked] })).rejects.toThrow('during import');
+  }
+  const first = await client.mutation(api.companion.commit, request);
+  expect(await client.mutation(api.companion.commit, { ...request, settle: true })).toEqual(first);
+  await expect(client.mutation(api.companion.commit, { ...request, device: randomUUID() })).rejects.toThrow('Import review changed');
+  expect((await client.query(api.shoppingList.get, args)).items).toHaveLength(1);
+  expect(await remaining()).toBe(500);
+});
+
+test('import preview and revision are scoped to one authorized kitchen', async () => {
+  const { client, batch, other, t } = await setup();
+  const preview = await client.query(api.companion.importPreview, { householdId: other });
+  expect(preview.entries).toHaveLength(0);
+  await expect(t.query(api.companion.importPreview, { householdId: other })).rejects.toThrow();
+  const request = { ...batch, changes: [], importRevision: preview.revision };
+  await expect(client.mutation(api.companion.commit, request)).rejects.toThrow('Import review changed');
+  expect((await client.mutation(api.companion.commit, { ...request, settle: true })).applied).toBe(false);
+});
