@@ -9,16 +9,26 @@ import org.json.JSONObject
 // Keep the last selected cache for offline use. Never persist browser session
 // information, the invitation, or an Apple token alongside a kitchen.
 internal class KitchenSelection(context: Context) {
+    private val app = context.applicationContext
     private val file = AtomicFile(File(context.noBackupFilesDir, "selected-kitchen"))
 
-    fun current(): HouseholdKey? {
+    fun current(): HouseholdKey? = synchronized(KitchenWidgets) { readSelection() }
+
+    private fun readSelection(): HouseholdKey? {
         if (!file.baseFile.exists()) return null
         val value = JSONObject(String(file.readFully(), Charsets.UTF_8))
         return HouseholdKey(value.getString("account"), value.getString("owner"), value.getString("zone"),
             value.getBoolean("shared"), value.getString("environment"))
     }
 
-    fun select(key: HouseholdKey?) {
+    fun select(key: HouseholdKey?) = synchronized(KitchenWidgets) {
+        writeSelection(key)
+        // Replace the previous kitchen immediately, before any network finish
+        // callback, even if the view model is closed during that callback.
+        KitchenWidgets.refresh(app)
+    }
+
+    private fun writeSelection(key: HouseholdKey?) {
         if (key == null) {
             file.delete()
             return

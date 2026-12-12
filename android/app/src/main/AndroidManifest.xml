@@ -16,6 +16,24 @@
             android:authorities="${applicationId}.camera" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/camera_paths"/>
         </provider>
+        <receiver android:name=".ShoppingWidget" android:label="@string/widget_shopping" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_shopping"/>
+        </receiver>
+        <receiver android:name=".ExpiryWidget" android:label="@string/widget_expiry" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_expiry"/>
+        </receiver>
+        <receiver android:name=".TonightWidget" android:label="@string/widget_tonight" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_tonight"/>
+        </receiver>
         <receiver android:name=".TimerReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
@@ -34,7 +52,14 @@
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="souschef" android:host="plan"/>
+                <data android:scheme="souschef"/>
+                <data android:host="pantry"/>
+                <data android:host="recipes"/>
+                <data android:host="cook"/>
+                <data android:host="shopping"/>
+                <data android:host="community"/>
+                <data android:host="plan"/>
+                <data android:host="recipe"/>
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>

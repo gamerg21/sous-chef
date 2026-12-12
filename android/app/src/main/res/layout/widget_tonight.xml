@@ -1,0 +1,45 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="horizontal" android:gravity="center_vertical" android:padding="12dp"
+    android:background="@drawable/widget_shell">
+    <ImageView android:id="@+id/widget_photo" android:layout_width="94dp"
+        android:layout_height="94dp" android:layout_marginEnd="12dp" android:visibility="gone"
+        android:background="@drawable/widget_photo" android:scaleType="centerCrop"
+        android:importantForAccessibility="no"/>
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+        android:orientation="vertical">
+        <LinearLayout android:id="@+id/widget_header" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+            <ImageView android:layout_width="17dp" android:layout_height="17dp"
+                android:id="@+id/widget_slot" android:src="@drawable/widget_night" android:tint="@color/widget_brand"
+                android:importantForAccessibility="no"/>
+            <TextView android:id="@+id/widget_heading" android:layout_width="0dp"
+                android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="6dp"
+                android:textColor="@color/widget_brand" android:textSize="12sp" android:textStyle="bold"
+                android:textAllCaps="true" android:maxLines="1" android:ellipsize="end"
+                android:text="@string/widget_tonight"/>
+            <ImageView android:id="@+id/widget_thumb" android:layout_width="32dp"
+                android:layout_height="32dp" android:background="@drawable/widget_photo"
+                android:visibility="gone" android:scaleType="centerCrop" android:importantForAccessibility="no"/>
+        </LinearLayout>
+        <TextView android:id="@+id/widget_title" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="4dp" android:maxLines="2"
+            android:ellipsize="end" android:textStyle="bold" android:textColor="@color/widget_fg"
+            android:textSize="17sp" android:visibility="gone"/>
+        <TextView android:id="@+id/widget_summary" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="@string/widget_open"
+            android:textSize="14sp" android:textColor="@color/widget_muted" android:maxLines="3" android:ellipsize="end"/>
+        <LinearLayout android:id="@+id/widget_actions" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical"
+            android:visibility="gone">
+            <TextView android:id="@+id/widget_status" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:textSize="13sp" android:textStyle="bold"
+                android:textColor="@color/widget_brand" android:ellipsize="end" android:maxLines="1"/>
+            <TextView android:id="@+id/widget_recipe" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:paddingVertical="9dp"
+                android:text="@string/widget_recipe" android:textSize="13sp" android:textStyle="bold"
+                android:background="@drawable/widget_pill" android:textColor="@color/widget_brand"
+                android:visibility="gone"/>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

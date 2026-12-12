@@ -1,0 +1,9 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:initialLayout="@layout/widget_shopping"
+    android:previewLayout="@layout/preview_shopping"
+    android:description="@string/widget_shopping_description"
+    android:minWidth="125dp" android:minHeight="110dp"
+    android:targetCellWidth="2" android:targetCellHeight="2"
+    android:minResizeWidth="110dp" android:minResizeHeight="48dp"
+    android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
+    android:updatePeriodMillis="0"/>

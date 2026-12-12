@@ -335,6 +335,44 @@ class KitchenFlowTest {
         ready()
     }
 
+    @Test fun widgetLinksOpenMatchingFiltersAndRejectStaleRecipeScope() {
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val recipe = Recipe(title = "Shortcut soup", ingredients = listOf(Ingredient("Peas")))
+        val food = Food(name = "Peas", expires = java.time.LocalDate.now().plusDays(1))
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        fun open(link: KitchenLink, id: String? = null, scope: String = "local") {
+            ui.runOnIdle {
+                androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(
+                    ui.activity, link.intent(ui.activity, id).putExtra(KitchenRequest.SCOPE, scope))
+            }
+            ui.waitForIdle()
+        }
+        ui.runOnIdle { kitchen.saveRecipe(recipe) }
+        ready()
+        ui.runOnIdle { kitchen.save(food) }
+        ready()
+        open(KitchenLink.UseSoon)
+        ui.onNodeWithText("Use soon · 1").assertIsSelected()
+        open(KitchenLink.UseItUp)
+        await("Uses food that expires soon")
+        open(KitchenLink.Shopping)
+        await("What do you need?")
+        open(KitchenLink.Recipe, recipe.id, "former-kitchen")
+        await("What do you need?")
+        open(KitchenLink.Recipe, recipe.id)
+        ui.onNodeWithContentDescription("Back to recipes").assertExists()
+        open(KitchenLink.AddShopping)
+        ui.onNodeWithText("Food name").performTextInput("Draft")
+        open(KitchenLink.Import)
+        ui.onNodeWithText("Draft").assertExists()
+        tap("Cancel")
+        await("Recipe text")
+        ui.runOnIdle { kitchen.removeRecipe(kitchen.state.value.recipes.single { it.id == recipe.id }) {} }
+        ready()
+        ui.runOnIdle { kitchen.delete(food) }
+        ready()
+    }
+
     @Test fun phonePlanPreservesDraftUntilDismissedAndPickerAddsToChosenWeek() {
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
         val recipe = Recipe(title = "Picker demo", servings = 3)
@@ -349,7 +387,7 @@ class KitchenFlowTest {
                 android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri)))
         }
         link("souschef://plan?add=1")
-        assertEquals(false, kitchen.planRequest.value)
+        assertEquals(null, kitchen.navigation.value)
         link("souschef://plan")
         ui.onNodeWithText("Keep draft").assertExists()
         tap("Cancel")

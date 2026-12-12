@@ -37,7 +37,6 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 class MainActivity : ComponentActivity() {
-    private var expiryRequest by mutableStateOf(false)
     private var timerRequest by mutableStateOf<String?>(null)
 
     private val kitchen by viewModels<Kitchen>()
@@ -48,8 +47,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receive(intent: Intent) {
-        if (intent.action == Intent.ACTION_VIEW && intent.dataString in setOf("souschef://plan", "souschef://plan/")) {
-            kitchen.planRequest.value = true
+        KitchenRequest.from(intent)?.let {
+            if (it.destination != KitchenLink.Cooking || kitchen.state.value.session?.showing != true)
+                kitchen.navigation.value = it
         }
         if (intent.action == Intent.ACTION_SEND) {
             val text = intent.recipeInput()
@@ -61,7 +61,6 @@ class MainActivity : ComponentActivity() {
                 else -> incoming.add(text)
             }
         }
-        if (intent.action == ExpiryAlerts.OPEN) expiryRequest = true
         if (intent.action == TimerAlerts.OPEN) {
             timerRequest = intent.getStringExtra(TimerAlerts.TIMER_ID)
             intent.removeExtra(TimerAlerts.TIMER_ID)
@@ -95,7 +94,7 @@ class MainActivity : ComponentActivity() {
                     timerRequest = null
                 }
             }
-            SousChef(kitchen, expiryRequest) { expiryRequest = false }
+            SousChef(kitchen)
         }
     }
 }
@@ -103,7 +102,7 @@ class MainActivity : ComponentActivity() {
 private enum class Page { Pantry, Recipes, Cook, Shopping, Community }
 
 @Composable
-fun SousChef(kitchen: Kitchen = viewModel(), expiry: Boolean = false, consumed: () -> Unit = {}) {
+fun SousChef(kitchen: Kitchen = viewModel()) {
     val colors = if (isSystemInDarkTheme()) darkColorScheme(
         primary = Color(0xFF88DFB5), inversePrimary = Color(0xFF006A47), onPrimary = Color(0xFF003923),
         primaryContainer = Color(0xFF15523D), onPrimaryContainer = Color(0xFFC2F5D9),
@@ -134,7 +133,7 @@ fun SousChef(kitchen: Kitchen = viewModel(), expiry: Boolean = false, consumed: 
                 MaterialTheme(colorScheme = colors) { CookMode(current, cooking, state, kitchen) }
             } else {
                 // Opening a timer while editing must not discard a draft.
-                saved.SaveableStateProvider("kitchen") { KitchenScreens(kitchen, state, colors, settings, expiry, consumed) }
+                saved.SaveableStateProvider("kitchen") { KitchenScreens(kitchen, state, colors, settings) }
             }
         }
     }
@@ -142,10 +141,11 @@ fun SousChef(kitchen: Kitchen = viewModel(), expiry: Boolean = false, consumed: 
 
 @Composable
 private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorScheme,
-                           settings: PantrySettings, expiry: Boolean, consumed: () -> Unit) {
+                           settings: PantrySettings) {
     var page by rememberSaveable { mutableStateOf(Page.Pantry) }
     var recipeId by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
+    var useItUp by rememberSaveable { mutableStateOf(false) }
     var planning by rememberSaveable { mutableStateOf(false) }
     var importing by rememberSaveable { mutableStateOf<RecipeInput?>(null) }
     var writing by rememberSaveable { mutableStateOf(false) }
@@ -186,15 +186,46 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             }
             return@MaterialTheme
         }
+        // Defer external navigation while a draft, purchase review, settings
+        // or a kitchen exchange is open. A link never writes a kitchen row.
+        val request = kitchen.navigation.value
+        if (request != null && !state.busy && !state.error && state.placement != null &&
+            editing == null && !reviewing && !showSettings && !writing && importing == null) {
+            LaunchedEffect(request) {
+                kitchen.navigation.value = null
+                if (request.kitchen != null && request.kitchen != state.selected) return@LaunchedEffect
+                val target = request.destination
+                query = ""
+                filter = null
+                soon = target == KitchenLink.UseSoon
+                useItUp = target == KitchenLink.UseItUp
+                glance = false
+                planning = target == KitchenLink.Plan && layout == CookLayout.Single
+                recipeId = request.recipeId?.let { id -> state.recipes.find { it.id.equals(id, true) }?.id }
+                page = when (target) {
+                    KitchenLink.Pantry, KitchenLink.UseSoon -> Page.Pantry
+                    KitchenLink.Shopping, KitchenLink.AddShopping -> Page.Shopping
+                    KitchenLink.Community -> Page.Community
+                    KitchenLink.Cook, KitchenLink.Cooking, KitchenLink.UseItUp, KitchenLink.Plan -> Page.Cook
+                    KitchenLink.Recipes, KitchenLink.Recipe, KitchenLink.Import -> Page.Recipes
+                }
+                when (target) {
+                    KitchenLink.Cooking -> state.session?.takeIf { it.active(System.currentTimeMillis()) }
+                        ?.let { kitchen.session(it.copy(showing = true)) }
+                    KitchenLink.AddShopping -> editing = "new"
+                    KitchenLink.Import -> importing = RecipeInput.Text
+                    else -> Unit
+                }
+            }
+        }
         val besideLibrary = (page == Page.Recipes || page == Page.Cook) && !planning && layout == CookLayout.Beside && !state.error
         if (recipe != null && !besideLibrary) {
             RecipeDetail(recipe, state, kitchen, { recipeId = null }, { writing = true })
             return@MaterialTheme
         }
         if (planning && state.placement != null) {
-            LaunchedEffect(kitchen.planRequest.value) { kitchen.planRequest.value = false }
             tabs.SaveableStateProvider("planner") {
-                CookPlanner(state, today, settings.days, kitchen, layout, full = true, plan = {},
+                CookPlanner(state, today, settings.days, kitchen, layout, useItUp, { useItUp = it }, full = true, plan = {},
                     close = { planning = false }, selected = null, back = {}, editRecipe = {}) { recipeId = it.id }
             }
             return@MaterialTheme
@@ -225,26 +256,6 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         if (showSettings) {
             KitchenSettings(kitchen, state, settings) { showSettings = false }
             return@MaterialTheme
-        }
-        LaunchedEffect(kitchen.planRequest.value, state.placement) {
-            if (kitchen.planRequest.value && state.placement != null) {
-                kitchen.planRequest.value = false
-                page = Page.Cook
-                planning = layout == CookLayout.Single
-                glance = false
-                recipeId = null
-            }
-        }
-        LaunchedEffect(expiry) {
-            if (expiry) {
-                page = Page.Pantry
-                query = ""
-                filter = null
-                soon = true
-                glance = false
-                recipeId = null
-                consumed()
-            }
         }
         val wide = androidx.compose.ui.platform.LocalConfiguration.current.let {
             it.screenWidthDp >= 700 && it.screenHeightDp >= 500
@@ -325,7 +336,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         }
                     } else if (page == Page.Cook) {
                         tabs.SaveableStateProvider("cook") {
-                            CookPlanner(state, today, settings.days, kitchen, layout, full = false,
+                            CookPlanner(state, today, settings.days, kitchen, layout, useItUp, { useItUp = it }, full = false,
                                 plan = { planning = true }, close = {}, selected = recipe, back = { recipeId = null },
                                 editRecipe = { writing = true }) { recipeId = it.id }
                         }

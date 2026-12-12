@@ -1,0 +1,9 @@
+<resources>
+    <color name="widget_bg">#19221D</color>
+    <color name="widget_fg">#F1F7EF</color>
+    <color name="widget_muted">#C3CFC6</color>
+    <color name="widget_brand">#88DFB5</color>
+    <color name="widget_wash">#15523D</color>
+    <color name="widget_soon">#FFC284</color>
+    <color name="widget_expired">#FFB4AB</color>
+</resources>

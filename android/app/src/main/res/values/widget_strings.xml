@@ -1,0 +1,19 @@
+<resources>
+    <string name="widget_shopping">Shopping List</string>
+    <string name="widget_shopping_description">See what’s left to buy.</string>
+    <string name="widget_expiry">Use Soon</string>
+    <string name="widget_expiry_description">See which foods will expire next.</string>
+    <string name="widget_tonight">Tonight’s Meal</string>
+    <string name="widget_tonight_description">See what’s planned and whether the pantry is ready.</string>
+    <string name="widget_open">Open Sous Chef</string>
+    <string name="widget_recipe">Recipe</string>
+    <string name="preview_shopping_label">Shopping</string>
+    <string name="preview_shopping_title">4</string>
+    <string name="preview_shopping_detail">Milk, Eggs, Lemons</string>
+    <string name="preview_expiry_label">Use soon</string>
+    <string name="preview_expiry_title">Spinach</string>
+    <string name="preview_expiry_detail">Today</string>
+    <string name="preview_tonight_label">Tonight</string>
+    <string name="preview_tonight_title">Lemon chicken</string>
+    <string name="preview_tonight_detail">Missing 1</string>
+</resources>

@@ -145,8 +145,11 @@ internal fun SQLiteDatabase.addMealPlanning() {
         cookedAt INTEGER, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL)""")
 }
 
-internal fun KitchenStore.meals() = readableDatabase.rawQuery(
-    "SELECT id,recipeId,day,slot,servings,note,cookedAt,createdAt,updatedAt FROM meals ORDER BY day,createdAt,id", null
+internal fun KitchenStore.meals() = readableDatabase.mealRows()
+
+internal fun SQLiteDatabase.mealRows(day: LocalDate? = null) = rawQuery(
+    "SELECT id,recipeId,day,slot,servings,note,cookedAt,createdAt,updatedAt FROM meals" +
+        (if (day != null) " WHERE day=?" else "") + " ORDER BY day,createdAt,id", day?.let { arrayOf(it.toString()) }
 ).use { cursor ->
     buildList {
         while (cursor.moveToNext()) add(PlannedMeal(cursor.getString(1), LocalDate.parse(cursor.getString(2)),

@@ -46,6 +46,22 @@ data class Food(
         quantity = if (quantity.signum() > 0) quantity else BigDecimal.ONE, createdAt = System.currentTimeMillis())
 }
 
+internal fun SQLiteDatabase.foodRows(): List<Food> = rawQuery(
+    """SELECT id,name,quantity,unit,place,expires,shopping,checked,recipeId,unspecified,note,createdAt,brand,category,barcode,source,photo,nutritionJSON,foodFactsJSON FROM food
+       ORDER BY checked, expires IS NULL, expires, name COLLATE NOCASE, id""", null
+).use { cursor ->
+    buildList {
+        while (cursor.moveToNext()) add(Food(
+            cursor.getString(0), cursor.getString(1), cursor.getString(2).toBigDecimal(),
+            cursor.getString(3), Place.valueOf(cursor.getString(4)),
+            cursor.getString(5)?.let(LocalDate::parse), cursor.getInt(6) == 1, cursor.getInt(7) == 1,
+            cursor.getString(8), cursor.getInt(9) == 1, cursor.getString(10), cursor.getLong(11),
+            cursor.getString(12), cursor.getString(13), cursor.getString(14), cursor.getString(15), cursor.getString(16),
+            cursor.getString(17), cursor.getString(18)
+        ))
+    }
+}
+
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
 internal class KitchenStore(context: Context, val household: HouseholdKey? = null,
                             val deletions: DeletionHistory = DeletionHistory(household)) :
@@ -93,21 +109,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
         execSQL("ALTER TABLE food ADD COLUMN foodFactsJSON TEXT")
     }
 
-    fun items(): List<Food> = readableDatabase.rawQuery(
-        """SELECT id,name,quantity,unit,place,expires,shopping,checked,recipeId,unspecified,note,createdAt,brand,category,barcode,source,photo,nutritionJSON,foodFactsJSON FROM food
-           ORDER BY checked, expires IS NULL, expires, name COLLATE NOCASE, id""", null
-    ).use { cursor ->
-        buildList {
-            while (cursor.moveToNext()) add(Food(
-                cursor.getString(0), cursor.getString(1), cursor.getString(2).toBigDecimal(),
-                cursor.getString(3), Place.valueOf(cursor.getString(4)),
-                cursor.getString(5)?.let(LocalDate::parse), cursor.getInt(6) == 1, cursor.getInt(7) == 1,
-                cursor.getString(8), cursor.getInt(9) == 1, cursor.getString(10), cursor.getLong(11),
-                cursor.getString(12), cursor.getString(13), cursor.getString(14), cursor.getString(15), cursor.getString(16),
-                cursor.getString(17), cursor.getString(18)
-            ))
-        }
-    }
+    fun items(): List<Food> = readableDatabase.foodRows()
 
     fun save(item: Food) {
         require(item.name.isNotBlank() && item.quantity.signum() >= 0)
@@ -195,9 +197,9 @@ data class KitchenState(
 )
 
 class Kitchen(application: Application) : AndroidViewModel(application) {
+    internal val navigation = androidx.compose.runtime.mutableStateOf<KitchenRequest?>(null)
     // Keep uncommitted incoming intents through activity recreation. Once
     // accepted, the kitchen's SQLite inbox owns the text until review.
-    internal val planRequest = androidx.compose.runtime.mutableStateOf(false)
     internal val incomingRecipes = androidx.compose.runtime.mutableStateListOf<String>()
     internal val setup = FirstLaunch(application)
     internal val undo = UndoPreferences(application)
@@ -208,6 +210,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     val state = mutable.asStateFlow()
 
     init {
+        viewModelScope.launch(Dispatchers.IO) { KitchenShortcuts.register(application) }
         change {
             // Only restore a session with meaningful progress. A completed
             // pantry update must never become another editable cook on launch.
@@ -216,7 +219,10 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     }
 
     internal fun refreshExpiry() {
-        viewModelScope.launch(Dispatchers.IO) { ExpiryAlerts.sync(getApplication()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            ExpiryAlerts.sync(getApplication())
+            KitchenWidgets.refresh(getApplication())
+        }
     }
 
     internal fun refreshTimers() {
@@ -328,6 +334,10 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                     if (before.placement == null || before.session?.timers != after.session?.timers)
                         TimerAlerts.sync(getApplication())
                     if (before.items != after.items) ExpiryAlerts.sync(getApplication())
+                    if (before.placement == null || before.items != after.items ||
+                        before.recipes != after.recipes || before.meals != after.meals) {
+                        KitchenWidgets.refresh(getApplication())
+                    }
                     after
                 }
                 onSuccess()

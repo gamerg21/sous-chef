@@ -17,7 +17,7 @@ requires a provisioned site and live verification.
 | Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | AI recategorization and physical folding layout checks |
 | Community | Anonymous public feed, search, tags, sorting, pagination, cook profiles, tips in detail, local matching and saving, block and hide, custom HTTPS service | Account access, publishing, full tips, social actions, profile editing, reporting, moderation and updates |
 | Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer and a gated Chrome Custom Tab connection | Hosted verification and live native guest sign-in, production authentication, background delivery, roles, share management, server connection and migration |
-| Platform integrations | Android share sheet for recipe text, native date picker, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications and daily expiry reminders | Physical camera, gallery and reminder delivery verification, widgets, shortcuts, app links, voice actions and background refresh |
+| Platform integrations | Android share sheet for recipe text, native date picker, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four launcher shortcuts and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen equivalents, voice actions and background household refresh |
 
 ## Evidence and boundaries
 
@@ -233,6 +233,29 @@ requires a provisioned site and live verification.
   showed the shortage covered. Shopping had one four-cup entry and Cook
   requested four cups. Searching and then dragging onto next week’s Sunday
   lunch created two meals in one slot. The local test rows were removed.
+- Android builds Shopping List, Use Soon and Tonight’s Meal from the active
+  SQLite cache in read-only mode. [WidgetTests](../ios/SousChefTests/WidgetTests.swift)
+  provides reference cases for dates, amounts and open groceries. Android
+  recomputes the current day from local dates at refresh time. A non-waking
+  alarm targets 11 AM, 4 PM and midnight. Views refresh on edits, settings,
+  app resume, clock changes, restart and kitchen selection. Tests cover
+  deleting a cache, changing kitchens and reusing an existing view without
+  leaving names, a photo or a stale recipe action in it.
+- Android handles `souschef://` links for pantry, pantry/use-soon, shopping,
+  recipes, recipe/UUID, cook, cook/use-it-up, cook/now, plan and community.
+  Android also supports shopping/add and recipes/import. Only the active
+  kitchen can resolve a widget recipe. Launcher actions open editors or
+  filtered views. Spoken queries and background writes from iOS App Intents
+  still need Android equivalents.
+- On the Pixel, [WidgetHostTest](../android/app/src/androidTest/java/com/georgevina/souschef/WidgetHostTest.kt)
+  loaded all three installed providers into Android’s native widget host
+  with a disposable database. It checked compact and wide content and
+  clearing the old view. The device registered four dynamic shortcuts.
+  Opening Import recipe while entering a grocery preserved the draft and
+  opened the importer after cancellation. Plan, shopping, pantry and cook
+  links opened their destinations. Tests exercised the tap intents separately.
+  The Pixel launcher was left unchanged. Actual pinned widget updates and
+  overnight delivery remain unverified.
 - The browser test used two accounts in a development zone. Whether a newly
   created web-only Apple Account can join remains unverified. Keep production
   households separate from development and local fixtures.

@@ -132,7 +132,7 @@ internal object TimerAlerts {
 class TimerReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            ExpiryAlerts.TICK, Intent.ACTION_TIMEZONE_CHANGED,
+            KitchenWidgets.TICK, ExpiryAlerts.TICK, Intent.ACTION_TIMEZONE_CHANGED,
             TimerAlerts.TICK, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIME_CHANGED, AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> Unit
             else -> return
@@ -140,6 +140,9 @@ class TimerReceiver : BroadcastReceiver() {
         val result = goAsync()
         thread(name = "Cook timer alerts") {
             try {
+                if (intent.action != TimerAlerts.TICK && intent.action != ExpiryAlerts.TICK)
+                    KitchenWidgets.refresh(context.applicationContext)
+                if (intent.action == KitchenWidgets.TICK) return@thread
                 if (intent.action != ExpiryAlerts.TICK) TimerAlerts.sync(context.applicationContext)
                 if (intent.action != TimerAlerts.TICK)
                     ExpiryAlerts.sync(context.applicationContext, intent.action == ExpiryAlerts.TICK)

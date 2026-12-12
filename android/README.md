@@ -147,6 +147,28 @@ Uninstalling deletes the local kitchen.
 
 See [Android parity](../docs/ANDROID_PARITY.md) for test coverage and outstanding features.
 
+## Home screen
+
+Long press the Sous Chef icon after opening the app to find **Add groceries**,
+**Use soon**, **Use it up** and **Import recipe**. Launchers decide how many
+shortcuts to show. The add and import actions open editors for review.
+
+Choose **Widgets → Sous Chef** in the home screen widget picker. Resize a
+widget to see more detail. The widgets follow the kitchen open on this phone.
+
+- **Shopping List** counts unchecked items and lists the oldest first.
+  Tap to open Shopping.
+- **Use Soon** follows the expiry window in Settings. Tap to open Pantry
+  with that filter. A wide widget includes storage locations.
+- **Tonight’s Meal** shows an uncooked meal for today, preferring dinner.
+  Missing ingredients use the planned portions. Tap to open the plan.
+  A wide widget also offers a link to the saved recipe.
+
+Changes to the active kitchen refresh these views. Android may delay the
+scheduled refresh at a meal boundary or midnight while the phone sleeps.
+Opening the app refreshes the widgets again. Widgets use the saved local
+data, including offline edits. They do not contact iCloud.
+
 ## Build and check
 
 Open this directory in Android Studio or use JDK 17, Android SDK platform 35,

@@ -21,9 +21,9 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
 @Composable
-internal fun CookList(state: KitchenState, today: LocalDate, days: Int, plan: (() -> Unit)?,
+internal fun CookList(state: KitchenState, today: LocalDate, days: Int, soonOnly: Boolean, setSoon: (Boolean) -> Unit,
+                      plan: (() -> Unit)?,
                       drag: PlanDrag?, cook: (PlannedMeal) -> Unit, open: (Recipe) -> Unit) {
-    var soonOnly by rememberSaveable { mutableStateOf(false) }
     val ranked = remember(state.recipes, state.items, today, days) {
         state.suggestions(today, days).sortedWith(compareBy<Suggestion> { it.plan.missing.size }
             .thenByDescending { it.uses }
@@ -66,7 +66,7 @@ internal fun CookList(state: KitchenState, today: LocalDate, days: Int, plan: ((
             val ready = ranked.count { it.plan.missing.isEmpty() }
             InfoPanel(prompt, "$ready of ${ranked.size} ready · ${usingUp.size} use food expiring within " +
                 "$days ${if (days == 1) "day" else "days"}.")
-            FilterChip(soonOnly, { soonOnly = !soonOnly }, { Text("Use it up") })
+            FilterChip(soonOnly, { setSoon(!soonOnly) }, { Text("Use it up") })
             if (soonOnly && usingUp.isEmpty()) Text("No recipes use food expiring soon.")
         }
         for ((title, rows) in sections) {

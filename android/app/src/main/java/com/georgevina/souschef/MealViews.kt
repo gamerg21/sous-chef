@@ -92,7 +92,8 @@ internal fun MealEditor(recipe: Recipe?, day: LocalDate, meal: PlannedMeal?, sta
 
 @Composable
 internal fun CookPlanner(state: KitchenState, today: LocalDate, days: Int, kitchen: Kitchen,
-                         layout: CookLayout, full: Boolean, plan: () -> Unit, close: () -> Unit,
+                         layout: CookLayout, useItUp: Boolean, setUseItUp: (Boolean) -> Unit,
+                         full: Boolean, plan: () -> Unit, close: () -> Unit,
                          selected: Recipe?, back: () -> Unit, editRecipe: () -> Unit, open: (Recipe) -> Unit) {
     val context = LocalContext.current
     var first by rememberSaveable { mutableLongStateOf(MealPlanner.start(today).toEpochDay()) }
@@ -201,13 +202,13 @@ internal fun CookPlanner(state: KitchenState, today: LocalDate, days: Int, kitch
             }
         }
     } else if (layout == CookLayout.Single) {
-        CookList(state, today, days, plan, null, ::cook, open)
+        CookList(state, today, days, useItUp, setUseItUp, plan, null, ::cook, open)
     } else {
         PlanDragArea(drag, scroll, state, ::hold, ::drop) {
             GlancePanes(layout, false, {}, insights = {
                 Column { navigation(); timeline() }
             }, main = {
-                if (selected == null) CookList(state, today, days, null, drag, ::cook, open)
+                if (selected == null) CookList(state, today, days, useItUp, setUseItUp, null, drag, ::cook, open)
                 else key(selected.id) { RecipeDetail(selected, state, kitchen, back, editRecipe) }
             })
         }
