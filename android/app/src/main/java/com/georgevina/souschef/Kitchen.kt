@@ -256,8 +256,9 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     internal fun week(start: LocalDate, state: KitchenState) =
         MealPlanner.shortages(start, state.meals, state.recipes, state.items, store.planner)
 
-    fun shopWeek(start: LocalDate) = change {
-        addWeek(start, requireNotNull(mutable.value.placement))
+    fun shopWeek(start: LocalDate, done: (Int) -> Unit = {}) {
+        var count = 0
+        change({ done(count) }) { count = addWeek(start, requireNotNull(mutable.value.placement)) }
     }
 
     fun reload() = change {}

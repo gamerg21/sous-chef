@@ -4,7 +4,6 @@ import androidx.core.database.sqlite.transaction
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
-import java.time.YearMonth
 
 internal val categories = listOf("Produce", "Dairy", "Meat & Seafood", "Pantry", "Frozen", "Bakery",
     "Beverages", "Canned Goods", "Grains & Rice", "Pasta & Noodles", "Spices & Seasonings",
@@ -67,11 +66,9 @@ internal fun pantryRows(items: List<Food>, query: String, place: Place?, soon: B
 }
 
 internal fun List<PantryOutcome>.tally(today: LocalDate): String? {
-    val month = YearMonth.from(today)
-    val relevant = filter { YearMonth.from(it.on) == month }
-    if (relevant.isEmpty()) return null
-    val waste = relevant.count { it.wasted }
-    return "This month · ${relevant.size - waste} used · $waste thrown away"
+    val month = monthOutcomes(today)
+    if (month.total == 0) return null
+    return "This month · ${month.used} used · ${month.wasted} thrown away"
 }
 
 internal data class Refill(val target: Food, val strong: Boolean) {

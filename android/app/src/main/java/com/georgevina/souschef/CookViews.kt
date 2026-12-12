@@ -18,17 +18,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
-private data class Suggestion(val recipe: Recipe, val plan: CookingPlan, val soon: List<Food>)
-
 @Composable
 internal fun CookList(state: KitchenState, today: LocalDate, days: Int, kitchen: Kitchen, plan: () -> Unit, open: (Recipe) -> Unit) {
     var soonOnly by rememberSaveable { mutableStateOf(false) }
     val ranked = remember(state.recipes, state.items, today, days) {
-        val soon = state.items.filter { it.useSoon(today, days) }
-        state.recipes.filter { it.ingredients.isNotEmpty() }.map { recipe ->
-            val names = recipe.ingredients.map { normalizeName(it.pantryName) }.toSet()
-            Suggestion(recipe, state.plans.getValue(recipe.id), soon.filter { normalizeName(it.name) in names })
-        }.sortedWith(compareBy<Suggestion> { it.plan.gaps }.thenByDescending { it.soon.size }
+        state.suggestions(today, days).sortedWith(compareBy<Suggestion> { it.plan.missing.size }
+            .thenByDescending { it.uses }
             .thenByDescending { it.recipe.favorited }.thenBy { it.recipe.lastCookedAt }.thenBy { it.recipe.title.lowercase() })
     }
     val usingUp = ranked.filter { it.soon.isNotEmpty() }.sortedWith(

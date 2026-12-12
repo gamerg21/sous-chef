@@ -26,7 +26,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.window.layout.FoldingFeature
 import java.time.LocalDate
 
 private enum class Removal(val action: String) {
@@ -93,110 +92,93 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
                 }, enabled = ready && rows.isNotEmpty()) { Text(mode.action, color = MaterialTheme.colorScheme.error) }
             }, dismissButton = { TextButton({ removal = null }) { Text("Cancel") } })
     }
-    val fold = separatingFold()
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val layout = cookLayout(maxWidth.value + 40, fold?.orientation == FoldingFeature.Orientation.HORIZONTAL)
-        val split = layout != CookLayout.Single
-        val showInsights = split || insights
-        val body = @Composable {
-            Column(Modifier.fillMaxSize()) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 62.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (selecting) {
-                        val all = selected.size == list.all.size
-                        TextButton({
-                            selection = if (all) emptyList() else list.all.map { it.id }
-                        }) { Text(if (all) "Deselect All" else "Select All") }
-                        Spacer(Modifier.weight(1f))
-                        TextButton({ stop() }) { Text("Done") }
-                    } else {
-                        Text("Shopping", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge,
-                            fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
-                        IconButton({ edit("new") }, enabled = ready) { Icon(Icons.Default.Add, "Add to list") }
-                        Box {
-                            IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "Shopping actions") }
-                            DropdownMenu(menu, { menu = false }) {
-                                if (!split) DropdownMenuItem({ Text("At a glance") }, { menu = false; insights = true })
-                                DropdownMenuItem({ Text("Select items") }, {
-                                    focus.clearFocus()
-                                    menu = false; selecting = true; aisle = null
-                                }, enabled = ready && list.all.isNotEmpty())
-                                DropdownMenuItem({ Text("Share list") }, {
-                                    menu = false
-                                    val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, list.share())
-                                    context.startActivity(Intent.createChooser(share, "Shopping list"))
-                                }, enabled = list.open.isNotEmpty())
-                                DropdownMenuItem({ Text("Clear checked") }, {
-                                    menu = false; removal = Removal.Checked
-                                }, enabled = ready && list.cart.isNotEmpty())
-                                DropdownMenuItem({ Text("Clear list") }, {
-                                    menu = false; removal = Removal.All
-                                }, enabled = ready && list.all.isNotEmpty())
-                            }
-                        }
-                    }
-                }
-                if (list.all.isNotEmpty() && !selecting) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${list.cart.size} of ${list.all.size} bought", Modifier.weight(1f))
-                        Button(review, enabled = ready && list.cart.isNotEmpty()) { Text("Put away (${list.cart.size})") }
-                    }
-                    LinearProgressIndicator(progress = { list.cart.size.toFloat() / list.all.size },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
-                }
-                if (aisle != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Showing $aisle", Modifier.weight(1f))
-                    TextButton({ aisle = null }) { Text("Show all") }
-                }
-                val titles = remember(state.recipes) { state.recipes.associate { it.id to it.title } }
-                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(vertical = 8.dp)) {
-                    if (list.all.isEmpty()) item {
-                        InfoPanel("What do you need?", "Add groceries below, or add what a recipe is missing from its page.")
-                    }
-                    fun group(name: String, rows: List<Food>) {
-                        item { SectionTitle(name) }
-                        items(rows, key = { it.id }) { row ->
-                            SwipeActions(ready && !selecting, { kitchen.delete(row) }) {
-                                GroceryRow(row, titles[row.recipeId], ready, selecting, row.id in selectedIds,
-                                    { if (selecting) toggle(row) else edit(row.id) },
-                                    { if (selecting) toggle(row) else kitchen.save(row.copy(checked = !row.checked)) })
-                            }
-                        }
-                    }
-                    list.aisles.forEach { (name, rows) -> if (aisle == null || aisle == name) group(name, rows) }
-                    if (list.cart.isNotEmpty()) group("In the cart · ${list.cart.size}", list.cart)
-                }
+    val layout = glanceLayout()
+    val split = layout != CookLayout.Single
+    GlancePanes(layout, insights, { insights = false }, insights = {
+        ShoppingInsights(list, state, kitchen, today, aisle, layout, { insights = false }) {
+            aisle = if (it == aisle) null else it
+            insights = false
+        }
+    }) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 62.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (selecting) {
-                    Button({ removal = Removal.Selected }, enabled = selected.isNotEmpty() && ready,
-                        modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
-                        Text("Delete (${selected.size})")
-                    }
+                    val all = selected.size == list.all.size
+                    TextButton({
+                        selection = if (all) emptyList() else list.all.map { it.id }
+                    }) { Text(if (all) "Deselect All" else "Select All") }
+                    Spacer(Modifier.weight(1f))
+                    TextButton({ stop() }) { Text("Done") }
                 } else {
-                    OutlinedTextField(draft, { draft = it }, Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        singleLine = true, shape = RoundedCornerShape(20.dp),
-                        placeholder = { Text("Add an item") },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { if (draft.isBlank()) focus.clearFocus() else add() }),
-                        trailingIcon = { TextButton({ add() }, enabled = ready && draft.isNotBlank()) { Text("Add") } })
+                    Text("Shopping", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge,
+                        fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+                    IconButton({ edit("new") }, enabled = ready) { Icon(Icons.Default.Add, "Add to list") }
+                    Box {
+                        IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "Shopping actions") }
+                        DropdownMenu(menu, { menu = false }) {
+                            if (!split) DropdownMenuItem({ Text("At a glance") }, { focus.clearFocus(); menu = false; insights = true })
+                            DropdownMenuItem({ Text("Select items") }, {
+                                focus.clearFocus()
+                                menu = false; selecting = true; aisle = null
+                            }, enabled = ready && list.all.isNotEmpty())
+                            DropdownMenuItem({ Text("Share list") }, {
+                                menu = false
+                                val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, list.share())
+                                context.startActivity(Intent.createChooser(share, "Shopping list"))
+                            }, enabled = list.open.isNotEmpty())
+                            DropdownMenuItem({ Text("Clear checked") }, {
+                                menu = false; removal = Removal.Checked
+                            }, enabled = ready && list.cart.isNotEmpty())
+                            DropdownMenuItem({ Text("Clear list") }, {
+                                menu = false; removal = Removal.All
+                            }, enabled = ready && list.all.isNotEmpty())
+                        }
+                    }
                 }
             }
-        }
-        val companion = @Composable {
-            if (showInsights) ShoppingInsights(list, state, kitchen, today, aisle, split,
-                close = { insights = false }, filter = {
-                    aisle = if (it == aisle) null else it
-                    insights = false
-                })
-        }
-        when (layout) {
-            CookLayout.Single -> if (insights) companion() else body()
-            CookLayout.Beside -> Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Box(Modifier.weight(1.15f)) { body() }
-                Box(Modifier.weight(1f)) { companion() }
+            if (list.all.isNotEmpty() && !selecting) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${list.cart.size} of ${list.all.size} bought", Modifier.weight(1f))
+                    Button(review, enabled = ready && list.cart.isNotEmpty()) { Text("Put away (${list.cart.size})") }
+                }
+                LinearProgressIndicator(progress = { list.cart.size.toFloat() / list.all.size },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
             }
-            CookLayout.Stacked -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Box(Modifier.weight(1f)) { body() }
-                Box(Modifier.weight(1f)) { companion() }
+            if (aisle != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Showing $aisle", Modifier.weight(1f))
+                TextButton({ aisle = null }) { Text("Show all") }
+            }
+            val titles = remember(state.recipes) { state.recipes.associate { it.id to it.title } }
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(vertical = 8.dp)) {
+                if (list.all.isEmpty()) item {
+                    InfoPanel("What do you need?", "Add groceries below, or add what a recipe is missing from its page.")
+                }
+                fun group(name: String, rows: List<Food>) {
+                    item { SectionTitle(name) }
+                    items(rows, key = { it.id }) { row ->
+                        SwipeActions(ready && !selecting, { kitchen.delete(row) }) {
+                            GroceryRow(row, titles[row.recipeId], ready, selecting, row.id in selectedIds,
+                                { if (selecting) toggle(row) else edit(row.id) },
+                                { if (selecting) toggle(row) else kitchen.save(row.copy(checked = !row.checked)) })
+                        }
+                    }
+                }
+                list.aisles.forEach { (name, rows) -> if (aisle == null || aisle == name) group(name, rows) }
+                if (list.cart.isNotEmpty()) group("In the cart · ${list.cart.size}", list.cart)
+            }
+            if (selecting) {
+                Button({ removal = Removal.Selected }, enabled = selected.isNotEmpty() && ready,
+                    modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
+                    Text("Delete (${selected.size})")
+                }
+            } else {
+                OutlinedTextField(draft, { draft = it }, Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    singleLine = true, shape = RoundedCornerShape(20.dp),
+                    placeholder = { Text("Add an item") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (draft.isBlank()) focus.clearFocus() else add() }),
+                    trailingIcon = { TextButton({ add() }, enabled = ready && draft.isNotBlank()) { Text("Add") } })
             }
         }
     }

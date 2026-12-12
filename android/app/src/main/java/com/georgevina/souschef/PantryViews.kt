@@ -49,7 +49,7 @@ internal class PantrySettings(context: Context, private val reschedule: () -> Un
 
 @Composable
 internal fun PantryControls(foods: List<Food>, today: LocalDate, tally: String?, settings: PantrySettings,
-                            place: Place?, soon: Boolean, filter: (Place?, Boolean) -> Unit) {
+                            place: Place?, soon: Boolean, split: Boolean, filter: (Place?, Boolean) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         val count = foods.count { it.useSoon(today, settings.days) }
@@ -72,6 +72,7 @@ internal fun PantryControls(foods: List<Food>, today: LocalDate, tally: String?,
             }
         }
     }
+    if (split) return
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         FilterChip(!soon && place == null, { filter(null, false) }, { Text("All") })
         Place.entries.forEach { where ->

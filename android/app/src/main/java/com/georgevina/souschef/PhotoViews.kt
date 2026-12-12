@@ -28,7 +28,7 @@ import kotlinx.coroutines.withContext
 internal val LocalPhotos = staticCompositionLocalOf<Photos?> { null }
 
 @Composable
-internal fun KitchenPhoto(digest: String?, pixels: Int, modifier: Modifier, description: String? = null) {
+internal fun KitchenPhoto(digest: String?, pixels: Int, modifier: Modifier, description: String? = null, rounded: Boolean = true) {
     val photos = LocalPhotos.current ?: return
     if (digest == null) return
     key(photos, digest, pixels) {
@@ -37,7 +37,7 @@ internal fun KitchenPhoto(digest: String?, pixels: Int, modifier: Modifier, desc
                 runCatching { photos.read(digest)?.let { PhotoCodec.decode(it, pixels) } }.getOrNull()
             }
         }
-        val shape = modifier.clip(RoundedCornerShape(14.dp))
+        val shape = if (rounded) modifier.clip(RoundedCornerShape(14.dp)) else modifier
         val bitmap = image
         if (bitmap == null) Surface(shape, color = MaterialTheme.colorScheme.surfaceVariant) {}
         else Image(bitmap.asImageBitmap(), description, shape, contentScale = ContentScale.Crop)

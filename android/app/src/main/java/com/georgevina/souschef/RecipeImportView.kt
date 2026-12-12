@@ -21,16 +21,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
-private enum class InputMode(val label: String) { Text("Paste text"), Link("From a link"), Scan("Scan") }
+internal enum class RecipeInput(val label: String) { Text("Paste text"), Link("From a link"), Scan("Scan") }
 
 @Composable
 internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitchen: Kitchen,
-                              close: () -> Unit, saved: (Recipe) -> Unit) {
+                              initial: RecipeInput, close: () -> Unit, saved: (Recipe) -> Unit) {
     var link by rememberSaveable { mutableStateOf(shared?.link.orEmpty()) }
     var text by rememberSaveable { mutableStateOf(if (shared?.link == null) shared?.text.orEmpty() else "") }
-    var mode by rememberSaveable { mutableStateOf(if (shared?.link != null) InputMode.Link else InputMode.Text) }
-    val web = mode == InputMode.Link
-    val scan = mode == InputMode.Scan
+    var mode by rememberSaveable { mutableStateOf(if (shared?.link != null) RecipeInput.Link else initial) }
+    val web = mode == RecipeInput.Link
+    val scan = mode == RecipeInput.Scan
     val app = LocalContext.current.applicationContext
     val storage = remember(app) { ScanPages(app) }
     var pages by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
@@ -124,7 +124,7 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
                 Text(if (shared == null) "Import recipe" else "Shared recipe",
                     style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    InputMode.entries.forEach { choice ->
+                    RecipeInput.entries.forEach { choice ->
                         FilterChip(mode == choice, { mode = choice; error = null }, { Text(choice.label) },
                             enabled = !working && !loading)
                     }

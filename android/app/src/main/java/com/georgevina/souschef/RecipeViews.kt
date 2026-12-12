@@ -8,7 +8,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -52,57 +56,108 @@ private val Recipe.metadata: String get() = listOfNotNull(
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-internal fun RecipeLibrary(state: KitchenState, kitchen: Kitchen, open: (Recipe) -> Unit) {
-    val context = LocalContext.current
+internal fun RecipeLibrary(state: KitchenState, kitchen: Kitchen, layout: CookLayout, glance: Boolean,
+                           close: () -> Unit, today: java.time.LocalDate, days: Int, selected: Recipe?,
+                           back: () -> Unit, edit: () -> Unit, startImport: (RecipeInput) -> Unit, open: (Recipe) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("") }
-    val tags = remember(state.recipes) { state.recipes.flatMap { it.tags }.distinct().sorted().take(20) }
-    val recipes = state.recipes.filter {
-        it.matches(query) && when (filter) {
-            "" -> true
-            "ready" -> state.plans[it.id]?.ready == true
-            "favorite" -> it.favorited
-            else -> filter.removePrefix("tag:") in it.tags
+    var period by rememberSaveable { mutableStateOf(RecipePeriod.Month) }
+    val stats = remember(state.recipes, state.items, state.plans, state.meals, today, days, period) {
+        RecipeStats(state, today, days, period)
+    }
+    fun toggle(next: String) {
+        filter = if (filter == next) "" else next
+        back()
+        close()
+    }
+    GlancePanes(layout, glance, close, insights = {
+        RecipeInsights(stats, layout, close, filter, ::toggle, period, { period = it }) {
+            close()
+            open(it)
+        }
+    }) {
+        if (selected != null) key(selected.id) {
+            RecipeDetail(selected, state, kitchen, back, edit)
+        } else if (state.recipes.isEmpty()) {
+            if (!state.busy) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 110.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                InfoPanel("Your recipe book", "Import a link, scan a cookbook page, paste a recipe or write your own.")
+                Button({ startImport(RecipeInput.Link) }, Modifier.fillMaxWidth()) { Text("Import from a link") }
+                OutlinedButton({ startImport(RecipeInput.Scan) }, Modifier.fillMaxWidth()) { Text("Scan a cookbook page") }
+                OutlinedButton({ startImport(RecipeInput.Text) }, Modifier.fillMaxWidth()) { Text("Paste a recipe") }
+                TextButton(edit, Modifier.fillMaxWidth()) { Text("Write one") }
+            }
+        } else Column(Modifier.fillMaxSize()) {
+            RecipeGrid(state, kitchen, query, { query = it }, filter, ::toggle, stats, open)
         }
     }
-    if (state.recipes.isEmpty()) {
-        if (!state.busy) InfoPanel("Your recipe book", "Save a recipe with ingredients and steps to cook from your pantry.")
-        return
-    }
-    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun RecipeGrid(state: KitchenState, kitchen: Kitchen, query: String, search: (String) -> Unit,
+                       filter: String, toggle: (String) -> Unit, stats: RecipeStats, open: (Recipe) -> Unit) {
+    val context = LocalContext.current
+    val tags = remember(stats) { stats.tags.map { it.first }.sorted().take(20) }
+    val recipes = remember(stats, query, filter) { stats.visible(query, filter) }
+    OutlinedTextField(query, search, Modifier.fillMaxWidth(), singleLine = true,
         leadingIcon = { Icon(Icons.Default.Search, null) }, placeholder = { Text("Recipe, ingredient or tag") },
         shape = RoundedCornerShape(18.dp))
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        FilterChip(filter == "", { filter = "" }, { Text("All") })
-        FilterChip(filter == "favorite", { filter = "favorite" }, { Text("Favorites") })
-        FilterChip(filter == "ready", { filter = "ready" }, { Text("Ready") })
-        for (tag in tags) FilterChip(filter == "tag:$tag", { filter = "tag:$tag" }, { Text(tag) })
+    val scroll = rememberScrollState()
+    LaunchedEffect(filter) { scroll.scrollTo(0) }
+    Row(Modifier.horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        insightFilters[filter]?.let { title ->
+            FilterChip(true, { toggle(filter) }, { Text(title) },
+                trailingIcon = { Icon(Icons.Default.Close, "Clear filter", Modifier.size(18.dp)) })
+        }
+        FilterChip(filter == "", { toggle("") }, { Text("All") })
+        FilterChip(filter == "favorite", { toggle("favorite") }, { Text("Favorites") })
+        FilterChip(filter == "ready", { toggle("ready") }, { Text("Ready to cook") })
+        val selectedTag = filter.takeIf { it.startsWith("tag:") }?.removePrefix("tag:")
+        val visibleTags = if (selectedTag == null) tags else listOf(selectedTag) + (tags - selectedTag)
+        for (tag in visibleTags) FilterChip(filter == "tag:$tag", { toggle("tag:$tag") }, { Text(tag) })
     }
     if (recipes.isEmpty()) {
         InfoPanel("No matches", "Try another ingredient or filter.")
-        TextButton({ query = ""; filter = "" }) { Text("Show all") }
+        TextButton({ search(""); toggle("") }) { Text("Show all") }
     }
-    LazyVerticalGrid(GridCells.Adaptive(160.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+    val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+    LazyVerticalGrid(GridCells.Adaptive(160.dp * scale), horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 100.dp)) {
         items(recipes, key = { it.id }) { recipe ->
             var menu by remember { mutableStateOf(false) }
             Surface(shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.combinedClickable(enabled = !state.busy, onClick = { open(recipe) },
                     onLongClickLabel = "Recipe actions", onLongClick = { menu = true })) {
-                    KitchenPhoto(recipe.photo, 550, Modifier.fillMaxWidth().aspectRatio(1.4f))
-                    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer).padding(start = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (recipe.ingredients.size == 1) "1 ingredient" else "${recipe.ingredients.size} ingredients", Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                        Favorite(recipe, !state.busy) { kitchen.saveRecipe(it) }
+                    Box {
+                        RecipeImage(recipe, Modifier.fillMaxWidth().height(120.dp))
+                        Box(Modifier.align(Alignment.TopEnd).padding(6.dp)
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = .9f), CircleShape)) {
+                            Favorite(recipe, !state.busy) { kitchen.saveRecipe(it) }
+                        }
                     }
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(recipe.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        if (recipe.metadata.isNotEmpty()) Text(recipe.metadata, style = MaterialTheme.typography.bodySmall)
-                        if (recipe.ingredients.isNotEmpty()) Text(state.plans.getValue(recipe.id).label,
-                            style = MaterialTheme.typography.labelMedium)
-                        recipe.tags.firstOrNull()?.let { Text(it, color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.labelMedium) }
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(recipe.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            recipe.totalTimeMinutes?.let {
+                                Row(Modifier.padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(painterResource(R.drawable.timer), null, Modifier.size(14.dp))
+                                    Text(" $it min", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            if (recipe.ingredients.isEmpty()) Text("0 ingredients", style = MaterialTheme.typography.labelMedium)
+                            else {
+                                val missing = state.plans.getValue(recipe.id).missing.size
+                                val color = if (missing == 0) MaterialTheme.colorScheme.primary else insightOrange()
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (missing == 0) Icon(Icons.Default.CheckCircle, null, Modifier.size(14.dp), tint = color)
+                                    Text(if (missing == 0) "Ready" else "Need $missing", Modifier.padding(start = 3.dp),
+                                        style = MaterialTheme.typography.labelMedium, color = color)
+                                }
+                            }
+                        }
                     }
                 }
                 DropdownMenu(menu, { menu = false }) {
@@ -125,6 +180,18 @@ internal fun RecipeLibrary(state: KitchenState, kitchen: Kitchen, open: (Recipe)
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun RecipeImage(recipe: Recipe, modifier: Modifier, size: Int = 600) {
+    val brand = MaterialTheme.colorScheme.primary
+    Box(modifier.background(Brush.linearGradient(listOf(brand.copy(alpha = .28f), brand.copy(alpha = .08f)))),
+        contentAlignment = Alignment.Center) {
+        if (recipe.photo == null) {
+            Icon(painterResource(R.drawable.cutlery), null, Modifier.size(if (size <= 200) 20.dp else 32.dp),
+                tint = brand.copy(alpha = .7f))
+        } else KitchenPhoto(recipe.photo, size, Modifier.fillMaxSize(), recipe.title + " photo", rounded = false)
     }
 }
 
@@ -162,7 +229,7 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                KitchenPhoto(recipe.photo, 1600, Modifier.fillMaxWidth().aspectRatio(1.6f), recipe.title + " photo")
+                RecipeImage(recipe, Modifier.fillMaxWidth().height(240.dp), 1600)
                 Text(recipe.title, style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold)
                 if (state.error) Text("Couldn’t update recipe. Try again.", color = MaterialTheme.colorScheme.error)

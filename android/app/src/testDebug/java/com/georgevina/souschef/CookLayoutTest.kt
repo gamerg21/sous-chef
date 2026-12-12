@@ -88,6 +88,27 @@ class CookLayoutTest {
         ui.onNodeWithText("Gather 2 ingredients").assertIsDisplayed()
     }
 
+    @Config(sdk = [34], qualifiers = "w669dp-h951dp")
+    @Test fun stackedInsightsShowBothGroupsAboveTheListAndRelayTaps() {
+        val layout = cookLayout(669f, true)
+        val choice = androidx.compose.runtime.mutableStateOf("")
+        val state = KitchenState(recipes = listOf(recipe),
+            plans = mapOf(recipe.id to CookingPlan(recipe.ingredients, emptyList(), emptyList(), 0)))
+        val stats = RecipeStats(state, java.time.LocalDate.now(), 3, RecipePeriod.Week)
+        ui.setContent {
+            MaterialTheme {
+                GlancePanes(layout, false, {}, insights = {
+                    RecipeInsights(stats, layout, {}, choice.value, { choice.value = it }, RecipePeriod.Week, {}, {})
+                }) {
+                    androidx.compose.material3.Text("Library " + choice.value)
+                }
+            }
+        }
+        ui.onNodeWithText("Popular").assertIsDisplayed()
+        ui.onNodeWithText("almost there").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Library almost").assertIsDisplayed()
+    }
+
     @Test fun windowAndIngredientRulesMatchTheReferenceExamples() {
         assertEquals(CookLayout.Single, cookLayout(440f, false))
         assertEquals(CookLayout.Single, cookLayout(466f, true))

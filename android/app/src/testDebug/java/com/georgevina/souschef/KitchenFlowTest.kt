@@ -329,6 +329,105 @@ class KitchenFlowTest {
         ui.runOnIdle { kitchen.undo.showButton(false) }
     }
 
+    private val insightRecipes = mutableListOf<Recipe>()
+    private var insightFood: Food? = null
+
+    @org.junit.After fun clearInsights() {
+        val food = insightFood ?: return
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ready()
+        insightRecipes.forEach { recipe ->
+            val saved = kitchen.state.value.recipes.find { it.id == recipe.id } ?: return@forEach
+            ui.runOnIdle { kitchen.removeRecipe(saved) {} }
+            ready()
+            assertEquals(false, kitchen.state.value.recipes.any { it.id == recipe.id })
+        }
+        ui.runOnIdle { kitchen.delete(food) }
+        ready()
+    }
+
+    private fun prepareInsights() {
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val today = java.time.LocalDate.now()
+        val berries = Food(name = "Garden berries", expires = today.plusDays(1), place = Place.Fridge)
+        val recipe = Recipe(title = "Fruit bowl", ingredients = listOf(Ingredient(berries.name)),
+            totalTimeMinutes = 10, tags = listOf("snack"))
+        val missing = Recipe(title = "Onion tart", ingredients = listOf(Ingredient("Onions")))
+        insightFood = berries
+        insightRecipes += listOf(recipe, missing)
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ready()
+        ui.runOnIdle { kitchen.save(berries) }
+        ready()
+        ui.runOnIdle { kitchen.saveRecipe(recipe) }
+        ready()
+        ui.runOnIdle { kitchen.saveRecipe(missing) }
+        ready()
+        ui.runOnIdle { kitchen.saveMeal(PlannedMeal(recipe.id, today.minusDays(10))) }
+        ready()
+    }
+
+    @Test fun pantryAndLibraryGlanceFilterOpenAndSurviveRecreation() {
+        prepareInsights()
+        fun glance() = ui.onNodeWithContentDescription("At a glance").performClick()
+        fun dialog(text: String) = ui.onNode(hasText(text) and hasAnyAncestor(isDialog()))
+        glance()
+        await("0% fresh")
+        ui.activityRule.scenario.recreate()
+        await("Tomorrow")
+        dialog("Garden berries").performScrollTo().performClick()
+        await("Food name")
+        tap("Cancel")
+        glance()
+        dialog("Fridge · 1").performClick()
+        ui.onNodeWithText("Fridge · 1").assertIsSelected()
+        tap("Recipes")
+        glance()
+        tap("almost there")
+        await("Almost there")
+        ui.onNodeWithText("Onion tart").assertExists()
+        ui.onNodeWithText("Fruit bowl").assertDoesNotExist()
+        ui.activityRule.scenario.recreate()
+        await("Almost there")
+        tap("Almost there")
+        await("Fruit bowl")
+        glance()
+        tap("use food expiring soon")
+        await("Uses food expiring soon")
+        ui.onNodeWithText("Onion tart").assertDoesNotExist()
+        glance()
+        dialog("This week").performScrollTo().performClick()
+        await("Plan or cook a recipe and it shows up here.")
+        dialog("This month").performScrollTo().performClick()
+        dialog("Show all 1 popular").performScrollTo().performClick()
+        await("Popular")
+        glance()
+        dialog("Fruit bowl").performScrollTo().performClick()
+        await("Edit")
+        ui.onNodeWithContentDescription("Back to recipes").performClick()
+        await("Popular")
+        tap("Popular")
+        await("Onion tart")
+    }
+
+    @Config(sdk = [34], qualifiers = "w1024dp-h900dp")
+    @Test fun tabletGlancePersistsBesideRecipeDetailsAndFiltersTheGrid() {
+        prepareInsights()
+        await("0% fresh")
+        tap("Recipes")
+        await("Show all 1 popular")
+        ui.onNodeWithText("Show all 1 popular").performScrollTo().performClick()
+        ui.onNodeWithText("Onion tart").assertDoesNotExist()
+        ui.onAllNodesWithText("Fruit bowl").onFirst().performScrollTo().performClick()
+        await("Edit")
+        await("At a glance")
+        ui.onNodeWithText("almost there").performScrollTo().performClick()
+        await("Onion tart")
+        ui.onNodeWithText("Edit").assertDoesNotExist()
+        ui.onNodeWithText("Almost there").assertIsSelected()
+    }
+
     @Test fun shoppingCartBulkDeleteUndoAndAisleFiltering() {
         enableUndo()
         tap("Shopping")
@@ -394,6 +493,25 @@ class KitchenFlowTest {
         tap("Clear list")
         tap("Clear list")
         await("What do you need?")
+    }
+
+    @Test fun emptyRecipeActionsOpenTheChosenModeAndKeepItAcrossRotation() {
+        tap("Recipes")
+        tap("Import from a link")
+        await("Recipe link")
+        ui.activityRule.scenario.recreate()
+        await("Recipe link")
+        tap("Cancel")
+        tap("Scan a cookbook page")
+        await("Add page")
+        tap("Cancel")
+        tap("Paste a recipe")
+        await("Recipe text")
+        tap("Cancel")
+        tap("Write one")
+        await("New recipe")
+        tap("Cancel")
+        await("Your recipe book")
     }
 
     @Test fun importReviewReturnsToInputAndSavesOnceAfterRotation() {

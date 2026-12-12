@@ -10,11 +10,11 @@ requires a provisioned site and live verification.
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, settings for Household, Notifications, Community, barcode lookup, Undo and About, light and dark colors | What’s New, server and intelligence settings, typography, large-text and screen-reader review |
-| Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, photos, notes, brand, still-photo barcode and label scanning, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills and monthly outcomes | Live barcode capture, AI label extraction, multi-item import and insight details |
-| Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans | Physical cookbook verification, AI workflows, statistics and wide layouts |
+| Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, photos, notes, brand, still-photo barcode and label scanning, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Live barcode capture, AI label extraction, multi-item import and physical folding display review |
+| Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, popular, recent, quick, almost-ready, expiry and tag filters, wide library and detail views | Physical cookbook verification, AI workflows and physical folding display review |
 | Cook | Ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
 | Plan | Local calendar and editor, day and slot changes, portions, meal notes, history, stock readiness, swipe and long press, delete and undo, weekly shortages and list reconciliation | Drag and drop, wide planner layouts, deeper links and household sync |
-| Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, shopping insights and purchase review | AI recategorization, suggested refills and physical folding layout checks |
+| Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | AI recategorization and physical folding layout checks |
 | Community | Anonymous public feed, search, tags, sorting, pagination, cook profiles, tips in detail, local matching and saving, block and hide, custom HTTPS service | Account access, publishing, full tips, social actions, profile editing, reporting, moderation and updates |
 | Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer and a gated Chrome Custom Tab connection | Hosted verification and live native guest sign-in, production authentication, background delivery, roles, share management, server connection and migration |
 | Platform integrations | Android share sheet for recipe text, native date picker, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications and daily expiry reminders | Physical camera, gallery and reminder delivery verification, widgets, shortcuts, app links, voice actions and background refresh |
@@ -201,6 +201,25 @@ requires a provisioned site and live verification.
   Pantry swipes exercised both use and delete. Tests cover failed writes,
   expired stock prompts and a simulated household delete, sync, undo and
   re-upload. The undo flow has yet to be checked against live CloudKit.
+- Pantry, Recipes and Shopping use a shared layout for phone, side-by-side
+  and stacked views. On a phone the chart button opens a full-screen panel
+  for Pantry and Recipes. Shopping uses its existing actions menu. On a
+  tablet the chart stays open beside the recipe detail. Tests cover opening
+  a popular recipe, filtering from its detail, restoring an active filter
+  and a simulated horizontal fold. Physical folding hardware remains untested.
+- Pantry freshness and recipe popularity reproduce the fixtures in
+  [PantryFilterTests](../ios/SousChefTests/PantryFilterTests.swift) and
+  [MealPlannerTests](../ios/SousChefTests/MealPlannerTests.swift). The recipe
+  library counts missing ingredients. Cooking still checks amounts and units.
+  Tests cover local calendar boundaries across daylight saving, duplicate
+  tags, same-day meal and cooking history, the expiry window, out-of-stock
+  rows, category grouping and used versus discarded counts.
+- On a Pixel, a disposable nectarine showed up under Tomorrow, opened its
+  editor and filtered the pantry by fridge. A fruit cup used the expiring
+  item. The almost-ready filter showed only the lemon bowl. Adding one
+  lemon to Shopping unlocked exactly that recipe and selecting Produce
+  narrowed the list. After removing the nectarine, both recipes appeared
+  in the almost-ready filter. All sample rows were removed.
 - The browser test used two accounts in a development zone. Whether a newly
   created web-only Apple Account can join remains unverified. Keep production
   households separate from development and local fixtures.

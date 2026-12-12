@@ -58,6 +58,10 @@ Uninstalling deletes the local kitchen.
 - Choose **Sort & dates** to sort by name, expiry or date added. Choose a
   window of 1, 2, 3, 5 or 7 days for **Use soon** and **Use it up**.
   The default is three days. Search by name, brand or category.
+- Tap the chart beside **Pantry** to see stock by location, freshness,
+  food to use soon, categories and this month’s used and discarded totals.
+  Select a location to filter the pantry. Tap an expiring food to edit it.
+  The freshness percentage excludes items without an expiry date.
 - Choose **Add photo** while editing a recipe or pantry item. Take a photo
   with a camera app or select a single image with the system picker.
   Change or remove it before saving. The debug build also offers **Use test
@@ -65,6 +69,15 @@ Uninstalling deletes the local kitchen.
 - Write recipes, paste ingredient and step lines, and tap parsed lines to edit
   their amounts, notes or pantry links. Search by name, ingredient or tag.
   Filter by favorite or readiness, scale portions and share recipe text.
+- Tap the chart beside **Recipes** to find recipes that use expiring food,
+  take up to 20 minutes, or are missing just one or two ingredients.
+  **Popular** ranks planned and cooked recipes over the last 7 or 30 days
+  and includes the coming week’s plan. Tap a ranked title to open it.
+  Tap a metric to filter the library, then tap the selected chip to clear it.
+  **Ready to cook** checks ingredient coverage. In the recipe itself, review
+  any amount or unit warnings before deducting stock.
+- On wider screens the chart sits beside the list. When a supported fold
+  runs across a narrower screen, the chart can appear above the list.
 - Long press a recipe card to favorite it, add missing ingredients or
   delete it. Deleting a recipe removes its meals from the plan too.
   Undo brings back the recipe and meals without restarting cooking timers.

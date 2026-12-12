@@ -144,11 +144,13 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     var recipeId by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
     var planning by rememberSaveable { mutableStateOf(false) }
-    var importing by rememberSaveable { mutableStateOf(false) }
+    var importing by rememberSaveable { mutableStateOf<RecipeInput?>(null) }
     var writing by rememberSaveable { mutableStateOf(false) }
     val tabs = rememberSaveableStateHolder()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    val layout = if (page == Page.Pantry || page == Page.Recipes) glanceLayout(page == Page.Pantry) else CookLayout.Single
+    var glance by rememberSaveable { mutableStateOf(false) }
     var soon by rememberSaveable { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf<Place?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -168,20 +170,21 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             }
             return@MaterialTheme
         }
-        val shared = if (importing) null else state.sharedRecipe
-        if ((importing || shared != null) && editing == null && !reviewing && !planning && state.placement != null) {
+        val shared = if (importing != null) null else state.sharedRecipe
+        if ((importing != null || shared != null) && editing == null && !reviewing && !planning && state.placement != null) {
             key(shared?.id) {
-                RecipeImportView(shared, state, kitchen, close = {
-                    if (shared != null) kitchen.discardShare(shared.id) else importing = false
+                RecipeImportView(shared, state, kitchen, importing ?: RecipeInput.Text, close = {
+                    if (shared != null) kitchen.discardShare(shared.id) else importing = null
                 }, saved = {
-                    importing = false
+                    importing = null
                     page = Page.Recipes
                     recipeId = it.id
                 })
             }
             return@MaterialTheme
         }
-        if (recipe != null) {
+        val besideLibrary = page == Page.Recipes && !planning && layout == CookLayout.Beside && !state.error
+        if (recipe != null && !besideLibrary) {
             RecipeDetail(recipe, state, kitchen, { recipeId = null }, { writing = true })
             return@MaterialTheme
         }
@@ -222,6 +225,8 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                 query = ""
                 filter = null
                 soon = true
+                glance = false
+                recipeId = null
                 consumed()
             }
         }
@@ -229,7 +234,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             it.screenWidthDp >= 700 && it.screenHeightDp >= 500
         }
         val count = state.items.count { it.shopping && !it.checked }
-        val select = { tab: Page -> page = tab; query = "" }
+        val select = { tab: Page -> page = tab; query = ""; glance = false; recipeId = null }
         Row(Modifier.fillMaxSize()) {
             if (wide) NavigationRail(modifier = Modifier.width(112.dp)) {
                 Page.entries.forEach { tab ->
@@ -252,7 +257,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                     }
                 },
                 floatingActionButton = {
-                    if ((page == Page.Pantry || page == Page.Recipes) && ready) {
+                    if ((page == Page.Pantry || page == Page.Recipes && recipe == null) && ready) {
                         val label = if (page == Page.Recipes) "Add recipe" else "Add food"
                         ExtendedFloatingActionButton(
                             onClick = { if (page == Page.Recipes) writing = true else editing = "new" }, containerColor = colors.primary,
@@ -286,7 +291,12 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         Text(page.name, Modifier.weight(1f).padding(vertical = 12.dp),
                             style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif,
                             fontWeight = FontWeight.Bold)
-                        if (page == Page.Recipes) OutlinedButton({ importing = true }, enabled = ready) {
+                        if ((page == Page.Pantry || page == Page.Recipes) && layout == CookLayout.Single) {
+                            IconButton({ glance = true }, enabled = !state.error && state.placement != null) {
+                                Icon(painterResource(R.drawable.glance), "At a glance")
+                            }
+                        }
+                        if (page == Page.Recipes && recipe == null) OutlinedButton({ importing = RecipeInput.Text }, enabled = ready) {
                             Text("Import recipe")
                         }
                     }
@@ -303,47 +313,61 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         }
                     } else if (page == Page.Recipes) {
                         tabs.SaveableStateProvider("recipes") {
-                            RecipeLibrary(state, kitchen) { recipeId = it.id }
+                            RecipeLibrary(state, kitchen, layout, glance, { glance = false }, today, settings.days,
+                                recipe, { recipeId = null }, { writing = true }, { importing = it }) { recipeId = it.id }
                         }
                     } else {
-                        key(page) {
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp),
-                                contentPadding = PaddingValues(bottom = 104.dp)) {
-                                if (visible.isNotEmpty()) item {
-                                    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
-                                        placeholder = { Text("Search your pantry") }, singleLine = true,
-                                        leadingIcon = { Icon(Icons.Default.Search, null) },
-                                        shape = RoundedCornerShape(18.dp))
-                                    PantryControls(visible, today, state.outcomes.tally(today), settings, filter, soon) { place, useSoon ->
-                                        filter = place
-                                        soon = useSoon
+                        GlancePanes(layout, glance, { glance = false }, insights = {
+                            PantryInsights(state, today, settings.days, layout, { glance = false }, filter, soon,
+                                filter = { place, useSoon ->
+                                    filter = place
+                                    soon = useSoon
+                                    glance = false
+                                }, edit = {
+                                    glance = false
+                                    editing = it.id
+                                })
+                        }) {
+                            key(page) {
+                                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    contentPadding = PaddingValues(bottom = 104.dp)) {
+                                    if (visible.isNotEmpty()) item {
+                                        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
+                                            placeholder = { Text("Search your pantry") }, singleLine = true,
+                                            leadingIcon = { Icon(Icons.Default.Search, null) },
+                                            shape = RoundedCornerShape(18.dp))
+                                        PantryControls(visible, today, state.outcomes.tally(today), settings,
+                                            filter, soon, layout != CookLayout.Single) { place, useSoon ->
+                                            filter = place
+                                            soon = useSoon
+                                        }
                                     }
-                                }
-                                val rows = pantryRows(visible, query, filter, soon, settings.sort, today, settings.days)
-                                if (rows.isEmpty() && !state.busy) item {
-                                    val noMatches = visible.isNotEmpty()
-                                    val title = when {
-                                        noMatches -> "No matches"
-                                        else -> "What’s in your kitchen?"
+                                    val rows = pantryRows(visible, query, filter, soon, settings.sort, today, settings.days)
+                                    if (rows.isEmpty() && !state.busy) item {
+                                        val noMatches = visible.isNotEmpty()
+                                        val title = when {
+                                            noMatches -> "No matches"
+                                            else -> "What’s in your kitchen?"
+                                        }
+                                        val hint = when {
+                                            noMatches -> "Try another name or storage location."
+                                            else -> "Add your first food to track how much you have and when to use it."
+                                        }
+                                        InfoPanel(title, hint)
+                                        if (noMatches) TextButton(onClick = { query = ""; filter = null; soon = false }) { Text("Show all") }
                                     }
-                                    val hint = when {
-                                        noMatches -> "Try another name or storage location."
-                                        else -> "Add your first food to track how much you have and when to use it."
+                                    val groups = rows.groupBy {
+                                        when {
+                                            soon -> "Use soon"
+                                            it.out -> "Out of stock"
+                                            else -> it.place.name
+                                        }
                                     }
-                                    InfoPanel(title, hint)
-                                    if (noMatches) TextButton(onClick = { query = ""; filter = null; soon = false }) { Text("Show all") }
-                                }
-                                val groups = rows.groupBy {
-                                    when {
-                                        soon -> "Use soon"
-                                        it.out -> "Out of stock"
-                                        else -> it.place.name
-                                    }
-                                }
-                                for ((heading, foods) in groups) {
-                                    if (heading.isNotEmpty()) item { SectionTitle(heading) }
-                                    items(foods, key = { it.id }) { item ->
-                                        PantryRow(item, today, ready, kitchen) { editing = item.id }
+                                    for ((heading, foods) in groups) {
+                                        if (heading.isNotEmpty()) item { SectionTitle(heading) }
+                                        items(foods, key = { it.id }) { item ->
+                                            PantryRow(item, today, ready, kitchen) { editing = item.id }
+                                        }
                                     }
                                 }
                             }
