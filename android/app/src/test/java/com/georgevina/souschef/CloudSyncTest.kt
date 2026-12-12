@@ -117,6 +117,93 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun concurrentOpenGroceriesKeepOldestAndMaximumAcrossLostAcknowledgement() {
+        val older = Food(name = "Milk", unit = "l", shopping = true, createdAt = 10)
+        val newer = Food(name = "milk", unit = "L", shopping = true, quantity = 2.toBigDecimal(),
+            category = "Dairy", note = "Oat", createdAt = 20)
+        val checked = older.copy(id = newId(), checked = true, createdAt = 1)
+        val gallon = older.copy(id = newId(), unit = "gal", createdAt = 5)
+        for (line in listOf(newer, gallon, checked)) remote.set(CloudRecords.food(line))
+        KitchenStore(app, key).use { db ->
+            db.save(older)
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { CloudSync(db, placement).sync(remote) }
+            assertEquals(setOf(older.id, gallon.id, checked.id), remote.rows.keys)
+        }
+        KitchenStore(app, key).use { db ->
+            remote.interrupted = false
+            val sync = CloudSync(db, placement)
+            assertEquals(0, sync.sync(remote))
+            assertEquals(0, sync.pending())
+            assertEquals(1, remote.requests)
+            val keeper = db.items().single { it.id == older.id }
+            assertEquals(older.copy(quantity = 2.toBigDecimal(), category = "Dairy", note = "Oat"), keeper)
+            assertEquals(remote.rows.keys, db.items().map { it.id }.toSet())
+        }
+    }
+
+    @Test fun acknowledgedDeleteMissingFromBothSidesLeavesNoPendingWorkOnReopen() {
+        remote.set(CloudRecords.food(food))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.remove(food)
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            assertTrue(remote.rows.isEmpty())
+        }
+        remote.interrupted = false
+        KitchenStore(app, key).use { db -> assertEquals(0, CloudSync(db, placement).sync(remote)) }
+        KitchenStore(app, key).use { db ->
+            assertEquals(0, CloudSync(db, placement).pending())
+            assertTrue(db.items().isEmpty())
+            assertEquals(1, remote.requests)
+        }
+    }
+
+    @Test fun blankUnitsAndTiedDatesResolveInUuidOrderWithFirstFilledMetadata() {
+        val first = Food(id = "00000000-0000-4000-8000-000000000001", name = "Eggs",
+            shopping = true, createdAt = 1, unspecified = true, unit = "", category = "Dairy")
+        val second = first.copy(id = "00000000-0000-4000-8000-000000000002",
+            name = "EGGS", note = "Free range", category = "")
+        val last = first.copy(id = newId(), createdAt = 3, quantity = 12.toBigDecimal(),
+            unspecified = false, category = "Other", note = "Another note")
+        for (line in listOf(last, second, first)) remote.set(CloudRecords.food(line))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(3, sync.sync(remote))
+            val keeper = db.items().single()
+            assertEquals(first.id, keeper.id)
+            assertEquals("Free range", keeper.note)
+            assertEquals("Dairy", keeper.category)
+            assertEquals("12", keeper.amount)
+            assertEquals(0, sync.sync(remote))
+        }
+    }
+
+    @Test fun failedPhotoStagingDoesNotLeaveAnAmbiguousWriteAfterIndependentOwnerEdit() {
+        remote.set(CloudRecords.food(food))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            val photo = db.photos.stage(byteArrayOf(1, 2, 3))
+            db.save(food.copy(photo = photo))
+            val staging = object : CloudGateway by remote {
+                override fun uploadPhoto(digest: String, bytes: ByteArray) { throw IOException("Disconnected") }
+            }
+            assertThrows(IOException::class.java) { sync.sync(staging) }
+            assertEquals(0, remote.requests)
+            remote.set(CloudRecords.food(food.copy(note = "Owner edit")))
+            val retry = object : CloudGateway by remote {
+                override fun uploadPhoto(digest: String, bytes: ByteArray) { assertEquals(photo, digest) }
+            }
+            assertEquals(1, sync.sync(retry))
+            assertEquals("Owner edit", db.items().single().note)
+            assertEquals(photo, db.items().single().photo)
+            assertEquals(0, sync.pending())
+        }
+    }
+
     @Test fun puttingAwayChangesRecordIdentityAndRemoteDeleteStopsQueuedEdits() {
         val purchase = food.asPurchase().copy(checked = true)
         remote.set(CloudRecords.food(purchase))

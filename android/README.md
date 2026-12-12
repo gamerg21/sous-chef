@@ -115,6 +115,11 @@ build machine. Keep it for future updates that preserve the device database.
 For native test records, follow [Native debug sync over USB](../docs/ANDROID_CLOUDKIT_PROBE.md#native-debug-sync-over-usb)
 and use **Settings → Household → Connect test household**. The one-use listener on
 the phone exchanges test kitchen records with the paired browser.
+After a shopping update from another device, matching unchecked items
+combine by name and unit. The oldest item keeps the largest amount and
+the earliest filled category and note. Checked items stay separate.
+See the [Mac owner test](../docs/ANDROID_CLOUDKIT_PROBE.md#native-pixel-and-signed-mac-owner-test)
+for what has been verified against development CloudKit.
 
 The older browser-only experiment remains separate.
 The token restricted to `https://localhost:8794` fails on the HTTP page opened

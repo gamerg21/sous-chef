@@ -1,6 +1,6 @@
 # Android CloudKit household experiment
 
-**Live result, December 12, 2026.** Chrome on a Pixel 9 Pro XL running
+**Browser sharing, December 12, 2026.** Chrome on a Pixel 9 Pro XL running
 Android 16 joined a private CloudKit development share owned by a different
 Apple Account on a Mac. Both sides read and wrote the same shopping item.
 The owner then removed the guest and the Pixel lost access.
@@ -14,6 +14,45 @@ directly. It runs separately from the app and has no kitchen server, community
 account, or migration step. It only targets the development environment.
 An invitation joins the test Apple Account to the owner's share. In the original
 browser-only mode, the only kitchen write is creation of a new test shopping item in that share.
+
+## Native Pixel and signed Mac owner test
+
+**Live result, December 12, 2026.** The native Pixel app exchanged real
+development CloudKit records through a temporary test adapter on the Mac.
+The Mac used the owner’s current Apple Account. The app never received a
+password, web token or Apple session. The adapter is separate from the
+standard CloudKit JS sign-in flow below.
+
+1. A development-signed iOS test host running on the Mac read only the
+   private development zone `SousChefAndroidTest`. It verified the pantry
+   marker and required a complete snapshot. The normal `Kitchen` zone was
+   outside the test.
+2. The app’s **Connect test household** action opened a one-use local HTTPS
+   page over a wireless ADB reverse tunnel. That page ran the repository’s
+   `nativeSync` with the Mac test adapter in place of Apple's JavaScript
+   database client. The adapter used a pseudonymous account identifier and
+   supplied the real asset bytes in memory. The Pixel displayed the pantry
+   marker, a checked shopping item and a recipe with its photo.
+3. With the server stopped and forwarding removed, the Pixel added one
+   grocery in Shopping. Closing and reopening the app preserved the row
+   and one pending edit. The device stayed online throughout.
+4. The next manual exchange sent one create. The adapter restricted writes
+   to that one named test shopping item, used an atomic CloudKit save and
+   returned the saved record. The Pixel reported zero pending changes.
+   A separate Mac read found exactly one unchecked test item.
+5. The Mac checked off that record and added a note. A fresh Mac read
+   verified both fields. On the next transfer Android showed the item
+   checked and displayed the note. The Mac removed only that new record.
+   The next snapshot returned the original three kitchen records. The
+   native list reflected the deletion. The Pixel switched back to its
+   original local kitchen. The server and forwarding were stopped.
+
+This verifies Android storage, offline queuing, the browser handoff,
+photo transfer to Android and a two-way development record exchange.
+It leaves the native app’s direct CloudKit JS account flow, guest access
+through that path, live asset upload, production and background delivery
+unverified. The Mac adapter was a temporary test tool. It is absent from
+the Android app and the static probe server.
 
 ## Native debug sync over USB
 
@@ -57,7 +96,10 @@ Chrome and the Android app locally.
 The native engine checks all pages before applying a zone snapshot. It
 derives pending changes from a per-household SQLite baseline, sends changed
 fields with record change tags and journals an attempted atomic write.
-A failed acknowledgement can be reconciled on the next sync. An ambiguous
+On a shopping update the app combines duplicate open rows using the same
+name, unit, oldest identity, largest quantity and first filled metadata
+rules as iOS. Checked items stay separate. A failed acknowledgement can
+be reconciled on the next sync. An ambiguous
 conflicting edit pauses the transfer. The current batch limit is 200 edits.
 Unattended sync, permanent sign-in and production access remain outstanding.
 
@@ -78,9 +120,9 @@ simulated access removal with an unsent edit. A simulated household photo
 appeared in the Pixel pantry. Replacing the image survived an interrupted
 handoff and uploaded when reconnected. A separate Chromium test ran
 Apple’s SDK against simulated server and app endpoints, including a
-recipe image upload, asset receipt and download. Live Apple testing
-described below covered the original browser experiment. A live end-to-end
-run through the new native exchange remains outstanding.
+recipe image upload, asset receipt and download. The signed Mac owner
+test above separately exercised real CloudKit records. The direct
+JavaScript path with a live Android guest still needs verification.
 
 ## Evidence so far
 

@@ -62,6 +62,29 @@ internal object CloudMerge {
         return remote.copy(fields = fields)
     }
 
+    // Mirror ShoppingDuplicates on iOS. A second open line for the same
+    // normalized food and unit means a duplicate request, not a second lot.
+    // Keep the oldest identity, preserving its recipe link and local placement.
+    fun collapseShopping(rows: MutableMap<String, CloudRecord>) {
+        val groups = rows.values.filter {
+            it.type == CloudType.ShoppingItem && it.number("checked")?.toLong() != 1L
+        }.groupBy { normalizeName(it.string("name")) to normalizeName(it.string("unit")) }
+        for (group in groups.values) {
+            if (group.size < 2) continue
+            val sorted = group.sortedWith(compareBy<CloudRecord> { it.number("createdAt")?.toLong() ?: 0L }
+                .thenBy { it.id.uppercase() })
+            val keep = sorted.first()
+            val fields = keep.fields.toMutableMap()
+            sorted.mapNotNull { it.number("quantity")?.toDouble() }.maxOrNull()?.let { fields["quantity"] = it }
+            for (key in listOf("category", "note")) {
+                val value = sorted.firstOrNull { it.string(key).isNotBlank() }?.string(key)
+                if (value == null) fields.remove(key) else fields[key] = value
+            }
+            rows[keep.id] = keep.copy(fields = fields)
+            sorted.drop(1).forEach { rows.remove(it.id) }
+        }
+    }
+
     fun changes(remote: Map<String, CloudRecord>, local: Map<String, CloudRecord>) =
         (remote.keys + local.keys).mapNotNull { id ->
             val base = remote[id]
@@ -154,7 +177,12 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         }
         if (landed) {
             for ((id, sent) in attempt) {
-                if (sent == null) before.remove(id) else before[id] = sent
+                if (sent == null) {
+                    // A confirmed deletion can now be absent from every map
+                    // we iterate. Clear the durable baseline in this transaction.
+                    before.remove(id)
+                    database.delete("cloud_base", "id = ?", arrayOf(id))
+                } else before[id] = sent
             }
         } else {
             // A second independent edit can obscure the acknowledgement of a
@@ -170,17 +198,26 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         val local = local()
         val foods = store.items().associateBy { it.id }
         val result = mutableMapOf<String, CloudRecord>()
-        for (id in before.keys + local.keys + remote.keys) {
-            val previous = local[id]
+        val ids = before.keys + local.keys + remote.keys
+        var touchedShopping = false
+        for (id in ids) {
             val server = remote[id]
-            val merged = CloudMerge.reconcile(before[id], previous, server)
+            val merged = CloudMerge.reconcile(before[id], local[id], server)
             if (merged != null) result[id] = merged
+            if (server?.type == CloudType.ShoppingItem && server != before[id]) touchedShopping = true
+            if (server == null) delete("cloud_base", "id = ?", arrayOf(id))
+            else if (server != before[id]) saveBase(server)
+        }
+        // Finish merging all devices before choosing keepers. Only the final
+        // projection reaches SQLite and the atomic change-tagged write batch.
+        if (touchedShopping) CloudMerge.collapseShopping(result)
+        for (id in ids) {
+            val previous = local[id]
+            val merged = result[id]
             if (previous?.fields != merged?.fields) {
                 if (merged != null) apply(merged, foods[id])
                 else if (previous != null) delete(previous.type.table, "id = ?", arrayOf(id))
             }
-            if (server == null) delete("cloud_base", "id = ?", arrayOf(id))
-            else if (server != before[id]) saveBase(server)
         }
         val operations = CloudMerge.changes(remote, result)
         cloudCheck(operations.size <= 200, "BATCH_TOO_LARGE")
@@ -207,6 +244,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         }
         val changes = reconcile(remote)
         if (changes.isEmpty()) return 0
+        var submitted = false
         val saved = try {
             val photos = changes.filter { "photo" in it.keys }
                 .mapNotNull { it.record.fields["photo"] as? String }.distinct()
@@ -215,11 +253,13 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
                 cloudCheck(photoDigest(bytes) == key, "PHOTO_MISMATCH")
                 gateway.uploadPhoto(key, bytes)
             }
+            submitted = true
             gateway.commit(changes)
-        } catch (e: CloudFailure) {
-            // Only definitive rejection of the atomic request clears the
-            // in-flight journal. Network timeouts leave it for recovery.
-            if (e.code in setOf("CONFLICT", "ATOMIC_REJECTED", "WRITE_DENIED")) {
+        } catch (e: Exception) {
+            // No records could have changed if staging a photo failed. Keeping
+            // that attempt would block an unrelated owner edit on retry.
+            // After submission only definitive rejection clears the journal.
+            if (!submitted || e is CloudFailure && e.code in setOf("CONFLICT", "ATOMIC_REJECTED", "WRITE_DENIED")) {
                 database.delete("cloud_attempt", null, null)
             }
             throw e
