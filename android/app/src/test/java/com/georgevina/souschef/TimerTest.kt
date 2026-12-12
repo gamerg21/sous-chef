@@ -66,7 +66,7 @@ class TimerTest {
         KitchenStore(app).use { db ->
             val expected = CookSession(recipe.id, 2.5, 3, setOf("rice"), false, false, now, "meal")
             assertEquals(expected, db.cookSession(now))
-            assertEquals(12, db.readableDatabase.version)
+            assertEquals(13, db.readableDatabase.version)
         }
     }
 

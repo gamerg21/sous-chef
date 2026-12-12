@@ -21,6 +21,7 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, send: (Se
         Text("Return to your local kitchen before connecting a companion server. Your iCloud household stays separate.")
         return
     }
+    var sync by remember(server.selected?.id) { mutableStateOf(false) }
     var disconnect by remember { mutableStateOf(false) }
     val ready = server.loaded && !state.busy
     Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
@@ -36,8 +37,9 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, send: (Se
             }
             Text("${state.items.count { !it.shopping }} pantry items · ${state.recipes.size} recipes · " +
                 "${state.items.count { it.shopping && !it.checked }} to buy · ${state.meals.size} planned meals")
-            Text("Refresh downloads server changes. Edits on this device stay here. Uploads and automatic sync aren’t available yet.")
-            Button({ send(ServerCommand.Refresh) }, Modifier.fillMaxWidth(), enabled = ready) { Text("Refresh from server") }
+            Text("Refresh downloads server changes. Sync now also sends your edits and deletions.")
+            if (server.selected != null) Button({ sync = true }, Modifier.fillMaxWidth(), enabled = ready) { Text("Sync now") }
+            OutlinedButton({ send(ServerCommand.Refresh) }, Modifier.fillMaxWidth(), enabled = ready) { Text("Refresh from server") }
             if (server.homes.size > 1 || server.selected == null && server.homes.isNotEmpty()) {
                 SectionTitle("Switch kitchen")
                 Text("Each kitchen keeps its own offline copy on this phone.")
@@ -54,6 +56,12 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, send: (Se
             TextButton({ disconnect = true }, enabled = ready) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
         }
     }
+    if (sync && server.selected != null) AlertDialog(onDismissRequest = { sync = false },
+        title = { Text("Sync with ${server.selected.name}?") },
+        text = { Text("Send offline changes, including photos and deletions, to this shared kitchen and download the latest changes. Other members will see your edits.") },
+        confirmButton = {
+            TextButton({ sync = false; send(ServerCommand.Sync) }, enabled = ready) { Text("Send changes") }
+        }, dismissButton = { TextButton({ sync = false }) { Text("Cancel") } })
     if (disconnect) AlertDialog(onDismissRequest = { disconnect = false },
         title = { Text("Disconnect server?") },
         text = { Text("Return to your local kitchen and forget this session. Sign in again to reopen your offline server copies. Nothing on the server will be deleted.") },
@@ -71,7 +79,7 @@ private fun ServerSignIn(ready: Boolean, send: (ServerCommand) -> Unit) {
     var password by remember { mutableStateOf("") }
     val focus = LocalFocusManager.current
     Text("Open a separate offline copy of your self-hosted kitchen. Your local kitchen stays on this phone.")
-    Text("Refresh downloads changes from your server. Phone edits stay on this device for now.",
+    Text("Use Sync now to share offline edits with your server kitchen.",
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), enabled = ready,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), singleLine = true,

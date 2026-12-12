@@ -65,7 +65,7 @@ internal fun SQLiteDatabase.foodRows(): List<Food> = rawQuery(
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
 internal class KitchenStore(context: Context, val source: KitchenSource? = null,
                             val deletions: DeletionHistory = DeletionHistory(source)) :
-    SQLiteOpenHelper(context, source?.database ?: "kitchen.db", null, 12) {
+    SQLiteOpenHelper(context, source?.database ?: "kitchen.db", null, 13) {
     val household get() = source as? HouseholdKey
     val scopeId get() = source?.database ?: "local"
 
@@ -92,6 +92,7 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
         db.addCommunityUpdates()
         db.addHouseholdImports()
         db.addServerRecords()
+        db.addServerWrites()
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -111,6 +112,7 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
         if (oldVersion < 10) db.addCommunityUpdates()
         if (oldVersion < 11) db.addHouseholdImports()
         if (oldVersion < 12) db.addServerRecords()
+        if (oldVersion < 13) db.addServerWrites()
     }
 
     private fun SQLiteDatabase.addFoodLabels() {

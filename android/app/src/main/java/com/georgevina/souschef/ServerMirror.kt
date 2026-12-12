@@ -8,6 +8,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.util.UUID
 import org.json.JSONObject
+import org.json.JSONArray
 
 internal fun SQLiteDatabase.addServerRecords() {
     execSQL("""CREATE TABLE IF NOT EXISTS server_base (
@@ -32,14 +33,18 @@ private fun JSONObject.positive(key: String) = finite(key)?.toInt()?.also { requ
 
 // The web API uses table-prefixed IDs. Keep the original alongside a stable
 // Android UUID so meals and groceries refer to the same recipes on every pull.
-private fun serverId(type: String, id: String) =
+private fun serverUuid(type: String, id: String) =
     UUID.nameUUIDFromBytes("souschef-server/$type/$id".toByteArray()).toString().uppercase()
 
 internal class ServerMirror(private val api: ServerReader, private val home: ServerHome) {
     private val key = api.session.key(home)
 
-    fun refresh(store: KitchenStore, rules: Placement, now: Long = System.currentTimeMillis()) {
+    fun refresh(store: KitchenStore, rules: Placement, now: Long = System.currentTimeMillis(), prune: Boolean = false) {
         require(store.source == key)
+        check(store.readableDatabase.serverPending() == null)
+        val base = store.serverBase()
+        val linked = base.entries.associate { it.value.remoteId to it.key }
+        fun serverId(type: String, id: String) = linked[id] ?: serverUuid(type, id)
         val remote = linkedMapOf<String, Pair<String, CloudRecord>>()
         val staged = mutableMapOf<String, String>()
 
@@ -122,28 +127,34 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                     date, day("expiresOn"), serverId("outcome", id()), date.millis())))
             }
         }
+        val absent = mutableSetOf<String>()
+        if (prune && api is ServerWriter) {
+            val candidates = base.values.filter { it.row.type != CloudType.PantryOutcome && it.row.id !in remote }
+            for (group in candidates.chunked(200)) {
+                val missing = api.absent(home, JSONArray(group.map {
+                    JSONObject().put("kind", it.row.type.name).put("id", it.remoteId)
+                }))
+                for (candidate in group) if (candidate.remoteId in missing) absent.add(candidate.row.id)
+            }
+        }
         // Revalidate membership after the final download and before publishing
         // any records. An error in any endpoint leaves the old copy intact.
         if (api.homes().none { it.id == home.id }) throw ServerIssue("This kitchen is no longer available.")
         store.writableDatabase.transaction {
-            val base = rawQuery("SELECT fields FROM server_base", null).use { cursor ->
-                buildMap {
-                    while (cursor.moveToNext()) {
-                        val record = CloudRecords.fromWire(JSONObject(cursor.getString(0)))
-                        put(record.id, record)
-                    }
-                }
-            }
             val food = store.items().associateBy { it.id }
-            val local = buildMap {
-                food.values.forEach { put(it.id, CloudRecords.food(it)) }
-                store.recipes().forEach { put(it.id, CloudRecords.recipe(it)) }
-                store.meals().forEach { put(it.id, CloudRecords.meal(it)) }
-                store.outcomes().forEach { put(it.id, CloudRecords.outcome(it)) }
+            val local = store.serverRows()
+            for (id in absent.sortedBy { base[it]?.row?.type == CloudType.Recipe }) {
+                val old = base.getValue(id).row
+                if (old != local[id]) continue
+                if (old.type == CloudType.Recipe && store.meals().any { it.recipeId == id }) continue
+                if (old.type == CloudType.PlannedMeal)
+                    execSQL("UPDATE cook SET mealId=NULL WHERE mealId=?", arrayOf(id))
+                delete(old.type.table, "id=?", arrayOf(id))
+                delete("server_base", "id=?", arrayOf(id))
             }
             for ((id, pair) in remote) {
                 val (remoteId, row) = pair
-                val before = base[id]
+                val before = base[id]?.row
                 val mine = local[id]
                 require(before == null || before.type == row.type)
                 require(mine == null || mine.type == row.type && before != null)
@@ -151,16 +162,32 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                 // The web list omits creation dates for most entities.
                 if (before != null) for (field in listOf("createdAt", "updatedAt"))
                     before.fields[field]?.let { fields[field] = it }
-                val incoming = row.copy(fields = fields.toMap())
+                val incoming = fields.toMutableMap()
                 if (before != null && mine != null) {
-                    for (field in before.fields.keys + mine.fields.keys) {
-                        if (before.fields[field] == mine.fields[field]) continue
+                    val kept = (before.fields.keys + mine.fields.keys).filterTo(mutableSetOf()) {
+                        before.fields[it] != mine.fields[it]
+                    }
+                    if (row.type == CloudType.PantryItem && ("quantity" in kept || "unit" in kept))
+                        kept.addAll(listOf("quantity", "unit"))
+                    // The server does not store all of the phone's metadata.
+                    if (row.type == CloudType.PantryItem && mine.fields["barcode"] == fields["barcode"]) {
+                        kept.add("brand")
+                        if (fields["foodFactsJSON"] == null) kept.add("foodFactsJSON")
+                    }
+                    if (row.type == CloudType.Recipe) {
+                        kept.add("communityAuthor")
+                        if (fields["lastCookedAt"] == null) kept.add("lastCookedAt")
+                    }
+                    for (field in kept) {
                         val value = mine.fields[field]
                         if (value == null) fields.remove(field) else fields[field] = value
+                        // Keep the original base for unsent edits, especially
+                        // the quantity used to calculate a relative deduction.
+                        val original = before.fields[field]
+                        if (original == null) incoming.remove(field) else incoming[field] = original
                     }
                 }
-                // A local deletion is also a change. An absent server row is
-                // retained until deletion propagation can be confirmed.
+                // Refresh must not resurrect a local deletion.
                 if ((before == null || mine != null) && fields != mine?.fields) {
                     val result = row.copy(fields = fields)
                     store.photos.attach(fields["photo"] as? String)
@@ -174,7 +201,7 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                 replaceOrThrow("server_base", null, ContentValues().apply {
                     put("id", id)
                     put("remoteId", remoteId)
-                    put("fields", incoming.wire().toString())
+                    put("fields", row.copy(fields = incoming).wire().toString())
                     put("received", now)
                 })
             }

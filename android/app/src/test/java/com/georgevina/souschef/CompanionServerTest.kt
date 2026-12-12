@@ -81,7 +81,7 @@ class CompanionServerTest {
             }
             KitchenStore(app, key).use { db ->
                 assertEquals(listOf(egg), db.items())
-                assertEquals(12, db.readableDatabase.version)
+                assertEquals(13, db.readableDatabase.version)
                 assertNull(db.lastServerRefresh())
                 assertNull(db.serverHome())
                 assertThrows(IllegalArgumentException::class.java) { ServerMirror(Fixture(), main).refresh(db, rules) }

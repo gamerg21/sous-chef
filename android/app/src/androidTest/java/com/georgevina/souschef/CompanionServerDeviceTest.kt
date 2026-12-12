@@ -118,12 +118,71 @@ class CompanionServerDeviceTest {
             val changed = db.items().single { !it.shopping }
             assertEquals(450, changed.quantity.toInt())
             assertEquals("Offline edit", changed.note)
+            fun sync() {
+                tap("Sync now")
+                ui.onNodeWithText("Send changes").performClick()
+                runCommand()
+            }
+            db.save(changed.copy(quantity = 400.toBigDecimal()))
+            val bytes = PhotoCodec.encode(android.graphics.Bitmap.createBitmap(60, 60, android.graphics.Bitmap.Config.ARGB_8888))
+            val digest = db.photos.stage(bytes)
+            val stew = Recipe(title = "Offline stew", favorited = true, photo = digest,
+                ingredients = listOf(Ingredient("Lentils", 2.0, "cup", mappingLabel = "Dry lentils")),
+                steps = listOf(RecipeStep("Cook slowly.")))
+            db.saveRecipe(stew)
+            db.saveMeal(PlannedMeal(stew.id, date, servings = 3, note = "For dinner"))
+            db.save(Food(name = "Lentils", shopping = true, recipeId = stew.id, checked = true))
+            db.recordOutcome(PantryOutcome("Parsley", true, date, date))
+            client.call("inventory:update", JSONObject().put("id", item.id()).put("quantityDelta", -50))
+            tap("Sync now")
+            ui.onNodeWithText("Cancel").performClick()
+            assertTrue(commands.isEmpty())
+            sync()
+            fun serverCarrots() = client.rows(home, "inventory:list").getJSONArray("items").getJSONObject(0)
+            assertEquals(350, serverCarrots().getInt("quantity"))
+            assertEquals("Offline edit", serverCarrots().getString("notes"))
+            val downloaded = db.recipes().single { it.id == stew.id }
+            assertTrue(downloaded.favorited)
+            assertEquals("Dry lentils", downloaded.ingredients.single().mappingLabel)
+            assertArrayEquals(bytes, db.photos.read(requireNotNull(downloaded.photo)))
+            assertEquals(3, db.meals().single { it.recipeId == stew.id }.servings)
+            val lentils = db.items().single { it.recipeId == stew.id }
+            assertTrue(lentils.checked)
+            assertEquals(2, db.outcomes().size)
+            assertTrue(serverChanges(db.serverBase(), db.serverRows()).isEmpty())
+
+            // Lose the reply after a real committed deduction. Edit again,
+            // close SQLite and recover using only durable data and the server.
+            val failing = object : ServerWriter by client {
+                override fun commit(batch: JSONObject): JSONObject {
+                    client.commit(batch)
+                    throw java.io.IOException("Interrupted reply")
+                }
+            }
+            val saved = db.items().single { !it.shopping }
+            db.save(saved.copy(quantity = 325.toBigDecimal()))
+            assertThrows(java.io.IOException::class.java) { ServerSync(failing, home).run(db, rules, true) }
+            assertEquals(325, serverCarrots().getInt("quantity"))
+            db.save(saved.copy(quantity = 300.toBigDecimal()))
+            db.remove(lentils)
+            db.close()
+            db = KitchenStore(fixture, original)
+            sync()
+            assertEquals(300, serverCarrots().getInt("quantity"))
+            assertEquals(1, client.rows(home, "shoppingList:get").getJSONArray("items").length())
+            val remaining = db.items().single { !it.shopping }
+            assertEquals(300, remaining.quantity.toInt())
+            val broth = client.rows(home, "shoppingList:get").getJSONArray("items").getJSONObject(0)
+            client.call("shoppingList:deleteItem", JSONObject().put("id", broth.id()))
+            sync()
+            assertTrue(db.items().none { it.shopping })
+            assertEquals(300, serverCarrots().getInt("quantity"))
             tap("Second kitchen · owner")
             runCommand()
             assertTrue(db.items().isEmpty() && db.recipes().isEmpty() && db.meals().isEmpty())
             tap(home.name + " · owner")
             runCommand()
-            assertEquals(changed, db.items().single { !it.shopping })
+            assertEquals(remaining, db.items().single { !it.shopping })
             tap("Disconnect")
             ui.onNodeWithText("Disconnect server").performClick()
             runCommand()

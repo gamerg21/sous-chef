@@ -6,6 +6,7 @@ import java.io.IOException
 internal sealed interface ServerCommand {
     class Connect(val address: String, val email: String, val password: String, val create: Boolean, val name: String) : ServerCommand
     class Open(val home: ServerHome) : ServerCommand
+    data object Sync : ServerCommand
     data object Refresh : ServerCommand
     data object Disconnect : ServerCommand
     data object Restore : ServerCommand
@@ -63,8 +64,11 @@ internal class CompanionServer(private val context: Context, private val vault: 
             val key = session.key(home)
             val target = if (key == original.source) original else KitchenStore(context, key)
             try {
-                ServerMirror(client, home).refresh(target, rules)
-                val result = ServerStatus(true, session.base.toString(), session.email, home, homes, target.lastServerRefresh())
+                val upload = command == ServerCommand.Sync
+                if (upload) require(target === original && original.source is ServerKey)
+                ServerSync(client, home).run(target, rules, upload)
+                val result = ServerStatus(true, session.base.toString(), session.email, home, homes, target.lastServerRefresh(),
+                    message = if (upload) "Synced with ${home.name}." else null)
                 if (connecting) {
                     vault.save(session)
                     saved = true

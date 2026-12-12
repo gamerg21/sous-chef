@@ -1,0 +1,115 @@
+package com.georgevina.souschef
+
+import android.database.sqlite.SQLiteDatabase
+import androidx.core.database.sqlite.transaction
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal fun SQLiteDatabase.addServerWrites() {
+    execSQL("""CREATE TABLE IF NOT EXISTS server_writes (
+        singleton INTEGER PRIMARY KEY CHECK (singleton=1), device TEXT NOT NULL,
+        sequence INTEGER NOT NULL, pending TEXT)""")
+    execSQL("CREATE TABLE IF NOT EXISTS server_sent (id TEXT PRIMARY KEY NOT NULL, snapshot TEXT NOT NULL)")
+}
+
+internal fun SQLiteDatabase.serverPending() =
+    rawQuery("SELECT pending FROM server_writes", null).use { if (it.moveToFirst()) it.getString(0) else null }
+
+// One outstanding atomic batch per offline kitchen. Resolve an interrupted
+// attempt before any new upload or download can advance the local baseline.
+internal class ServerSync(private val api: ServerWriter, private val home: ServerHome) {
+    fun run(store: KitchenStore, rules: Placement, upload: Boolean) {
+        require(store.source == api.session.key(home))
+        val db = store.writableDatabase
+        db.serverPending()?.let { finish(store, JSONObject(it), settle = true) }
+        if (upload) {
+            if (api.rows(home, "companion:capabilities").optInt("version") != 1)
+                throw ServerIssue("Update your server to sync edits. Downloads still work.")
+            val changes = serverChanges(store.serverBase(), store.serverRows())
+            if (changes.isNotEmpty()) {
+                val request = prepare(store, changes)
+                finish(store, request, settle = false)
+            }
+        }
+        ServerMirror(api, home).refresh(store, rules, prune = upload)
+    }
+
+    private fun prepare(store: KitchenStore, changes: List<ServerChange>): JSONObject {
+        val db = store.writableDatabase
+        val (device, sequence) = db.rawQuery("SELECT device,sequence FROM server_writes", null).use {
+            if (it.moveToFirst()) it.getString(0) to it.getLong(1) else newId() to 1L
+        }
+        val request = JSONObject().put("householdId", home.id).put("device", device)
+            .put("sequence", sequence).put("changes", JSONArray(changes.map { it.op }))
+        // Never split a cook, restock, or linked recipe across transactions.
+        if (changes.size > 200 || request.toString().toByteArray().size > 950_000)
+            throw ServerIssue("Too many changes for one sync. Your offline changes are still on this device.")
+        val uploads = mutableMapOf<String, String>()
+        for ((op, _, photo) in changes) if (photo != null) {
+            op.put("photoId", uploads.getOrPut(photo) {
+                api.upload(store.photos.read(photo) ?: throw ServerIssue("A photo is missing. Reattach it before syncing."))
+            })
+        }
+        val body = request.toString()
+        require(body.toByteArray().size <= 1_040_000)
+        db.transaction {
+            check(serverPending() == null)
+            for ((_, row) in changes) if (row != null) {
+                val snapshot = row.wire().toString()
+                require(snapshot.toByteArray().size <= 1_500_000)
+                execSQL("INSERT INTO server_sent VALUES (?,?)", arrayOf(row.id, snapshot))
+            }
+            execSQL("INSERT OR REPLACE INTO server_writes VALUES (1,?,?,?)", arrayOf(device, sequence, body))
+        }
+        // Deserialize the saved representation for both first send and retry.
+        return JSONObject(body)
+    }
+
+    private fun finish(store: KitchenStore, request: JSONObject, settle: Boolean) {
+        require(request.getString("householdId") == home.id)
+        if (settle) request.put("settle", true)
+        val reply = api.commit(request)
+        val ops = request.getJSONArray("changes")
+        val results = reply.getJSONArray("results")
+        val applied = reply.getBoolean("applied")
+        require(reply.getString("householdId") == home.id &&
+            reply.getString("device") == request.getString("device") &&
+            reply.getLong("sequence") == request.getLong("sequence") &&
+            results.length() == if (applied) ops.length() else 0)
+        store.writableDatabase.transaction {
+            val current = store.serverRows()
+            val linked = store.serverBase().entries.associate { it.value.remoteId to it.key }.toMutableMap()
+            for (i in 0 until results.length()) {
+                val op = ops.getJSONObject(i)
+                val result = results.getJSONObject(i)
+                val local = op.getString("localId")
+                val remote = result.id()
+                require(result.getString("localId") == local && (!op.has("remoteId") || op.getString("remoteId") == remote))
+                if (op.optBoolean("deleted")) {
+                    delete("server_base", "id=?", arrayOf(local))
+                    linked.remove(remote)
+                    continue
+                }
+                val snapshot = rawQuery("SELECT snapshot FROM server_sent WHERE id=?", arrayOf(local)).use {
+                    check(it.moveToFirst())
+                    it.getString(0)
+                }
+                val existing = linked[remote]
+                if (existing != null && existing != local) {
+                    require(result.getBoolean("merged") && op.getString("kind") == CloudType.ShoppingItem.name)
+                    // The server folded this grocery into a previously linked
+                    // item. Preserve any later edits made after the lost reply.
+                    if (current[local] == CloudRecords.fromWire(JSONObject(snapshot)))
+                        delete("food", "id=?", arrayOf(local))
+                    continue
+                }
+                linked[remote] = local
+                execSQL("INSERT OR REPLACE INTO server_base (id,remoteId,fields,received) VALUES (?,?,?,?)",
+                    arrayOf(local, remote, snapshot, System.currentTimeMillis()))
+            }
+            delete("server_sent", null, null)
+            execSQL("UPDATE server_writes SET pending=NULL, sequence=sequence+1")
+        }
+        if (!applied && !settle) throw ServerIssue("The server cancelled the interrupted sync. Try again.")
+    }
+}

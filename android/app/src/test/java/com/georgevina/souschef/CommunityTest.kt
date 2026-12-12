@@ -97,7 +97,7 @@ class CommunityTest {
         assertEquals("Use cinnamon", detail.tips.single().text)
         assertTrue(runCatching { client().detail("wrong") }.isFailure)
         val saved = KitchenStore(app).use { db ->
-            assertEquals(12, db.readableDatabase.version)
+            assertEquals(13, db.readableDatabase.version)
             assertEquals("Pending import", db.nextImport()?.text)
             assertEquals(original, db.recipes().single())
             val id = db.copyPublication(detail)

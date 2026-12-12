@@ -59,7 +59,13 @@ internal interface ServerReader {
     fun photo(path: String): ByteArray
 }
 
-internal class CompanionClient(override val session: ServerSession) : ServerReader {
+internal interface ServerWriter : ServerReader {
+    fun commit(batch: JSONObject): JSONObject
+    fun upload(bytes: ByteArray): String
+    fun absent(home: ServerHome, records: JSONArray): Set<String>
+}
+
+internal class CompanionClient(override val session: ServerSession) : ServerWriter {
     companion object {
         private const val COOKIE = "sous_chef_session"
         private val http by lazy {
@@ -87,6 +93,9 @@ internal class CompanionClient(override val session: ServerSession) : ServerRead
                             .optString("error")
                     }.getOrNull() else null
                     throw ServerIssue(when (detail) {
+                        "Unknown operation" -> "Update your Sous Chef server to sync edits. Downloads still work."
+                        "Pantry unit changed" -> "A pantry unit changed on the server. Review your local amount and unit before syncing again."
+                        "Server item removed" -> "An edited item was deleted on the server. Keep a new copy or remove the local item before syncing."
                         "Invalid email or password" -> "Check your email and password."
                         "Registration is closed" -> "This server is closed to new accounts."
                         "Unable to create account with those details" -> "Couldn’t create this account. Try signing in."
@@ -146,6 +155,30 @@ internal class CompanionClient(override val session: ServerSession) : ServerRead
         val args = JSONObject().put("householdId", home.id)
         if (month != null) args.put("month", month)
         return call(operation, args) as JSONObject
+    }
+
+    override fun commit(batch: JSONObject) = call("companion:commit", batch) as JSONObject
+
+    override fun absent(home: ServerHome, records: JSONArray): Set<String> {
+        val result = call("companion:absent", JSONObject().put("householdId", home.id)
+            .put("records", records)) as JSONObject
+        val ids = result.getJSONArray("ids")
+        return List(ids.length()) { ids.getString(it) }.toSet()
+    }
+
+    override fun upload(bytes: ByteArray): String {
+        val base = session.base
+        val mime = when {
+            bytes.take(2) == listOf(0xff.toByte(), 0xd8.toByte()) -> "image/jpeg"
+            bytes.take(2) == listOf(0x89.toByte(), 0x50.toByte()) -> "image/png"
+            bytes.take(4).toByteArray().decodeToString() == "RIFF" -> "image/webp"
+            bytes.take(3).toByteArray().decodeToString() == "GIF" -> "image/gif"
+            else -> throw ServerIssue("Choose a JPEG, PNG, GIF or WebP image before syncing.")
+        }
+        val request = request(base, "api/files", null, session).newBuilder()
+            .header("Origin", base.newBuilder().encodedPath("/").build().toString().removeSuffix("/"))
+            .post(bytes.toRequestBody(mime.toMediaType())).build()
+        return json(request, 8192).required("storageId")
     }
 
     override fun photo(path: String): ByteArray {

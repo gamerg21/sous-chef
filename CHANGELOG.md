@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android adds confirmed two-way companion sync for pantry, recipes, photos, meals, shopping and outcomes. SQLite schema 13 persists in-flight edits and snapshots for recovery after interruption. Manual downloads preserve unsent changes. The disposable Pixel test checks conflicting stock deductions, linked rows, missing replies and deletions.
+
 - The self-hosted SQLite API adds authenticated companion capabilities, missing-record checks and atomic change batches. Per-household, user and device receipts protect retries after interrupted replies. Existing kitchen validators and member checks apply to each operation. The additive schema stores the latest sequence, digest and result IDs and removes receipts on household deletion. Demo sessions cannot use these endpoints.
 
 - Android renders the shared recipe list, loading indicator and footer from a single response state. The publishing test now checks successive refreshes before canceling and confirming removal.

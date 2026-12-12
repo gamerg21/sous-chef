@@ -235,17 +235,35 @@ kitchen** if your account belongs to several. **Disconnect** forgets the
 saved session and reopens the local kitchen. Offline copies stay on the phone.
 Signing back in to the same account and kitchen reopens those edits.
 
-**Current limit** — Refresh is one-way. Changes on the phone stay on the
-phone. A deletion on the server does not remove the offline row, and a
-locally deleted row stays deleted on the phone. Automatic sync, uploading
-phone changes, importing a local kitchen into a server and cooking against
-server stock are still pending. Production builds require HTTPS.
+Use **Sync now → Send changes** to publish offline edits to the named
+server kitchen. Other members will see the changes, including deletions.
+Refresh alone keeps local edits private. Sync sends changed fields and
+uses relative pantry amounts when the unit is unchanged. It downloads
+the latest values and confirms missing rows individually before removing
+unchanged offline copies. Outcome history is append-only.
+
+Two-way sync requires the server with `companion:capabilities` version 1.
+Older servers still support downloads. Configure `APP_URL` with the origin
+used by the phone so photo uploads pass the web server’s origin check.
+A failed sync can leave an unattached image on the server. If the connection
+drops, open the same kitchen and refresh or sync again. A saved receipt
+determines whether the prior changes went through. Refresh can resolve an
+earlier request without sending later edits.
+
+A batch is atomic and limited to 200 records and about 950 KB of change
+data excluding photos. Larger batches remain local. A server unit change
+can block a relative quantity edit. Review the amount and unit before
+retrying. If another member deleted a row you changed, save a new copy
+of any edits you want to keep and remove the obsolete row before retrying.
+Automatic sync, importing a local kitchen and cooking directly against
+server stock are pending. Production builds require HTTPS.
 
 ### Isolated server test
 
 Use a standalone build of this repository with a new temporary
 `SOUS_CHEF_DATA_DIR`, sign-up enabled, and no production credentials.
-Bind it to loopback on port 18064. With debug and instrumentation APKs
+Bind to loopback and set `APP_URL=http://127.0.0.1:18064`, `PORT=18064`
+and `HOSTNAME=127.0.0.1`. With debug and instrumentation APKs
 installed, forward only this port to the device. The test creates a random
 account and two test kitchens, uses a separate Android Keystore alias and
 database filenames, and verifies sign-out. It skips unless explicitly enabled.
