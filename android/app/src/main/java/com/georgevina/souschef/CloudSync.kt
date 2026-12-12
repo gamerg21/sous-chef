@@ -27,6 +27,7 @@ internal interface CloudGateway {
     val key: HouseholdKey
     // Return the whole zone or throw. Partial pages must never become deletions.
     fun snapshot(): Map<String, CloudRecord>
+    fun leave(): Unit = throw CloudFailure("WRONG_HOUSEHOLD")
     fun downloadPhoto(digest: String): ByteArray = throw CloudFailure("PHOTO_UNAVAILABLE")
     fun uploadPhoto(digest: String, bytes: ByteArray): Unit = throw CloudFailure("PHOTO_UNAVAILABLE")
     fun commit(operations: List<CloudOperation>): Map<String, CloudRecord>
@@ -130,6 +131,18 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
     }
 
     fun pending() = CloudMerge.changes(baseline(), local()).size
+
+    // Reverting a local edit can make the diff empty while its previous
+    // upload still lacks a receipt. A sync must reconcile that write first.
+    fun awaitingReceipt() = database.rawQuery("SELECT 1 FROM cloud_attempt LIMIT 1", null)
+        .use { it.moveToFirst() }
+
+    fun leave(gateway: CloudGateway) {
+        cloudCheck(gateway.key.shared && store.household == gateway.key, "WRONG_HOUSEHOLD")
+        cloudCheck(!awaitingReceipt() && pending() == 0, "UNSENT_CHANGES")
+        cloudCheck(store.cookSession()?.keep != true && store.nextImport() == null, "KITCHEN_IN_USE")
+        gateway.leave()
+    }
 
     private fun saveBase(record: CloudRecord) {
         cloudCheck(!record.tag.isNullOrEmpty(), "MISSING_CHANGE_TAG")

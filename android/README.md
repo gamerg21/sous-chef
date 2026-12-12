@@ -294,6 +294,13 @@ The site is unprovisioned. An unsuccessful verification keeps the current
 kitchen open. Production sync is disabled by default. Use the USB option
 below for the separate development test.
 
+**Switch to local kitchen** keeps household membership and offline edits.
+For a connected member, **Leave household** requires the verified site.
+Sync pending changes first, then confirm in the app and in Chrome. This
+ends membership across devices and removes the shared copy from this
+phone after confirmation. Your separate local kitchen reopens. If the
+result is unclear, sync again to check access before retrying.
+
 For native test records, follow [Native debug sync over USB](../docs/ANDROID_CLOUDKIT_PROBE.md#native-debug-sync-over-usb)
 and use **Settings → Household → Connect test household**. The one-use listener on
 the phone exchanges test kitchen records with the paired browser.

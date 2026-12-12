@@ -57,6 +57,17 @@ function pair(event) {
   el("setup").hidden = el("cancel").hidden = false;
   const development = site.environment === "development";
   el("scope").textContent = development ? "Development" : "Household";
+  if (channel.mode === "leave") {
+    el("title").textContent = "Leave this household?";
+    el("explain").textContent =
+      "Sign in with the Apple Account that joined this kitchen. You’ll confirm before leaving.";
+    status(
+      development
+        ? "This only applies to the Android test kitchen."
+        : "This ends your membership across devices.",
+    );
+    return;
+  }
   status(
     development
       ? "Only the separate Android test kitchen can sync here."
@@ -92,7 +103,12 @@ function action(id, handler) {
             : error?.message === "INVITATION_CHANGED"
               ? "INVALID_INVITATION"
               : "REQUEST_FAILED";
-        await stop("Sync didn’t finish. Return to Household in Sous Chef for details.", code);
+        await stop(
+          channel.mode === "leave"
+            ? "Couldn’t verify the result. Return to Sous Chef and check Household."
+            : "Sync didn’t finish. Return to Household in Sous Chef for details.",
+          code,
+        );
       }
     } finally {
       working = false;
@@ -143,6 +159,14 @@ action("connect", async () => {
   });
   el("actions").hidden = false;
   el("invitation").hidden = channel.mode !== "connect";
+  if (channel.mode === "leave") {
+    el("sync").hidden = true;
+    el("leave").hidden = false;
+    status(
+      "You’ll lose access to this kitchen on all devices. Other members keep their access. Your own kitchen stays separate.",
+    );
+    return;
+  }
   if (channel.mode !== "connect") el("sync").textContent = "Sync kitchen";
   status(
     channel.mode === "connect"
@@ -156,7 +180,10 @@ async function transfer(target) {
   el("actions").hidden = el("cancel").hidden = true;
   clearInvitation();
   clearTimeout(timeout);
-  status("Syncing with this phone. Keep this tab open.");
+  const leaving = channel.mode === "leave";
+  status(
+    leaving ? "Leaving the household. Keep this tab open." : "Syncing with this phone. Keep this tab open.",
+  );
   await exchange(
     container,
     target,
@@ -171,11 +198,21 @@ async function transfer(target) {
     },
     site.environment,
     account,
+    leaving,
   );
-  await stop("Kitchen synced. Return to Sous Chef.");
+  await stop(
+    leaving ? "You left the household. Return to Sous Chef." : "Kitchen synced. Return to Sous Chef.",
+  );
 }
 
-action("sync", () => transfer(channel.mode === "guest" ? "resume" : null));
+action("sync", () => {
+  if (channel.mode === "leave") throw new Error("INVALID_SESSION");
+  return transfer(channel.mode === "guest" ? "resume" : null);
+});
+action("leave", () => {
+  if (channel.mode !== "leave") throw new Error("INVALID_SESSION");
+  return transfer("resume");
+});
 
 async function inspect(code) {
   await verifyAccount();

@@ -70,6 +70,7 @@ internal class CloudAccount(private val transport: CloudTransport, private val z
 internal class CloudKitGateway(
     override val key: HouseholdKey,
     private val transport: CloudTransport,
+    private val leaving: Boolean = false,
 ) : CloudGateway {
     private val scope = if (key.shared) "shared" else "private"
     private fun zoneId() = JSONObject().put("zoneName", key.zone).apply {
@@ -94,7 +95,31 @@ internal class CloudKitGateway(
     }
 
     private var verified = false
+    // A separate, one-shot member session. Never send a client-selected
+    // record operation or a private database request to leave a household.
+    private var leaveSent = false
+    override fun leave() {
+        cloudCheck(leaving && key.shared && !leaveSent, "WRONG_HOUSEHOLD")
+        verifyCaller()
+        leaveSent = true
+        val receipt = try {
+            transport.request("shared/household/leave", JSONObject().put("zoneID", zoneId())).checked()
+        } catch (e: CloudFailure) {
+            if (e.code in setOf("ACCOUNT_CHANGED", "TEST_MARKER_REQUIRED", "UNEXPECTED_ZONE",
+                    "AUTHENTICATION_REQUIRED", "PERMISSION_FAILURE")) throw e
+            throw CloudFailure("LEAVE_UNCONFIRMED")
+        } catch (_: java.io.IOException) {
+            throw CloudFailure("LEAVE_UNCONFIRMED")
+        } catch (_: org.json.JSONException) {
+            throw CloudFailure("LEAVE_UNCONFIRMED")
+        }
+        cloudCheck(receipt.opt("left") == true && receipt.optString("account") == key.account &&
+            receipt.optJSONObject("zoneID")?.optString("zoneName") == key.zone &&
+            receipt.optJSONObject("zoneID")?.optString("ownerRecordName") == key.owner, "LEAVE_UNCONFIRMED")
+    }
+
     override fun snapshot(): Map<String, CloudRecord> {
+        cloudCheck(!leaving, "WRONG_HOUSEHOLD")
         verified = false
         verifyCaller()
         val records = mutableMapOf<String, CloudRecord>()
@@ -106,7 +131,10 @@ internal class CloudKitGateway(
                 .put("desiredRecordTypes", JSONArray(types)).put("syncToken", token)
             val body = JSONObject().put("zones", JSONArray().put(request))
             val response = try {
-                transport.request("$scope/changes/zone", body).only("zones")
+                val reply = transport.request("$scope/changes/zone", body)
+                val zones = reply.optJSONArray("zones")
+                if (zones?.length() == 1) zones.optJSONObject(0)?.optJSONObject("zoneID")?.let(::checkZone)
+                reply.only("zones")
             } catch (e: CloudFailure) {
                 if (key.shared && e.code in setOf("ZONE_NOT_FOUND", "USER_DELETED_ZONE"))
                     throw SharedZoneRemoved(key)

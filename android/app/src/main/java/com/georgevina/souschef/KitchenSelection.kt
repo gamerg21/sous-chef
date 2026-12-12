@@ -53,9 +53,13 @@ internal interface HouseholdConnection : AutoCloseable {
 
 internal fun syncMessage(error: Throwable): String = when ((error as? CloudFailure)?.code) {
     "ACCOUNT_CHANGED", "WRONG_HOUSEHOLD" -> "This is a different Apple Account or household. No changes sent."
+    "UNSENT_CHANGES" -> "Sync pending changes and verify the last update before leaving."
+    "KITCHEN_IN_USE" -> "Finish cooking or reviewing shared recipes before leaving."
+    "LEAVE_UNCONFIRMED" -> "Couldn’t confirm whether you left. Your copy is still here. Sync to check your access."
     "TEST_MARKER_REQUIRED" -> "The test kitchen marker is missing. Sync stopped."
     "CONFLICT", "ATOMIC_REJECTED" -> "iCloud rejected the update. Changes are still on this device. Retry sync."
-    "WRITE_DENIED", "PERMISSION_FAILURE" -> "You don’t have permission to change this kitchen."
+    "WRITE_DENIED" -> "iCloud didn’t allow this change. Your edits are still on this device."
+    "PERMISSION_FAILURE" -> "Couldn’t verify access. Your copy is still on this device. Check your account and sync again."
     "AUTHENTICATION_REQUIRED", "AUTHENTICATION_FAILED", "NOT_AUTHENTICATED" -> "Sign in again to refresh this kitchen."
     "UNCONFIRMED_WRITE" -> "Couldn’t verify the last update. Sync paused to avoid applying it twice."
     "BATCH_TOO_LARGE" -> "Too many edits or photos in one sync. Changes are still saved locally."

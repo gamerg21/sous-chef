@@ -320,4 +320,70 @@ class CloudSyncTest {
             fails("ACCOUNT_CHANGED")
         }
     }
+
+    @Test fun leaveWaitsForWriteReceiptEvenAfterLocalRevertAndDatabaseReopen() {
+        var leaves = 0
+        val guest = object : CloudGateway by remote {
+            override fun leave() { leaves++ }
+        }
+        val row = food.asPurchase()
+        remote.set(CloudRecords.food(row))
+        fun blocked(sync: CloudSync, reason: String) {
+            assertEquals(reason, assertThrows(CloudFailure::class.java) { sync.leave(guest) }.code)
+            assertEquals(0, leaves)
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            val original = db.items().single()
+            db.save(original.copy(checked = true))
+            blocked(sync, "UNSENT_CHANGES")
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            db.save(original)
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(0, sync.pending())
+            assertTrue(sync.awaitingReceipt())
+            blocked(sync, "UNSENT_CHANGES")
+            remote.interrupted = false
+            sync.sync(remote)
+            assertFalse(sync.awaitingReceipt())
+            assertEquals(0, sync.pending())
+            assertFalse(db.items().single().checked)
+            db.updateSession(CookSession(recipe.id, 1.0, page = 2))
+            blocked(sync, "KITCHEN_IN_USE")
+            db.updateSession(null)
+            db.enqueueRecipe("Try this soup")
+            blocked(sync, "KITCHEN_IN_USE")
+            db.finishImport(db.nextImport()!!.id)
+            assertThrows(CloudFailure::class.java) { sync.leave(Server(key.copy(owner = "other"))) }
+            sync.leave(guest)
+            assertEquals(1, leaves)
+            assertEquals(2, remote.requests)
+        }
+    }
+
+    @Test fun rejectedWriteRetainsOfflineChangeWithoutAnUncertainReceipt() {
+        val item = food.asPurchase()
+        remote.set(CloudRecords.food(item))
+        val denied = object : CloudGateway by remote {
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> =
+                throw CloudFailure("WRITE_DENIED")
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(denied)
+            db.save(db.items().single().copy(checked = true))
+            assertEquals("WRITE_DENIED", assertThrows(CloudFailure::class.java) { sync.sync(denied) }.code)
+            assertFalse(sync.awaitingReceipt())
+            assertEquals(1, sync.pending())
+        }
+        KitchenStore(app, key).use { db ->
+            assertTrue(db.items().single().checked)
+            assertEquals(1, CloudSync(db, placement).sync(remote))
+            assertEquals(1, remote.requests)
+        }
+    }
 }

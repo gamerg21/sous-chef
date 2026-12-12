@@ -139,4 +139,80 @@ class CloudTabTest {
             assertTrue(finished)
         }
     }
+
+    @Test fun leaveRequiresExplicitMatchingGuestSessionAndOnlyOneBoundReceipt() {
+        val owner = guest.copy(owner = guest.account, shared = false)
+        for (key in listOf(null, owner)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                TabExchange(dev, key, TabMessages {}, leaving = true)
+            }
+        }
+        val wrong = TabMessages { fail("Unexpected command") }
+        wrong.accept(frame(0, hello(resume = true)))
+        expect("WRONG_HOUSEHOLD") { TabExchange(dev, guest, wrong, leaving = true).open() }
+        val normal = TabMessages { fail("Unexpected command") }
+        normal.accept(frame(0, hello(resume = true)))
+        expect("WRONG_HOUSEHOLD") { TabExchange(dev, guest, normal).open().leave() }
+
+        for (problem in listOf("caller", "account", "owner", "zone", "receipt", "lost", "ok")) {
+            lateinit var input: TabMessages
+            var requests = 0
+            input = TabMessages { frame ->
+                val command = JSONObject(String(Base64.getDecoder().decode(frame.substringAfterLast(':'))))
+                val index = command.getInt("sequence")
+                val response = JSONObject()
+                when (command.getString("path")) {
+                    "public/users/caller" -> response.put("userRecordName", if (problem == "caller") "other" else guest.account)
+                    "shared/household/leave" -> {
+                        requests++
+                        val body = command.getJSONObject("body")
+                        assertEquals(1, body.length())
+                        val zone = body.getJSONObject("zoneID")
+                        assertEquals(guest.owner, zone.getString("ownerRecordName"))
+                        assertEquals(guest.zone, zone.getString("zoneName"))
+                        if (problem == "owner") zone.put("ownerRecordName", "other")
+                        if (problem == "zone") zone.put("zoneName", "Kitchen")
+                        if (problem == "lost") input.fail("CHANNEL_CLOSED")
+                        response.put("zoneID", zone).put("left", problem != "receipt")
+                            .put("account", if (problem == "account") "wrong" else guest.account)
+                    }
+                    else -> error("Unexpected request")
+                }
+                input.accept(frame(index, JSONObject().put("sequence", index).put("response", response)))
+            }
+            val exchange = TabExchange(dev, guest, input, leaving = true)
+            assertEquals("leave", JSONObject(exchange.startMessage()).getString("mode"))
+            input.accept(frame(0, hello(resume = true).put("leaving", true)))
+            val gateway = exchange.open()
+            expect("WRONG_HOUSEHOLD") { gateway.snapshot() }
+            when (problem) {
+                "ok" -> gateway.leave()
+                "caller" -> expect("ACCOUNT_CHANGED") { gateway.leave() }
+                else -> expect("LEAVE_UNCONFIRMED") { gateway.leave() }
+            }
+            if (problem != "caller") expect("WRONG_HOUSEHOLD") { gateway.leave() }
+            assertEquals(if (problem == "caller") 0 else 1, requests)
+            exchange.close()
+        }
+    }
+
+    @Test fun missingZoneMustReferToTheSelectedMemberCache() {
+        for (who in listOf("owner", "another", "me")) {
+            val key = if (who == "me") guest.copy(owner = "me", shared = false) else guest
+            val api = CloudKitGateway(key, object : CloudTransport {
+                override val environment = key.environment
+                override fun request(path: String, body: JSONObject): JSONObject {
+                    if (path == "public/users/caller") return JSONObject().put("userRecordName", key.account)
+                    val id = JSONObject().put("zoneName", TEST_ZONE).put("ownerRecordName", who)
+                    val missing = JSONObject().put("zoneID", id).put("serverErrorCode", "ZONE_NOT_FOUND")
+                    return JSONObject().put("zones", JSONArray().put(missing))
+                }
+            })
+            when (who) {
+                "owner" -> assertEquals(guest, assertThrows(SharedZoneRemoved::class.java) { api.snapshot() }.household)
+                "another" -> expect("UNEXPECTED_ZONE") { api.snapshot() }
+                "me" -> expect("ZONE_NOT_FOUND") { api.snapshot() }
+            }
+        }
+    }
 }

@@ -843,4 +843,70 @@ class KitchenFlowTest {
         org.junit.Assert.assertEquals(original, reopened.state.value.items)
         ui.runOnIdle { models.clear() }
     }
+
+    @Test fun leaveMemberConfirmationCancelLostReceiptAndReturnToOriginalKitchen() {
+        val app = ui.activity.application
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val own = Food(name = "Local kiwi")
+        val oats = Food(name = "Shared oats")
+        var success = false
+        var attempts = 0
+        var finished: Boolean? = null
+        val gateway = object : CloudGateway {
+            override val key = key
+            override fun snapshot() = mapOf(oats.id to CloudRecords.food(oats).copy(tag = "remote"))
+            override fun commit(operations: List<CloudOperation>) = error("Unexpected write")
+            override fun leave() {
+                attempts++
+                if (!success) throw CloudFailure("LEAVE_UNCONFIRMED")
+            }
+        }
+        val channel = object : HouseholdConnection {
+            override fun open() = gateway
+            override fun finish(success: Boolean) { finished = success }
+            override fun close() = Unit
+        }
+        fun ready() = ui.waitUntil(10000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.runOnIdle { kitchen.save(own) }
+        ready()
+        ui.runOnIdle { kitchen.exchange(channel) }
+        ready()
+        await(oats.name)
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Household")
+        ui.onNodeWithText("Leave household").performScrollTo().performClick()
+        await("Leave this household?")
+        ui.activityRule.scenario.recreate()
+        await("Leave this household?")
+        tap("Cancel")
+        assertEquals(0, attempts)
+        val localRow = Food(name = "Pending", shopping = true)
+        ui.runOnIdle { kitchen.save(localRow) }
+        ready()
+        ui.onNodeWithText("Leave household").assertIsNotEnabled()
+        ui.runOnIdle { kitchen.exchange(channel, leaving = key) }
+        ready()
+        assertEquals(0, attempts)
+        ui.runOnIdle { kitchen.delete(localRow) }
+        ready()
+        ui.onNodeWithText("Leave household").assertIsEnabled()
+        ui.runOnIdle { kitchen.exchange(channel, leaving = key) }
+        ready()
+        assertEquals(false, finished)
+        assertEquals(1, attempts)
+        assertEquals(oats.id, kitchen.state.value.items.single().id)
+        assertEquals(key, KitchenSelection(app).current())
+        success = true
+        ui.runOnIdle { kitchen.exchange(channel, leaving = key) }
+        ready()
+        await("Household update")
+        tap("OK")
+        await(own.name)
+        assertEquals(true, finished)
+        assertEquals(2, attempts)
+        assertEquals(null, KitchenSelection(app).current())
+        org.junit.Assert.assertFalse(app.getDatabasePath(key.database).exists())
+        assertEquals(listOf(own), kitchen.state.value.items)
+    }
 }

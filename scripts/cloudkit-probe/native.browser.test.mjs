@@ -16,7 +16,10 @@ for (const variant of ["usb", "development", "production"])
     transfer(t, variant),
   );
 
-async function transfer(t, variant) {
+for (const variant of ["development", "production"])
+  test(variant + " leaves only the guest share through the Apple SDK", (t) => transfer(t, variant, true));
+
+async function transfer(t, variant, leaving = false) {
   const hosted = variant !== "usb";
   const production = variant === "production";
   const environment = production ? "production" : "development";
@@ -117,26 +120,32 @@ async function transfer(t, variant) {
     },
     { operationType: "create", record: recipe },
   ];
-  const commands = [
-    { path: "public/users/caller", body: {} },
-    {
-      path: "shared/changes/zone",
-      body: {
-        zones: [{ zoneID, desiredRecordTypes: ["PantryItem", "ShoppingItem"] }],
-      },
-    },
-    { path: "shared/photos/read", body: { digest } },
-    {
-      path: "shared/photos/stage",
-      body: { digest, data: image.toString("base64") },
-    },
-    { path: "public/users/caller", body: {} },
-    {
-      path: "shared/records/modify",
-      body: { atomic: true, zoneID, operations },
-    },
-    { done: true, success: true },
-  ];
+  const commands = leaving
+    ? [
+        { path: "public/users/caller", body: {} },
+        { path: "shared/household/leave", body: { zoneID } },
+        { done: true, success: true },
+      ]
+    : [
+        { path: "public/users/caller", body: {} },
+        {
+          path: "shared/changes/zone",
+          body: {
+            zones: [{ zoneID, desiredRecordTypes: ["PantryItem", "ShoppingItem"] }],
+          },
+        },
+        { path: "shared/photos/read", body: { digest } },
+        {
+          path: "shared/photos/stage",
+          body: { digest, data: image.toString("base64") },
+        },
+        { path: "public/users/caller", body: {} },
+        {
+          path: "shared/records/modify",
+          body: { atomic: true, zoneID, operations },
+        },
+        { done: true, success: true },
+      ];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.context().route("**/*", async (route) => {
     const request = route.request();
@@ -240,7 +249,18 @@ async function transfer(t, variant) {
           headers,
           json: { tokens: [{ url: "https://test.icloud-content.com/upload" }] },
         });
+      case "shared/records/lookup":
+        if (!leaving) return route.abort();
+        return route.fulfill({
+          headers,
+          json: { records: [{ ...share.share, recordChangeTag: "share-v1", zoneID }] },
+        });
       case "shared/records/modify":
+        if (leaving)
+          return route.fulfill({
+            headers,
+            json: { records: [{ recordName: "cloudkit.zoneshare", deleted: true }] },
+          });
         return route.fulfill({
           headers,
           json: {
@@ -264,11 +284,15 @@ async function transfer(t, variant) {
     if (hosted) {
       await page.goto(origin + "/");
       await page.evaluate(
-        ({ environment, commands }) => {
+        ({ environment, commands, leaving }) => {
           const pair = (name) => {
             const bus = new MessageChannel();
             window.postMessage(
-              JSON.stringify({ protocol: "souschef.cloudkit.1", environment: name, mode: "connect" }),
+              JSON.stringify({
+                protocol: "souschef.cloudkit.1",
+                environment: name,
+                mode: leaving ? "leave" : "connect",
+              }),
               location.origin,
               [bus.port2],
             );
@@ -299,7 +323,7 @@ async function transfer(t, variant) {
             };
           };
         },
-        { environment, commands },
+        { environment, commands, leaving },
       );
       await page.evaluate(
         () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
@@ -314,6 +338,44 @@ async function transfer(t, variant) {
       await page.click("#start");
     }
     await page.click("#apple-sign-in-button .apple-auth-button");
+    if (leaving) {
+      await page.locator("#leave").waitFor();
+      assert.equal(await page.isVisible("#sync"), false);
+      assert.equal(await page.isVisible("#invitation"), false);
+      assert.equal(calls.filter((c) => c.path.startsWith("shared/")).length, 0);
+      await page.click("#leave");
+      await page
+        .getByText(/You left the household/)
+        .first()
+        .waitFor();
+      messages.push(...(await page.evaluate(() => window.received)));
+      assert.deepEqual(errors, []);
+      assert.equal(messages[0].leaving, true);
+      assert.equal(messages[0].resume, true);
+      assert.equal(messages[0].shared, true);
+      assert.deepEqual(messages[2].response, { account: "test-guest", left: true, zoneID });
+      const shared = calls.filter((c) => c.path !== "public/users/caller");
+      assert.deepEqual(
+        shared.map((c) => c.path),
+        [...(production ? [] : ["shared/changes/zone"]), "shared/records/lookup", "shared/records/modify"],
+      );
+      const lookup = shared.at(-2).body;
+      assert.deepEqual(lookup.zoneID, zoneID);
+      assert.deepEqual(
+        lookup.records.map((r) => r.recordName),
+        ["cloudkit.zoneshare"],
+      );
+      const body = shared.at(-1).body;
+      assert.equal(body.atomic, true);
+      assert.deepEqual(body.zoneID, zoneID);
+      assert.equal(body.operations.length, 1);
+      const op = body.operations[0];
+      assert.equal(op.operationType, "delete");
+      assert.equal(op.record.recordName, "cloudkit.zoneshare");
+      assert.equal(op.record.recordChangeTag, "share-v1");
+      assert.ok(!JSON.stringify(messages).includes("share-v1"));
+      return;
+    }
     await page.fill(hosted ? "#link" : "#invite", "https://souschefkitchen.app/join#test_fixture");
     await page.click(hosted ? "#verify" : "#inspect");
     await page.click("#join");

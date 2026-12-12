@@ -127,4 +127,78 @@ class HouseholdTransferTest {
             app.deleteDatabase(key.database)
         }
     }
+
+    @Test fun offlineChangeBlocksLeaveAndLostConfirmationPreservesCache() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        val placement = Placement(app.assets)
+        val marker = Food(name = TEST_MARKER)
+        val offline = Food(name = "Test shallots", shopping = true)
+        val zone = JSONObject().put("zoneName", key.zone).put("ownerRecordName", key.owner)
+        var leaves = 0
+        var writes = 0
+        var revoked = false
+        val rows = JSONArray().put(CloudRecords.food(marker).copy(tag = "m").wire())
+        val transport = object : CloudTransport {
+            override val environment = key.environment
+            override fun request(path: String, body: JSONObject): JSONObject = when (path) {
+                "public/users/caller" -> JSONObject().put("userRecordName", key.account)
+                "shared/changes/zone" -> {
+                    val page = JSONObject().put("zoneID", zone)
+                    if (revoked) page.put("serverErrorCode", "ZONE_NOT_FOUND")
+                    else page.put("records", rows).put("moreComing", false)
+                    JSONObject().put("zones", JSONArray().put(page))
+                }
+                "shared/records/modify" -> {
+                    writes++
+                    val ops = body.getJSONArray("operations")
+                    assertEquals(1, ops.length())
+                    val op = ops.getJSONObject(0)
+                    assertEquals("create", op.getString("operationType"))
+                    val record = op.getJSONObject("record").put("recordChangeTag", "s")
+                    assertEquals(offline.id, record.getString("recordName"))
+                    rows.put(record)
+                    JSONObject().put("records", JSONArray().put(record))
+                }
+                "shared/household/leave" -> {
+                    leaves++
+                    val id = body.getJSONObject("zoneID")
+                    assertEquals(1, body.length())
+                    assertEquals(key.owner, id.getString("ownerRecordName"))
+                    assertEquals(TEST_ZONE, id.getString("zoneName"))
+                    if (leaves == 1) throw CloudFailure("CHANNEL_CLOSED")
+                    revoked = true
+                    JSONObject().put("zoneID", zone).put("account", key.account).put("left", true)
+                }
+                else -> error("Unexpected path $path")
+            }
+        }
+        fun leave(db: KitchenStore) = CloudSync(db, placement).leave(CloudKitGateway(key, transport, leaving = true))
+        fun sync(db: KitchenStore) = CloudSync(db, placement).sync(CloudKitGateway(key, transport))
+        try {
+            KitchenStore(app, key).use { db ->
+                assertEquals(0, sync(db))
+                db.save(offline)
+            }
+            KitchenStore(app, key).use { db ->
+                assertEquals("UNSENT_CHANGES", assertThrows(CloudFailure::class.java) { leave(db) }.code)
+                assertEquals(0, leaves)
+                assertEquals(0, writes)
+                assertEquals(1, sync(db))
+                assertEquals("LEAVE_UNCONFIRMED", assertThrows(CloudFailure::class.java) { leave(db) }.code)
+            }
+            KitchenStore(app, key).use { db ->
+                assertEquals(offline.id, db.items().single { it.shopping }.id)
+                assertEquals(0, sync(db))
+                leave(db)
+                assertEquals(key, assertThrows(SharedZoneRemoved::class.java) { sync(db) }.household)
+                assertEquals(2, leaves)
+                assertEquals(1, writes)
+                assertEquals(2, rows.length())
+            }
+        } finally {
+            app.deleteDatabase(key.database)
+        }
+    }
 }

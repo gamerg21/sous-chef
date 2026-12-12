@@ -191,6 +191,8 @@ data class KitchenState(
     val placement: Placement? = null,
     val selected: String = "local",
     val pending: Int = 0,
+    val awaitingReceipt: Boolean = false,
+    val householdNotice: String? = null,
     val syncStatus: String? = null,
     val syncing: Boolean = false,
     val sharedRecipe: SharedRecipe? = null,
@@ -382,10 +384,11 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
         val recipes = db.recipes()
         db.photos.prune(items, recipes, retained = db.deletions.photos())
         val plans = recipes.associate { it.id to db.planner.plan(it.ingredients, items) }
+        val sync = db.household?.let { CloudSync(db, rules) }
         return KitchenState(items, recipes, plans, db.cookSession(), db.meals(), db.outcomes(), placement = rules,
             selected = db.household?.database ?: "local", sharedRecipe = db.nextImport(), copies = db.communityCopies(),
             deletion = db.deletions.latest,
-            pending = if (db.household == null) 0 else CloudSync(db, rules).pending())
+            pending = sync?.pending() ?: 0, awaitingReceipt = sync?.awaitingReceipt() == true)
     }
 
     internal val photos get() = store.photos
@@ -393,10 +396,42 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     fun useLocal() = exchange(null)
     fun cancelSync() { connection?.close() }
 
-    internal fun exchange(channel: HouseholdConnection?) {
+    internal fun dismissHouseholdNotice() {
+        mutable.value = mutable.value.copy(householdNotice = null)
+    }
+
+    // Clear the former member's visible state, widgets and cache before
+    // waiting on any browser callback. A different account only hides it.
+    private suspend fun returnToLocal(key: HouseholdKey, rules: Placement, remove: Boolean, message: String): KitchenState {
+        check(store.household == key && (!remove || key.shared))
+        mutable.value = KitchenState(busy = true)
+        return withContext(Dispatchers.IO) {
+            selection.select(null)
+            val app = getApplication<Application>()
+            // Drain readers of the former selection before removing SQLite,
+            // and replace old notifications even if browser teardown stalls.
+            TimerAlerts.sync(app)
+            ExpiryAlerts.sync(app)
+            store.close()
+            val removed = !remove || runCatching {
+                app.deleteDatabase(key.database) || !app.getDatabasePath(key.database).exists()
+            }.getOrDefault(false)
+            store = KitchenStore(app)
+            val notice = if (removed) message else "Switched to your local kitchen. The previous copy couldn’t be removed."
+            runCatching { load(store, rules) }.getOrDefault(KitchenState(error = true))
+                .copy(syncStatus = notice, householdNotice = notice)
+        }
+    }
+
+    internal fun exchange(channel: HouseholdConnection?, leaving: HouseholdKey? = null) {
         val before = mutable.value
         val rules = before.placement
         if (before.busy || rules == null) {
+            channel?.close()
+            return
+        }
+        if (leaving != null && (channel == null || !leaving.shared || store.household != leaving ||
+                before.pending != 0 || before.awaitingReceipt || before.sharedRecipe != null || before.session?.keep == true)) {
             channel?.close()
             return
         }
@@ -405,7 +440,14 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
         mutable.value = before.copy(busy = true, syncing = channel != null, syncStatus = null)
         viewModelScope.launch {
             try {
-                mutable.value = withContext(Dispatchers.IO) {
+                val result = if (leaving != null) {
+                    withContext(Dispatchers.IO) {
+                        val api = requireNotNull(channel).open()
+                        cloudCheck(api.key == leaving, "WRONG_HOUSEHOLD")
+                        CloudSync(store, rules).leave(api)
+                    }
+                    returnToLocal(leaving, rules, true, "You left the household. Your local kitchen is open.")
+                } else withContext(Dispatchers.IO) {
                     val api = channel?.open()
                     val key = api?.key
                     val previous = store.household
@@ -432,30 +474,25 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 withContext(Dispatchers.IO) { runCatching { channel?.finish(true) } }
+                mutable.value = result
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                withContext(Dispatchers.IO) { runCatching { channel?.finish(false) } }
                 val code = (e as? CloudFailure)?.code
                 val key = store.household
                 val revoked = e is SharedZoneRemoved && e.household == key && key?.shared == true
-                if (key != null && (revoked || code == "ACCOUNT_CHANGED")) {
-                    mutable.value = KitchenState(busy = true)
-                    mutable.value = withContext(Dispatchers.IO) {
-                        selection.select(null)
-                        store.close()
-                        if (revoked) getApplication<Application>().deleteDatabase(key.database)
-                        store = KitchenStore(getApplication())
-                        val message = if (revoked) "Shared kitchen access ended. Switched to local kitchen."
-                            else "Apple Account changed. Switched to local kitchen. Previous edits remain on this device."
-                        runCatching { load(store, rules) }.getOrDefault(KitchenState(error = true)).copy(syncStatus = message)
-                    }
+                val result = if (key != null && (revoked || code == "ACCOUNT_CHANGED")) {
+                    returnToLocal(key, rules, revoked, if (revoked)
+                        "Shared kitchen access ended. Switched to local kitchen."
+                    else "Apple Account changed. Switched to local kitchen. Previous edits remain on this device.")
                 } else {
                     // A fetch can succeed before a send fails. Refresh native rows and pending counts.
-                    mutable.value = withContext(Dispatchers.IO) {
+                    withContext(Dispatchers.IO) {
                         runCatching { load(store, rules) }.getOrDefault(before).copy(syncStatus = syncMessage(e))
                     }
                 }
+                withContext(Dispatchers.IO) { runCatching { channel?.finish(false) } }
+                mutable.value = result
             } finally {
                 channel?.close()
                 connection = null

@@ -143,6 +143,7 @@ test("the photo bridge rejects untrusted URLs, missing uploads, wrong hashes and
   };
   const stage = (data) => ({ path: "shared/photos/stage", body: { digest: "0".repeat(64), data } });
   for (const [rows, commands, reason] of [
+    [[{ serverErrorCode: "ZONE_NOT_FOUND" }], [fetchZone], "INCOMPLETE_SNAPSHOT"],
     [[invalid], [fetchZone], "INVALID_PHOTO_URL"],
     [[fixture], [fetchZone, missing], "PHOTO_UNAVAILABLE"],
     [[fixture], [fetchZone, stage(btoa("image"))], "PHOTO_MISMATCH"],
@@ -200,5 +201,134 @@ test("the browser pins the signed-in account before pairing and rechecks it on s
       /CHECK_PHONE/,
     );
     assert.deepEqual(writes, []);
+  }
+});
+
+test("leaving requires a separate guest session, current marker, exact share and fresh identity", async () => {
+  const leave = { path: "shared/household/leave", body: { zoneID } };
+  const share = {
+    recordName: "cloudkit.zoneshare",
+    recordType: "cloudkit.share",
+    recordChangeTag: "v2",
+    zoneID,
+  };
+  for (const [scenario, reason] of [
+    ["sync", "INVALID_REQUEST"],
+    ["modify", "INVALID_REQUEST"],
+    ["other-zone", "UNEXPECTED_ZONE"],
+    ["owner", "UNEXPECTED_ZONE"],
+    ["marker", "TEST_MARKER_REQUIRED"],
+    ["wrong-share", "UNEXPECTED_SHARE"],
+    ["wrong-tag", "UNEXPECTED_SHARE"],
+    ["wrong-record-zone", "UNEXPECTED_ZONE"],
+    ["switched", "ACCOUNT_CHANGED"],
+    ["missing-receipt", "LEAVE_UNCONFIRMED"],
+    ["replay", "INVALID_REQUEST"],
+  ]) {
+    const api = container(scenario === "marker" ? [] : [fixture], []);
+    const db = api.sharedCloudDatabase;
+    let writes = 0;
+    db.fetchRecords = async () => {
+      if (scenario === "switched") api.fetchCurrentUserIdentity = async () => ({ userRecordName: "other" });
+      const record = structuredClone(share);
+      if (scenario === "wrong-share") record.recordName = id;
+      if (scenario === "wrong-tag") delete record.recordChangeTag;
+      if (scenario === "wrong-record-zone") record.zoneID.ownerRecordName = "anotherOwner";
+      return { records: [record] };
+    };
+    db.newRecordsBatch = () => ({
+      delete: (r) => assert.equal(r.recordName, share.recordName),
+      commit: async () => {
+        writes++;
+        return { records: [{ recordName: share.recordName, deleted: scenario !== "missing-receipt" }] };
+      },
+    });
+    const command = structuredClone(scenario === "modify" ? modify : leave);
+    if (scenario === "other-zone") command.body.zoneID.zoneName = "Kitchen";
+    if (scenario === "owner") command.body.zoneID.ownerRecordName = "guest";
+    let failure;
+    await assert.rejects(
+      exchange(
+        api,
+        "resume",
+        async (message) => {
+          if (!message.sequence || (scenario === "replay" && message.sequence === 1)) {
+            return { ...command, sequence: message.sequence + 1 };
+          }
+          failure = message.error;
+          return { done: true, success: false };
+        },
+        "development",
+        "guest",
+        scenario !== "sync",
+      ),
+      /CHECK_PHONE/,
+    );
+    assert.equal(failure, reason, scenario);
+    assert.equal(writes, ["missing-receipt", "replay"].includes(scenario) ? 1 : 0, scenario);
+  }
+  for (const target of [null, zoneID]) {
+    await assert.rejects(
+      exchange(container([], []), target, () => assert.fail(), "development", "guest", true),
+      /INVALID_SESSION/,
+    );
+  }
+});
+
+test("only a confirmed loss of the selected shared zone ends membership", async () => {
+  const denied = { serverErrorCode: "PERMISSION_FAILURE" };
+  for (const [scenario, reason] of [
+    ["active", "PERMISSION_FAILURE"],
+    ["unknown", "PERMISSION_FAILURE"],
+    ["offline", "NETWORK_UNAVAILABLE"],
+    ["switched", "ACCOUNT_CHANGED"],
+    ["different", "UNEXPECTED_ZONE"],
+    ["removed", "ZONE_NOT_FOUND"],
+    ["missing", "ZONE_NOT_FOUND"],
+    ["write", "WRITE_DENIED"],
+  ]) {
+    const api = container([fixture], []);
+    const db = api.sharedCloudDatabase;
+    if (scenario === "write") {
+      db.newRecordsBatch = () => ({
+        update() {},
+        commit: async () => {
+          throw denied;
+        },
+      });
+    } else {
+      db.fetchRecordZoneChanges = async () => ({ zones: [{ zoneID, ...denied }] });
+    }
+    let checked = 0;
+    db.fetchRecordZones = async (ids) => {
+      checked++;
+      assert.deepEqual(ids, [zoneID]);
+      if (scenario === "offline") throw new Error("NETWORK_UNAVAILABLE");
+      if (scenario === "active") return { zones: [{ zoneID }] };
+      if (scenario === "unknown") throw denied;
+      if (scenario === "different")
+        return { zones: [{ zoneID: { ...zoneID, ownerRecordName: "other" }, ...denied }] };
+      if (scenario === "missing") throw { serverErrorCode: "ZONE_NOT_FOUND" };
+      if (scenario === "switched") api.fetchCurrentUserIdentity = async () => ({ userRecordName: "other" });
+      return { zones: [{ zoneID, ...denied }] };
+    };
+    let failure;
+    await assert.rejects(
+      exchange(
+        api,
+        "resume",
+        async (message) => {
+          if (!message.sequence) return { ...fetchZone, sequence: 1 };
+          if (!message.error && scenario === "write") return { ...modify, sequence: 2 };
+          failure = message.error;
+          return { done: true, success: false };
+        },
+        "development",
+        "guest",
+      ),
+      /CHECK_PHONE/,
+    );
+    assert.equal(checked, scenario === "write" ? 0 : 1);
+    assert.equal(failure, reason, scenario);
   }
 });

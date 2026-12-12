@@ -14,7 +14,9 @@
       <h1 id="title">Your iCloud kitchen</h1>
       <p id="status" role="status">Open this page from Household in the Sous Chef Android app.</p>
       <section id="setup" hidden>
-        <p>Your Apple sign-in stays in Chrome. Household changes sync both ways with this phone.</p>
+        <p id="explain">
+          Your Apple sign-in stays in Chrome. Household changes sync both ways with this phone.
+        </p>
         <label><input type="checkbox" id="remember" /> Keep me signed in on this browser</label>
         <button id="connect">Continue to Apple</button>
       </section>
@@ -22,6 +24,7 @@
       <div id="apple-sign-out-button"></div>
       <section id="actions" hidden>
         <button id="sync">Open my own kitchen</button>
+        <button id="leave" hidden>Leave household</button>
         <section id="invitation" hidden>
           <h2>Joining a household?</h2>
           <label for="link">Private invitation link</label>

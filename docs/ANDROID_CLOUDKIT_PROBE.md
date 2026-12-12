@@ -47,6 +47,35 @@ to 8 MiB. Asset transfers retain the 1,500,000 byte per-photo limit.
 The browser contacts Apple directly. This path needs no loopback port,
 workstation or personal kitchen server.
 
+### Leaving a household
+
+**Switch to local kitchen** keeps the offline copy and membership. In a
+build configured for the verified Chrome connection, **Leave household**
+is a separate member-only action. Finish any active cooking or recipe
+review and sync outstanding edits first. The app also checks for an
+unconfirmed upload, even when reverting an edit made the pending count zero.
+Confirm in Sous Chef, sign in to the same Apple Account and confirm in Chrome.
+A successful leave removes this phone’s shared copy, refreshes widgets and
+alerts, and reopens the separate local kitchen. Reconnecting to a personal
+iCloud kitchen is manual.
+
+The browser accepts the leave operation only in a dedicated session for an
+existing guest. It rechecks the signed-in identity, verifies the development
+marker when applicable and reads the current change tag for
+`cloudkit.zoneshare`. It issues one tagged delete for that share in the
+participant’s shared database, following [Apple’s guidance for leaving a share](https://developer.apple.com/documentation/cloudkit/ckshare).
+Normal sync and the USB test page cannot issue this command. A lost or
+mismatched receipt keeps the cache. Sync again to check membership before
+retrying. A rejected write keeps the pending edits. An ambiguous read denial
+triggers a second lookup for the same shared zone. An unscoped permission
+failure alone cannot clear the offline kitchen.
+
+Mobile Chromium tests intercepted Apple requests for both site configurations
+and verified the exact share operation and absence of private writes. An
+instrumented Pixel test used simulated responses and a disposable database.
+The hosted site, real participant departure and Apple’s response format
+still need a live development check with a disposable invitation.
+
 ### Preparing a site
 
 1. Use separate dedicated HTTPS hosts. Restrict a separate CloudKit web

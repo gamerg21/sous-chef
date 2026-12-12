@@ -112,9 +112,13 @@ internal class TabExchange(
     private val site: CloudSite,
     private val current: HouseholdKey?,
     private val messages: TabMessages,
+    private val leaving: Boolean = false,
     private val disconnect: () -> Unit = {},
 ) : HouseholdConnection, CloudTransport {
-    init { require(current == null || site.accepts(current)) }
+    init {
+        require(current == null || site.accepts(current))
+        require(!leaving || current?.shared == true)
+    }
     override val environment = site.environment
     private var sequence = 0
     private var connected = false
@@ -122,7 +126,7 @@ internal class TabExchange(
     fun startMessage(): String = JSONObject()
         .put("protocol", "souschef.cloudkit.1")
         .put("environment", environment)
-        .put("mode", when (current?.shared) { null -> "connect"; true -> "guest"; false -> "owner" })
+        .put("mode", if (leaving) "leave" else when (current?.shared) { null -> "connect"; true -> "guest"; false -> "owner" })
         .toString()
 
     private fun response(wait: Long): JSONObject {
@@ -137,6 +141,7 @@ internal class TabExchange(
         val hello = response(300)
         cloudCheck(hello.getString("environment") == environment && hello.getString("zone") == site.zone,
             "WRONG_HOUSEHOLD")
+        cloudCheck(hello.optBoolean("leaving") == leaving, "WRONG_HOUSEHOLD")
         val account = hello.getString("account")
         cloudCheck(account.isNotBlank() && account != "_defaultOwner", "MISSING_IDENTITY")
         if (current != null) cloudCheck(current.account == account, "ACCOUNT_CHANGED")
@@ -151,7 +156,7 @@ internal class TabExchange(
             cloudCheck(owner.isNotBlank() && owner != "_defaultOwner" && shared == (owner != account), "WRONG_HOUSEHOLD")
             HouseholdKey(account, owner, site.zone, shared, environment)
         }
-        return CloudKitGateway(key, this)
+        return CloudKitGateway(key, this, leaving)
     }
 
     override fun request(path: String, body: JSONObject): JSONObject {
@@ -172,7 +177,7 @@ internal class TabExchange(
     }
 }
 
-internal class CloudTab(context: Context, current: HouseholdKey?) {
+internal class CloudTab(context: Context, current: HouseholdKey?, leaving: Boolean = false) {
     private val app = context.applicationContext
     private val site = CloudSite.current
     private val origin = site.origin.toUri()
@@ -185,7 +190,7 @@ internal class CloudTab(context: Context, current: HouseholdKey?) {
     private val messages = TabMessages { data ->
         cloudCheck(session?.postMessage(data, null) == CustomTabsService.RESULT_SUCCESS, "CHANNEL_CLOSED")
     }
-    private val exchange = TabExchange(site, current, messages) { main.post { release() } }
+    private val exchange = TabExchange(site, current, messages, leaving) { main.post { release() } }
     private val timeout = Runnable { if (!ready) messages.fail("SITE_UNAVAILABLE") }
 
     private fun release() {

@@ -132,7 +132,14 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
                 kitchen.refreshTimers()
                 onPauseOrDispose {}
             }
-            MaterialTheme(colorScheme = colors) { UndoEvents(kitchen, state) }
+            MaterialTheme(colorScheme = colors) {
+                UndoEvents(kitchen, state)
+                state.householdNotice?.let { notice ->
+                    AlertDialog(onDismissRequest = kitchen::dismissHouseholdNotice,
+                        title = { Text("Household update") }, text = { Text(notice) },
+                        confirmButton = { TextButton(kitchen::dismissHouseholdNotice) { Text("OK") } })
+                }
+            }
             if (!kitchen.setup.finished && !state.error) {
                 MaterialTheme(colorScheme = colors) { Welcome(settings, kitchen.setup::complete) }
             } else if (current != null && cooking != null) {

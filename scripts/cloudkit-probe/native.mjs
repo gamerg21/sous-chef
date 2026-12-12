@@ -1,4 +1,4 @@
-import { marker, ownerTestZone } from "./probe.mjs";
+import { marker, ownerTestZone, readKitchen } from "./probe.mjs";
 
 const kinds = new Set(["PantryItem", "ShoppingItem", "Recipe", "PlannedMeal", "PantryOutcome"]);
 
@@ -124,7 +124,7 @@ export async function nativeSync(container, endpoint, zone, post = postLocal) {
 
 // The Custom Tab uses a verified message port, never a URL from the page.
 // The USB probe above always retains the development zone and marker.
-export async function exchange(container, zone, post, environment, expectedAccount) {
+export async function exchange(container, zone, post, environment, expectedAccount, leaving = false) {
   if (!["production", "development"].includes(environment)) throw new Error("INVALID_ENVIRONMENT");
   const production = environment === "production";
   const zoneName = production ? "Kitchen" : ownerTestZone.zoneName;
@@ -133,6 +133,7 @@ export async function exchange(container, zone, post, environment, expectedAccou
   if (expectedAccount && account !== expectedAccount) throw new Error("ACCOUNT_CHANGED");
   const resume = zone === "resume";
   const shared = !!zone;
+  if (leaving && (!resume || !expectedAccount)) throw new Error("INVALID_SESSION");
   if (
     !account ||
     (shared &&
@@ -179,17 +180,120 @@ export async function exchange(container, zone, post, environment, expectedAccou
     if (user?.userRecordName !== account) throw new Error("ACCOUNT_CHANGED");
     return { userRecordName: account };
   }
+  // A participant exits by deleting only the zone-wide share from their
+  // shared database. The owner’s private database is never a valid target.
+  let attempted = false;
+  let left = false;
+  async function leave(body) {
+    if (attempted || !shared || !resume || Object.keys(body).length !== 1) throw new Error("INVALID_REQUEST");
+    attempted = true;
+    verify(body.zoneID);
+    if (typeof owner !== "string" || !owner.trim()) throw new Error("UNEXPECTED_ZONE");
+    const zoneID = { zoneName, ownerRecordName: owner };
+    await checkCaller();
+    if (!production) {
+      const rows = await readKitchen(db, zoneID);
+      if (
+        !rows.some((r) => {
+          if (r.zoneID) verify(r.zoneID);
+          return r.recordType === "PantryItem" && r.fields?.name?.value === marker;
+        })
+      )
+        throw new Error("TEST_MARKER_REQUIRED");
+    }
+    const recordName = "cloudkit.zoneshare";
+    const recordType = "cloudkit.share";
+    const found = check(await db.fetchRecords([recordName], { zoneID }));
+    if (found.records?.length !== 1) throw new Error("UNEXPECTED_SHARE");
+    const record = check(found.records[0]);
+    if (record.zoneID) verify(record.zoneID);
+    const { recordChangeTag } = record;
+    if (
+      record.recordName !== recordName ||
+      record.recordType !== recordType ||
+      typeof recordChangeTag !== "string" ||
+      !recordChangeTag ||
+      record.deleted
+    )
+      throw new Error("UNEXPECTED_SHARE");
+    await checkCaller();
+    const batch = db.newRecordsBatch({ zoneID, atomic: true });
+    batch.delete({ recordName, recordType, recordChangeTag });
+    const result = check(await batch.commit());
+    if (result.records?.length !== 1) throw new Error("LEAVE_UNCONFIRMED");
+    const receipt = check(result.records[0]);
+    if (receipt.zoneID) verify(receipt.zoneID);
+    if (receipt.recordName !== recordName || receipt.deleted !== true) throw new Error("LEAVE_UNCONFIRMED");
+    left = true;
+    return { left, zoneID, account };
+  }
+
+  async function readPage(request) {
+    try {
+      const result = await db.fetchRecordZoneChanges([request]);
+      const page = result.zones?.[0];
+      if (page?.zoneID) verify(page.zoneID);
+      check(result);
+      if (result.zones?.length !== 1) throw new Error("UNEXPECTED_ZONE");
+      check(page);
+      verify(page.zoneID);
+      return page;
+    } catch (error) {
+      const code = error.serverErrorCode || error.ckErrorCode;
+      if (!shared) throw error;
+      if (error.zoneID) verify(error.zoneID);
+      if (["ZONE_NOT_FOUND", "USER_DELETED_ZONE"].includes(code)) {
+        await checkCaller();
+        throw error;
+      }
+      if (!["PERMISSION_FAILURE", "UNKNOWN_ITEM", "NOT_FOUND"].includes(code)) throw error;
+      // A failed fetch might be a service error. Recheck the exact shared
+      // zone as the same user. Never infer removal from a rejected write.
+      await checkCaller();
+      try {
+        const result = await db.fetchRecordZones([request.zoneID]);
+        const zone = result.zones?.[0];
+        if (zone?.zoneID) verify(zone.zoneID);
+        check(result);
+        if (result.zones?.length !== 1) throw new Error("UNEXPECTED_ZONE");
+        check(zone);
+        verify(zone.zoneID);
+      } catch (confirmation) {
+        if (confirmation.zoneID) verify(confirmation.zoneID);
+        const reason = confirmation.serverErrorCode || confirmation.ckErrorCode;
+        // An unscoped permissions failure (e.g. a bad web token) cannot
+        // authorize erasing an offline kitchen.
+        if (
+          ["ZONE_NOT_FOUND", "USER_DELETED_ZONE"].includes(reason) ||
+          (reason === "PERMISSION_FAILURE" && confirmation.zoneID)
+        ) {
+          await checkCaller();
+          throw new Error("ZONE_NOT_FOUND");
+        }
+        throw confirmation;
+      }
+      throw error;
+    }
+  }
+
   async function execute(path, body) {
     if (path === "public/users/caller") return checkCaller();
+    if (leaving) {
+      if (path !== "shared/household/leave") throw new Error("INVALID_REQUEST");
+      return leave(body);
+    }
     if (path === scope + "/changes/zone") {
       if (body.zones?.length !== 1 || complete) throw new Error("INVALID_REQUEST");
       const request = body.zones[0];
       verify(request.zoneID);
-      const result = check(await db.fetchRecordZoneChanges([request]));
-      if (result.zones?.length !== 1) throw new Error("UNEXPECTED_ZONE");
-      const page = check(result.zones[0]);
-      verify(page.zoneID);
-      const records = await projectAll(page.records);
+      const page = await readPage(request);
+      // Only a failed zone read can end membership. A record or asset
+      // error inside a successful page must never discard the local cache.
+      const records = await projectAll(page.records).catch((error) => {
+        if (["ZONE_NOT_FOUND", "USER_DELETED_ZONE"].includes(error.serverErrorCode || error.ckErrorCode))
+          throw new Error("INCOMPLETE_SNAPSHOT");
+        throw error;
+      });
       if (records.some((r) => r.recordType === "PantryItem" && r.fields.name?.value === marker))
         marked = true;
       complete = page.moreComing === false;
@@ -224,7 +328,14 @@ export async function exchange(container, zone, post, environment, expectedAccou
       photos.prepare(record);
       batch[operationType](record);
     }
-    const result = check(await batch.commit());
+    let result;
+    try {
+      result = check(await batch.commit());
+    } catch (error) {
+      if ((error.serverErrorCode || error.ckErrorCode) === "PERMISSION_FAILURE")
+        throw new Error("WRITE_DENIED");
+      throw error;
+    }
     return { records: await projectAll(result.records) };
   }
   let next = await post({
@@ -235,6 +346,7 @@ export async function exchange(container, zone, post, environment, expectedAccou
     shared,
     owner,
     resume,
+    ...(leaving ? { leaving: true } : {}),
   });
   let sequence = 0;
   while (!next.done) {
@@ -251,7 +363,7 @@ export async function exchange(container, zone, post, environment, expectedAccou
     }
     next = await post(answer);
   }
-  if (!next.success) throw new Error("CHECK_PHONE");
+  if (!next.success || (leaving && !left)) throw new Error("CHECK_PHONE");
 }
 
 async function postLocal(endpoint, message) {
