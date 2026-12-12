@@ -76,13 +76,14 @@ internal fun CommunityScreen(state: KitchenState, kitchen: Kitchen, open: (Strin
             val social = viewer?.let { id -> CommunitySocial(id) { path, body -> account.post(origin, id, path, body) } }
             CommunityClient(origin, context.cacheDir, social) { account.read(origin, it) }
         }
-        key(origin) { CommunityBrowser(state, kitchen, client, config, open) }
+        val share by account.share.collectAsStateWithLifecycle()
+        key(origin) { CommunityBrowser(state, kitchen, client, config, share, open) }
     }
 }
 
 @Composable
 internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: CommunityClient,
-                              config: CommunityConfig, open: (String) -> Unit) {
+                              config: CommunityConfig, share: ShareEvent? = null, open: (String) -> Unit) {
     var selected by rememberSaveable { mutableStateOf("") }
     var author by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable(client.social?.viewer) { mutableStateOf("new") }
@@ -116,6 +117,16 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
     }
     val list = key(query) { rememberLazyListState() }
 
+    var observed by remember { mutableStateOf(share?.operation) }
+    LaunchedEffect(share) {
+        if (share != null && share.operation != observed) {
+            observed = share.operation
+            if (share.visibility == null && selected == share.id) selected = ""
+            if (share.visibility != ShareVisibility.Public) rows = rows.filterNot { it.id == share.id }
+            cursor = null
+            retry++
+        }
+    }
     LaunchedEffect(client, retry) {
         try { tags = withContext(Dispatchers.IO) { client.tags() } }
         catch (e: CancellationException) { throw e }
@@ -145,6 +156,7 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
     if (selected.isNotEmpty()) {
         key(client, selected) {
             CommunityDetail(selected, state, kitchen, client, blocked, open,
+                publicationChange = share?.takeIf { it.id == selected && it.visibility != null }?.operation,
                 updated = ::update, followed = { cook ->
                     if (author == cook.id) profile = cook
                     if (following && !cook.followed) rows = rows.filterNot { it.author.id == cook.id }
@@ -272,16 +284,18 @@ private fun CommunityError(retry: () -> Unit) {
 @Composable
 private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, client: CommunityClient,
                             blocked: Map<String, String>, open: (String) -> Unit, back: () -> Unit,
-                            updated: (Publication) -> Unit, followed: (PublicCook) -> Unit,
+                            publicationChange: String?, updated: (Publication) -> Unit, followed: (PublicCook) -> Unit,
                             byCook: (String) -> Unit, hide: (Boolean, String, String) -> Unit) {
     var retry by remember { mutableIntStateOf(0) }
     var result by remember { mutableStateOf<PublishedRecipe?>(null) }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(client, id, retry) {
+    var loadedChange by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(client, id, retry, publicationChange) {
         failed = false
         try {
-            if (result == null) {
+            if (result == null || publicationChange != loadedChange) {
                 result = withContext(Dispatchers.IO) { client.detail(id) }.also { require(it.listing.author.id !in blocked) }
+                loadedChange = publicationChange
             } else {
                 // A rating changed. Refresh tips without replacing newer likes,
                 // follows, or the recipe and photo the cook is viewing.
@@ -316,7 +330,10 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
                 Image(image, null, Modifier.fillMaxWidth().heightIn(max = 250.dp), contentScale = ContentScale.Fit)
             }
             Text(recipe.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            TextButton({ byCook(cook.id) }) { Text("By " + cook.name) }
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                TextButton({ byCook(cook.id) }) { Text("By " + cook.name) }
+                CommunityShareLink(data.listing)
+            }
             Text(listOfNotNull(recipe.servings?.let { "Serves $it" }, recipe.totalTimeMinutes?.let { "$it min" },
                 plan.label).joinToString(" · "), color = MaterialTheme.colorScheme.primary)
             Text("${data.listing.likes} likes · ${data.listing.made} made" +
@@ -355,7 +372,9 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
             key(data.tips, viewer?.made) {
                 CookingTips(client, data, blocked, byCook) { hide(true, it.id, it.name) }
             }
-            if (!own) {
+            if (own) {
+                OwnRecipeActions(state, kitchen, data)
+            } else {
                 TextButton({ hide(false, id, recipe.title) }) { Text("Hide recipe") }
                 TextButton({ hide(true, cook.id, cook.name) }) { Text("Block cook") }
             }

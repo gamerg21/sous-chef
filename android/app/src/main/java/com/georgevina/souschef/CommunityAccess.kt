@@ -131,6 +131,7 @@ internal class CommunityAccess(val origin: String, private val transport: Commun
             401 -> throw ConnectionExpired()
             400 -> throw CommunityProblem("Check the entry and Community guidelines, then try again.")
             403 -> throw CommunityProblem("This account can’t perform that action.")
+            413 -> throw CommunityProblem("Shorten the recipe or share without a photo.")
             429 -> throw CommunityProblem("Too many requests. Try again later.")
             else -> throw IOException()
         }

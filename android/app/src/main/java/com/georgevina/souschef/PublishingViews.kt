@@ -1,0 +1,314 @@
+package com.georgevina.souschef
+
+import android.content.Intent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+private fun ShareDialog(title: String, busy: Boolean, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Dialog(onDismissRequest = { if (!busy) close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.widthIn(max = 580.dp).fillMaxWidth().padding(12.dp), shape = MaterialTheme.shapes.extraLarge) {
+            Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    TextButton(close, enabled = !busy) { Text("Close") }
+                }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ConfirmUnpublish(title: String, dismiss: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Unpublish this recipe?") },
+        text = { Text("$title will disappear from Community and its link will stop working. Copies people already saved stay with them.") },
+        confirmButton = {
+            TextButton(confirm) { Text("Unpublish", color = MaterialTheme.colorScheme.error) }
+        }, dismissButton = { TextButton(dismiss) { Text("Cancel") } })
+}
+
+@Composable
+private fun Guidelines(agree: () -> Unit) {
+    val links = LocalUriHandler.current
+    SectionTitle("Community guidelines")
+    Text("Share recipes you have the right to publish. Anyone who can open your recipe can save a copy.")
+    Text("No hateful, harassing, sexual, violent or illegal content. No spam, scams or misleading food safety advice.")
+    Text("Moderators can remove recipes and ban cooks who break the rules.")
+    TextButton({ links.openUri("https://souschefkitchen.app/community-guidelines/") }) { Text("Read the full guidelines") }
+    Button(agree, Modifier.fillMaxWidth()) { Text("Agree and continue") }
+}
+
+@Composable
+private fun ShareOption(label: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(checked, enabled, Role.Checkbox, change),
+        verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, onCheckedChange = null, enabled = enabled, modifier = Modifier.padding(12.dp))
+        Text(label, Modifier.weight(1f))
+    }
+}
+
+@Composable
+internal fun ShareRecipeSheet(recipe: Recipe, kitchen: Kitchen, close: () -> Unit) {
+    val state by kitchen.state.collectAsStateWithLifecycle()
+    val selected = state.selected
+    val production = kitchen.currentHousehold?.environment == "production"
+    val account = kitchen.community
+    val photos = LocalPhotos.current
+    ShareRecipeForm(account, recipe, selected, production, { photos?.read(it) }, {
+        val current = kitchen.state.value
+        !current.busy && current.selected == selected && current.recipes.any { it == recipe }
+    }, close)
+}
+
+@Composable
+internal fun ShareRecipeForm(account: CommunityAccount, recipe: Recipe, selected: String, production: Boolean,
+                            readPhoto: (String) -> ByteArray?, current: () -> Boolean, close: () -> Unit) {
+    val status by account.state.collectAsStateWithLifecycle()
+    val event by account.share.collectAsStateWithLifecycle()
+    val owner = status.publisher
+    val source = remember(selected, recipe.id) { ShareSource(selected, recipe.id) }
+    val previous = remember(owner, source, event) { owner?.let { account.links.lookup(it, source) } }
+    var operation by rememberSaveable(owner, source) { mutableStateOf("") }
+    val outcome = event?.takeIf { it.operation == operation }
+    var agreed by remember(owner) { mutableStateOf(owner != null && account.links.agreed(owner)) }
+    var visibility by rememberSaveable(owner, source) { mutableStateOf(previous?.visibility ?: ShareVisibility.Public) }
+    var photo by rememberSaveable(owner, source, recipe.photo) { mutableStateOf(recipe.photo != null && previous?.includePhoto != false) }
+    var url by rememberSaveable(owner, source, recipe.sourceURL) { mutableStateOf(recipe.publicSourceUrl() != null && previous?.includeUrl != false) }
+    var confirm by remember { mutableStateOf(false) }
+    ShareDialog("Share with the community", status.busy, close) {
+        key(owner, outcome, agreed) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    RecipeImage(recipe, Modifier.size(68.dp).clip(MaterialTheme.shapes.large), 200)
+                    Column {
+                        Text(recipe.title, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+                        Text("${recipe.ingredients.size} ingredients · ${recipe.steps.size} steps")
+                    }
+                }
+                if (outcome != null) {
+                    if (outcome.visibility == null) {
+                        SectionTitle("Removed from the community")
+                        Text("Your kitchen recipe and copies people already saved are unchanged.")
+                    } else {
+                        SectionTitle("Published to the community")
+                        Text(if (outcome.visibility == ShareVisibility.Public) "Anyone can find this recipe in Community."
+                            else "Anyone with the link can open this recipe. It won’t appear in the public feed.")
+                    }
+                    Button(close, Modifier.fillMaxWidth()) { Text("Done") }
+                } else if (owner == null) {
+                    Text("Sign in to publish. You can browse and save recipes without an account.")
+                    AccountButton(account)
+                } else if (!agreed) {
+                    Guidelines { account.links.agree(owner); agreed = true }
+                } else {
+                    Text("Published as ${status.profile?.name}", fontWeight = FontWeight.SemiBold)
+                    Text(owner.origin, style = MaterialTheme.typography.bodySmall)
+                    SectionTitle("Who can see it")
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        ShareVisibility.entries.forEachIndexed { index, choice ->
+                            SegmentedButton(visibility == choice, { visibility = choice },
+                                SegmentedButtonDefaults.itemShape(index, ShareVisibility.entries.size), enabled = !status.busy) {
+                                Text(choice.label)
+                            }
+                        }
+                    }
+                    Text(if (visibility == ShareVisibility.Public) "Anyone can find this recipe in Community."
+                        else "Only people with the link can open it. It won’t appear in Community.")
+                    Text("Shares the title, summary, tags, portions, time, ingredients including their notes, and steps. Private notes and pantry links stay in your kitchen.")
+                    if (recipe.photo != null) ShareOption("Include photo", photo, !status.busy) { photo = it }
+                    recipe.publicSourceUrl()?.let {
+                        ShareOption("Include source link\n$it", url, !status.busy) { value -> url = value }
+                    }
+                    if (recipe.communityAuthor.isNotBlank()) Text("Originally shared by ${recipe.communityAuthor}. Only publish with permission.")
+                    if (previous != null) TextButton({ confirm = true }, enabled = !status.busy) {
+                        Text("Unpublish", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+        if (owner != null && agreed && outcome == null) {
+            if (operation.isNotBlank()) status.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Button({
+                operation = newId()
+                account.publish(owner, operation, ShareDraft(source, recipe, visibility, photo, url, production),
+                    readPhoto, current)
+            }, Modifier.fillMaxWidth(), enabled = !status.busy) {
+                Text(if (previous == null) "Publish recipe" else "Update recipe")
+            }
+        }
+        if (confirm && owner != null && previous != null) ConfirmUnpublish(recipe.title, { confirm = false }) {
+            confirm = false
+            operation = newId()
+            account.unpublish(owner, operation, previous.id)
+        }
+    }
+}
+
+@Composable
+internal fun MySharedRecipes(account: CommunityAccount, owner: Publisher, close: () -> Unit) {
+    val state by account.state.collectAsStateWithLifecycle()
+    val event by account.share.collectAsStateWithLifecycle()
+    var cursor by remember { mutableStateOf<String?>(null) }
+    var more by remember { mutableStateOf<String?>(null) }
+    var rows by remember { mutableStateOf(emptyList<OwnedRecipe>()) }
+    var loading by remember { mutableStateOf(true) }
+    var retry by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var removing by remember { mutableStateOf<OwnedRecipe?>(null) }
+    var operation by rememberSaveable { mutableStateOf("") }
+    if (state.publisher != owner) return
+    LaunchedEffect(owner, cursor, retry) {
+        loading = true
+        error = null
+        try {
+            val page = account.myRecipes(owner, cursor)
+            rows = (if (cursor == null) page.rows else rows + page.rows).distinctBy { it.listing.id }
+            more = page.cursor
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { error = "Couldn’t load shared recipes. Check your connection." }
+        finally { loading = false }
+    }
+    LaunchedEffect(event) {
+        val result = event
+        if (result?.operation == operation && result.visibility == null) {
+            rows = rows.filterNot { it.listing.id == result.id }
+        }
+    }
+    ShareDialog("My shared recipes", state.busy, close) {
+        if (operation.isNotBlank()) state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(vertical = 12.dp)) {
+            items(rows, key = { it.listing.id }) { item ->
+                OwnedCard(item, !state.busy && !loading) { removing = item }
+            }
+            if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            else if (error != null) item {
+                Text(error.orEmpty())
+                TextButton({ retry++ }) { Text("Try again") }
+            } else {
+                if (rows.isEmpty() && more == null) item {
+                    InfoPanel("Nothing shared yet", "Open a recipe and choose Publish to community.")
+                }
+                item {
+                    if (more != null) OutlinedButton({ cursor = more }) { Text("Load more") }
+                    TextButton({ cursor = null; retry++ }) { Text("Refresh shared recipes") }
+                }
+            }
+        }
+        removing?.let { row ->
+            ConfirmUnpublish(row.listing.title, { removing = null }) {
+                removing = null
+                operation = newId()
+                account.unpublish(owner, operation, row.listing.id)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OwnedCard(item: OwnedRecipe, enabled: Boolean, remove: () -> Unit) {
+    val row = item.listing
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (item.visible && row.photo.isNotEmpty()) {
+                    val photo by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, row.photo) {
+                        try {
+                            value = withContext(Dispatchers.IO) { PhotoCodec.decode(RecipeWeb.photo(row.photo), 240).asImageBitmap() }
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { value = null }
+                    }
+                    photo?.let { Image(it, null, Modifier.size(64.dp).clip(MaterialTheme.shapes.medium),
+                        contentScale = ContentScale.Crop) }
+                }
+                Column {
+                    Text(row.title, fontWeight = FontWeight.Bold)
+                    Text(item.status, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            when {
+                item.removed -> Text("A moderator removed this recipe for breaking the guidelines.")
+                item.review -> Text("Hidden while moderators review a report.")
+                item.visibility == "unlisted" -> Text("Only people with the link can open this recipe.")
+            }
+            if (item.visible) {
+                Text("${row.likes} likes · ${row.saves} saves · ${row.made} made")
+                CommunityShareLink(row)
+            }
+            if (item.canRemove) TextButton(remove, enabled = enabled) {
+                Text("Unpublish", color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CommunityShareLink(row: Publication) {
+    val link = row.shareUrl ?: return
+    val context = LocalContext.current
+    TextButton({
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, row.title).putExtra(Intent.EXTRA_TEXT, link)
+        context.startActivity(Intent.createChooser(send, row.title))
+    }) { Text("Share link") }
+}
+
+@Composable
+private fun OwnerActions(account: CommunityAccount, owner: Publisher, row: Publication, local: Recipe?, kitchen: Kitchen) {
+    val state by account.state.collectAsStateWithLifecycle()
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    var requested by remember { mutableStateOf(false) }
+    if (local != null) {
+        TextButton({ editing = true }, enabled = !state.busy) { Text("Edit sharing") }
+        if (editing) ShareRecipeSheet(local, kitchen) { editing = false }
+    }
+    TextButton({ confirm = true }, enabled = !state.busy) { Text("Unpublish") }
+    if (requested) state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    if (confirm) ConfirmUnpublish(row.title, { confirm = false }) {
+        confirm = false
+        requested = true
+        account.unpublish(owner, newId(), row.id)
+    }
+}
+
+@Composable
+internal fun OwnRecipeActions(state: KitchenState, kitchen: Kitchen, data: PublishedRecipe) {
+    val account = kitchen.community
+    val status by account.state.collectAsStateWithLifecycle()
+    val owner = status.publisher ?: return
+    if (owner.cook != data.listing.author.id || owner.origin != data.origin) return
+    val local by produceState<Recipe?>(null, state.selected, state.recipes, data.listing.id, owner) {
+        value = withContext(Dispatchers.IO) {
+            state.recipes.firstOrNull { account.links.lookup(owner, ShareSource(state.selected, it.id))?.id == data.listing.id }
+        }
+    }
+    OwnerActions(account, owner, data.listing, local, kitchen)
+}

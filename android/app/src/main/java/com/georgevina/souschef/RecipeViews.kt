@@ -126,6 +126,8 @@ private fun RecipeGrid(state: KitchenState, kitchen: Kitchen, query: String, sea
         verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 100.dp)) {
         items(recipes, key = { it.id }) { recipe ->
             var menu by remember { mutableStateOf(false) }
+            var publishing by rememberSaveable { mutableStateOf(false) }
+            if (publishing) ShareRecipeSheet(recipe, kitchen) { publishing = false }
             Surface(shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.combinedClickable(enabled = !state.busy, onClick = { open(recipe) },
                     onLongClickLabel = "Recipe actions", onLongClick = { menu = true })) {
@@ -173,6 +175,10 @@ private fun RecipeGrid(state: KitchenState, kitchen: Kitchen, query: String, sea
                             android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
                         }
                     }, enabled = plan.missing.isNotEmpty())
+                    DropdownMenuItem({ Text("Publish to community") }, {
+                        menu = false
+                        publishing = true
+                    }, enabled = !state.busy)
                     DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, {
                         menu = false
                         kitchen.removeRecipe(recipe) {}
@@ -208,6 +214,8 @@ private fun Recipe.shareText() = buildString {
 
 @Composable
 internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen, close: () -> Unit, edit: () -> Unit) {
+    var publishing by rememberSaveable(recipe.id) { mutableStateOf(false) }
+    if (publishing) ShareRecipeSheet(recipe, kitchen) { publishing = false }
     val base = recipe.servings ?: 1
     var portions by rememberSaveable(recipe.id, base) { mutableIntStateOf(base) }
     var deleting by rememberSaveable { mutableStateOf(false) }
@@ -234,6 +242,7 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
                     fontWeight = FontWeight.Bold)
                 if (state.error) Text("Couldn’t update recipe. Try again.", color = MaterialTheme.colorScheme.error)
                 if (recipe.metadata.isNotEmpty()) Text(recipe.metadata, color = MaterialTheme.colorScheme.primary)
+                TextButton({ publishing = true }, enabled = !state.busy) { Text("Publish to community") }
                 if (recipe.summary.isNotBlank()) Text(recipe.summary)
                 if (recipe.tags.isNotEmpty()) Text(recipe.tags.joinToString(" · "), style = MaterialTheme.typography.labelLarge)
                 if (recipe.ingredients.isNotEmpty()) {

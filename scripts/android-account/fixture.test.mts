@@ -14,6 +14,7 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
   vi.stubEnv('JWT_PRIVATE_KEY', keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
   vi.stubEnv('CONVEX_SITE_URL', 'https://android-test.convex.site');
+  vi.stubEnv('SHARE_URL_BASE', 'https://example.invalid/shared');
   const backend = convexTest(schema, modules);
   const author = await backend.run(ctx => ctx.db.insert('users', { name: 'Orchard' }));
   const { id } = await backend.mutation(internal.hub.publish, {
@@ -23,7 +24,8 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
   const recipe = '/api/v2/recipes/' + id;
   const reads = ['/api/v2/recipes?limit=20&sort=new', recipe + '?photo=inline', recipe + '/tips?limit=50'];
   const writes = ['/api/v2/me', '/api/v2/me/profile', '/api/v1/account/delete', '/api/v2/follow',
-    '/api/v2/feed/following', '/api/v2/like', '/api/v2/made', '/api/v2/made/delete'];
+    '/api/v2/feed/following', '/api/v2/like', '/api/v2/made', '/api/v2/made/delete',
+    '/api/v1/publish', '/api/v1/unpublish', '/api/v2/me/recipes'];
   const calls: string[] = [];
   type Frame = { method: string; path: string; body: string; authorization?: string };
   async function handle({ method, path, body, authorization }: Frame) {
@@ -55,12 +57,32 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
     }
     if (!authorization || !(method === 'GET' ? reads.includes(path) : method === 'POST' && writes.includes(path)))
       throw new Error();
+    if (path === '/api/v1/publish') {
+      const content = JSON.parse(body);
+      expect(body.includes('DO_NOT_SHARE')).toBe(false);
+      expect(content.sourceKey).toMatch(/^[a-f0-9]{64}$/);
+      expect(content.snapshot.ingredients).toEqual([{ name: 'Pears', quantity: 2, note: 'ripe' }]);
+      expect(content.snapshot.steps).toEqual([{ text: 'Simmer.' }]);
+      expect(content.snapshot.photoDataUrl.startsWith('data:image/jpeg;base64,')).toBe(true);
+    }
     calls.push(path);
     const response = await backend.fetch(path, {
       method, headers: { Authorization: authorization, 'Content-Type': 'application/json' },
       body: method === 'GET' ? undefined : body,
     });
-    return { status: response.status, data: await response.json() };
+    const data = await response.json();
+    if (path === '/api/v1/publish' && response.ok) {
+      const detail = await backend.fetch('/api/v2/recipes/' + data.id + '?photo=inline');
+      expect(detail.status).toBe(200);
+      expect((await detail.json()).snapshot).toEqual(JSON.parse(body).snapshot);
+    }
+    if (path === '/api/v1/unpublish' && response.ok) {
+      const detail = await backend.fetch('/api/v2/recipes/' + JSON.parse(body).id);
+      expect(detail.status).toBe(404);
+      const uploaded = await backend.run(ctx => ctx.db.system.query('_storage').collect());
+      expect(uploaded).toHaveLength(0);
+    }
+    return { status: response.status, data };
   }
   const server = createServer();
   try {
@@ -89,7 +111,9 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
       '/api/v2/me/profile', '/api/v2/me', 'auth:signIn', 'hub:issueToken', 'auth:signOut',
       '/api/v2/me', reads[0], '/api/v2/follow', '/api/v2/feed/following', '/api/v2/like', reads[1],
       '/api/v2/made', reads[2], '/api/v2/made', reads[1], '/api/v2/made/delete', '/api/v2/like',
-      '/api/v2/follow', '/api/v2/feed/following', '/api/v1/account/delete']);
+      '/api/v2/follow', '/api/v2/feed/following', '/api/v1/publish', '/api/v2/me/recipes', reads[0],
+      '/api/v1/publish', '/api/v2/me/recipes', reads[0], '/api/v1/unpublish', '/api/v2/me/recipes',
+      reads[0], '/api/v1/account/delete']);
     const users = await backend.run(ctx => ctx.db.query('users').collect());
     expect(users.map(user => user._id)).toEqual([author]);
     expect(await backend.run(ctx => ctx.db.query('hubMade').first())).toBeNull();

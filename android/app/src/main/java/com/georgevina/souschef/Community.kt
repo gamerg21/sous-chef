@@ -22,6 +22,7 @@ internal fun communityOrigin(raw: String): String? {
 
 internal class CommunityConfig(context: Context, preferences: String = "community") {
     private val prefs = context.getSharedPreferences(preferences, Context.MODE_PRIVATE)
+    val publications = PublicationLinks(prefs)
     val origin get() = prefs.getString("origin", COMMUNITY) ?: COMMUNITY
     fun select(value: String) {
         prefs.edit { putString("origin", requireNotNull(communityOrigin(value))) }
@@ -42,7 +43,8 @@ internal data class PublicCook(val id: String, val name: String, val bio: String
                                val followed: Boolean = false, val own: Boolean = false)
 internal data class Publication(val id: String, val revision: Int, val author: PublicCook, val title: String,
     val description: String, val tags: List<String>, val ingredients: List<String>, val photo: String,
-    val likes: Int, val saves: Int, val made: Int, val minutes: Int?, val rating: Double?, val liked: Boolean = false)
+    val likes: Int, val saves: Int, val made: Int, val minutes: Int?, val rating: Double?, val liked: Boolean = false,
+    val shareUrl: String? = null)
 internal data class PublicTip(val author: PublicCook, val rating: Int, val text: String, val id: String = "")
 internal data class PublishedRecipe(val origin: String, val listing: Publication, val recipe: Recipe,
                                     val image: ByteArray?, val tips: List<PublicTip>, val viewer: RecipeViewer? = null)
@@ -58,13 +60,13 @@ internal fun JSONObject.required(key: String, limit: Int = 256) = text(key, limi
 private fun JSONObject.number(key: String) = if (isNull(key)) null else getDouble(key).also {
     require(it.isFinite() && it > 0 && it <= 1e9)
 }
-private fun JSONObject.id() = required("id").also { require(it.matches(Regex("[A-Za-z0-9_-]+"))) }
+internal fun JSONObject.id() = required("id").also { require(it.matches(Regex("[A-Za-z0-9_-]+"))) }
 private fun JSONObject.strings(key: String): List<String> {
     val a = optJSONArray(key) ?: return emptyList()
     require(a.length() <= 200)
     return List(a.length()) { a.getString(it).also { s -> require(s.length <= 500) } }
 }
-private fun <T> JSONObject.rows(key: String, limit: Int, decode: (JSONObject) -> T): List<T> {
+internal fun <T> JSONObject.rows(key: String, limit: Int, decode: (JSONObject) -> T): List<T> {
     val a = getJSONArray(key)
     require(a.length() <= limit)
     return List(a.length()) { decode(a.getJSONObject(it)) }
@@ -72,17 +74,18 @@ private fun <T> JSONObject.rows(key: String, limit: Int, decode: (JSONObject) ->
 internal fun JSONObject.cook() = PublicCook(id(), required("name"), text("bio"), optInt("recipeCount"),
     optInt("followerCount"), optInt("followingCount"), optJSONObject("viewer")?.optBoolean("following") == true,
     optJSONObject("viewer")?.optBoolean("own") == true)
-private fun JSONObject.listing() = Publication(id(), getInt("revision"), getJSONObject("author").cook(),
+internal fun JSONObject.listing() = Publication(id(), getInt("revision"), getJSONObject("author").cook(),
     required("title", 500), text("description", 10000), strings("tags"), strings("ingredientNames"), text("photoUrl"),
     optInt("likeCount"), optInt("saveCount"), optInt("madeCount"), number("totalTimeMinutes")?.roundToInt(),
     optDouble("rating").takeIf { it in 1.0..5.0 },
-    optJSONObject("viewer")?.optBoolean("liked") ?: optBoolean("liked"))
+    optJSONObject("viewer")?.optBoolean("liked") ?: optBoolean("liked"),
+    optString("shareUrl").takeIf { it.startsWith("https://") && RecipeWeb.link(it) != null })
 
 private fun JSONObject.tipRows() = rows("tips", 50) {
     PublicTip(it.getJSONObject("author").cook(), it.getInt("rating").also { n -> require(n in 1..5) },
         it.text("tip"), it.text("id", 256))
 }
-private fun JSONObject.nextCursor(previous: String?) = text("cursor", 16384).takeIf { it.isNotEmpty() && it != previous }
+internal fun JSONObject.nextCursor(previous: String?) = text("cursor", 16384).takeIf { it.isNotEmpty() && it != previous }
 private fun JSONObject.page(cursor: String?) = CommunityPage(rows("recipes", 50) { it.listing() }, nextCursor(cursor))
 
 internal class CommunitySocial(val viewer: String, private val post: suspend (String, JSONObject) -> JSONObject) {
@@ -166,7 +169,7 @@ internal class CommunityClient(val origin: String, private val cache: File, val 
             communityAuthor = listing.author.name,
             ingredients = snap.rows("ingredients", 200) {
                 Ingredient(it.required("name", 500), it.number("quantity"), it.text("unit", 128), it.text("note", 1000))
-            }, steps = snap.rows("steps", 150) { RecipeStep(it.required("text", 8000)) })
+            }, steps = snap.rows("steps", 200) { RecipeStep(it.required("text", 8000)) })
         require(RecipeCodec.encode(recipe).toByteArray().size <= 500_000)
         val image = (snap.opt("photoDataUrl") as? String)?.let {
             try {

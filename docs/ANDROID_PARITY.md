@@ -15,7 +15,7 @@ requires a provisioned site and live verification.
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | AI recategorization and physical folding layout checks |
-| Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, local matching and saving, block and hide, custom HTTPS service | Apple-only accounts, live login and recovery, publishing, save counts, reporting, moderation and revision updates |
+| Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, block and hide, custom HTTPS service | Apple-only accounts, live login and recovery, save counts, reporting, moderation tools and saved-copy revision updates |
 | Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer and a gated Chrome Custom Tab connection | Hosted verification and live native guest sign-in, production authentication, background delivery, roles, share management, server connection and migration |
 | Platform integrations | Android share sheet for recipe text, native date picker, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four launcher shortcuts and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen equivalents, voice actions and background household refresh |
 
@@ -180,6 +180,22 @@ requires a provisioned site and live verification.
   Compose tests cover form validation, failed submission and retry, removal
   confirmation and the self-rating restriction. The release service, Apple
   authentication and email delivery were outside these tests.
+- Android’s direct publishing flow uses the v1 recipe snapshot and v2
+  account list. Local publication references are separate from saved
+  recipe links and scoped by service, cook and kitchen. Production CloudKit
+  UUIDs use the iOS source key calculation. Local recipes and development
+  kitchens use separate keys. No private kitchen migration is involved.
+  The service can provide a public HTTPS link for the Android share sheet.
+- On the Pixel, the Kotlin client published a fictional unlisted recipe
+  with a JPEG against the isolated service. A public update kept the
+  publication ID, advanced the revision and appeared in the feed. The
+  service verified that private notes, pantry mappings and the excluded
+  URL were absent. After unpublishing it returned 404 and retained no
+  uploaded photo. A separate signed-out device check opened sign-in from
+  a local recipe without submitting credentials. Compose tests cover
+  consent, visibility, opting out of the URL, updates and removal. Live
+  publishing, cross-device iOS edits and companion-server publishing
+  remain unverified.
 - SQLite schema 9 adds nullable nutrition and product JSON to pantry rows.
   Upgrade tests start with populated version 8 stock. Native test sync maps
   both byte fields and preserves the original UTF-8 on unrelated changes.

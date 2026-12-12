@@ -19,6 +19,9 @@ internal class CommunityAccount(
     private val scope: CoroutineScope,
     private val transport: CommunityTransport = CommunityHttp
 ) {
+    val links = config.publications
+    private val lastShare = MutableStateFlow<ShareEvent?>(null)
+    val share = lastShare.asStateFlow()
     private val mutex = Mutex()
     private val status = MutableStateFlow(AccountState(config.origin, busy = true))
     val state = status.asStateFlow()
@@ -47,6 +50,7 @@ internal class CommunityAccount(
     }
 
     private fun forget(message: String? = null) {
+        lastShare.value = null
         connection = null
         try {
             vault.clear()
@@ -122,7 +126,39 @@ internal class CommunityAccount(
     fun delete(origin: String) = change(origin) {
         val result = api.post(requireNotNull(connection), "v1/account/delete", JSONObject())
         if (result.opt("success") != true) throw CommunityProblem("Account deletion wasn’t confirmed. Try again.")
+        links.forget(Publisher(origin, requireNotNull(connection).profile.id))
         forget("Community account deleted. Recipes on this device are unchanged.")
+    }
+
+    private fun publisher(owner: Publisher): CommunityConnection =
+        requireNotNull(connection).also { require(it.origin == owner.origin && it.profile.id == owner.cook) }
+
+    // Run in the account scope so rotation cannot interrupt the receipt
+    // after the server committed the write. Never enqueue an offline post.
+    fun publish(owner: Publisher, operation: String, draft: ShareDraft, readPhoto: (String) -> ByteArray?,
+                current: () -> Boolean) = change(owner.origin) {
+        val active = publisher(owner)
+        if (!links.agreed(owner)) throw CommunityProblem("Agree to the Community guidelines before sharing.")
+        val previous = links.lookup(owner, draft.source)
+        val image = draft.recipe.photo?.takeIf { draft.includePhoto }?.let(readPhoto)
+        val body = draft.payload(previous, image)
+        if (!current()) throw CommunityProblem("This recipe changed. Reopen it before sharing.")
+        val reply = api.post(active, "v1/publish", body)
+        val id = reply.id()
+        val revision = reply.getInt("revision")
+        require(revision > 0 && (previous == null || previous.id == id))
+        links.record(owner, draft.source, ShareReceipt(id, draft.visibility, revision,
+            draft.includePhoto, draft.includeUrl))
+        lastShare.value = ShareEvent(operation, id, draft.visibility)
+        show(changed = true)
+    }
+
+    fun unpublish(owner: Publisher, operation: String, id: String) = change(owner.origin) {
+        val reply = api.post(publisher(owner), "v1/unpublish", JSONObject().put("id", id))
+        if (reply.opt("success") != true) throw CommunityProblem("Removal wasn’t confirmed. Check My shared recipes.")
+        links.forget(owner, id)
+        lastShare.value = ShareEvent(operation, id, null)
+        show(changed = true)
     }
 
     private suspend fun <T> authenticated(origin: String, block: (CommunityAccess, CommunityConnection) -> T): T =

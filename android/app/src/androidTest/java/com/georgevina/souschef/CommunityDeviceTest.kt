@@ -1,5 +1,6 @@
 package com.georgevina.souschef
 
+import android.graphics.Bitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -113,6 +114,39 @@ class CommunityDeviceTest {
             assertFalse(social.like(detail.listing).liked)
             assertFalse(social.follow(cook, false).followed)
             assertTrue(client.page(Feed("following")).rows.isEmpty())
+            val owner = requireNotNull(reopened.ready().publisher)
+            reopened.links.agree(owner)
+            val picture = PhotoCodec.encode(Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(android.graphics.Color.GREEN)
+            })
+            val original = Recipe(title = "Fixture soup", notes = "DO_NOT_SHARE", photo = photoDigest(picture),
+                ingredients = listOf(Ingredient("Pears", 2.0, note = "ripe", mappingLabel = "DO_NOT_SHARE")),
+                steps = listOf(RecipeStep("Simmer.")), sourceURL = "https://example.invalid/DO_NOT_SHARE")
+            val source = ShareSource("fixture", original.id)
+            val draft = ShareDraft(source, original, ShareVisibility.Unlisted, true, false, false)
+            reopened.publish(owner, "share", draft, { picture }) { true }
+            assertNull(reopened.ready().message)
+            val receipt = requireNotNull(reopened.links.lookup(owner, source))
+            assertEquals(1, receipt.revision)
+            val unlisted = reopened.myRecipes(owner, null).rows.single()
+            assertEquals("Unlisted", unlisted.status)
+            assertEquals(receipt.id, unlisted.listing.id)
+            assertEquals("https://example.invalid/shared/" + receipt.id, unlisted.link)
+            assertFalse(client.page(Feed()).rows.any { it.id == receipt.id })
+            val update = draft.copy(recipe = original.copy(title = "Fixture stew"), visibility = ShareVisibility.Public)
+            reopened.publish(owner, "update", update, { picture }) { true }
+            assertNull(reopened.ready().message)
+            val published = reopened.myRecipes(owner, null).rows.single()
+            assertEquals("Public", published.status)
+            assertEquals("Fixture stew", published.listing.title)
+            assertEquals(2, published.listing.revision)
+            assertEquals(receipt.id, published.listing.id)
+            assertTrue(client.page(Feed()).rows.any { it.id == receipt.id })
+            reopened.unpublish(owner, "remove", receipt.id)
+            assertNull(reopened.ready().message)
+            assertNull(reopened.links.lookup(owner, source))
+            assertTrue(reopened.myRecipes(owner, null).rows.isEmpty())
+            assertFalse(client.page(Feed()).rows.any { it.id == receipt.id })
             reopened.delete(origin)
             assertNull(reopened.ready().profile)
             assertNull(vault.load())

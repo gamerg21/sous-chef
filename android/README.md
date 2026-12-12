@@ -42,6 +42,18 @@ Uninstalling deletes the local kitchen.
   These actions require a connection. The app never queues posts offline.
   Deleting a Community account also deletes its shared recipes and social
   activity. Your private kitchen and saved copies stay on the device.
+- Open a recipe or long-press its card and choose **Publish to community**.
+  Review the guidelines and the account shown. **Public** puts a recipe in
+  the feed. **Unlisted** lets anyone with its link open and save it. Review
+  the photo and source URL before sharing. Each can be turned off. The
+  ingredients include their preparation notes. Private recipe notes, pantry
+  links, nutrition and cooking history stay in the kitchen.
+- Open the same form to update a publication. Changes in the kitchen are
+  never published automatically. **Community → My profile → My shared
+  recipes** shows public and unlisted recipes, moderation status and links
+  when the service provides them. **Unpublish** disables the public link
+  and leaves saved copies intact. Deleting a recipe locally leaves its
+  publication online until you unpublish it.
 - Add, edit, search and remove pantry items. Choose a storage location or
   accept the suggestion from the same food vocabulary as iOS and the web.
   Tap a row to edit brand, category, barcode, notes or expiry. Open its
@@ -221,7 +233,10 @@ the fixture is ready. Use a single connected test device.
 Check both the two device tests and the fixture result. The test APK
 routes requests to the isolated service and uses a unique Android
 Keystore alias and preferences file. The test checks sign-in, social
-actions, reopening and deletion. It skips the remote exchange when
+actions, publishing an unlisted recipe with a photo, updating the same
+publication to public, taking it down, reopening and account deletion.
+The service checks the posted fields and photo cleanup. The test skips
+the remote exchange when
 `accountFixture` is absent. It does not test public HTTPS or email delivery.
 
 ## CloudKit on a test phone
