@@ -16,7 +16,7 @@ does not give the installed app access to iCloud.
 | Plan | Local calendar and editor, day and slot changes, portions, meal notes, history, weekly shortages and list reconciliation | Drag and drop, wide planner layouts, undo, deeper links and household sync |
 | Shopping | Check off, edit, remove, notes, recipe and weekly shortages, put away checked items together | Purchase review, categories, multi-select, clear and undo, insights and suggested refills |
 | Community | No native client yet | Browse, search, accounts, save and publish, profiles, social actions, moderation and updates |
-| Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest | Native account session, invitations, private and shared zones, roles, record and asset mapping, offline changes, conflict handling, removal, server connection and migration |
+| Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and field merges | Live native exchange, production authentication, background delivery, roles, share management, photo assets, server connection and migration |
 | Platform integrations | Android share sheet for recipe text and native date picker | Camera and photo picker, notifications, widgets, shortcuts, app links, voice actions, background refresh and timer controls |
 
 ## Evidence and boundaries
@@ -46,6 +46,11 @@ does not give the installed app access to iCloud.
   was planned for four. The week requested two cups of stock. Checking off
   the purchase, putting it away and cooking the meal used both cups. The
   planner showed dinner cooked. The temporary meal and recipe were removed.
+- SQLite schema 4 adds household baselines and in-flight writes, food
+  metadata and dated pantry outcomes. An Android test database is specific
+  to the environment, Apple Account, owner and zone. On the Pixel, simulated
+  Apple responses exercised the Chrome handoff, offline edit, relaunch,
+  check-off upload and revocation with a pending change.
 - The browser test used two accounts in a development zone. Whether a newly
   created web-only Apple Account can join remains unverified. Keep production
   households separate from development and local fixtures.

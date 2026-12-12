@@ -1,0 +1,222 @@
+package com.georgevina.souschef
+
+import android.content.ContentValues
+import androidx.core.database.sqlite.transaction
+import java.io.IOException
+import kotlin.math.roundToLong
+import org.json.JSONObject
+
+internal open class CloudFailure(val code: String) : IOException(code)
+internal class SharedZoneRemoved(val household: HouseholdKey) : CloudFailure("SHARED_ZONE_REMOVED")
+internal fun cloudCheck(condition: Boolean, code: String = "INVALID_RESPONSE") {
+    if (!condition) throw CloudFailure(code)
+}
+
+internal data class CloudOperation(val record: CloudRecord, val kind: String, val keys: Set<String>) {
+    fun wire(now: Long): JSONObject {
+        val wire = record.wire(keys)
+        if (kind == "delete") wire.remove("fields")
+        else if (record.type in setOf(CloudType.PantryItem, CloudType.ShoppingItem)) {
+            wire.getJSONObject("fields").put("updatedAt", JSONObject().put("type", "TIMESTAMP").put("value", now))
+        }
+        return JSONObject().put("operationType", kind).put("record", wire)
+    }
+}
+
+internal interface CloudGateway {
+    val key: HouseholdKey
+    // Return the whole zone or throw. Partial pages must never become deletions.
+    fun snapshot(): Map<String, CloudRecord>
+    fun commit(operations: List<CloudOperation>): Map<String, CloudRecord>
+}
+
+internal object CloudMerge {
+    fun reconcile(base: CloudRecord?, local: CloudRecord?, remote: CloudRecord?): CloudRecord? {
+        val types = listOfNotNull(base, local, remote).map { it.type }.distinct()
+        cloudCheck(types.size <= 1, "RECORD_TYPE_CHANGED")
+        if (base == null) {
+            if (local != null && remote != null) cloudCheck(local.fields == remote.fields, "RECORD_COLLISION")
+            return remote ?: local
+        }
+        // Deletions on either device take precedence, as on iOS.
+        if (remote == null || local == null) return null
+        val fields = remote.fields.toMutableMap()
+        for (key in base.fields.keys + local.fields.keys) {
+            val original = base.fields[key]
+            val mine = local.fields[key]
+            val theirs = remote.fields[key]
+            if (mine == original || mine == theirs) continue
+            val value = when {
+                theirs == original -> mine
+                key == "quantity" && base.type == CloudType.PantryItem &&
+                    local.fields["unit"] == remote.fields["unit"] && remote.fields["unit"] == base.fields["unit"] &&
+                    original is Double && mine is Double && theirs is Double ->
+                    ((theirs + mine - original).coerceAtLeast(0.0) * 1000).roundToLong() / 1000.0
+                key == "updatedAt" && mine is Long && theirs is Long -> maxOf(mine, theirs)
+                else -> mine
+            }
+            if (value == null) fields.remove(key) else fields[key] = value
+        }
+        return remote.copy(fields = fields)
+    }
+
+    fun changes(remote: Map<String, CloudRecord>, local: Map<String, CloudRecord>) =
+        (remote.keys + local.keys).mapNotNull { id ->
+            val base = remote[id]
+            val row = local[id]
+            when {
+                row == null -> CloudOperation(requireNotNull(base), "delete", emptySet())
+                base == null -> CloudOperation(row, "create", row.fields.keys)
+                else -> {
+                    cloudCheck(base.type == row.type, "RECORD_TYPE_CHANGED")
+                    val changed = (row.fields.keys + base.fields.keys).filterTo(mutableSetOf()) {
+                        row.fields[it] != base.fields[it]
+                    }
+                    if (changed.isEmpty()) null else CloudOperation(row.copy(tag = base.tag), "update", changed)
+                }
+            }
+        }
+}
+
+// The durable queue is the difference between this household's SQLite data
+// and the last fetched projection. A local transaction never needs a second
+// successful write to enqueue its edits. Run under Kitchen's single writer.
+internal class CloudSync(private val store: KitchenStore, private val placement: Placement) {
+    private val database get() = store.writableDatabase
+    init { require(store.household != null) }
+
+    private fun local(): Map<String, CloudRecord> = buildMap {
+        fun include(record: CloudRecord) {
+            cloudCheck(put(record.id, record) == null, "RECORD_COLLISION")
+        }
+        store.items().forEach { include(CloudRecords.food(it)) }
+        store.recipes().forEach { include(CloudRecords.recipe(it)) }
+        store.meals().forEach { include(CloudRecords.meal(it)) }
+        store.outcomes().forEach { include(CloudRecords.outcome(it)) }
+    }
+
+    private fun baseline() = database.rawQuery("SELECT fields FROM cloud_base", null).use { cursor ->
+        buildMap {
+            while (cursor.moveToNext()) {
+                val record = CloudRecords.fromWire(JSONObject(cursor.getString(0)))
+                put(record.id, record)
+            }
+        }
+    }
+
+    fun pending() = CloudMerge.changes(baseline(), local()).size
+
+    private fun saveBase(record: CloudRecord) {
+        cloudCheck(!record.tag.isNullOrEmpty(), "MISSING_CHANGE_TAG")
+        database.replaceOrThrow("cloud_base", null, ContentValues().apply {
+            put("id", record.id)
+            put("type", record.type.name)
+            put("tag", record.tag)
+            put("fields", record.wire().toString())
+        })
+    }
+
+    private fun apply(row: CloudRecord, food: Food?) {
+        when (row.type) {
+            CloudType.PantryItem, CloudType.ShoppingItem -> store.save(CloudRecords.toFood(row, food, placement))
+            CloudType.Recipe -> store.saveRecipe(CloudRecords.toRecipe(row))
+            CloudType.PlannedMeal -> store.saveMeal(CloudRecords.toMeal(row))
+            CloudType.PantryOutcome -> store.recordOutcome(CloudRecords.toOutcome(row))
+        }
+    }
+
+    // If the process died during a write, use the complete atomic batch to
+    // establish whether it landed before merging further offline changes.
+    private fun recover(before: MutableMap<String, CloudRecord>, remote: Map<String, CloudRecord>) {
+        val attempt = database.rawQuery("SELECT id,operation FROM cloud_attempt", null).use { cursor ->
+            buildMap {
+                while (cursor.moveToNext()) {
+                    val value = cursor.getString(1)
+                    put(cursor.getString(0), if (value == "delete") null else CloudRecords.fromWire(JSONObject(value)))
+                }
+            }
+        }
+        if (attempt.isEmpty()) return
+        val landed = attempt.all { (id, sent) ->
+            val server = remote[id]
+            val base = before[id]
+            when {
+                sent == null -> server == null
+                server == null || server.type != sent.type -> false
+                base == null -> server.fields["createdAt"] == sent.fields["createdAt"]
+                else -> (base.fields.keys + sent.fields.keys).all {
+                    sent.fields[it] == base.fields[it] || sent.fields[it] == server.fields[it]
+                }
+            }
+        }
+        if (landed) {
+            for ((id, sent) in attempt) {
+                if (sent == null) before.remove(id) else before[id] = sent
+            }
+        } else {
+            // A second independent edit can obscure the acknowledgement of a
+            // quantity delta. Don't guess, deduct twice, or drop a new edit.
+            cloudCheck(attempt.keys.all { before[it]?.tag == remote[it]?.tag }, "UNCONFIRMED_WRITE")
+        }
+        database.delete("cloud_attempt", null, null)
+    }
+
+    private fun reconcile(remote: Map<String, CloudRecord>): List<CloudOperation> = database.transaction {
+        val before = baseline().toMutableMap()
+        recover(before, remote)
+        val local = local()
+        val foods = store.items().associateBy { it.id }
+        val result = mutableMapOf<String, CloudRecord>()
+        for (id in before.keys + local.keys + remote.keys) {
+            val previous = local[id]
+            val server = remote[id]
+            val merged = CloudMerge.reconcile(before[id], previous, server)
+            if (merged != null) result[id] = merged
+            if (previous?.fields != merged?.fields) {
+                if (merged != null) apply(merged, foods[id])
+                else if (previous != null) delete(previous.type.table, "id = ?", arrayOf(id))
+            }
+            if (server == null) delete("cloud_base", "id = ?", arrayOf(id))
+            else if (server != before[id]) saveBase(server)
+        }
+        val operations = CloudMerge.changes(remote, result)
+        cloudCheck(operations.size <= 200, "BATCH_TOO_LARGE")
+        for (operation in operations) {
+            insertOrThrow("cloud_attempt", null, ContentValues().apply {
+                put("id", operation.record.id)
+                put("operation", if (operation.kind == "delete") "delete" else operation.record.wire().toString())
+            })
+        }
+        operations
+    }
+
+    fun sync(gateway: CloudGateway): Int {
+        cloudCheck(store.household == gateway.key, "WRONG_HOUSEHOLD")
+        val remote = gateway.snapshot()
+        val changes = reconcile(remote)
+        if (changes.isEmpty()) return 0
+        val saved = try {
+            gateway.commit(changes)
+        } catch (e: CloudFailure) {
+            // Only definitive rejection of the atomic request clears the
+            // in-flight journal. Network timeouts leave it for recovery.
+            if (e.code in setOf("CONFLICT", "ATOMIC_REJECTED", "WRITE_DENIED")) {
+                database.delete("cloud_attempt", null, null)
+            }
+            throw e
+        }
+        database.transaction {
+            for (change in changes) {
+                val id = change.record.id
+                if (change.kind == "delete") delete("cloud_base", "id = ?", arrayOf(id))
+                else {
+                    val server = saved[id] ?: throw CloudFailure("UNCONFIRMED_WRITE")
+                    cloudCheck(server.type == change.record.type && server.fields == change.record.fields, "UNCONFIRMED_WRITE")
+                    saveBase(server)
+                }
+            }
+            delete("cloud_attempt", null, null)
+        }
+        return changes.size
+    }
+}

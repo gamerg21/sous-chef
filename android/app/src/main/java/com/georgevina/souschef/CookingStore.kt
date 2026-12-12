@@ -45,8 +45,10 @@ internal fun KitchenStore.applyPlan(recipe: Recipe, scale: Double, preview: Cook
     val mealId = if (cook) cookSession()?.takeIf { it.recipeId == recipe.id }?.mealId else null
     if (cook) {
         for ((food, remaining) in preview.deductions) {
-            if (remaining <= CookingPlanner.EPS) remove(food)
-            else save(food.copy(quantity = remaining.toBigDecimal().stripTrailingZeros()))
+            if (remaining <= CookingPlanner.EPS) {
+                if (food.expires != null) recordOutcome(PantryOutcome(food.name, false, java.time.LocalDate.now(), food.expires))
+                remove(food)
+            } else save(food.copy(quantity = remaining.toBigDecimal().stripTrailingZeros()))
         }
         val now = System.currentTimeMillis()
         mealId?.let { id ->

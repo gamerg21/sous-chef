@@ -86,4 +86,72 @@ class KitchenFlowTest {
         tap("Delete")
         await("Your recipe book")
     }
+
+    @Test fun switchingAccountsHidesTheCacheButOnlyRevocationDiscardsPendingEdits() {
+        await("What’s in your kitchen?")
+        val app = ui.activity.application
+        val firstModels = androidx.lifecycle.ViewModelStore()
+        fun newKitchen(models: androidx.lifecycle.ViewModelStore) = ui.runOnIdle {
+            androidx.lifecycle.ViewModelProvider(models,
+                androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(app))[Kitchen::class.java]
+        }
+        val kitchen = newKitchen(firstModels)
+        val key = HouseholdKey("guest", "owner", TEST_ZONE, true, "development")
+        val item = Food(name = "Household oats", shopping = true)
+        val local = Food(name = "Local milk")
+        fun ready() {
+            ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.placement != null && !kitchen.state.value.busy }
+        }
+        fun connect(error: CloudFailure? = null) {
+            val gateway = object : CloudGateway {
+                override val key = HouseholdKey("guest", "owner", TEST_ZONE, true, "development")
+                override fun snapshot(): Map<String, CloudRecord> {
+                    if (error != null) throw error
+                    return mapOf(item.id to CloudRecords.food(item).copy(tag = "first"))
+                }
+                override fun commit(operations: List<CloudOperation>) = error("No writes expected")
+            }
+            val channel = object : HouseholdConnection {
+                override fun open() = gateway
+                override fun finish(success: Boolean) = Unit
+                override fun close() = Unit
+            }
+            ui.runOnIdle { kitchen.exchange(channel) }
+            ready()
+        }
+        ready()
+        ui.runOnIdle { kitchen.save(local) }
+        ready()
+        val original = kitchen.state.value.items
+        org.junit.Assert.assertTrue(local in original)
+        connect()
+        org.junit.Assert.assertEquals(item.id, kitchen.state.value.items.single().id)
+        ui.runOnIdle { kitchen.save(item.copy(checked = true)) }
+        ready()
+        org.junit.Assert.assertEquals(1, kitchen.state.value.pending)
+        connect(CloudFailure("NETWORK_UNAVAILABLE"))
+        org.junit.Assert.assertEquals(1, kitchen.state.value.pending)
+        org.junit.Assert.assertTrue(kitchen.state.value.items.single().checked)
+        connect(CloudFailure("ACCOUNT_CHANGED"))
+        org.junit.Assert.assertEquals(original, kitchen.state.value.items)
+        ui.runOnIdle { firstModels.clear() }
+        KitchenStore(app, key).use { db ->
+            org.junit.Assert.assertTrue(db.items().single().checked)
+        }
+        // Reopen the saved test household with the original account.
+        KitchenSelection(app).select(key)
+        val models = androidx.lifecycle.ViewModelStore()
+        val reopened = newKitchen(models)
+        ui.waitUntil(10_000) { ui.waitForIdle(); !reopened.state.value.busy && reopened.state.value.pending == 1 }
+        val removed = object : HouseholdConnection {
+            override fun open(): CloudGateway = throw SharedZoneRemoved(key)
+            override fun finish(success: Boolean) = Unit
+            override fun close() = Unit
+        }
+        ui.runOnIdle { reopened.exchange(removed) }
+        ui.waitUntil(10_000) { ui.waitForIdle(); !reopened.state.value.busy && reopened.state.value.selected == "local" }
+        org.junit.Assert.assertFalse(ui.activity.getDatabasePath(key.database).exists())
+        org.junit.Assert.assertEquals(original, reopened.state.value.items)
+        ui.runOnIdle { models.clear() }
+    }
 }

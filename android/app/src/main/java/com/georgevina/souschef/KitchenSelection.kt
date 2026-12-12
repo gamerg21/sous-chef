@@ -1,0 +1,54 @@
+package com.georgevina.souschef
+
+import android.content.Context
+import android.util.AtomicFile
+import java.io.File
+import java.io.IOException
+import org.json.JSONObject
+
+// Keep the last selected cache for offline use. Never persist browser session
+// information, the invitation, or an Apple token alongside a kitchen.
+internal class KitchenSelection(context: Context) {
+    private val file = AtomicFile(File(context.noBackupFilesDir, "selected-kitchen"))
+
+    fun current(): HouseholdKey? {
+        if (!file.baseFile.exists()) return null
+        val value = JSONObject(String(file.readFully(), Charsets.UTF_8))
+        return HouseholdKey(value.getString("account"), value.getString("owner"), value.getString("zone"),
+            value.getBoolean("shared"), value.getString("environment"))
+    }
+
+    fun select(key: HouseholdKey?) {
+        if (key == null) {
+            file.delete()
+            return
+        }
+        val value = JSONObject().put("account", key.account).put("owner", key.owner)
+            .put("zone", key.zone).put("shared", key.shared).put("environment", key.environment)
+        val stream = file.startWrite()
+        try {
+            stream.write(value.toString().toByteArray())
+            file.finishWrite(stream)
+        } catch (e: IOException) {
+            file.failWrite(stream)
+            throw e
+        }
+    }
+}
+
+internal interface HouseholdConnection : AutoCloseable {
+    fun open(): CloudGateway
+    fun finish(success: Boolean)
+}
+
+internal fun syncMessage(error: Throwable): String = when ((error as? CloudFailure)?.code) {
+    "ACCOUNT_CHANGED", "WRONG_HOUSEHOLD" -> "This is a different Apple Account or household. No changes sent."
+    "TEST_MARKER_REQUIRED" -> "The test kitchen marker is missing. Sync stopped."
+    "CONFLICT", "ATOMIC_REJECTED" -> "iCloud rejected the update. Changes are still on this device. Retry sync."
+    "WRITE_DENIED", "PERMISSION_FAILURE" -> "You don’t have permission to change this kitchen."
+    "AUTHENTICATION_REQUIRED", "AUTHENTICATION_FAILED", "NOT_AUTHENTICATED" -> "Sign in again to refresh this kitchen."
+    "UNCONFIRMED_WRITE" -> "Couldn’t verify the last update. Sync paused to avoid applying it twice."
+    "BATCH_TOO_LARGE" -> "More than 200 edits are waiting. Sync paused to keep related changes together."
+    "CANCELLED" -> "Sync cancelled."
+    else -> "Couldn’t finish syncing. Your local changes are saved. Retry from Household."
+}

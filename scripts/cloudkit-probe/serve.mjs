@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 
 const files = new Map([
   ["/", ["index.html", "text/html"]],
+  ["/native.mjs", ["native.mjs", "text/javascript"]],
   ["/app.mjs", ["app.mjs", "text/javascript"]],
   ["/probe.mjs", ["probe.mjs", "text/javascript"]],
   ["/style.css", ["style.css", "text/css"]],
@@ -36,7 +37,7 @@ server.on("request", async (req, res) => {
       "form-action 'none'",
       "script-src 'self' https://cdn.apple-cloudkit.com",
       "style-src 'self' 'unsafe-inline'",
-      "connect-src https://api.apple-cloudkit.com",
+      "connect-src https://api.apple-cloudkit.com http://127.0.0.1:*",
       "img-src data: https://*.apple-cloudkit.com https://*.icloud.com https://*.icloud-content.com",
     ].join("; "),
   });

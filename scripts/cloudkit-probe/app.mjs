@@ -13,7 +13,26 @@ import {
 
 const el = (id) => document.getElementById(id);
 // Pin the mode for the lifetime of this page, including the second check before joining.
-const isolated = location.hash === "#isolated";
+const resuming = location.hash.startsWith("#resume=") && location.origin === "https://localhost:8794";
+const paired =
+  resuming || (location.hash.startsWith("#native=") && location.origin === "https://localhost:8794");
+const channel = paired ? await import("./native.mjs") : null;
+const endpoint = channel?.nativeEndpoint(location.hash);
+if (paired) {
+  history.replaceState(null, "", "/");
+  if (!endpoint) throw new Error("INVALID_PAIRING");
+  document.querySelector("h1").textContent = "Sync with the Android app";
+  document.querySelector("main > p").textContent =
+    "Use this page only when opened from Household on this phone. Sync exchanges test kitchen changes in both directions.";
+  el("privateSync").hidden = false;
+  if (resuming) {
+    el("privateSync").textContent = "Sync the connected test household";
+    el("invitation").querySelector("h2").textContent = "2. Refresh the test kitchen";
+    el("invite").hidden = el("inspect").hidden = true;
+    el("invitation").querySelector("label").hidden = true;
+  }
+}
+const isolated = paired || location.hash === "#isolated";
 if (isolated) document.querySelector("header small").textContent = "Isolated Android test";
 const owner = location.hash === "#owner";
 if (owner) {
@@ -24,7 +43,8 @@ if (owner) {
   el("photo").alt = "Test recipe photo";
   el("kitchen").querySelector("h2").textContent = "2. Check test data";
   el("write").querySelector("h2").textContent = "3. Test a shopping item";
-  el("write").querySelector("p").textContent = "Queue one test item, send it, then check the result on the Mac.";
+  el("write").querySelector("p").textContent =
+    "Queue one test item, send it, then check the result on the Mac.";
   el("invitation").remove();
 }
 let container, code, zone, pending;
@@ -124,7 +144,11 @@ action("start", async () => {
   const ck = window.CloudKit;
   ck.configure({
     containers: [
-      { containerIdentifier, environment: "development", apiTokenAuth: { apiToken, persist: false } },
+      {
+        containerIdentifier,
+        environment: "development",
+        apiTokenAuth: { apiToken, persist: false },
+      },
     ],
   });
   container = ck.getDefaultContainer();
@@ -150,7 +174,7 @@ action("start", async () => {
     return;
   }
   el("invitation").hidden = false;
-  report("Signed in. Check a test invitation.");
+  report(resuming ? "Signed in. Refresh this phone’s test kitchen." : "Signed in. Check a test invitation.");
 });
 
 if (!owner) {
@@ -166,8 +190,18 @@ if (!owner) {
     report("Development share verified.");
   });
 
+  async function transfer(target) {
+    report("Syncing with the Android app…");
+    await channel.nativeSync(container, endpoint, target);
+    code = zone = undefined;
+    el("invite").value = "";
+    el("invitation").hidden = true;
+    report("Sync finished. Return to the Sous Chef app.");
+  }
+  if (paired) action("privateSync", () => transfer(resuming ? "resume" : null));
   async function openKitchen(accept) {
     if (accept) await join(container, code, zone, isolated);
+    if (paired) return transfer(zone);
     code = undefined;
     el("invitation").hidden = true;
     el("kitchen").hidden = false;

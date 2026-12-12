@@ -62,6 +62,11 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
         surface = Color.White, onSurface = Color(0xFF1B3025)
     )
     val state by kitchen.state.collectAsStateWithLifecycle()
+    if (state.placement != null || state.error) key(state.selected) { KitchenScreens(kitchen, state, colors) }
+}
+
+@Composable
+private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorScheme) {
     var page by rememberSaveable { mutableStateOf(Page.Pantry) }
     var recipeId by rememberSaveable { mutableStateOf<String?>(null) }
     var planning by rememberSaveable { mutableStateOf(false) }
@@ -155,13 +160,18 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
                     Image(painterResource(R.drawable.sous_chef), null, Modifier.size(32.dp))
                     Text("Sous Chef", Modifier.padding(start = 9.dp).weight(1f),
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("On this device", color = colors.primary, style = MaterialTheme.typography.labelMedium)
+                    Text(when {
+                        state.selected == "local" -> "On this device"
+                        state.syncing -> "Syncing…"
+                        state.pending > 0 -> "Test · " + state.pending + " pending"
+                        else -> "Test kitchen"
+                    }, color = colors.primary, style = MaterialTheme.typography.labelMedium)
                 }
                 Text(page.name, Modifier.padding(vertical = 12.dp),
                     style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold)
                 if (page == Page.Household) {
-                    Household()
+                    Household(kitchen, state)
                 } else if (state.error) {
                     Text("Couldn’t access your kitchen. Check device storage and try again.")
                     TextButton(onClick = { kitchen.reload() }) { Text("Reload kitchen") }

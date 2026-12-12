@@ -2,7 +2,7 @@
 
 An early native Kotlin and Jetpack Compose build for Android 8.0 and later.
 The app starts with an empty local kitchen. It needs no account to use Pantry,
-Recipes, Cook and Shopping. This build does not sync with an iPhone or a server.
+Recipes, Cook and Shopping. The release build keeps data on the device.
 Uninstalling deletes the local kitchen.
 
 - Add, edit, search and remove pantry items. Choose a storage location or
@@ -23,8 +23,9 @@ Uninstalling deletes the local kitchen.
   you bought, then tap **Put away**. One SQLite transaction moves the checked
   rows into the pantry. Matching names, dates, units and locations combine.
   Different units remain separate. Unchecked rows stay on the list.
-- The debug build includes a separate CloudKit household experiment. There
-  is no native account login, permanent cloud session or background sync.
+- The debug build can open a separate test household through Chrome and
+  CloudKit JS. Edits persist offline. A manual foreground connection syncs
+  the development zone. Production iCloud access remains unavailable.
 
 See [Android parity](../docs/ANDROID_PARITY.md) for test coverage and outstanding features.
 
@@ -45,12 +46,16 @@ build machine. Keep it for future updates that preserve the device database.
 
 ## CloudKit on a test phone
 
-For live sign-in, use the [HTTPS workstation test over USB](../docs/ANDROID_CLOUDKIT_PROBE.md).
+For native test records, follow [Native debug sync over USB](../docs/ANDROID_CLOUDKIT_PROBE.md#native-debug-sync-over-usb)
+and use **Household → Connect test household**. The one-use listener on
+the phone exchanges test kitchen records with the paired browser.
+
+The older browser-only experiment remains separate.
 The token restricted to `https://localhost:8794` fails on the HTTP page opened
 by **Household → Open CloudKit test**. Use that page only to check the local
 UI. Leave the Household screen before forwarding the port over USB.
 
-The debug app temporarily serves four static files on IPv4 loopback port
+For the browser-only UI check, the debug app serves four static files on IPv4 loopback port
 8794 under a random path. The listener stops after two minutes or when
 leaving the Household screen. Reopen the test from the app if loading fails.
 Once loaded, the browser talks to Apple directly. Close the browser tab

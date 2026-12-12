@@ -5,15 +5,70 @@ Android 16 joined a private CloudKit development share owned by a different
 Apple Account on a Mac. Both sides read and wrote the same shopping item.
 The owner then removed the guest and the Pixel lost access.
 
-The Android app still uses local SQLite. This browser test required manual
+The Android app uses local SQLite. This browser test required manual
 refresh. The guest's previous iCloud activation history was uncertain, so
 a newly created web-only account still needs a separate test.
 
 The [probe](../scripts/cloudkit-probe/index.html) uses Apple's CloudKit JS
 directly. It runs separately from the app and has no kitchen server, community
 account, or migration step. It only targets the development environment.
-An invitation joins the test Apple Account to the owner's share. The only
-kitchen write is creation of a new test shopping item in that share.
+An invitation joins the test Apple Account to the owner's share. In the original
+browser-only mode, the only kitchen write is creation of a new test shopping item in that share.
+
+## Native debug sync over USB
+
+The debug app can use a separate local copy of the development zone
+`SousChefAndroidTest`. Only the Android test zone is eligible. The existing
+local kitchen stays in its original database. This is a manual foreground
+test, with a new browser sign-in for each exchange. It is unavailable in
+release builds.
+
+1. Prepare the separate test zone and marker as described below. Start
+   the trusted HTTPS workstation server and USB forwarding in step 4 of
+   the live test. Only use a workstation you control.
+2. In the debug app open **Household → Connect test household**. Use only
+   the page just opened by the app. The sign-in window belongs to Apple.
+   The app waits up to four minutes for the first browser response.
+3. Enter the development API token in the local page and sign in. For a
+   guest, verify the invitation and accept it or reopen a joined household.
+   For an owner, choose **Sync my private Android test kitchen**.
+4. Return to the app after the browser confirms the transfer. Test records
+   appear in the ordinary native tabs. Leave the pantry marker in place.
+   Check off a test purchase, close and reopen the app and verify the
+   pending count. **Household → Sync test household** sends pending changes.
+   A returning guest can check the saved zone without the invitation.
+5. Choose **Switch to local kitchen** to return to the untouched local
+   database. This keeps the test cache and any unsent changes for the
+   next verified connection. Removal confirmed by a missing shared zone
+   discards the associated test cache and switches back to the local kitchen.
+   A different Apple Account hides the previous cache and preserves its
+   offline edits for the original account. A network failure preserves the
+   cache. Close the test tab and remove
+   forwarding as in the live test.
+
+Chrome and CloudKit JS keep the account session. The app opens an IPv4
+loopback listener on a random port for one exchange. The channel checks the
+workstation origin, host, per-session path and message order. The URL
+fragment is removed on page load. The workstation serves static files.
+Apple credentials, web API tokens and photo URLs are excluded from the
+native messages. Test records and opaque account and owner IDs pass between
+Chrome and the Android app locally.
+
+The native engine checks all pages before applying a zone snapshot. It
+derives pending changes from a per-household SQLite baseline, sends changed
+fields with record change tags and journals an attempted atomic write.
+A failed acknowledgement can be reconciled on the next sync. An ambiguous
+conflicting edit pauses the transfer. The current batch limit is 200 edits.
+Photo transfer, unattended sync, permanent sign-in and production access
+are still outstanding.
+
+**Verification boundary.** The physical Pixel imported a simulated test
+pantry and shopping item via the browser handoff, retained an offline check
+across relaunch, sent that check, and returned to the local kitchen after
+simulated access removal with an unsent edit. A separate Chromium test ran
+Apple’s SDK against simulated server and app endpoints. Live Apple testing
+described below covered the original browser experiment. A live end-to-end
+run through the new native exchange remains outstanding.
 
 ## Evidence so far
 
@@ -137,7 +192,7 @@ conflicts, photo uploads and native Android integration need separate tests.
 ## Repeatable checks
 
 Run the unit checks from the repository root with
-`node --test scripts/cloudkit-probe/probe.test.mjs`. For the mobile browser
+`node --test scripts/cloudkit-probe/{probe,native}.test.mjs`. For the mobile browser
 test, start `node scripts/cloudkit-probe/serve.mjs` without arguments for
 the HTTP fixture and run these commands in another
 terminal. This keeps Playwright outside the project dependency tree. The
@@ -147,7 +202,7 @@ test downloads Apple's SDK and simulates the account and database endpoints.
 probe_tools="$(mktemp -d)"
 npm install --prefix "$probe_tools" --no-save playwright@1.58.2
 "$probe_tools/node_modules/.bin/playwright" install chromium
-NODE_PATH="$probe_tools/node_modules" node --test scripts/cloudkit-probe/browser.test.mjs
+NODE_PATH="$probe_tools/node_modules" node --test scripts/cloudkit-probe/{browser,native.browser}.test.mjs
 ```
 
 The iOS reference points are [invitation links](../ios/SousChef/Cloud/HouseholdInvites.swift),

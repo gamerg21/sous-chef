@@ -1,0 +1,161 @@
+package com.georgevina.souschef
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal const val CLOUD_CONTAINER = "iCloud.com.georgevina.souschef"
+internal const val TEST_ZONE = "SousChefAndroidTest"
+internal const val TEST_MARKER = "Sous Chef Android Test"
+
+internal interface CloudTransport {
+    val environment: String
+    fun request(path: String, body: JSONObject): JSONObject
+}
+
+private fun JSONObject.checked(): JSONObject {
+    if (has("serverErrorCode")) throw CloudFailure(getString("serverErrorCode"))
+    return this
+}
+
+private fun JSONObject.only(key: String): JSONObject {
+    val result = checked().getJSONArray(key)
+    cloudCheck(result.length() == 1)
+    return result.getJSONObject(0).checked()
+}
+
+internal class CloudAccount(private val transport: CloudTransport, private val zone: String) {
+    init {
+        require(zone == "Kitchen" || (transport.environment == "development" && zone == TEST_ZONE))
+    }
+
+    fun identity(): String {
+        val caller = transport.request("public/users/caller", JSONObject()).checked()
+        return caller.getString("userRecordName").also { cloudCheck(it.isNotBlank(), "MISSING_IDENTITY") }
+    }
+
+    fun owner(): HouseholdKey {
+        val me = identity()
+        return HouseholdKey(me, me, zone, false, transport.environment)
+    }
+
+    private fun request(link: String): JSONObject {
+        val match = Regex("""https://(?:souschefkitchen\.app/join/?#|www\.icloud\.com/share/)([A-Za-z0-9_-]{8,128})""")
+            .matchEntire(link.trim()) ?: throw CloudFailure("INVALID_INVITATION")
+        return JSONObject().put("shortGUIDs", JSONArray().put(JSONObject().put("value", match.groupValues[1])))
+    }
+
+    fun inspect(link: String): HouseholdKey {
+        val body = request(link)
+        val account = identity()
+        val result = transport.request("public/records/resolve", body).only("results")
+        val id = result.getJSONObject("zoneID")
+        val owner = id.getString("ownerRecordName")
+        cloudCheck(result.getString("containerIdentifier") == CLOUD_CONTAINER &&
+            result.getString("environment") == transport.environment &&
+            result.getString("databaseScope") == "SHARED" &&
+            result.getJSONObject("share").getString("recordName") == "cloudkit.zoneshare" &&
+            id.getString("zoneName") == zone && owner.isNotBlank() && owner != "_defaultOwner" && owner != account,
+            "INVALID_INVITATION")
+        return HouseholdKey(account, owner, zone, true, transport.environment)
+    }
+
+    fun join(link: String, inspected: HouseholdKey): HouseholdKey {
+        cloudCheck(inspect(link) == inspected, "INVITATION_CHANGED")
+        transport.request("public/records/accept", request(link)).only("results")
+        return inspected
+    }
+}
+
+internal class CloudKitGateway(
+    override val key: HouseholdKey,
+    private val transport: CloudTransport,
+) : CloudGateway {
+    private val scope = if (key.shared) "shared" else "private"
+    private fun zoneId() = JSONObject().put("zoneName", key.zone).apply {
+        if (key.shared) put("ownerRecordName", key.owner)
+    }
+    private fun checkZone(id: JSONObject) {
+        val owner = id.optString("ownerRecordName")
+        cloudCheck(id.getString("zoneName") == key.zone &&
+            (owner == key.owner || !key.shared && owner in listOf("", "_defaultOwner")), "UNEXPECTED_ZONE")
+    }
+
+    private fun verifyCaller() {
+        cloudCheck(transport.environment == key.environment &&
+            CloudAccount(transport, key.zone).identity() == key.account, "ACCOUNT_CHANGED")
+    }
+
+    private fun decode(record: JSONObject): CloudRecord {
+        record.optJSONObject("zoneID")?.let(::checkZone)
+        val parsed = CloudRecords.fromWire(record.checked())
+        cloudCheck(!parsed.tag.isNullOrBlank(), "MISSING_CHANGE_TAG")
+        return CloudRecords.canonical(parsed)
+    }
+
+    private var verified = false
+    override fun snapshot(): Map<String, CloudRecord> {
+        verified = false
+        verifyCaller()
+        val records = mutableMapOf<String, CloudRecord>()
+        val cursors = mutableSetOf<String>()
+        var token: String? = null
+        val types = CloudType.entries.map { it.name }
+        do {
+            val request = JSONObject().put("zoneID", zoneId()).put("resultsLimit", 100)
+                .put("desiredRecordTypes", JSONArray(types)).put("syncToken", token)
+            val body = JSONObject().put("zones", JSONArray().put(request))
+            val response = try {
+                transport.request("$scope/changes/zone", body).only("zones")
+            } catch (e: CloudFailure) {
+                if (key.shared && e.code in setOf("ZONE_NOT_FOUND", "USER_DELETED_ZONE"))
+                    throw SharedZoneRemoved(key)
+                throw e
+            }
+            checkZone(response.getJSONObject("zoneID"))
+            val page = response.getJSONArray("records")
+            for (index in 0 until page.length()) {
+                val record = page.getJSONObject(index).checked()
+                record.optJSONObject("zoneID")?.let(::checkZone)
+                val id = record.getString("recordName")
+                if (record.optBoolean("deleted")) records.remove(id)
+                else if (record.getString("recordType") in types) records[id] = decode(record)
+            }
+            if (!response.getBoolean("moreComing")) break
+            token = response.optString("syncToken")
+            cloudCheck(token.isNotBlank() && cursors.add(token), "INCOMPLETE_SNAPSHOT")
+        } while (true)
+        if (key.zone == TEST_ZONE) cloudCheck(records.values.any {
+            it.type == CloudType.PantryItem && it.string("name") == TEST_MARKER
+        }, "TEST_MARKER_REQUIRED")
+        verified = true
+        return records
+    }
+
+    override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+        cloudCheck(verified && operations.isNotEmpty() && operations.size <= 200, "SNAPSHOT_REQUIRED")
+        verified = false
+        verifyCaller()
+        val now = System.currentTimeMillis()
+        val body = JSONObject().put("zoneID", zoneId()).put("atomic", true)
+            .put("operations", JSONArray(operations.map { it.wire(now) }))
+        val response = transport.request("$scope/records/modify", body).checked().getJSONArray("records")
+        val expected = operations.associateBy { it.record.id }.toMutableMap()
+        val saved = mutableMapOf<String, CloudRecord>()
+        cloudCheck(response.length() == operations.size, "UNCONFIRMED_WRITE")
+        for (i in 0 until response.length()) {
+            val record = response.getJSONObject(i)
+            if (record.has("serverErrorCode")) throw CloudFailure(when (record.getString("serverErrorCode")) {
+                "CONFLICT", "SERVER_RECORD_CHANGED" -> "CONFLICT"
+                "PERMISSION_FAILURE" -> "WRITE_DENIED"
+                else -> "ATOMIC_REJECTED"
+            })
+            record.optJSONObject("zoneID")?.let(::checkZone)
+            val id = record.getString("recordName")
+            val operation = expected.remove(id) ?: throw CloudFailure("UNCONFIRMED_WRITE")
+            if (operation.kind == "delete") cloudCheck(record.optBoolean("deleted"), "UNCONFIRMED_WRITE")
+            else saved[id] = decode(record)
+        }
+        cloudCheck(expected.isEmpty(), "UNCONFIRMED_WRITE")
+        return saved
+    }
+}

@@ -10,7 +10,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.math.BigDecimal
 import java.time.LocalDate
-import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,7 +19,7 @@ import kotlinx.coroutines.withContext
 enum class Place { Pantry, Fridge, Freezer }
 
 data class Food(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String = newId(),
     val name: String,
     val quantity: BigDecimal = BigDecimal.ONE,
     val unit: String = "each",
@@ -32,13 +31,19 @@ data class Food(
     val unspecified: Boolean = false,
     val note: String = "",
     val createdAt: Long = System.currentTimeMillis(),
+    val brand: String = "",
+    val category: String = "",
+    val barcode: String = "",
+    val source: String = if (recipeId == null) "manual" else "from-recipe",
 ) {
     val amount: String get() = if (unspecified) unit else (quantity.stripTrailingZeros().toPlainString() + " " + unit).trim()
-    fun asPurchase() = copy(id = UUID.randomUUID().toString(), shopping = true, expires = null, checked = false, createdAt = System.currentTimeMillis())
+    fun asPurchase() = copy(id = newId(), shopping = true, expires = null, checked = false,
+        quantity = if (quantity.signum() > 0) quantity else BigDecimal.ONE, createdAt = System.currentTimeMillis())
 }
 
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
-internal class KitchenStore(context: Context) : SQLiteOpenHelper(context, "kitchen.db", null, 3) {
+internal class KitchenStore(context: Context, val household: HouseholdKey? = null) :
+    SQLiteOpenHelper(context, household?.database ?: "kitchen.db", null, 4) {
     internal val planner by lazy { CookingPlanner(IngredientMatch(context.assets)) }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -52,6 +57,7 @@ internal class KitchenStore(context: Context) : SQLiteOpenHelper(context, "kitch
             CHECK (shopping = 1 OR checked = 0)
         )""")
         db.addMealPlanning()
+        db.addHouseholdRecords()
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -62,10 +68,11 @@ internal class KitchenStore(context: Context) : SQLiteOpenHelper(context, "kitch
             db.createCookTable()
         }
         if (oldVersion < 3) db.addMealPlanning()
+        if (oldVersion < 4) db.addHouseholdRecords()
     }
 
     fun items(): List<Food> = readableDatabase.rawQuery(
-        """SELECT id,name,quantity,unit,place,expires,shopping,checked,recipeId,unspecified,note,createdAt FROM food
+        """SELECT id,name,quantity,unit,place,expires,shopping,checked,recipeId,unspecified,note,createdAt,brand,category,barcode,source FROM food
            ORDER BY checked, expires IS NULL, expires, name COLLATE NOCASE, id""", null
     ).use { cursor ->
         buildList {
@@ -73,13 +80,16 @@ internal class KitchenStore(context: Context) : SQLiteOpenHelper(context, "kitch
                 cursor.getString(0), cursor.getString(1), cursor.getString(2).toBigDecimal(),
                 cursor.getString(3), Place.valueOf(cursor.getString(4)),
                 cursor.getString(5)?.let(LocalDate::parse), cursor.getInt(6) == 1, cursor.getInt(7) == 1,
-                cursor.getString(8), cursor.getInt(9) == 1, cursor.getString(10), cursor.getLong(11)
+                cursor.getString(8), cursor.getInt(9) == 1, cursor.getString(10), cursor.getLong(11),
+                cursor.getString(12), cursor.getString(13), cursor.getString(14), cursor.getString(15)
             ))
         }
     }
 
     fun save(item: Food) {
-        require(item.name.isNotBlank() && item.quantity.signum() > 0 && (item.shopping || item.unit.isNotBlank() && !item.unspecified))
+        require(item.name.isNotBlank() && item.quantity.signum() >= 0)
+        if (item.shopping) require(item.quantity.signum() > 0)
+        else require(item.unit.isNotBlank() && !item.unspecified)
         val values = ContentValues().apply {
             put("id", item.id)
             put("name", item.name.trim())
@@ -93,6 +103,10 @@ internal class KitchenStore(context: Context) : SQLiteOpenHelper(context, "kitch
             put("unspecified", item.unspecified)
             put("note", item.note)
             put("createdAt", item.createdAt)
+            put("brand", item.brand)
+            put("category", item.category)
+            put("barcode", item.barcode)
+            put("source", item.source)
         }
         writableDatabase.replaceOrThrow("food", null, values)
     }
@@ -114,8 +128,10 @@ internal class KitchenStore(context: Context) : SQLiteOpenHelper(context, "kitch
                         it.expires == purchase.expires && it.unit == unit
                 }
                 if (index < 0) {
-                    val incoming = purchase.copy(shopping = false, checked = false, unit = unit, recipeId = null, unspecified = false)
+                    val incoming = purchase.copy(id = newId(), shopping = false, checked = false,
+                        unit = unit, recipeId = null, unspecified = false, source = "manual", createdAt = System.currentTimeMillis())
                     save(incoming)
+                    remove(purchase)
                     stock.add(incoming)
                 } else {
                     val previous = stock[index]
@@ -134,13 +150,20 @@ data class KitchenState(
     val plans: Map<String, CookingPlan> = emptyMap(),
     val session: CookSession? = null,
     val meals: List<PlannedMeal> = emptyList(),
+    val outcomes: List<PantryOutcome> = emptyList(),
     val busy: Boolean = false,
     val error: Boolean = false,
     val placement: Placement? = null,
+    val selected: String = "local",
+    val pending: Int = 0,
+    val syncStatus: String? = null,
+    val syncing: Boolean = false,
 )
 
 class Kitchen(application: Application) : AndroidViewModel(application) {
-    private val store = KitchenStore(application)
+    private val selection = KitchenSelection(application)
+    private var store = KitchenStore(application, runCatching { selection.current() }.getOrNull())
+    private var connection: HouseholdConnection? = null
     private val mutable = MutableStateFlow(KitchenState())
     val state = mutable.asStateFlow()
 
@@ -205,10 +228,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                     val rules = before.placement ?: Placement(getApplication<Application>().assets)
                     store.operation()
                     if (sessionOnly && !before.error) return@withContext before.copy(session = store.cookSession())
-                    val items = store.items()
-                    val recipes = store.recipes()
-                    val plans = recipes.associate { it.id to store.planner.plan(it.ingredients, items) }
-                    KitchenState(items, recipes, plans, store.cookSession(), store.meals(), placement = rules)
+                    load(store, rules)
                 }
                 onSuccess()
             } catch (_: org.json.JSONException) {
@@ -219,5 +239,85 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    override fun onCleared() = store.close()
+    private fun load(db: KitchenStore, rules: Placement): KitchenState {
+        val items = db.items()
+        val recipes = db.recipes()
+        val plans = recipes.associate { it.id to db.planner.plan(it.ingredients, items) }
+        return KitchenState(items, recipes, plans, db.cookSession(), db.meals(), db.outcomes(), placement = rules,
+            selected = db.household?.database ?: "local",
+            pending = if (db.household == null) 0 else CloudSync(db, rules).pending())
+    }
+
+    internal val currentHousehold get() = store.household
+    fun useLocal() = exchange(null)
+    fun cancelSync() { connection?.close() }
+
+    internal fun exchange(channel: HouseholdConnection?) {
+        val before = mutable.value
+        val rules = before.placement
+        if (before.busy || rules == null) {
+            channel?.close()
+            return
+        }
+        connection = channel
+        mutable.value = before.copy(busy = true, syncing = channel != null, syncStatus = null)
+        viewModelScope.launch {
+            try {
+                mutable.value = withContext(Dispatchers.IO) {
+                    val api = channel?.open()
+                    val key = api?.key
+                    val previous = store.household
+                    if (key != null && previous != null) {
+                        cloudCheck(key.account == previous.account, "ACCOUNT_CHANGED")
+                        cloudCheck(key == previous, "WRONG_HOUSEHOLD")
+                    }
+                    val db = KitchenStore(getApplication<Application>(), key)
+                    try {
+                        if (api != null) CloudSync(db, rules).sync(api)
+                        val state = load(db, rules)
+                        selection.select(key)
+                        store.close()
+                        store = db
+                        state.copy(syncStatus = if (key == null) "Local kitchen open." else "Test kitchen synced.")
+                    } catch (e: Exception) {
+                        db.close()
+                        throw e
+                    }
+                }
+                withContext(Dispatchers.IO) { runCatching { channel?.finish(true) } }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                withContext(Dispatchers.IO) { runCatching { channel?.finish(false) } }
+                val code = (e as? CloudFailure)?.code
+                val key = store.household
+                val revoked = e is SharedZoneRemoved && e.household == key && key?.shared == true
+                if (key != null && (revoked || code == "ACCOUNT_CHANGED")) {
+                    mutable.value = KitchenState(busy = true)
+                    mutable.value = withContext(Dispatchers.IO) {
+                        selection.select(null)
+                        store.close()
+                        if (revoked) getApplication<Application>().deleteDatabase(key.database)
+                        store = KitchenStore(getApplication())
+                        val message = if (revoked) "Shared kitchen access ended. Switched to local kitchen."
+                            else "Apple Account changed. Switched to local kitchen. Previous edits remain on this device."
+                        runCatching { load(store, rules) }.getOrDefault(KitchenState(error = true)).copy(syncStatus = message)
+                    }
+                } else {
+                    // A fetch can succeed before a send fails. Refresh native rows and pending counts.
+                    mutable.value = withContext(Dispatchers.IO) {
+                        runCatching { load(store, rules) }.getOrDefault(before).copy(syncStatus = syncMessage(e))
+                    }
+                }
+            } finally {
+                channel?.close()
+                connection = null
+            }
+        }
+    }
+
+    override fun onCleared() {
+        connection?.close()
+        store.close()
+    }
 }
