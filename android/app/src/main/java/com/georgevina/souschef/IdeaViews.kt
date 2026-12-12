@@ -49,16 +49,20 @@ internal fun IdeaProvider(kitchen: Kitchen, state: KitchenState, working: Boolea
 }
 
 @Composable
-internal fun IdeaInput(selected: String, request: String, working: Boolean,
+internal fun IdeaInput(selected: String, request: String, working: Boolean, pantry: Boolean,
                        update: (String) -> Unit, report: (String) -> Unit) {
     fun change(value: String) {
         if (value.length <= IDEA_LIMIT) update(value) else report("Use up to 1,000 characters.")
     }
     OutlinedTextField(request, ::change, Modifier.fillMaxWidth(), enabled = !working, minLines = 2, maxLines = 4,
-        label = { Text("Anything in mind?") }, placeholder = { Text("A quick vegetarian dinner") },
+        label = { Text(if (pantry) "Anything in mind?" else "What sounds good?") },
+        placeholder = { Text(if (pantry) "A quick vegetarian dinner" else "Thai green curry or birthday cake") },
         supportingText = { Text("${request.length} / $IDEA_LIMIT") }, shape = MaterialTheme.shapes.large)
+    val chips = if (pantry) listOf("Quick weeknight", "Use what expires soon", "Vegetarian",
+        "High protein", "Comfort food", "Kid friendly")
+    else listOf("Weeknight dinner", "Date night", "Meal prep", "Vegetarian", "Dessert", "Something new")
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (option in listOf("Quick weeknight", "Vegetarian", "High protein", "Comfort food", "Kid friendly")) {
+        for (option in chips) {
             AssistChip({ change(if (request.isBlank()) option else "${request.trimEnd()}, ${option.lowercase()}") },
                 { Text("+ $option") }, enabled = !working)
         }
@@ -76,7 +80,7 @@ internal fun IntelligenceSettings(kitchen: Kitchen, state: KitchenState, connect
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         SectionTitle("Recipe ideas")
         if (state.serverName == null) {
-            Text("Connect a companion server to request drafts from its AI provider. Your local and iCloud kitchens stay separate.")
+            Text("Open Cook → Suggest a recipe to draft on this device. A companion server can also suggest recipes in its own kitchen.")
         } else {
             IdeaProvider(kitchen, state, false, {}, {})
             Text("Choose a provider and model in Integrations on the server. Open Cook → Suggest a recipe to request a draft.")
@@ -84,5 +88,59 @@ internal fun IntelligenceSettings(kitchen: Kitchen, state: KitchenState, connect
         OutlinedButton(connect, Modifier.fillMaxWidth()) { Text("Companion server") }
         DeviceIntelligenceSettings()
         BarcodeLookups()
+    }
+}
+
+@Composable
+internal fun IdeaOptions(first: String, second: String, firstSelected: Boolean, enabled: Boolean, select: (Boolean) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        for ((index, label) in listOf(first, second).withIndex()) {
+            SegmentedButton(selected = firstSelected == (index == 0), onClick = { select(index == 0) },
+                enabled = enabled, shape = SegmentedButtonDefaults.itemShape(index = index, count = 2)) {
+                Text(label)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DeviceIdeaPanel(status: ModelStatus?, enabled: Boolean, pantry: Boolean, count: Int,
+                             change: (Boolean) -> Unit, check: () -> Unit) {
+    if (status == ModelStatus.Available) {
+        IdeaOptions("From my pantry", "Anything", pantry, true, change)
+        val context = when {
+            !pantry -> "No pantry items included"
+            count > IDEA_PANTRY_LIMIT -> "Using $IDEA_PANTRY_LIMIT of $count in-stock items"
+            count == 1 -> "Cooking with 1 pantry item"
+            else -> "Cooking with $count pantry items"
+        }
+        InfoPanel("Gemini Nano · On this device", context +
+            if (pantry) ". Your request, food names and amounts stay on this device."
+            else ". Your request stays on this device.")
+    } else {
+        val message = when {
+            !enabled -> "Turn on Use Gemini Nano in Settings → Intelligence and Lookups."
+            status == ModelStatus.Downloadable -> "Download Gemini Nano in Settings → Intelligence and Lookups."
+            status == ModelStatus.Downloading -> "Android is downloading Gemini Nano."
+            status == ModelStatus.Unavailable -> "This device doesn’t support Gemini Nano."
+            status == ModelStatus.Retry -> "Couldn’t check Gemini Nano."
+            else -> "Checking Gemini Nano…"
+        }
+        InfoPanel("On-device recipe ideas", message)
+        if (enabled && status != null) OutlinedButton(check) { Text("Check again") }
+        Text("You can still write or import recipes, or use a companion server in its own kitchen.")
+    }
+}
+
+@Composable
+internal fun IdeaPreviewCard(progress: IdeaProgress) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Drafting your recipe", style = MaterialTheme.typography.labelLarge)
+            if (progress.title.isNotEmpty()) Text(progress.title, style = MaterialTheme.typography.titleLarge)
+            if (progress.summary.isNotEmpty()) Text(progress.summary)
+            for (line in progress.lines) Text("•  $line", style = MaterialTheme.typography.bodyMedium)
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
     }
 }

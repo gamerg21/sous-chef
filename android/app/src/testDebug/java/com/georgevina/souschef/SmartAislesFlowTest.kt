@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import java.time.LocalDate
 import kotlinx.coroutines.CompletableDeferred
@@ -58,7 +59,14 @@ class SmartAislesFlowTest {
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         KitchenStore(app, key).use { db -> original.forEach(db::save) }
         KitchenSelection(app).select(key)
-        val kitchen = ui.runOnIdle { ViewModelProvider(ui.activity)[Kitchen::class.java].also { it.setup.complete() } }
+        assertEquals(key, KitchenSelection(app).current())
+        // Robolectric recreates the Application between tests. Bind the
+        // ViewModel to the same instance that owns the fixture database.
+        val kitchen = ui.runOnIdle {
+            ViewModelProvider(ui.activity, object : ViewModelProvider.Factory {
+                override fun <T : ViewModel> create(modelClass: Class<T>) = modelClass.cast(Kitchen(app))!!
+            })[Kitchen::class.java].also { it.setup.complete() }
+        }
         model.answer = { """{"1":"Dairy","2":"Pasta & Noodles"}""" }
         // Load the isolated kitchen before the screen starts its foreground work.
         ui.waitUntil(8_000) { ui.waitForIdle(); !kitchen.state.value.busy }

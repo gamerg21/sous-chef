@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Added streaming on-device recipe ideas on Android with optional pantry context, recent titles, cancellation and an editable draft. Device and server prompts stay separate. Validated quantities, times and recipe fields before review. Added coverage for delayed responses, provider changes and a Pixel editor workflow using a disposable offline kitchen.
+
 - Added ML Kit GenAI Prompt 1.0.0 for Android shopping aisle suggestions and fallback storage placement. Intelligence and Lookups shows the device model status and offers an explicit download with a status recheck. A Pixel host test verifies that the expiry and dinner widgets retain framework icon tints after adding the dependency. Confirmed aisle changes validate the selected kitchen and original rows in one transaction. Built-in sorting and placement rules remain available offline.
 
 - Android can request companion recipe ideas from Cook, Recipes or the kitchen assistant. The provider preview, speech input, cancellation and editable draft keep generation separate from saving. Intelligence and Lookups groups provider details with the existing barcode preference. Added Compose coverage and a Pixel test using a local provider fixture.

@@ -226,6 +226,7 @@ class Kitchen internal constructor(application: Application, private val compani
     // accepted, the kitchen's SQLite inbox owns the text until review.
     internal val incomingRecipes = androidx.compose.runtime.mutableStateListOf<String>()
     internal val setup = FirstLaunch(application)
+    internal val ideaHistory = IdeaHistory()
     internal val community by lazy {
         CommunityAccount(communityConfig, CommunityVault(application), viewModelScope)
     }

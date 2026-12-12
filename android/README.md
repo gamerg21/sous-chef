@@ -348,10 +348,25 @@ in Settings to retrieve its receipt.
 
 ### Recipe ideas
 
-In a connected server kitchen, open **Cook → Suggest a recipe**,
-**Recipes → Import recipe → Ideas**, or **Kitchen assistant → Recipe ideas**.
-Check **Settings → Intelligence and Lookups** for the active provider.
-The server needs `recipeIdeas:preview` and `recipeIdeas:generateReviewed`,
+Open **Cook → Suggest a recipe**, **Recipes → Import recipe → Ideas**,
+or **Kitchen assistant → Recipe ideas**. Check **Settings → Intelligence
+and Lookups** for model readiness. A ready on-device model is selected
+first. A companion kitchen also offers **Your server**. The two options
+keep separate request text. A failed generation never forwards your
+prompt to another provider.
+
+**On device** works in local, iCloud and companion kitchens. **From my
+pantry** considers up to 60 in-stock names and amounts from the selected
+offline kitchen. **Use what expires soon** puts dated items first.
+**Anything** works without a pantry and omits all inventory. This choice
+persists. Up to eight recent titles per mode stay in memory to encourage
+variety. The model receives only your request, recent titles for that mode
+and any included pantry details. Device dictation may use an online speech
+service. The live preview is read-only. **Stop** discards it and keeps
+your request. Check the completed recipe and make any edits before
+**Save**. Normal sync settings apply to saved recipes.
+
+**Your server** uses the companion kitchen’s synced pantry. The server needs `recipeIdeas:preview` and `recipeIdeas:generateReviewed`,
 an active provider configured in Integrations and at least one in-stock item.
 It supports up to 100 inventory batches and three requests per minute per
 kitchen. Sync first if you want the provider to see recent offline edits.
@@ -501,12 +516,21 @@ To test the review dialog with offline rules, unlock the phone and use
 It cancels, reopens the review and applies one change in a disposable
 database.
 
+With the phone unlocked, use `com.georgevina.souschef.DeviceIdeaUiTest`
+to exercise the live preview, both pantry modes, cancellation, edits and
+offline save with a controlled response. It uses isolated preferences and
+a disposable household database for generation. It also checks actual
+availability and verifies that a manual import survives a visit to Ideas.
+
 For an explicit preparation test, pass `-e prepareModel true` before
 `-e class`. It requires unmetered Wi-Fi and 8 GiB of free storage.
 Run again with `-e liveModel true` to check real aisle and storage
 answers for fixed grocery examples on a ready device. Check the printed
 status and both answers. The live test is skipped when the model is
-unavailable. No kitchen data is sent to an external provider.
+unavailable. Pass `-e liveRecipe true` with `DeviceModelTest` to request
+a real recipe from a ready model using only fixed example foods. Look
+for “Live recipe validated” in the output. A passing runner summary alone
+can include skipped checks. No kitchen data goes to an external provider.
 
 ## Isolated Community device test
 

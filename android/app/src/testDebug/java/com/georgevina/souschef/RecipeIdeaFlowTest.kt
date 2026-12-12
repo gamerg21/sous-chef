@@ -1,6 +1,7 @@
 package com.georgevina.souschef
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModel
@@ -64,6 +65,15 @@ class RecipeIdeaFlowTest {
         }
     }
 
+    private val device = object : DeviceModel {
+        var ready = ModelStatus.Unavailable
+        var answer: suspend (String, (String) -> Unit) -> String = { _, _ -> error("Unexpected request") }
+        override suspend fun status() = ready
+        override suspend fun download(progress: (Long) -> Unit) = error("No implicit downloads")
+        override suspend fun generate(prompt: String, tokens: Int) = error("Expected streaming generation")
+        override suspend fun streamRecipe(prompt: String, onText: (String) -> Unit) = answer(prompt, onText)
+    }
+
     private fun start(): Kitchen {
         val app = ui.activity.application
         val key = api.session.key(home)
@@ -78,7 +88,7 @@ class RecipeIdeaFlowTest {
                     modelClass.cast(Kitchen(app, CompanionServer(app, vault) { api }))!!
             })[Kitchen::class.java].also { it.setup.complete() }
         }
-        ui.setContent { SousChef(kitchen) }
+        ui.setContent { CompositionLocalProvider(LocalDeviceModel provides device) { SousChef(kitchen) } }
         ui.waitUntil(8_000) { ui.waitForIdle(); kitchen.serverStatus.value.loaded }
         return kitchen
     }
@@ -88,6 +98,64 @@ class RecipeIdeaFlowTest {
         return ui.onNodeWithText(label)
     }
     private fun tap(label: String) = node(label).performClick()
+
+    @Test fun localFailureAndSwitchingSourcesNeverSendPrivatePrompt() {
+        device.ready = ModelStatus.Available
+        device.answer = { _, _ -> throw ModelIssue("Fixture failure") }
+        val kitchen = start()
+        tap("Cook")
+        tap("Suggest a recipe")
+        node("Anything in mind?").performTextReplacement("Private request")
+        tap("Suggest a recipe")
+        node("Fixture failure").assertExists()
+        assertTrue(requests.isEmpty())
+        tap("Your server")
+        node("Google AI · test-model").assertExists()
+        ui.onNodeWithText("Private request").assertDoesNotExist()
+        node("Anything in mind?").performTextReplacement("Server request")
+        tap("On device")
+        node("Private request").assertExists()
+        tap("Your server")
+        node("Server request").assertExists()
+        node("Google AI · test-model").assertExists()
+        tap("Suggest a recipe")
+        node("Review recipe").assertExists()
+        assertEquals(listOf("Server request"), requests.toList())
+        assertTrue(kitchen.state.value.recipes.isEmpty())
+    }
+
+    @Test fun lateDeviceReplyCannotReplaceANewerDraft() {
+        device.ready = ModelStatus.Available
+        val reply = """{"title":"Rice bowl","summary":"A simple supper.","servings":2,"totalTimeMinutes":20,"ingredients":[{"name":"Rice","quantity":1.5,"unit":"cup"}],"steps":["Cook rice.","Serve."],"tags":["Dinner","Quick"]}"""
+        var calls = 0
+        device.answer = { _, show ->
+            calls++
+            if (calls == 1) {
+                show("""{"title":"Still cooking","summary":"Working on it.","servings":""")
+                withContext(NonCancellable) { firstReply.await() }
+                show("""2,"ingredients":[],"steps":""")
+                reply.replace("Rice bowl", "Late draft")
+            } else reply
+        }
+        val kitchen = start()
+        try {
+            tap("Cook")
+            tap("Suggest a recipe")
+            node("Anything in mind?").performTextReplacement("Soup")
+            tap("Suggest a recipe")
+            node("Still cooking").assertExists()
+            tap("Stop")
+            node("Soup").assertExists()
+            tap("Suggest a recipe")
+            node("Rice bowl").assertExists()
+            firstReply.complete(Unit)
+            ui.waitForIdle()
+            ui.onNodeWithText("Late draft").assertDoesNotExist()
+            node("Rice bowl").assertExists()
+            assertTrue(kitchen.state.value.recipes.isEmpty())
+            assertTrue(requests.isEmpty())
+        } finally { firstReply.complete(Unit) }
+    }
 
     @Test fun keepsPromptThroughReviewAndOnlySavesAfterEdit() {
         val kitchen = start()

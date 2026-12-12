@@ -67,6 +67,22 @@ class DeviceModelTest {
         assertEquals(Place.Fridge, storage)
     }
 
+    @Test fun liveRecipeDraft() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("liveRecipe") == "true")
+        val status = runBlocking { GeminiNano.status() }
+        report("Model before recipe generation: $status")
+        assumeTrue(status == ModelStatus.Available)
+        val previews = java.util.concurrent.CopyOnWriteArrayList<IdeaProgress>()
+        val draft = runBlocking {
+            GeminiNano.draftIdea(listOf(Food(name = "Rice"), Food(name = "Carrots")),
+                "A quick vegetarian dinner for two", emptyList()) { previews.add(it) }
+        }
+        assertTrue(previews.any { it.title.isNotBlank() })
+        assertTrue(draft.ingredients.isNotEmpty() && draft.steps.isNotEmpty())
+        assertEquals(draft, RecipeCodec.decode(RecipeCodec.encode(draft)))
+        report("Live recipe validated with ${draft.ingredients.size} ingredients and ${draft.steps.size} steps")
+    }
+
     @Test fun modelAvailability() {
         val status = runBlocking { GeminiNano.status() }
         report("On-device model status: $status")

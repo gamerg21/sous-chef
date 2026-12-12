@@ -23,7 +23,7 @@ import kotlinx.coroutines.isActive
 
 internal val LocalDeviceModel = staticCompositionLocalOf<DeviceModel> { GeminiNano }
 
-private fun Context.intelligenceSettings() = getSharedPreferences("device-intelligence", Context.MODE_PRIVATE)
+internal fun Context.intelligenceSettings() = getSharedPreferences("device-intelligence", Context.MODE_PRIVATE)
 
 @Composable
 internal fun activeDeviceModel(): DeviceModel? {
@@ -64,7 +64,7 @@ internal fun DeviceIntelligenceSettings() {
         Text("Use Gemini Nano", Modifier.weight(1f))
         Switch(enabled, null, enabled = !preparing)
     }
-    Text("Sort open groceries into aisles and suggest storage for unfamiliar foods. Only food names go to the on-device model. Built-in rules work without it.")
+    Text("Draft recipes, sort groceries and suggest storage on this device. Recipe ideas can use your request and pantry amounts. Sorting and storage use only food names. Built-in rules work without the model.")
     if (!enabled) return
     val label = when (status) {
         ModelStatus.Available -> "Ready on this device"

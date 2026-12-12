@@ -211,10 +211,10 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             }
             return@MaterialTheme
         }
-        val ideas: (() -> Unit)? = if (state.serverName != null) ({
+        val ideas: () -> Unit = {
             assistant = false
             importing = RecipeInput.Ideas
-        }) else null
+        }
         if (assistant && state.placement != null) {
             KitchenAssistantScreen(state, today, kitchen::applyReview, { assistant = false }, {
                 assistant = false
@@ -405,7 +405,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                                 Icon(painterResource(R.drawable.glance), "At a glance")
                             }
                         }
-                        if (page == Page.Cook && ideas != null) OutlinedButton(ideas, enabled = ready) {
+                        if (page == Page.Cook) OutlinedButton(ideas, enabled = ready) {
                             Text("Suggest a recipe")
                         }
                         if (page == Page.Recipes && recipe == null) OutlinedButton({ importing = RecipeInput.Text }, enabled = ready) {

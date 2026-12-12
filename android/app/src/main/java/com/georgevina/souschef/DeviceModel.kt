@@ -3,6 +3,7 @@ package com.georgevina.souschef
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
+import com.google.mlkit.genai.common.StreamingCallback
 import com.google.mlkit.genai.prompt.Candidate
 import com.google.mlkit.genai.prompt.Generation
 import com.google.mlkit.genai.prompt.GenerativeModel
@@ -21,6 +22,8 @@ internal interface DeviceModel {
     suspend fun status(): ModelStatus
     suspend fun download(progress: (Long) -> Unit): ModelStatus
     suspend fun generate(prompt: String, tokens: Int): String
+    suspend fun streamRecipe(prompt: String, onText: (String) -> Unit): String =
+        generate(prompt, RECIPE_OUTPUT_TOKENS)
 }
 
 internal class ModelIssue(val explanation: String) : Exception(explanation)
@@ -79,17 +82,27 @@ internal object GeminiNano : DeviceModel {
         } else state
     }
 
-    override suspend fun generate(prompt: String, tokens: Int): String = inference.withLock {
-        withTimeoutOrNull(45_000) {
+    override suspend fun generate(prompt: String, tokens: Int) = runPrompt(prompt, tokens, null)
+
+    override suspend fun streamRecipe(prompt: String, onText: (String) -> Unit) =
+        runPrompt(prompt, RECIPE_OUTPUT_TOKENS, onText)
+
+    private suspend fun runPrompt(prompt: String, tokens: Int, onText: ((String) -> Unit)?): String = inference.withLock {
+        withTimeoutOrNull(if (onText == null) 45_000L else 120_000L) {
             useModel { model ->
                 if (model.availability() != ModelStatus.Available)
                     throw ModelIssue("Check Gemini Nano in Settings → Intelligence and Lookups.")
                 val request = generateContentRequest(TextPart(prompt)) {
-                    temperature = 0.1f
+                    temperature = if (onText == null) 0.1f else 0.85f
                     maxOutputTokens = tokens
                 }
-                val answer = model.generateContent(request).candidates.firstOrNull()
-                if (answer == null || answer.finishReason == Candidate.FinishReason.MAX_TOKENS || answer.text.isBlank())
+                val response = if (onText == null) model.generateContent(request)
+                else model.generateContent(request, object : StreamingCallback {
+                    override fun onNewText(text: String) = onText(text)
+                })
+                val answer = response.candidates.firstOrNull()
+                if (answer == null || answer.finishReason == Candidate.FinishReason.MAX_TOKENS ||
+                    answer.finishReason == Candidate.FinishReason.OTHER || answer.text.isBlank())
                     throw ModelIssue("The on-device answer was incomplete. Try again.")
                 answer.text
             }

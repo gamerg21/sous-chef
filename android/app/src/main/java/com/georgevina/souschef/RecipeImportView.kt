@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import kotlinx.coroutines.*
 
 internal enum class RecipeInput(val label: String) { Text("Paste text"), Link("From a link"), Scan("Scan"), Ideas("Ideas") }
@@ -26,11 +27,39 @@ internal enum class RecipeInput(val label: String) { Text("Paste text"), Link("F
 @Composable
 internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitchen: Kitchen,
                               initial: RecipeInput, close: () -> Unit, saved: (Recipe) -> Unit) {
+    RecipeImportFlow(shared, state, initial, kitchen.ideaHistory, kitchen.takeIf { state.serverName != null },
+        close, save = { recipe, finish ->
+            if (kitchen.state.value.selected == state.selected) {
+                kitchen.saveImport(recipe, shared?.id) { finish(); saved(recipe) }
+            }
+        })
+}
+
+@Composable
+internal fun RecipeImportFlow(shared: SharedRecipe?, state: KitchenState, initial: RecipeInput, history: IdeaHistory,
+                              serverKitchen: Kitchen?, close: () -> Unit, save: (Recipe, () -> Unit) -> Unit) {
+    val currentKitchen by rememberUpdatedState(state.selected)
     var link by rememberSaveable { mutableStateOf(shared?.link.orEmpty()) }
     var text by rememberSaveable { mutableStateOf(if (shared?.link == null) shared?.text.orEmpty() else "") }
     var mode by rememberSaveable { mutableStateOf(if (shared?.link != null) RecipeInput.Link else initial) }
     val ideas = mode == RecipeInput.Ideas
-    var request by rememberSaveable { mutableStateOf("") }
+    val model = if (ideas) activeDeviceModel() else null
+    var status by remember(model) { mutableStateOf<ModelStatus?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    val hasServer = serverKitchen != null
+    var deviceChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val checking = model != null && status == null
+    val local = !hasServer || (deviceChoice ?: (checking || status == ModelStatus.Available))
+    val ready = local && model != null && status == ModelStatus.Available
+    LaunchedEffect(model, attempt) {
+        if (model != null) status = model.status()
+    }
+    val settings = LocalContext.current.intelligenceSettings()
+    var pantry by remember { mutableStateOf(settings.getBoolean("ideas.usePantry", true)) }
+    var serverRequest by rememberSaveable { mutableStateOf("") }
+    var deviceRequest by rememberSaveable { mutableStateOf("") }
+    val request = if (local) deviceRequest else serverRequest
+    var progress by remember { mutableStateOf(IdeaProgress()) }
     var preview by remember { mutableStateOf<IdeaPreview?>(null) }
     val web = mode == RecipeInput.Link
     val scan = mode == RecipeInput.Scan
@@ -38,7 +67,7 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
     val storage = remember(app) { ScanPages(app) }
     var pages by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
-    LaunchedEffect(storage) { withContext(Dispatchers.IO) { storage.prune() } }
+    LaunchedEffect(storage, scan) { if (scan) withContext(Dispatchers.IO) { storage.prune() } }
     var review by rememberSaveable { mutableStateOf<String?>(null) }
     var guidance by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
@@ -48,8 +77,13 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
     val cache = LocalContext.current.cacheDir
     val focus = LocalFocusManager.current
     val working = job != null
+    val scroll = rememberScrollState()
+    LaunchedEffect(working) {
+        if (ideas && local && working) scroll.scrollTo(0)
+    }
     fun stop() {
-        if (ideas && working) error = "Stopped waiting. The provider may still process the request."
+        if (ideas && working && !local) error = "Stopped waiting. The provider may still process the request."
+        progress = IdeaProgress()
         job?.cancel()
         job = null
     }
@@ -69,12 +103,29 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
         val fromWeb = web
         val fromScan = scan
         val selectedPages = pages
-        val selectedIdea = if (ideas) preview ?: return else null
+        val selectedIdea = if (ideas && !local) preview ?: return else null
+        val device = if (ideas && local) model?.takeIf { ready } ?: return else null
         val preferences = request
+        val usePantry = pantry
+        val selected = state.selected
+        progress = IdeaProgress()
         job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
+                if (device != null) {
+                    val stock = if (usePantry) ideaStock(state.items) else null
+                    val idea = device.draftIdea(stock, preferences, history.recent(selected, usePantry)) { next ->
+                        // The SDK may publish from another thread or after Stop.
+                        launch { progress = next }
+                    }
+                    ensureActive()
+                    if (currentKitchen != selected) return@launch
+                    history.remember(selected, usePantry, idea.title)
+                    guidance = IDEA_HINT
+                    review = RecipeCodec.encode(idea)
+                    return@launch
+                }
                 if (selectedIdea != null) {
-                    val idea = kitchen.generateIdea(selectedIdea, preferences)
+                    val idea = requireNotNull(serverKitchen).generateIdea(selectedIdea, preferences)
                     ensureActive()
                     guidance = IDEA_HINT
                     review = RecipeCodec.encode(idea)
@@ -110,7 +161,7 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
             catch (e: RecipeReadError) { error = e.message }
             catch (e: Exception) {
                 ensureActive()
-                error = if (selectedIdea != null) ideaError(e)
+                error = if (device != null) modelMessage(e) else if (selectedIdea != null) ideaError(e)
                     else "Couldn’t read this recipe. Try just the title, ingredients and steps."
             }
             finally { if (isActive) job = null }
@@ -121,7 +172,7 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
     val draft = remember(review) { review?.let(RecipeCodec::decode) }
     if (draft != null) {
         RecipeEditor(draft, state, { review = null }, importHint = guidance) { result ->
-            kitchen.saveImport(result, shared?.id) { storage.clear(pages); saved(result) }
+            save(result) { storage.clear(pages) }
         }
         return
     }
@@ -136,7 +187,7 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
                 Text(state.kitchenLabel,
                     color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
             }
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            Column(Modifier.weight(1f).verticalScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(if (ideas) "Recipe ideas" else if (shared == null) "Import recipe" else "Shared recipe",
                     style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
@@ -148,14 +199,31 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
                             enabled = !working && !loading)
                     }
                 }
-                if (ideas) {
-                    if (state.serverName == null) {
-                        InfoPanel("Connect a companion server",
-                            "Set up a provider on your server, then connect under Settings → Companion server. " +
-                            "Only the connected server’s pantry is used. You can still browse saved recipes in Cook offline.")
+                if (ideas && local && working) {
+                    IdeaPreviewCard(progress)
+                } else if (ideas) {
+                    if (hasServer) IdeaOptions("On device", "Your server", local, !working) { choice ->
+                        if (choice != local) {
+                            error = null
+                            preview = null
+                        }
+                        deviceChoice = choice
+                    }
+                    if (local) {
+                        DeviceIdeaPanel(status, model != null, pantry, if (pantry) ideaStock(state.items).size else 0,
+                            change = {
+                                pantry = it
+                                settings.edit { putBoolean("ideas.usePantry", it) }
+                                error = null
+                            }, check = { deviceChoice = true; status = null; attempt++ })
                     } else {
-                        IdeaProvider(kitchen, state, working, { preview = it }, { error = null })
-                        IdeaInput(state.selected, request, working, { request = it; error = null }, { error = it })
+                        IdeaProvider(requireNotNull(serverKitchen), state, working, { preview = it }, { error = null })
+                    }
+                    if (!local || ready) key(local) {
+                        IdeaInput(state.selected, request, working, !local || pantry, {
+                            if (local) deviceRequest = it else serverRequest = it
+                            error = null
+                        }, { error = it })
                     }
                 } else if (scan) {
                     ScanInput(storage, pages, working || loading, { pages = it; error = null },
@@ -185,11 +253,11 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
                     else -> error
                 }
                 if (message != null) Text(message, color = MaterialTheme.colorScheme.error)
-                if (working || loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (loading || (working && !(ideas && local))) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             Button({ if (working) stop() else start() },
                 enabled = working || (!state.busy && !state.error && !loading &&
-                    if (ideas) preview != null else if (scan) pages.isNotEmpty() else if (web) link.isNotBlank() && link.length <= 4096 else text.isNotBlank() && text.length <= MAX_RECIPE_INPUT),
+                    if (ideas) (if (local) ready else preview != null) else if (scan) pages.isNotEmpty() else if (web) link.isNotBlank() && link.length <= 4096 else text.isNotBlank() && text.length <= MAX_RECIPE_INPUT),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp).heightIn(min = 52.dp)) {
                 Text(if (ideas && working) "Drafting…  Stop" else if (ideas) "Suggest a recipe"
                     else if (working) "Stop reading" else if (scan) "Read recipe" else if (web) "Import from link" else "Review recipe")
