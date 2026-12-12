@@ -11,8 +11,8 @@ requires a provisioned site and live verification.
 | --- | --- | --- |
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Undo and About, light and dark colors | Live model verification, typography, large-text and screen-reader review |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, live label inference and physical folding display review |
-| Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library and detail views | Recipe-specific chat in detail and Cook, physical cookbook verification, live provider and on-device output, physical folding display review |
-| Cook | Today’s planned meal with scaled cooking, ranked suggestions, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, unlocked Pixel cooking UI |
+| Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library and detail views, on-device recipe chat | Physical cookbook verification, live provider and on-device output, physical folding display review |
+| Cook | Today’s planned meal with scaled cooking, ranked suggestions, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, saved timers, notifications, stock preview, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, unlocked Pixel cooking UI |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | Live model and physical folding layout checks |
 | Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service | Apple-only accounts, live login and recovery, production report delivery and companion moderation sync |
@@ -104,6 +104,18 @@ requires a provisioned site and live verification.
   before the provider call. The reviewed recipe synced to the selected
   kitchen and reopened offline. Live AI output and physical speech input
   remain unverified.
+- [Ask Sous Chef](../android/README.md#ask-sous-chef) mirrors the
+  [iOS recipe chat](../ios/SousChef/Features/Recipes/RecipeImportView.swift)
+  in recipe details and cooking mode. Android sends a bounded recipe
+  and up to four recent exchanges to Gemini Nano for each question.
+  [Prompt tests](../android/app/src/test/java/com/georgevina/souschef/RecipeQuestionTest.kt)
+  check field selection, size limits and cancellation. A
+  [360 dp layout test](../android/app/src/testDebug/java/com/georgevina/souschef/CookLayoutTest.kt)
+  opened chat from both screens and verified the cooking session survived.
+  The [device scenario](../android/app/src/androidTest/java/com/georgevina/souschef/RecipeChatDeviceTest.kt)
+  passed under Robolectric with controlled replies, including partial
+  text, retry, follow-up and a kitchen switch. Pixel chat and live
+  generation remain unverified.
 - [On-device drafts](../android/app/src/main/java/com/georgevina/souschef/DeviceIdeas.kt)
   follow the [iOS form](../ios/SousChef/Features/Recipes/RecipeImportView.swift)
   and [generation limits](../ios/SousChef/AI/KitchenAI.swift). Gemini Nano

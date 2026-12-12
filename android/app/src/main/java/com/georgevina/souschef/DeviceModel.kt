@@ -24,6 +24,8 @@ internal interface DeviceModel {
     suspend fun generate(prompt: String, tokens: Int): String
     suspend fun streamRecipe(prompt: String, onText: (String) -> Unit): String =
         generate(prompt, RECIPE_OUTPUT_TOKENS)
+    suspend fun streamChat(prompt: String, onText: (String) -> Unit): String =
+        generate(prompt, 384)
 }
 
 internal class ModelIssue(val explanation: String) : Exception(explanation)
@@ -87,13 +89,19 @@ internal object GeminiNano : DeviceModel {
     override suspend fun streamRecipe(prompt: String, onText: (String) -> Unit) =
         runPrompt(prompt, RECIPE_OUTPUT_TOKENS, onText)
 
-    private suspend fun runPrompt(prompt: String, tokens: Int, onText: ((String) -> Unit)?): String = inference.withLock {
+    override suspend fun streamChat(prompt: String, onText: (String) -> Unit) =
+        runPrompt(prompt, 384, onText, creativity = 0.35f)
+
+    private suspend fun runPrompt(
+        prompt: String, tokens: Int, onText: ((String) -> Unit)?,
+        creativity: Float = if (onText == null) 0.1f else 0.85f
+    ): String = inference.withLock {
         withTimeoutOrNull(if (onText == null) 45_000L else 120_000L) {
             useModel { model ->
                 if (model.availability() != ModelStatus.Available)
                     throw ModelIssue("Check Gemini Nano in Settings → Intelligence and Lookups.")
                 val request = generateContentRequest(TextPart(prompt)) {
-                    temperature = if (onText == null) 0.1f else 0.85f
+                    temperature = creativity
                     maxOutputTokens = tokens
                 }
                 val response = if (onText == null) model.generateContent(request)

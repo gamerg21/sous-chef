@@ -245,6 +245,7 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
                 if (recipe.metadata.isNotEmpty()) Text(recipe.metadata, color = MaterialTheme.colorScheme.primary)
                 if (state.copies.isNotEmpty()) SavedCopyNotice(kitchen.updates, state, kitchen.communityConfig, recipe.id)
                 TextButton({ publishing = true }, enabled = !state.busy) { Text("Publish to community") }
+                RecipeChatButton(recipe, state.selected)
                 if (recipe.summary.isNotBlank()) Text(recipe.summary)
                 if (recipe.tags.isNotEmpty()) Text(recipe.tags.joinToString(" · "), style = MaterialTheme.typography.labelLarge)
                 if (recipe.ingredients.isNotEmpty()) {

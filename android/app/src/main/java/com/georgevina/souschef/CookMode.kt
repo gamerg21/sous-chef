@@ -215,6 +215,7 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
             TextButton(::close, enabled = !state.busy) { Text("Close") }
             Text(recipe.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Serif)
+            RecipeChatButton(recipe, state.selected, compact = true)
             if (session.added == null && !pending) TextButton({ ending = true }, enabled = !state.busy) { Text("End cooking") }
         }
         LinearProgressIndicator(progress = { (page + 1f) / (last + 1) }, modifier = Modifier.fillMaxWidth())

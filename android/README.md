@@ -360,6 +360,19 @@ These recovery steps also work after reopening the app. When a session
 expires, close the cooking screen and sign in to the same server kitchen
 in Settings to retrieve its receipt.
 
+### Ask Sous Chef
+
+When Gemini Nano is ready and enabled, tap **Ask Sous Chef** on a recipe
+or **Ask** in cooking mode. Choose a starter question or type up to 500
+characters. Ask follow-ups in the same window. Closing chat discards
+the conversation and leaves cooking and timers running.
+
+The model uses the original title, servings, ingredient names and amounts,
+steps, your question and up to four recent exchanges. Very long recipes
+or conversations may be shortened. It does not receive pantry mappings,
+photos, private notes or household membership. The app uses the device
+model only and never sends the conversation to your companion server.
+
 ### Recipe ideas
 
 Open **Cook → Suggest a recipe**, **Recipes → Import recipe → Ideas**,
@@ -535,6 +548,11 @@ to exercise the live preview, both pantry modes, cancellation, edits and
 offline save with a controlled response. It uses isolated preferences and
 a disposable household database for generation. It also checks actual
 availability and verifies that a manual import survives a visit to Ideas.
+
+Run `com.georgevina.souschef.RecipeChatDeviceTest` for streaming, follow-up,
+retry and cancellation with controlled responses. For a two-turn live
+scaling check, use `DeviceModelTest` with `-e liveChat true`. Look for
+“Live recipe chat completed both turns” to distinguish success from a skip.
 
 Run `com.georgevina.souschef.ReadingDeviceTest` with the screen unlocked
 for a two-page recipe and a food package. The test uses debug images, real

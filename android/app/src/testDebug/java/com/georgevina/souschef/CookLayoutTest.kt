@@ -43,7 +43,8 @@ class CookLayoutTest {
         app.deleteDatabase(key.database)
     }
 
-    private fun display(layout: CookLayout, timers: List<CookTimer> = emptyList()): Kitchen {
+    private fun display(layout: CookLayout, timers: List<CookTimer> = emptyList(),
+                        details: androidx.compose.runtime.State<Boolean>? = null): Kitchen {
         // The default AndroidViewModelFactory can cache an Application from
         // an earlier Robolectric sandbox. Bind to this activity's storage.
         val kitchen = ui.runOnIdle {
@@ -59,13 +60,48 @@ class CookLayoutTest {
         ready()
         ui.setContent {
             val state by kitchen.state.collectAsState()
-            MaterialTheme { state.session?.let { CookPages(it, recipe, state, kitchen, layout, 12.dp) } }
+            androidx.compose.runtime.CompositionLocalProvider(LocalDeviceModel provides model) {
+                MaterialTheme {
+                    if (details?.value == true) RecipeDetail(recipe, state, kitchen, {}, {})
+                    else state.session?.let { CookPages(it, recipe, state, kitchen, layout, 12.dp) }
+                }
+            }
         }
         return kitchen
     }
 
+    private val model = object : DeviceModel {
+        var available = false
+        override suspend fun status() = if (available) ModelStatus.Available else ModelStatus.Unavailable
+        override suspend fun download(progress: (Long) -> Unit) = error("No download")
+        override suspend fun generate(prompt: String, tokens: Int): String {
+            check(recipe.title in prompt && "Lemons" in prompt)
+            return "Add the lemon zest."
+        }
+    }
+
+    @Config(sdk = [34], qualifiers = "w360dp-h800dp")
+    @Test fun askFromRecipeAndCookingDoesNotChangeTheSession() {
+        val detail = androidx.compose.runtime.mutableStateOf(true)
+        model.available = true
+        val kitchen = display(CookLayout.Single, details = detail)
+        val before = kitchen.state.value.session
+        ui.onNodeWithText("Ask Sous Chef").performScrollTo().performClick()
+        ui.onNodeWithText("How do I make this ahead?").performClick()
+        ui.onNodeWithText("Add the lemon zest.").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Close chat").performClick()
+        ui.runOnIdle { detail.value = false }
+        ui.onNodeWithContentDescription("Ask Sous Chef").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Add the lemon zest.").assertDoesNotExist()
+        ui.onNodeWithText("Ask about Tossed salad").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Close chat").performClick()
+        ui.onNodeWithText("Step 1 of 2").assertIsDisplayed()
+        assertEquals(before, kitchen.state.value.session)
+    }
+
     @Test fun wideCookingShowsGatheringAndSwipeableStepsTogether() {
         val kitchen = display(cookLayout(820f, false))
+        ui.onNodeWithContentDescription("Ask Sous Chef").assertDoesNotExist()
         ui.onNodeWithText("Gather 2 ingredients").assertIsDisplayed()
         ui.onNodeWithText("Up next").assertIsDisplayed()
         ui.onNodeWithText("Lemons").performClick()

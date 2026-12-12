@@ -88,6 +88,23 @@ class DeviceModelTest {
         report("Live recipe and label extraction validated")
     }
 
+    @Test fun liveRecipeChat() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("liveChat") == "true")
+        val status = runBlocking { GeminiNano.status() }
+        report("Model before recipe chat: $status")
+        assumeTrue(status == ModelStatus.Available)
+        val recipe = Recipe(title = "Toast", servings = 2, ingredients = listOf(Ingredient("bread", 2.0, "slices")),
+            steps = listOf(RecipeStep("Toast the bread.")))
+        val question = "How many slices for four people?"
+        runBlocking {
+            val first = GeminiNano.askRecipe(recipe, emptyList(), question) {}
+            assertTrue(Regex("""(?i)\b(four|4)\b""").containsMatchIn(first))
+            val second = GeminiNano.askRecipe(recipe, listOf(RecipeTurn(question, first)), "And for six people?") {}
+            assertTrue(Regex("""(?i)\b(six|6)\b""").containsMatchIn(second))
+        }
+        report("Live recipe chat completed both turns")
+    }
+
     @Test fun liveRecipeDraft() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("liveRecipe") == "true")
         val status = runBlocking { GeminiNano.status() }

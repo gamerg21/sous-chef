@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Added on-device Ask Sous Chef conversations to Android recipe details and cooking mode. Recent exchanges stay in the open dialog. Switching kitchens or closing chat cancels streaming. Tests cover follow-ups, failed answers, the cooking session and private fields excluded from the prompt.
+
 - Android now uses optional on-device line selection for pasted recipes, cookbook scans and unstructured web pages. The local reader keeps original measurements, metadata and longer lists. Label review can fill printed product details, scale nutrition and retain package-specific values without changing other batches. Added tests for malformed answers, OCR, conversions, offline reopen and CloudKit record encoding.
 
 - Added streaming on-device recipe ideas on Android with optional pantry context, recent titles, cancellation and an editable draft. Device and server prompts stay separate. Validated quantities, times and recipe fields before review. Added coverage for delayed responses, provider changes and a Pixel editor workflow using a disposable offline kitchen.
