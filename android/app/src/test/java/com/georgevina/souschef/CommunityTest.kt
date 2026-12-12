@@ -53,6 +53,7 @@ class CommunityTest {
             db.enqueueRecipe("Pending import")
             db.writableDatabase.execSQL("DROP TRIGGER unlink_community")
             db.writableDatabase.execSQL("DROP TABLE community_links")
+            db.writableDatabase.beforeLabels()
             db.writableDatabase.version = 7
         }
         val detail = client().detail("public")
@@ -60,7 +61,7 @@ class CommunityTest {
         assertEquals("Use cinnamon", detail.tips.single().text)
         assertTrue(runCatching { client().detail("wrong") }.isFailure)
         val saved = KitchenStore(app).use { db ->
-            assertEquals(8, db.readableDatabase.version)
+            assertEquals(9, db.readableDatabase.version)
             assertEquals("Pending import", db.nextImport()?.text)
             assertEquals(original, db.recipes().single())
             val id = db.copyPublication(detail)

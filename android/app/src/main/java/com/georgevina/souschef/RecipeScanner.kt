@@ -11,7 +11,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-// Cookbook pages are private, disposable inputs. Keep them separate from
+// Cookbook pages and labels are private, disposable inputs. Keep them separate from
 // recipe photos and FileProvider's camera output directory.
 internal class ScanPages(private val context: Context) {
     private val directory = File(context.cacheDir, "recipe-pages")
@@ -30,7 +30,7 @@ internal class ScanPages(private val context: Context) {
         directory.listFiles()?.filter { it.lastModified() < now - 86_400_000L }?.forEach { it.delete() }
     }
     fun bitmap(key: String, size: Int) = PhotoCodec.decode(file(key).readBytes(), size)
-    suspend fun read(keys: List<String>) = RecipeScanner.read(context, keys, this)
+    suspend fun read(keys: List<String>, product: Boolean = false) = RecipeScanner.read(context, keys, this, product)
 }
 
 private object RecipeScanner {
@@ -53,7 +53,7 @@ private object RecipeScanner {
         return root
     }
 
-    suspend fun read(context: Context, keys: List<String>, pages: ScanPages): String = mutex.withLock {
+    suspend fun read(context: Context, keys: List<String>, pages: ScanPages, product: Boolean): String = mutex.withLock {
         require(keys.size in 1..6)
         val ocr = TessBaseAPI()
         try {
@@ -64,7 +64,10 @@ private object RecipeScanner {
                 currentCoroutineContext().ensureActive()
                 val bitmap = pages.bitmap(key, 1600)
                 try {
-                    val text = page(ocr, bitmap, index == 0)
+                    val text = if (product) {
+                        ocr.setImage(bitmap)
+                        ocr.getUTF8Text()?.trim().orEmpty()
+                    } else page(ocr, bitmap, index == 0)
                     if (!text.any(Char::isLetter)) throw RecipeReadError("No text found on page ${index + 1}. Try a closer, well-lit photo.")
                     result.add(text)
                 } finally {

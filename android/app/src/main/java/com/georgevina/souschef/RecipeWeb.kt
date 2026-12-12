@@ -57,7 +57,8 @@ internal object RecipeWeb {
                     if (host.all { it.isDigit() || it == '.' } && !publicAddress(InetAddress.getByName(host)))
                         throw IOException("Invalid address")
                     val response = chain.proceed(request)
-                    if (!response.isRedirect || request.header("Accept") == "application/json") return@addInterceptor response
+                    if (!response.isRedirect || request.header("Accept") == "application/json" ||
+                        host == "images.openfoodfacts.org") return@addInterceptor response
                     val location = response.use { it.header("Location") }
                     val target = location?.let { request.url.resolve(it) }?.let { link(it.toString()) }
                     if (target == null || ++redirects > 5) throw IOException("Invalid redirect")
@@ -85,17 +86,22 @@ internal object RecipeWeb {
     private suspend fun fetch(url: HttpUrl, image: Boolean, json: Boolean = false): Pair<String, ByteArray> =
         suspendCancellableCoroutine { continuation ->
             val accept = if (json) "application/json" else if (image) "image/*" else "text/html, application/xhtml+xml"
+            val product = (json && url.host == "world.openfoodfacts.org") ||
+                (image && url.host == "images.openfoodfacts.org")
             val call = client.newCall(Request.Builder().url(url).header("Accept", accept)
-                .header("User-Agent", "SousChef/1.0 (Android; recipe import)").build())
+                .header("User-Agent", if (product) "SousChef-Android/0.1.0 (https://github.com/gamerg21/sous-chef)"
+                    else "SousChef/1.0 (Android; recipe import)").build())
+            if (product) call.timeout().timeout(8, TimeUnit.SECONDS)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) { continuation.resumeWithException(e) }
                 override fun onResponse(call: Call, response: Response) {
                     try {
                         response.use {
+                            if (product && it.code == 404) throw ProductMissing()
                             val body = it.body
                             if (!it.isSuccessful || body == null) throw IOException("Could not open resource")
-                            val limit = if (json) 12_000_000 else if (image) IMAGE_LIMIT else PAGE_LIMIT
+                            val limit = if (product) 512_000 else if (json) 12_000_000 else if (image) IMAGE_LIMIT else PAGE_LIMIT
                             val data = read(body.byteStream(), limit, !image && !json)
                             continuation.resume(it.request.url.toString() to data)
                         }

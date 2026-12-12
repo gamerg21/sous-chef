@@ -29,6 +29,22 @@ Uninstalling deletes the local kitchen.
   menu to change the quantity or copy it to Shopping. Empty items remain
   available to refill. When dated food runs out, the monthly tally counts
   it as used or asks what happened if it was past its date.
+- In a pantry item, **Scan barcode** reads a still photo on this device.
+  You can also type the barcode. **Look up** sends the digits to Open Food
+  Facts and may load the matching package preview from its image service.
+  Check the brand, ingredients, allergens and amounts against the package.
+  Choose a count or weight and use **+** or **−** for multiple packages.
+  Turn off **Open Food Facts lookups** in Settings to hide the online action.
+- **Scan label** reads up to six English package photos offline. Review and
+  edit the text, then tap **Use label**. The first line suggests a name and
+  up to 1,000 characters go into empty notes. Save the food separately.
+  Debug builds offer **Use test label** and **Use test barcode**.
+- Open **Nutrition per 100 g** or **Nutrition per 100 ml** to edit values
+  shared by batches with the same food name. Recipe details use stated
+  calories and macros when available. Otherwise, they estimate per-serving
+  values from matching pantry labels, including foods that have run out.
+  Volume conversions assume water density. Tap **What wasn’t counted?**
+  for missing matches, amounts, labels or units that can't be converted.
 - Choose **Sort & dates** to sort by name, expiry or date added. Choose a
   window of 1, 2, 3, 5 or 7 days for **Use soon** and **Use it up**.
   The default is three days. Search by name, brand or category.
@@ -133,7 +149,10 @@ Once loaded, the browser talks to Apple directly. Close the browser tab
 after sign-out. The release build omits the listener, browser assets and
 test entry point.
 
-## Offline recipe scanning
+## Offline recipe and product scanning
+
+Barcode decoding uses ZXing Core 3.5.3. The app includes the Apache 2.0
+license and notices in the same assets directory as the English OCR model.
 
 Recognition uses [Tesseract4Android 4.9.0](https://github.com/adaptech-cz/Tesseract4Android/tree/4.9.0)
 from a Gradle repository restricted to that library group. The app bundles

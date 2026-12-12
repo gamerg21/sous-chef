@@ -10,8 +10,8 @@ does not give the installed app access to iCloud.
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, settings for Household, Notifications, Community and About, light and dark colors | What’s New, server and intelligence settings, undo preferences, typography, large-text and screen-reader review |
-| Pantry | Add, edit, delete, name and category placement rules, photos, notes, brand, barcode, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills and monthly outcomes | Undo, barcode and label scanning, package and nutrition editing, multi-item import and insight details |
-| Recipes | Adaptive grid, search, favorites, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans | Physical cookbook verification, AI workflows, statistics and wide layouts |
+| Pantry | Add, edit, delete, name and category placement rules, photos, notes, brand, still-photo barcode and label scanning, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills and monthly outcomes | Undo, live barcode capture, AI label extraction, multi-item import and insight details |
+| Recipes | Adaptive grid, search, favorites, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans | Physical cookbook verification, AI workflows, statistics and wide layouts |
 | Cook | Ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
 | Plan | Local calendar and editor, day and slot changes, portions, meal notes, history, weekly shortages and list reconciliation | Drag and drop, wide planner layouts, undo, deeper links and household sync |
 | Shopping | Quick entry, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, shopping insights and purchase review | AI recategorization, suggested refills and physical folding layout checks |
@@ -159,6 +159,23 @@ does not give the installed app access to iCloud.
   A favorite followed the copy through another in-place update. The saved
   copy opened in Cook and was removed, leaving the library empty. No
   Community writes or CloudKit sync were performed.
+- SQLite schema 9 adds nullable nutrition and product JSON to pantry rows.
+  Upgrade tests start with populated version 8 stock. Native test sync maps
+  both byte fields and preserves the original UTF-8 on unrelated changes.
+  Tests cover the shared Open Food Facts fixtures, conversions, rollback
+  across batches and recipe estimates. Live label transfer still needs
+  verification in a development household.
+- The Pixel decoded a generated UPC locally. An explicit Open Food Facts
+  lookup returned a 12-can pack with a preview. Selecting two packs and
+  changing the measure gave 288 fl oz. The barcode, brand, package and
+  quantity survived relaunch and an in-place upgrade. Changing the barcode
+  hid the old label.
+  A separate generated oat label filled name and notes after OCR review.
+  A manual 380 kcal per 100 g yielded 190 kcal per serving for 200 g
+  divided by four. Scaling to five changed the amount to 250 g and kept
+  the same per-serving value. These tests used the device-local kitchen.
+  The recipe and both foods were removed. The release APK excludes the
+  debug sample controls. No camera capture or personal photos were used.
 - The browser test used two accounts in a development zone. Whether a newly
   created web-only Apple Account can join remains unverified. Keep production
   households separate from development and local fixtures.

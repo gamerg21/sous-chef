@@ -47,6 +47,17 @@ internal fun KitchenPhoto(digest: String?, pixels: Int, modifier: Modifier, desc
 @Composable
 internal fun PhotoEditor(digest: String?, busy: Boolean, setBusy: (Boolean) -> Unit, update: (String?) -> Unit) {
     val photos = LocalPhotos.current ?: return
+    KitchenPhoto(digest, 900, Modifier.fillMaxWidth().height(180.dp), "Selected photo")
+    PhotoInput(if (digest == null) "Add photo" else "Change photo", busy, setBusy,
+        { photos.stage(it) }, { update(it) }, trailing = {
+            if (digest != null) TextButton({ update(null) }, enabled = !busy) { Text("Remove photo") }
+        })
+}
+
+@Composable
+internal fun PhotoInput(label: String, busy: Boolean, setBusy: (Boolean) -> Unit,
+                        process: (ByteArray) -> String, result: (String) -> Unit,
+                        barcode: Boolean = false, trailing: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
@@ -57,7 +68,7 @@ internal fun PhotoEditor(digest: String?, busy: Boolean, setBusy: (Boolean) -> U
         setBusy(true)
         scope.launch {
             try {
-                update(withContext(Dispatchers.IO) { photos.stage(data()) })
+                result(withContext(Dispatchers.IO) { process(data()) })
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -81,11 +92,10 @@ internal fun PhotoEditor(digest: String?, busy: Boolean, setBusy: (Boolean) -> U
             file.inputStream().use { PhotoCodec.fromStream(it, context.cacheDir) }
         } else file?.delete()
     }
-    KitchenPhoto(digest, 900, Modifier.fillMaxWidth().height(180.dp), "Selected photo")
     Row {
         Box {
             OutlinedButton({ menu = true }, enabled = !busy) {
-                Text(if (digest == null) "Add photo" else "Change photo")
+                Text(label)
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem({ Text("Choose photo") }, onClick = {
@@ -106,14 +116,18 @@ internal fun PhotoEditor(digest: String?, busy: Boolean, setBusy: (Boolean) -> U
                         error = true
                     }
                 })
-                SamplePhoto { data ->
+                if (barcode) SampleBarcode { data ->
+                    menu = false
+                    load(data = data)
+                } else SamplePhoto { data ->
                     menu = false
                     load(data = data)
                 }
             }
         }
-        if (digest != null) TextButton({ update(null); error = false }, enabled = !busy) { Text("Remove photo") }
+        trailing()
     }
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (error) Text("Couldn’t read this photo. Try another image.", color = MaterialTheme.colorScheme.error)
+    if (error) Text(if (barcode) "Couldn’t read a product barcode. Try a clearer photo or type the digits."
+        else "Couldn’t read this photo. Try another image.", color = MaterialTheme.colorScheme.error)
 }

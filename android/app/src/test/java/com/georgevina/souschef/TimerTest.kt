@@ -60,12 +60,13 @@ class TimerTest {
             db.createCookTable()
             db.execSQL("ALTER TABLE cook ADD COLUMN mealId TEXT")
             db.execSQL("""INSERT INTO cook VALUES(1,?,2.5,3,'["rice"]',0,0,?,'meal')""", arrayOf<Any>(recipe.id, now))
+            db.execSQL("CREATE TABLE food (id TEXT PRIMARY KEY NOT NULL)")
             db.version = 5
         }
         KitchenStore(app).use { db ->
             val expected = CookSession(recipe.id, 2.5, 3, setOf("rice"), false, false, now, "meal")
             assertEquals(expected, db.cookSession(now))
-            assertEquals(8, db.readableDatabase.version)
+            assertEquals(9, db.readableDatabase.version)
         }
     }
 

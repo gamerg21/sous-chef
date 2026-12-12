@@ -40,14 +40,14 @@ internal data class CloudRecord(
 }
 
 // Only fields represented by Android are sent, and updates patch changed keys.
-// Unchanged photos, server IDs and nutrition blobs remain on the server.
+// Keep JSON byte order intact so unrelated edits never rewrite a label.
 internal object CloudRecords {
     private val types = mapOf(
         "STRING" to "name brand locationRaw unit category notes barcode title summary sourceURL communityAuthor note sourceRaw recipeUUID day slotRaw outcomeRaw on",
         "TIMESTAMP" to "createdAt updatedAt lastCookedAt cookedAt expiresOn",
         "DOUBLE" to "quantity caloriesKcal proteinGrams carbsGrams fatGrams",
         "INT64" to "checked favorited servings totalTimeMinutes",
-        "BYTES" to "ingredientsJSON stepsJSON",
+        "BYTES" to "ingredientsJSON stepsJSON nutritionJSON foodFactsJSON",
         "STRING_LIST" to "tags",
         "ASSET" to "photo",
     ).flatMap { (kind, keys) -> keys.split(' ').map { it to kind } }.toMap()
@@ -105,6 +105,8 @@ internal object CloudRecords {
             text("notes", row.note)
             text("barcode", row.barcode)
             text("brand", row.brand)
+            row.nutritionJSON?.let { put("nutritionJSON", Base64.getEncoder().encodeToString(it.toByteArray())) }
+            row.foodFactsJSON?.let { put("foodFactsJSON", Base64.getEncoder().encodeToString(it.toByteArray())) }
             text("photo", row.photo)
             row.expires?.let { put("expiresOn", it.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()) }
         }
@@ -160,6 +162,10 @@ internal object CloudRecords {
         val location = if (shopping) previous?.place ?: placement?.suggest(name, string("category")) ?: Place.Pantry
             else Place.entries.firstOrNull { it.name.equals(string("locationRaw"), true) } ?: Place.Pantry
         val amount = number("quantity")?.toDouble()
+        fun label(key: String) = string(key).takeUnless { shopping || it.isBlank() }?.let {
+            val bytes = Base64.getDecoder().decode(it)
+            bytes.toString(Charsets.UTF_8).also { text -> require(text.toByteArray().contentEquals(bytes)) }
+        }
         Food(id, name.trim(), (amount ?: 1.0).toBigDecimal().stripTrailingZeros(),
             string("unit").trim().ifEmpty { if (shopping) "" else "each" }, location,
             if (shopping) previous?.expires else number("expiresOn")?.let {
@@ -167,7 +173,8 @@ internal object CloudRecords {
             }, shopping, shopping && flag("checked"), string("recipeUUID").ifEmpty { null },
             shopping && amount == null, string(if (shopping) "note" else "notes"),
             number("createdAt")?.toLong() ?: 0L, string("brand"), string("category"),
-            string("barcode"), string("sourceRaw").ifBlank { "manual" }, string("photo").ifEmpty { null })
+            string("barcode"), string("sourceRaw").ifBlank { "manual" }, string("photo").ifEmpty { null },
+            label("nutritionJSON"), label("foodFactsJSON"))
     }
 
     fun toRecipe(record: CloudRecord): Recipe = with(record) {

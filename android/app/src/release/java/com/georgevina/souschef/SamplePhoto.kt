@@ -7,4 +7,8 @@ internal fun SamplePhoto(@Suppress("UNUSED_PARAMETER") importPhoto: (() -> ByteA
 
 @Suppress("UNUSED_PARAMETER")
 @Composable
-internal fun SampleScan(index: Int, add: (() -> ByteArray) -> Unit) {}
+internal fun SampleScan(index: Int, product: Boolean, add: (() -> ByteArray) -> Unit) {}
+
+@Composable
+@Suppress("UNUSED_PARAMETER")
+internal fun SampleBarcode(add: (() -> ByteArray) -> Unit) {}

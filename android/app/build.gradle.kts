@@ -46,6 +46,7 @@ dependencies {
     implementation(compose)
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     implementation("org.jsoup:jsoup:1.21.2")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.exifinterface:exifinterface:1.4.2")

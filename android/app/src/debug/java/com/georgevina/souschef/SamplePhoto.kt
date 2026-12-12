@@ -16,8 +16,8 @@ internal fun SamplePhoto(importPhoto: (() -> ByteArray) -> Unit) {
 }
 
 @Composable
-internal fun SampleScan(index: Int, add: (() -> ByteArray) -> Unit) {
-    DropdownMenuItem({ Text("Use test page") }, onClick = {
+internal fun SampleScan(index: Int, product: Boolean, add: (() -> ByteArray) -> Unit) {
+    DropdownMenuItem({ Text(if (product) "Use test label" else "Use test page") }, onClick = {
         add {
             val bitmap = androidx.core.graphics.createBitmap(1200, 1500)
             val page = android.graphics.Canvas(bitmap)
@@ -27,7 +27,12 @@ internal fun SampleScan(index: Int, add: (() -> ByteArray) -> Unit) {
                 font.textSize = size
                 page.drawText(text, 100f, y.toFloat(), font)
             }
-            if (index == 0) {
+            if (product) {
+                line("Pixel Test Oats", 200, 86f)
+                line("Rolled oats", 400, 60f)
+                line("Keep in a cool dry place", 510)
+                line("Net weight 500 g", 640)
+            } else if (index == 0) {
                 line("Pixel Lemon Toast", 200, 88f)
                 line("Serves 2", 320)
                 line("Ingredients", 480, 64f)
@@ -41,6 +46,20 @@ internal fun SampleScan(index: Int, add: (() -> ByteArray) -> Unit) {
                 line("3. Sprinkle the lemon zest on top.", 550)
             }
             try { PhotoCodec.encode(bitmap) } finally { bitmap.recycle() }
+        }
+    })
+}
+
+@Composable
+internal fun SampleBarcode(add: (() -> ByteArray) -> Unit) {
+    androidx.compose.material3.DropdownMenuItem({ androidx.compose.material3.Text("Use test barcode") }, {
+        add {
+            val matrix = com.google.zxing.oned.UPCAWriter().encode("049000028911",
+                com.google.zxing.BarcodeFormat.UPC_A, 960, 320)
+            val image = androidx.core.graphics.createBitmap(960, 320)
+            image.setPixels(IntArray(960 * 320) { if (matrix[it % 960, it / 960]) android.graphics.Color.BLACK
+                else android.graphics.Color.WHITE }, 0, 960, 0, 0, 960, 320)
+            try { PhotoCodec.encode(image) } finally { image.recycle() }
         }
     })
 }

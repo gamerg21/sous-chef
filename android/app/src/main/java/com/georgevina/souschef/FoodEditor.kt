@@ -25,6 +25,22 @@ internal fun FoodEditor(
     val error = state.error
     var brand by rememberSaveable { mutableStateOf(original?.brand.orEmpty()) }
     var barcode by rememberSaveable { mutableStateOf(original?.barcode.orEmpty()) }
+    var productLoading by remember { mutableStateOf(false) }
+    var lookupData by rememberSaveable { mutableStateOf<String?>(null) }
+    var scanLabel by rememberSaveable { mutableStateOf(false) }
+    var suggestedName by rememberSaveable { mutableStateOf(false) }
+    var suggestedBrand by rememberSaveable { mutableStateOf(false) }
+    var suggestedAisle by rememberSaveable { mutableStateOf(false) }
+    var suggestedAmount by rememberSaveable { mutableStateOf(false) }
+    var suggestedNutrition by rememberSaveable { mutableStateOf(false) }
+    var preferredPlace by rememberSaveable { mutableStateOf<Place?>(null) }
+    val changedProduct = original?.foodFactsJSON != null &&
+        ProductLookup.digits(original.barcode) != ProductLookup.digits(barcode)
+    val productText = lookupData ?: original?.foodFactsJSON?.takeUnless { changedProduct }
+    val facts = remember(productText) { productText.labelObject() }
+    var nutrients by rememberSaveable { mutableStateOf<List<String>>(original?.nutritionJSON.labelObject().nutrients().inputs()) }
+    val nutrition = if (shopping) emptyMap() else nutrients.nutritionValues()
+    val nutritionText = nutrition?.edit(original?.nutritionJSON)
     var aisle by rememberSaveable { mutableStateOf(original?.category) }
     var asking by rememberSaveable { mutableStateOf(false) }
     var photo by rememberSaveable { mutableStateOf(original?.photo) }
@@ -47,15 +63,33 @@ internal fun FoodEditor(
     }
     val target = refill?.target?.takeIf { refilling }
     val category = aisle ?: if (shopping) remember(name) { Aisles.guess(name).orEmpty() } else ""
-    val place = chosen ?: target?.place ?: remember(name, category, state.placement) { state.placement?.suggest(name, category) } ?: Place.Pantry
+    val place = chosen ?: preferredPlace ?: target?.place ?: remember(name, category, state.placement) { state.placement?.suggest(name, category) } ?: Place.Pantry
     val unspecified = shopping && amount.isBlank()
     val quantity = if (unspecified) java.math.BigDecimal.ONE else if (shopping) amountFrom(amount) else Units.parse(amount)
     val date = expiry?.let(LocalDate::ofEpochDay)
+    // Never show a previous product’s ingredients or package as the new
+    // barcode’s. Reset only defaults supplied in this draft, keeping user edits.
+    fun changeBarcode(next: String) {
+        if (ProductLookup.digits(next) != ProductLookup.digits(barcode) && lookupData != null) {
+            lookupData = null
+            preferredPlace = null
+            if (suggestedName) name = ""
+            if (suggestedBrand) brand = ""
+            if (suggestedAisle) aisle = null
+            if (suggestedAmount) {
+                amount = "1"
+                unit = "each"
+            }
+            if (suggestedNutrition) nutrients = emptyMap<Nutrient, Double>().inputs()
+        }
+        barcode = next
+    }
     fun submit(wasted: Boolean? = null) {
-        if (quantity == null || busy) return
+        if (quantity == null || busy || productLoading || nutrition == null) return
         val draft = (original ?: Food(name = "", shopping = shopping)).copy(
             name = name.trim(), note = note.trim(), photo = photo, quantity = quantity, unspecified = unspecified,
-            unit = unit.trim(), place = place, expires = date, brand = brand.trim(), category = category, barcode = barcode.trim())
+            unit = unit.trim(), place = place, expires = date, brand = brand.trim(), category = category, barcode = barcode.trim(),
+            nutritionJSON = nutritionText, foodFactsJSON = productText)
         if (wasted == null && original != null && !original.out && !shopping && draft.out && date != null && date < today) {
             asking = true
             return
@@ -72,24 +106,28 @@ internal fun FoodEditor(
         Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 20.dp, vertical = 8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(onClick = dismiss, enabled = !busy) { Text("Cancel") }
-                Button(enabled = !loading && !busy && quantity != null && (shopping || unit.isNotBlank()) && name.isNotBlank(),
+                Button(enabled = !loading && !productLoading && nutrition != null && !busy && quantity != null && (shopping || unit.isNotBlank()) && name.isNotBlank(),
                     onClick = { deleting = false; submit() }) { Text("Save") }
             }
             if (error) Text("Couldn’t save. Check your storage and retry.", color = MaterialTheme.colorScheme.error)
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(if (original != null) "Edit item" else if (shopping) "New shopping item" else "New food",
                     style = MaterialTheme.typography.headlineMedium)
-                OutlinedTextField(name, { name = it.take(120) }, Modifier.fillMaxWidth(),
+                OutlinedTextField(name, { suggestedName = false; name = it.take(120) }, Modifier.fillMaxWidth(),
                     label = { Text("Food name") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(amount, { amount = it.take(20) }, Modifier.weight(1f),
+                    OutlinedTextField(amount, { suggestedAmount = false; amount = it.take(20) }, Modifier.weight(1f),
                         label = { Text("Quantity") }, isError = quantity == null, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                    OutlinedTextField(unit, { unit = it.take(20) }, Modifier.weight(1f),
+                    OutlinedTextField(unit, { suggestedAmount = false; unit = it.take(20) }, Modifier.weight(1f),
                         label = { Text("Unit") }, singleLine = true)
                 }
                 if (quantity == null) Text(if (shopping) "Use a number greater than zero." else "Enter zero or a positive amount.", color = MaterialTheme.colorScheme.error)
+                if (!shopping && facts != null) PackageControls(facts, quantity?.toDouble(), unit) { value, label ->
+                    amount = value
+                    unit = label
+                }
                 if (refill != null) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Switch(refilling, { refillChoice = if (it) refill.target.id else "-" + refill.target.id })
@@ -105,19 +143,62 @@ internal fun FoodEditor(
                 ExpiryPicker(date) { expiry = it?.toEpochDay() }
                 OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Notes") })
                 if (!shopping) {
-                    OutlinedTextField(brand, { brand = it.take(120) }, Modifier.fillMaxWidth(),
+                    OutlinedTextField(brand, { suggestedBrand = false; brand = it.take(120) }, Modifier.fillMaxWidth(),
                         label = { Text("Brand (optional)") }, singleLine = true)
                 }
-                CategoryPicker(category) { aisle = it }
-                if (!shopping) PhotoEditor(photo, loading || busy, { loading = it }) { photo = it }
-                if (!shopping) OutlinedTextField(barcode, { barcode = it.take(64) }, Modifier.fillMaxWidth(),
-                    label = { Text("Barcode (optional)") }, singleLine = true)
+                CategoryPicker(category) { suggestedAisle = false; aisle = it }
+                if (!shopping) {
+                    PhotoEditor(photo, loading || busy || productLoading, { loading = it }) { photo = it }
+                    BarcodeInput(barcode, busy || loading, ::changeBarcode, { productLoading = it }) { product ->
+                        val code = ProductLookup.digits(barcode)
+                        val stocked = if (original == null) state.items.filter {
+                            !it.shopping && ProductLookup.digits(it.barcode) == code
+                        }.maxByOrNull { it.createdAt } else null
+                        val label = product.facts
+                        if (name.isBlank() || suggestedName) {
+                            suggestedName = true
+                            name = stocked?.name ?: product.name
+                        }
+                        if (brand.isBlank() || suggestedBrand) {
+                            suggestedBrand = true
+                            brand = stocked?.brand?.takeIf(String::isNotBlank)
+                                ?: label.labelText("brand")?.substringBefore(',')?.trim().orEmpty()
+                        }
+                        if (category.isBlank() || suggestedAisle) {
+                            suggestedAisle = true
+                            aisle = stocked?.category?.takeIf(String::isNotBlank) ?: product.category
+                        }
+                        preferredPlace = stocked?.place ?: ProductParser.storage(
+                            label.labelText("storageText"), label.tags("categoriesTags"))
+                        if (original == null && unit == "each" && Units.parse(amount)?.toDouble() == 1.0) {
+                            suggestedAmount = true
+                            val choices = label.packageChoices()
+                            val choice = choices.firstOrNull { it.unit == stocked?.unit } ?: choices.firstOrNull()
+                            if (choice != null) {
+                                amount = choice.amount.inputText()
+                                unit = choice.unit
+                            } else if (stocked != null) unit = stocked.unit
+                        }
+                        if (nutrients.all { it.isBlank() } || suggestedNutrition) {
+                            suggestedNutrition = true
+                            nutrients = label.optJSONObject("nutrition").nutrients().inputs()
+                        }
+                        barcode = code
+                        lookupData = label.toString()
+                    }
+                    OutlinedButton({ scanLabel = true }, enabled = !loading && !productLoading && !busy) { Text("Scan label") }
+                    if (changedProduct) Text("Barcode changed. Check the name, quantity and shared nutrition before saving.",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (facts != null) ProductDetails(facts, lookupData?.let { ProductLookup.digits(barcode) })
+                    NutritionEditor(nutrients, facts?.labelText("nutritionBasis") == "100ml") { suggestedNutrition = false; nutrients = it }
+                }
                 if (original != null && !busy) {
                     if (!shopping) {
                         OutlinedButton(onClick = { buy(original) }, enabled = name == original.name &&
                             quantity == original.quantity && unit == original.unit && place == original.place &&
                             date == original.expires && note == original.note && photo == original.photo && !loading &&
-                            brand == original.brand && barcode == original.barcode && category == original.category, modifier = Modifier.fillMaxWidth()) {
+                            nutritionText == original.nutritionJSON && productText == original.foodFactsJSON &&
+                            !productLoading && nutrition != null && brand == original.brand && barcode == original.barcode && category == original.category, modifier = Modifier.fillMaxWidth()) {
                             Text("Copy to shopping list")
                         }
                     }
@@ -132,6 +213,18 @@ internal fun FoodEditor(
                     }
                 }
             }
+        }
+    }
+    if (scanLabel) androidx.compose.ui.window.Dialog(
+        onDismissRequest = {}, properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)
+    ) {
+        LabelScanner({ scanLabel = false }) { text ->
+            if (name.isBlank()) {
+                name = text.labelName()
+                suggestedName = false
+            }
+            if (note.isBlank()) note = text
         }
     }
 }

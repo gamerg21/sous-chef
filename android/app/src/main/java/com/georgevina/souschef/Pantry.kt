@@ -31,8 +31,17 @@ internal fun Food.adjust(increase: Boolean): Food {
 internal fun KitchenStore.saveEdit(item: Food, wasted: Boolean? = null, today: LocalDate = LocalDate.now()) {
     writableDatabase.transaction {
         photos.attach(item.photo)
+        val pantry = if (item.shopping) emptyList() else items().filterNot { it.shopping }
+        val old = pantry.firstOrNull { it.id == item.id }
+        if (!item.shopping && old?.nutritionJSON != item.nutritionJSON) {
+            // Only an explicit nutrition edit propagates. Never propagate a
+            // batch's package, barcode, photo, or a downloaded cloud snapshot.
+            val name = normalizeName(item.name)
+            for (batch in pantry) if (batch.id != item.id && normalizeName(batch.name) == name) {
+                save(batch.copy(nutritionJSON = item.nutritionJSON))
+            }
+        }
         if (!item.shopping && item.out) {
-            val old = items().firstOrNull { it.id == item.id && !it.shopping }
             if (old != null && !old.out && item.expires != null) {
                 val past = item.expires < today
                 if (past && wasted == null) throw android.database.SQLException("Choose an outcome")
@@ -72,12 +81,14 @@ internal data class Refill(val target: Food, val strong: Boolean) {
         if (out) copy(quantity = purchase.quantity, unit = purchase.unit, place = purchase.place,
             expires = if (purchase.out) null else purchase.expires, brand = purchase.brand.ifBlank { brand },
             barcode = purchase.barcode.ifBlank { barcode }, category = purchase.category.ifBlank { category },
-            note = purchase.note.ifBlank { note }, photo = purchase.photo ?: photo)
+            note = purchase.note.ifBlank { note }, photo = purchase.photo ?: photo,
+            nutritionJSON = purchase.nutritionJSON ?: nutritionJSON, foodFactsJSON = purchase.foodFactsJSON ?: foodFactsJSON)
         else copy(quantity = (quantity + purchase.quantity).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros(),
             place = if (chosePlace) purchase.place else place, expires = expires ?: purchase.expires,
             brand = brand.ifBlank { purchase.brand }, barcode = barcode.ifBlank { purchase.barcode },
             category = category.ifBlank { purchase.category }, note = note.ifBlank { purchase.note },
-            photo = purchase.photo ?: photo)
+            photo = purchase.photo ?: photo, nutritionJSON = nutritionJSON ?: purchase.nutritionJSON,
+            foodFactsJSON = foodFactsJSON ?: purchase.foodFactsJSON)
     }
 }
 

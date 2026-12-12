@@ -39,10 +39,11 @@ class RecipeInboxTest {
             db.writableDatabase.execSQL("DROP TABLE recipe_inbox")
             db.writableDatabase.execSQL("DROP TRIGGER unlink_community")
             db.writableDatabase.execSQL("DROP TABLE community_links")
+            db.writableDatabase.beforeLabels()
             db.writableDatabase.version = 6
         }
         val id = KitchenStore(app).use { db ->
-            assertEquals(8, db.writableDatabase.version)
+            assertEquals(9, db.writableDatabase.version)
             assertEquals(food, db.items().single())
             assertEquals(previous, db.recipes().single())
             assertTrue(db.enqueueRecipe("First"))

@@ -174,6 +174,8 @@ private fun Notifications(settings: PantrySettings) {
 @Composable
 internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: PantrySettings, close: () -> Unit) {
     val context = LocalContext.current
+    val products = remember { ProductSettings(context) }
+    var lookups by remember { mutableStateOf(products.enabled) }
     var detail by rememberSaveable { mutableStateOf("") }
     var build by rememberSaveable { mutableStateOf(false) }
     var linkError by remember { mutableStateOf(false) }
@@ -203,6 +205,16 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                     SettingRow("Household", if (state.selected == "local") "On this device" else "Development kitchen") { detail = "Household" }
                     SettingRow("Notifications", "Expiry reminders and cooking timers") { detail = "Notifications" }
                     SettingRow("Community", "Recipe source and hidden content") { detail = "Community" }
+                    SectionTitle("Barcode lookups")
+                    Row(Modifier.fillMaxWidth().toggleable(lookups, role = Role.Switch) {
+                        lookups = it
+                        products.enabled = it
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Open Food Facts lookups", Modifier.weight(1f))
+                        Switch(lookups, null)
+                    }
+                    Text("Look up sends the barcode and can load a package photo from Open Food Facts. Scanning and manual entry work offline.",
+                        style = MaterialTheme.typography.bodySmall)
                     SectionTitle("About Sous Chef")
                     SettingRow("Welcome tour", "Review how Sous Chef works") { detail = "Welcome" }
                     SettingRow("Website", "souschefkitchen.app") { link("https://souschefkitchen.app") }

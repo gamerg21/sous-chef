@@ -36,16 +36,19 @@ data class Food(
     val barcode: String = "",
     val source: String = if (recipeId == null) "manual" else "from-recipe",
     val photo: String? = null,
+    // Preserve the original UTF-8 JSON, including unrecognized iOS fields.
+    val nutritionJSON: String? = null,
+    val foodFactsJSON: String? = null,
 ) {
     val amount: String get() = if (unspecified) unit else (quantity.stripTrailingZeros().toPlainString() + " " + unit).trim()
     fun asPurchase() = copy(id = newId(), category = category.ifBlank { Aisles.guess(name).orEmpty() },
-        photo = null, shopping = true, expires = null, checked = false,
+        photo = null, nutritionJSON = null, foodFactsJSON = null, shopping = true, expires = null, checked = false,
         quantity = if (quantity.signum() > 0) quantity else BigDecimal.ONE, createdAt = System.currentTimeMillis())
 }
 
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
 internal class KitchenStore(context: Context, val household: HouseholdKey? = null) :
-    SQLiteOpenHelper(context, household?.database ?: "kitchen.db", null, 8) {
+    SQLiteOpenHelper(context, household?.database ?: "kitchen.db", null, 9) {
     val photos by lazy { Photos(writableDatabase) }
     internal val planner by lazy { CookingPlanner(IngredientMatch(context.assets)) }
 
@@ -65,6 +68,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
         db.addCookTimers()
         db.addRecipeInbox()
         db.addCommunityLinks()
+        db.addFoodLabels()
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -80,10 +84,16 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
         if (oldVersion < 6) db.addCookTimers()
         if (oldVersion < 7) db.addRecipeInbox()
         if (oldVersion < 8) db.addCommunityLinks()
+        if (oldVersion < 9) db.addFoodLabels()
+    }
+
+    private fun SQLiteDatabase.addFoodLabels() {
+        execSQL("ALTER TABLE food ADD COLUMN nutritionJSON TEXT")
+        execSQL("ALTER TABLE food ADD COLUMN foodFactsJSON TEXT")
     }
 
     fun items(): List<Food> = readableDatabase.rawQuery(
-        """SELECT id,name,quantity,unit,place,expires,shopping,checked,recipeId,unspecified,note,createdAt,brand,category,barcode,source,photo FROM food
+        """SELECT id,name,quantity,unit,place,expires,shopping,checked,recipeId,unspecified,note,createdAt,brand,category,barcode,source,photo,nutritionJSON,foodFactsJSON FROM food
            ORDER BY checked, expires IS NULL, expires, name COLLATE NOCASE, id""", null
     ).use { cursor ->
         buildList {
@@ -92,7 +102,8 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
                 cursor.getString(3), Place.valueOf(cursor.getString(4)),
                 cursor.getString(5)?.let(LocalDate::parse), cursor.getInt(6) == 1, cursor.getInt(7) == 1,
                 cursor.getString(8), cursor.getInt(9) == 1, cursor.getString(10), cursor.getLong(11),
-                cursor.getString(12), cursor.getString(13), cursor.getString(14), cursor.getString(15), cursor.getString(16)
+                cursor.getString(12), cursor.getString(13), cursor.getString(14), cursor.getString(15), cursor.getString(16),
+                cursor.getString(17), cursor.getString(18)
             ))
         }
     }
@@ -119,6 +130,8 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
             put("barcode", item.barcode)
             put("source", item.source)
             put("photo", item.photo)
+            put("nutritionJSON", item.nutritionJSON)
+            put("foodFactsJSON", item.foodFactsJSON)
         }
         writableDatabase.replaceOrThrow("food", null, values)
     }

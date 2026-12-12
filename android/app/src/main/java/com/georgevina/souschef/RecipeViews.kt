@@ -170,14 +170,7 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
                         Text(row.text)
                     }
                 }
-                val facts = listOfNotNull(recipe.caloriesKcal?.let { "${Units.format(it)} kcal" },
-                    recipe.proteinGrams?.let { "${Units.format(it)} g protein" },
-                    recipe.carbsGrams?.let { "${Units.format(it)} g carbs" },
-                    recipe.fatGrams?.let { "${Units.format(it)} g fat" })
-                if (facts.isNotEmpty()) {
-                    SectionTitle("Nutrition per serving")
-                    Text(facts.joinToString(" · "))
-                }
+                RecipeNutritionCard(recipe, state.items)
                 if (recipe.notes.isNotBlank()) { SectionTitle("Notes"); Text(recipe.notes) }
                 if (recipe.communityAuthor.isNotBlank()) Text("Shared by " + recipe.communityAuthor)
                 if (recipe.sourceURL.isNotBlank()) { SectionTitle("Source"); Text(recipe.sourceURL) }

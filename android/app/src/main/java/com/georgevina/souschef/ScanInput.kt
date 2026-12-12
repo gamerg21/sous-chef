@@ -24,7 +24,7 @@ import kotlinx.coroutines.*
 
 @Composable
 internal fun ScanInput(storage: ScanPages, pages: List<String>, busy: Boolean, update: (List<String>) -> Unit,
-                       loading: (Boolean) -> Unit, report: (String?) -> Unit) {
+                       loading: (Boolean) -> Unit, report: (String?) -> Unit, product: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var capture by rememberSaveable { mutableStateOf<String?>(null) }
@@ -72,11 +72,12 @@ internal fun ScanInput(storage: ScanPages, pages: List<String>, busy: Boolean, u
             file.inputStream().use { put(PhotoCodec.fromStream(it, context.cacheDir)) }
         } else file?.delete()
     }
-    Text("Add up to six cookbook pages or screenshots in reading order. English text is read on this device.")
+    Text(if (product) "Add up to six clear photos, starting with the front of the package. English text is read on this device."
+        else "Add up to six cookbook pages or screenshots in reading order. English text is read on this device.")
     Box {
         OutlinedButton({ menu = true }, enabled = !busy && pages.size < 6) {
             Icon(Icons.Default.Add, null)
-            Text("Add page")
+            Text(if (product) "Add label photo" else "Add page")
         }
         DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem({ Text("Choose photos") }, {
@@ -97,7 +98,7 @@ internal fun ScanInput(storage: ScanPages, pages: List<String>, busy: Boolean, u
                     report(failed)
                 }
             })
-            SampleScan(pages.size) { render ->
+            SampleScan(pages.size, product) { render ->
                 menu = false
                 add { put -> put(render()) }
             }

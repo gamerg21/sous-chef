@@ -1,4 +1,4 @@
-Offline English recipe recognition
+Offline English recipe and label recognition
 
 Tesseract4Android 4.9.0
 Copyright 2019 Adaptech s.r.o., Robert Pösel
@@ -14,3 +14,9 @@ Leptonica 1.85.0 (see LEPTONICA.txt)
 libpng 1.6.48 (see PNG.txt)
 libjpeg 9f (see JPEG.txt)
 This software is based in part on the work of the Independent JPEG Group.
+
+Offline product barcode recognition
+
+ZXing Core 3.5.3
+https://github.com/zxing/zxing/tree/zxing-3.5.3/core
+Distributed under the Apache License, Version 2.0 (see LICENSE).
