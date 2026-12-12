@@ -25,9 +25,7 @@ internal fun CookList(state: KitchenState, today: LocalDate, days: Int, soonOnly
                       plan: (() -> Unit)?,
                       drag: PlanDrag?, cook: (PlannedMeal) -> Unit, open: (Recipe) -> Unit) {
     val ranked = remember(state.recipes, state.items, today, days) {
-        state.suggestions(today, days).sortedWith(compareBy<Suggestion> { it.plan.missing.size }
-            .thenByDescending { it.uses }
-            .thenByDescending { it.recipe.favorited }.thenBy { it.recipe.lastCookedAt }.thenBy { it.recipe.title.lowercase() })
+        state.rankedRecipes(today, days)
     }
     val usingUp = ranked.filter { it.soon.isNotEmpty() }.sortedWith(
         compareByDescending<Suggestion> { it.soon.size }.thenBy { it.soon.first().expires })

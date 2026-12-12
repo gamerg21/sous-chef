@@ -213,6 +213,30 @@ Uninstalling deletes the local kitchen.
 
 See [Android parity](../docs/ANDROID_PARITY.md) for test coverage and outstanding features.
 
+## Kitchen assistant
+
+Tap the waveform beside Settings, open **Shopping → ⋮ → Kitchen assistant**,
+or follow `souschef://assistant`. Choose an action first. The link only opens
+the screen.
+
+- **Add groceries** accepts up to 100 items per review. Try “milk, eggs and
+  mac and cheese.” Open items and repeated names are skipped. A purchase
+  already in the cart can go on the list again.
+- **Check off** moves every matching open row into the cart. **Ran out**
+  shows the batches that will drop to zero and adds the food to Shopping
+  if needed. If several different foods match, enter a more specific name.
+  Review the rows and tap **Confirm changes** to save, or **Edit** to go back.
+- **On hand** filters by storage location. **Use soon** includes past dates
+  and looks ahead one to 30 days. **Shopping list** shows open items.
+- **What can I cook?** uses the same ranking as Cook and shows up to three
+  recipes that use your stock. **Find recipe** searches titles, ingredients
+  and tags. Tap a recipe to cook or add its missing ingredients.
+
+Typing works offline. **Speak** opens your device’s speech service and
+requests offline recognition. The service may use a network connection.
+A speech result only fills the field. **Read aloud** looks for an installed
+offline English voice. The app does not request microphone permission.
+
 ## Home screen
 
 Long press the Sous Chef icon after opening the app to find **Add groceries**,

@@ -14,7 +14,7 @@ import java.util.Locale
 internal enum class KitchenLink(val path: String) {
     Pantry("pantry"), Recipes("recipes"), Cook("cook"), Shopping("shopping"), Community("community"),
     UseSoon("pantry/use-soon"), UseItUp("cook/use-it-up"), Plan("plan"), Cooking("cook/now"),
-    Recipe("recipe"), AddShopping("shopping/add"), Import("recipes/import");
+    Assistant("assistant"), Recipe("recipe"), AddShopping("shopping/add"), Import("recipes/import");
 
     fun intent(context: Context, recipe: String? = null): Intent {
         require((this == Recipe) == (recipe != null))

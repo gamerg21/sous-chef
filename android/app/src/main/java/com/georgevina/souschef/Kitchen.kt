@@ -296,6 +296,11 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     }
 
     fun reload() = change {}
+    internal fun applyReview(review: KitchenReview, done: () -> Unit, failed: () -> Unit) {
+        val rules = mutable.value.placement
+        if (rules == null || mutable.value.busy) return failed()
+        change(done, onFailure = failed) { applyAction(review, rules) }
+    }
     fun save(item: Food, wasted: Boolean? = null, done: () -> Unit = {}) = change(done) {
         saveEdit(item, wasted)
     }

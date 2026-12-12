@@ -145,13 +145,19 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
                         confirmButton = { TextButton(kitchen::dismissHouseholdNotice) { Text("OK") } })
                 }
             }
-            if (!kitchen.setup.finished && !state.error) {
-                MaterialTheme(colorScheme = colors) { Welcome(settings, kitchen.setup::complete) }
-            } else if (current != null && cooking != null) {
-                MaterialTheme(colorScheme = colors) { CookMode(current, cooking, state, kitchen) }
-            } else {
-                // Opening a timer while editing must not discard a draft.
-                saved.SaveableStateProvider("kitchen") { KitchenScreens(kitchen, state, colors, settings) }
+            // Full-screen destinations without a Scaffold must not inherit the
+            // launch window's light background when the device is in dark mode.
+            MaterialTheme(colorScheme = colors) {
+                Surface(Modifier.fillMaxSize(), color = colors.background, contentColor = colors.onBackground) {
+                    if (!kitchen.setup.finished && !state.error) {
+                        Welcome(settings, kitchen.setup::complete)
+                    } else if (current != null && cooking != null) {
+                        CookMode(current, cooking, state, kitchen)
+                    } else {
+                        // Opening a timer while editing must not discard a draft.
+                        saved.SaveableStateProvider("kitchen") { KitchenScreens(kitchen, state, colors, settings) }
+                    }
+                }
             }
         }
     }
@@ -162,6 +168,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                            settings: PantrySettings) {
     var page by rememberSaveable { mutableStateOf(Page.Pantry) }
     var recipeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var assistant by rememberSaveable { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
     var useItUp by rememberSaveable { mutableStateOf(false) }
     var planning by rememberSaveable { mutableStateOf(false) }
@@ -189,6 +196,14 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         if (writing && (recipeId == null || recipe != null)) {
             RecipeEditor(recipe, state, { writing = false }) { result ->
                 kitchen.saveRecipe(result) { writing = false; recipeId = result.id }
+            }
+            return@MaterialTheme
+        }
+        if (assistant && state.placement != null) {
+            KitchenAssistantScreen(state, today, kitchen::applyReview, { assistant = false }) {
+                assistant = false
+                page = Page.Recipes
+                recipeId = it.id
             }
             return@MaterialTheme
         }
@@ -223,7 +238,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                 recipeId = request.recipeId?.let { id -> state.recipes.find { it.id.equals(id, true) }?.id }
                 page = when (target) {
                     KitchenLink.Pantry, KitchenLink.UseSoon -> Page.Pantry
-                    KitchenLink.Shopping, KitchenLink.AddShopping -> Page.Shopping
+                    KitchenLink.Shopping, KitchenLink.AddShopping, KitchenLink.Assistant -> Page.Shopping
                     KitchenLink.Community -> Page.Community
                     KitchenLink.Cook, KitchenLink.Cooking, KitchenLink.UseItUp, KitchenLink.Plan -> Page.Cook
                     KitchenLink.Recipes, KitchenLink.Recipe, KitchenLink.Import -> Page.Recipes
@@ -231,6 +246,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                 when (target) {
                     KitchenLink.Cooking -> state.session?.takeIf { it.active(System.currentTimeMillis()) }
                         ?.let { kitchen.session(it.copy(showing = true)) }
+                    KitchenLink.Assistant -> assistant = true
                     KitchenLink.AddShopping -> editing = "new"
                     KitchenLink.Import -> importing = RecipeInput.Text
                     else -> Unit
@@ -340,11 +356,14 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                             state.pending > 0 -> state.kitchenLabel + " · " + state.pending + " pending"
                             else -> state.kitchenLabel
                         }, color = colors.primary, style = MaterialTheme.typography.labelMedium)
+                        IconButton({ assistant = true }, enabled = ready) {
+                            Icon(painterResource(R.drawable.assistant), "Kitchen assistant")
+                        }
                         IconButton({ showSettings = true }) { Icon(Icons.Default.Settings, "Settings") }
                     }
                     if (shopping && !state.error) {
                         tabs.SaveableStateProvider("shopping") {
-                            ShoppingScreen(state, kitchen, today, { reviewing = true }, { editing = it })
+                            ShoppingScreen(state, kitchen, today, { reviewing = true }, { editing = it }, { assistant = true })
                         }
                         return@Column
                     }

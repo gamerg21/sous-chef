@@ -6,6 +6,8 @@ import java.io.IOException
 import kotlin.math.roundToLong
 import org.json.JSONObject
 
+internal const val MAX_CLOUD_CHANGES = 200
+
 internal open class CloudFailure(val code: String) : IOException(code)
 internal class SharedZoneRemoved(val household: HouseholdKey) : CloudFailure("SHARED_ZONE_REMOVED")
 internal fun cloudCheck(condition: Boolean, code: String = "INVALID_RESPONSE") {
@@ -237,7 +239,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             }
         }
         val operations = CloudMerge.changes(remote, result)
-        cloudCheck(operations.size <= 200, "BATCH_TOO_LARGE")
+        cloudCheck(operations.size <= MAX_CLOUD_CHANGES, "BATCH_TOO_LARGE")
         for (operation in operations) {
             insertOrThrow("cloud_attempt", null, ContentValues().apply {
                 put("id", operation.record.id)

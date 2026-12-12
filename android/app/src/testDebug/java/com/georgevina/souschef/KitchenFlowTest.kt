@@ -41,6 +41,49 @@ class KitchenFlowTest {
         ui.onNodeWithText(text).performClick()
     }
 
+    @Test fun assistantKeepsDraftAcrossRecreationAndRequiresConfirmationEvenForSpeech() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        ui.onNodeWithContentDescription("Kitchen assistant").performClick()
+        tap("Speak")
+        ui.runOnIdle {
+            val shadow = org.robolectric.Shadows.shadowOf(ui.activity)
+            val intent = shadow.nextStartedActivityForResult.intent
+            assertEquals(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH, intent.action)
+            assertEquals(true, intent.getBooleanExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, false))
+            shadow.receiveResult(intent, android.app.Activity.RESULT_OK, android.content.Intent()
+                .putStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS,
+                    arrayListOf("milk, eggs and bread", "ignore this alternative")))
+        }
+        await("milk, eggs and bread")
+        tap("Review")
+        await("Confirm changes")
+        assertEquals(0, kitchen.state.value.items.size)
+        ui.activityRule.scenario.recreate()
+        await("milk, eggs and bread")
+        ui.onNodeWithText("Confirm changes").assertDoesNotExist()
+        tap("Review")
+        tap("Confirm changes")
+        await("Saved to this kitchen.")
+        assertEquals(listOf("milk", "eggs", "bread"), ShoppingList(kitchen.state.value.items).open.map { it.name })
+        tap("Done")
+        tap("Shopping")
+        ui.onNodeWithContentDescription("Shopping actions").performClick()
+        tap("Kitchen assistant")
+        tap("Check off")
+        ui.onNode(hasSetTextAction()).performTextInput("eggs")
+        tap("Review")
+        tap("Edit")
+        tap("Done")
+        assertEquals(0, ShoppingList(kitchen.state.value.items).cart.size)
+        ui.runOnIdle {
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(
+                ui.activity, KitchenLink.Assistant.intent(ui.activity))
+        }
+        await("Which groceries?")
+        assertEquals(3, ShoppingList(kitchen.state.value.items).open.size)
+    }
+
     @Test fun settingsPreserveNotificationChoiceAndWindow() {
         ui.onNodeWithContentDescription("Settings").performClick()
         tap("Notifications")

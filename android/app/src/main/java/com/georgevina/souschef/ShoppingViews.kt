@@ -42,7 +42,7 @@ private enum class Removal(val action: String) {
 
 @Composable
 internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalDate,
-                            review: () -> Unit, edit: (String) -> Unit) {
+                            review: () -> Unit, edit: (String) -> Unit, assistant: () -> Unit) {
     val list = remember(state.items) { ShoppingList(state.items) }
     val context = LocalContext.current
     val focus = LocalFocusManager.current
@@ -116,6 +116,11 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
                     Box {
                         IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "Shopping actions") }
                         DropdownMenu(menu, { menu = false }) {
+                            DropdownMenuItem({ Text("Kitchen assistant") }, {
+                                focus.clearFocus()
+                                menu = false
+                                assistant()
+                            }, enabled = ready)
                             if (!split) DropdownMenuItem({ Text("At a glance") }, { focus.clearFocus(); menu = false; insights = true })
                             DropdownMenuItem({ Text("Select items") }, {
                                 focus.clearFocus()

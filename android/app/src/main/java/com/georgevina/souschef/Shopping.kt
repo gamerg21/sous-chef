@@ -7,7 +7,10 @@ import java.math.BigDecimal
 internal fun shoppingEntry(input: String, rules: Placement): Food {
     val line = input.trim()
     require(line.isNotEmpty())
-    val parsed = IngredientParser.parse(line).takeIf { it.quantity != null && it.name.isNotBlank() }
+    // "Half and half" names a dairy product, even at the start of a spoken list.
+    val parsed = IngredientParser.parse(line).takeIf {
+        it.quantity != null && it.name.isNotBlank() && !normalizeName(line).startsWith("half and half")
+    }
     val name = parsed?.name ?: line
     val category = Aisles.guess(name).orEmpty()
     return Food(name = name, quantity = parsed?.quantity?.toBigDecimal()?.stripTrailingZeros() ?: BigDecimal.ONE,
