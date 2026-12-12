@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 
 internal val KitchenState.kitchenLabel get() = when {
     selected == "local" -> "On this device"
+    selected.startsWith("server-") -> serverName ?: "Server kitchen"
     BuildConfig.DEBUG -> "Test kitchen"
     else -> "iCloud household"
 }

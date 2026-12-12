@@ -1,0 +1,95 @@
+package com.georgevina.souschef
+
+import android.content.Context
+import java.io.IOException
+
+internal sealed interface ServerCommand {
+    class Connect(val address: String, val email: String, val password: String, val create: Boolean, val name: String) : ServerCommand
+    class Open(val home: ServerHome) : ServerCommand
+    data object Refresh : ServerCommand
+    data object Disconnect : ServerCommand
+    data object Restore : ServerCommand
+}
+
+internal data class ServerStatus(
+    val loaded: Boolean = false, val host: String? = null, val email: String? = null,
+    val selected: ServerHome? = null, val homes: List<ServerHome> = emptyList(),
+    val refreshed: Long? = null, val message: String? = null, val damaged: Boolean = false
+)
+
+// Called only on the kitchen's serialized I/O path. An active CloudKit
+// household cannot be used as either source or destination.
+internal class CompanionServer(private val context: Context, private val vault: ServerVault =
+    ServerVault(EncryptedAccountFile(context, "kitchen-server-v1"))) {
+    fun restore(store: KitchenStore): ServerStatus {
+        val session = try { vault.load() } catch (_: Exception) {
+            return ServerStatus(true, damaged = true, message = "Couldn’t unlock the saved session. Disconnect before signing in again.")
+        }
+        val home = if (store.source is ServerKey) store.serverHome() else null
+        if (session != null && home != null && session.key(home) != store.source)
+            return ServerStatus(true, damaged = true, message = "The saved session belongs to a different kitchen. Disconnect to continue.")
+        return ServerStatus(true, session?.base?.toString(), session?.email, selected = home,
+            refreshed = if (store.source is ServerKey) store.lastServerRefresh() else null)
+    }
+
+    fun run(command: ServerCommand, original: KitchenStore, rules: Placement,
+            activate: (KitchenStore) -> Unit): ServerStatus {
+        require(original.household == null)
+        if (command == ServerCommand.Restore) return restore(original)
+        if (command == ServerCommand.Disconnect) {
+            val old = runCatching { vault.load() }.getOrNull()
+            vault.clear()
+            val ended = old == null || runCatching { CompanionClient(old).signOut() }.isSuccess
+            if (original.source != null) open(KitchenStore(context), activate)
+            return ServerStatus(true, message = if (ended) "Disconnected. Your local kitchen is open."
+                else "Disconnected on this device. The server couldn’t confirm sign-out.")
+        }
+        val connecting = command is ServerCommand.Connect
+        val client = if (command is ServerCommand.Connect) {
+            check(vault.load() == null)
+            CompanionClient.authenticate(command.address, command.email, command.password, command.create, command.name)
+        } else CompanionClient(vault.load() ?: throw ServerSessionEnded())
+        var saved = false
+        try {
+            val homes = client.homes()
+            val session = client.session
+            val home = when {
+                command is ServerCommand.Open -> homes.singleOrNull { it.id == command.home.id }
+                !connecting && original.source is ServerKey -> homes.singleOrNull { session.key(it) == original.source }
+                else -> homes.firstOrNull { it.current } ?: homes.first()
+            }
+            if (home == null) return ServerStatus(true, session.base.toString(), session.email, homes = homes,
+                message = "The selected kitchen is unavailable. Choose a kitchen you still belong to.")
+            val key = session.key(home)
+            val target = if (key == original.source) original else KitchenStore(context, key)
+            try {
+                ServerMirror(client, home).refresh(target, rules)
+                val result = ServerStatus(true, session.base.toString(), session.email, home, homes, target.lastServerRefresh())
+                if (connecting) {
+                    vault.save(session)
+                    saved = true
+                }
+                activate(target)
+                return result
+            } catch (error: Exception) {
+                if (target !== original) target.close()
+                throw error
+            }
+        } catch (error: Exception) {
+            if (connecting && !saved) runCatching { client.signOut() }
+            if (error is ServerSessionEnded && !connecting) vault.clear()
+            throw error
+        }
+    }
+
+    private fun open(store: KitchenStore, activate: (KitchenStore) -> Unit) {
+        try { activate(store) } catch (error: Exception) { store.close(); throw error }
+    }
+}
+
+internal fun serverError(error: Exception) = when (error) {
+    is ServerSessionEnded -> "Your server session ended. Sign in again. Your offline copy is still here."
+    is ServerIssue -> error.explanation
+    is IOException -> "Can’t reach this server. Check the address and connection. Your offline data is still here."
+    else -> "Couldn’t open this server kitchen. Check that the server is up to date and try again."
+}

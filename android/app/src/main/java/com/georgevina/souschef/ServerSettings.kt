@@ -1,0 +1,97 @@
+package com.georgevina.souschef
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import java.text.DateFormat
+import java.util.Date
+
+@Composable
+internal fun ServerSettings(state: KitchenState, server: ServerStatus, send: (ServerCommand) -> Unit) {
+    if (state.selected.startsWith("household-")) {
+        Text("Return to your local kitchen before connecting a companion server. Your iCloud household stays separate.")
+        return
+    }
+    var disconnect by remember { mutableStateOf(false) }
+    val ready = server.loaded && !state.busy
+    Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!ready) LinearProgressIndicator(Modifier.fillMaxWidth())
+        server.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+        if (server.host != null) {
+            SectionTitle(server.selected?.name ?: "Server kitchen")
+            Text(server.host)
+            Text(listOfNotNull(server.email, server.selected?.role).joinToString(" · "))
+            server.refreshed?.let {
+                Text("Last download " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)))
+            }
+            Text("${state.items.count { !it.shopping }} pantry items · ${state.recipes.size} recipes · " +
+                "${state.items.count { it.shopping && !it.checked }} to buy · ${state.meals.size} planned meals")
+            Text("Refresh downloads server changes. Edits on this device stay here. Uploads and automatic sync aren’t available yet.")
+            Button({ send(ServerCommand.Refresh) }, Modifier.fillMaxWidth(), enabled = ready) { Text("Refresh from server") }
+            if (server.homes.size > 1 || server.selected == null && server.homes.isNotEmpty()) {
+                SectionTitle("Switch kitchen")
+                Text("Each kitchen keeps its own offline copy on this phone.")
+                for (home in server.homes) if (home.id != server.selected?.id) {
+                    OutlinedButton({ send(ServerCommand.Open(home)) }, Modifier.fillMaxWidth(), enabled = ready) {
+                        Text(home.name + " · " + home.role)
+                    }
+                }
+            }
+        } else if (server.loaded && !server.damaged) {
+            ServerSignIn(ready, send)
+        }
+        if (server.host != null || server.damaged || state.selected.startsWith("server-")) {
+            TextButton({ disconnect = true }, enabled = ready) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+    if (disconnect) AlertDialog(onDismissRequest = { disconnect = false },
+        title = { Text("Disconnect server?") },
+        text = { Text("Return to your local kitchen and forget this session. Sign in again to reopen your offline server copies. Nothing on the server will be deleted.") },
+        confirmButton = {
+            TextButton({ disconnect = false; send(ServerCommand.Disconnect) }, enabled = ready) { Text("Disconnect server") }
+        }, dismissButton = { TextButton({ disconnect = false }) { Text("Cancel") } })
+}
+
+@Composable
+private fun ServerSignIn(ready: Boolean, send: (ServerCommand) -> Unit) {
+    var address by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var create by rememberSaveable { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    Text("Open a separate offline copy of your self-hosted kitchen. Your local kitchen stays on this phone.")
+    Text("Refresh downloads changes from your server. Phone edits stay on this device for now.",
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), enabled = ready,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), singleLine = true,
+        label = { Text("Server address") }, placeholder = { Text("https://kitchen.example.com") })
+    OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), enabled = ready,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true, label = { Text("Email") })
+    if (create) OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), enabled = ready,
+        singleLine = true, label = { Text("Name") })
+    OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), enabled = ready,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), singleLine = true,
+        visualTransformation = PasswordVisualTransformation(), label = { Text("Password") })
+    if (create) Text("Use 8–128 characters for your password.", style = MaterialTheme.typography.bodySmall)
+    Button({
+        focus.clearFocus()
+        send(ServerCommand.Connect(address, email, password, create, name))
+        password = ""
+    }, Modifier.fillMaxWidth(), enabled = ready && address.isNotBlank() && email.isNotBlank() && password.isNotEmpty()) {
+        Text(if (create) "Create server account" else "Sign in to server")
+    }
+    TextButton({ create = !create; password = "" }, enabled = ready) {
+        Text(if (create) "Use an existing account" else "Create an account")
+    }
+}

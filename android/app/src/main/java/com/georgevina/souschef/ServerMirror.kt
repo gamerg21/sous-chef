@@ -1,0 +1,185 @@
+package com.georgevina.souschef
+
+import android.content.ContentValues
+import android.database.sqlite.SQLiteDatabase
+import androidx.core.database.sqlite.transaction
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.util.UUID
+import org.json.JSONObject
+
+internal fun SQLiteDatabase.addServerRecords() {
+    execSQL("""CREATE TABLE IF NOT EXISTS server_base (
+        id TEXT PRIMARY KEY NOT NULL, remoteId TEXT NOT NULL, fields TEXT NOT NULL, received INTEGER NOT NULL)""")
+    execSQL("""CREATE TABLE IF NOT EXISTS server_refresh (singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+        received INTEGER NOT NULL, homeId TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL)""")
+}
+
+internal fun KitchenStore.lastServerRefresh(): Long? =
+    readableDatabase.rawQuery("SELECT received FROM server_refresh", null).use { if (it.moveToFirst()) it.getLong(0) else null }
+
+internal fun KitchenStore.serverHome(): ServerHome? =
+    readableDatabase.rawQuery("SELECT homeId,name,role FROM server_refresh", null).use {
+        if (it.moveToFirst()) ServerHome(it.getString(0), it.getString(1), it.getString(2), false) else null
+    }
+
+private fun JSONObject.stringOrEmpty(key: String) = (opt(key) as? String).orEmpty()
+private fun JSONObject.day(key: String) = if (isNull(key)) null else LocalDate.parse(getString(key))
+private fun LocalDate.millis() = atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+private fun JSONObject.finite(key: String) = if (isNull(key)) null else getDouble(key).also { require(it.isFinite()) }
+private fun JSONObject.positive(key: String) = finite(key)?.toInt()?.also { require(it > 0) }
+
+// The web API uses table-prefixed IDs. Keep the original alongside a stable
+// Android UUID so meals and groceries refer to the same recipes on every pull.
+private fun serverId(type: String, id: String) =
+    UUID.nameUUIDFromBytes("souschef-server/$type/$id".toByteArray()).toString().uppercase()
+
+internal class ServerMirror(private val api: ServerReader, private val home: ServerHome) {
+    private val key = api.session.key(home)
+
+    fun refresh(store: KitchenStore, rules: Placement, now: Long = System.currentTimeMillis()) {
+        require(store.source == key)
+        val remote = linkedMapOf<String, Pair<String, CloudRecord>>()
+        val staged = mutableMapOf<String, String>()
+
+        fun photo(row: JSONObject): String? {
+            val path = row.stringOrEmpty("photoUrl").takeIf { it.isNotBlank() } ?: return null
+            staged[path]?.let { return it }
+            val bytes = api.photo(path)
+            val image = PhotoCodec.decode(bytes, 1600)
+            val normalized = try {
+                if (bytes.size <= PhotoCodec.MAX_BYTES) bytes else PhotoCodec.encode(image)
+            } finally { image.recycle() }
+            // Staged blobs are invisible until the records commit together.
+            // Use the editor's normal orphan cleanup after an interrupted pull.
+            return store.photos.stage(normalized).also { staged[path] = it }
+        }
+
+        fun add(row: JSONObject, record: CloudRecord) {
+            require(remote.put(record.id, row.id() to record) == null)
+        }
+        fun rows(operation: String, field: String, month: String? = null) =
+            api.rows(home, operation, month).rows(field, 20_000) { it }
+
+        for (row in rows("inventory:list", "items")) with(row) {
+            val place = Place.entries.single { it.name.equals(required("locationId"), ignoreCase = true) }
+            val food = Food(id = serverId("food", id()), name = required("name", 4096),
+                place = place, quantity = requireNotNull(finite("quantity")).toBigDecimal().stripTrailingZeros(),
+                unit = required("unit"), expires = day("expiresOn"), category = stringOrEmpty("category"),
+                note = stringOrEmpty("notes"), barcode = stringOrEmpty("barcode"), photo = photo(row),
+                nutritionJSON = optJSONObject("nutritionPer100g")?.toString(), foodFactsJSON = optJSONObject("foodFacts")?.toString(),
+                createdAt = optLong("createdAt", now))
+            require(food.quantity.signum() >= 0)
+            add(row, CloudRecords.food(food))
+        }
+        for (row in rows("recipes:list", "recipes")) with(row) {
+            val recipe = Recipe(id = serverId("recipe", id()), title = required("title", 4096),
+                summary = stringOrEmpty("description"), servings = positive("servings"),
+                totalTimeMinutes = positive("totalTimeMinutes"), notes = stringOrEmpty("notes"),
+                sourceURL = stringOrEmpty("sourceUrl"), favorited = optBoolean("favorited"),
+                lastCookedAt = day("lastCookedAt")?.millis(), photo = photo(row),
+                caloriesKcal = finite("caloriesKcal"), proteinGrams = finite("proteinGrams"),
+                carbsGrams = finite("carbsGrams"), fatGrams = finite("fatGrams"),
+                createdAt = day("updatedAt")?.millis() ?: now,
+                tags = optJSONArray("tags")?.let { tags -> List(tags.length()) { tags.getString(it) } }.orEmpty(),
+                ingredients = row.rows("ingredients", 2000) {
+                    Ingredient(it.required("name", 4096), it.finite("quantity"), it.stringOrEmpty("unit"),
+                        it.stringOrEmpty("note"), it.optJSONObject("mapping")?.stringOrEmpty("inventoryItemLabel").orEmpty(),
+                        serverId("ingredient", it.id()))
+                }, steps = row.rows("steps", 2000) {
+                    RecipeStep(it.required("text", 65_536), serverId("step", it.id()))
+                })
+            add(row, CloudRecords.recipe(recipe))
+        }
+        for ((index, row) in rows("shoppingList:get", "items").withIndex()) with(row) {
+            val qty = finite("quantity")
+            val food = Food(id = serverId("shopping", id()), name = required("name", 4096),
+                quantity = (qty ?: 1.0).toBigDecimal().stripTrailingZeros(), unspecified = qty == null,
+                unit = stringOrEmpty("unit"), shopping = true, checked = getBoolean("checked"),
+                recipeId = stringOrEmpty("recipeId").takeIf { it.isNotBlank() }?.let { serverId("recipe", it) },
+                category = stringOrEmpty("category"), note = stringOrEmpty("note"),
+                source = stringOrEmpty("source").ifBlank { "manual" }, createdAt = now + index)
+            require(!food.out)
+            add(row, CloudRecords.food(food))
+        }
+        for (row in rows("mealPlan:list", "entries")) with(row) {
+            val date = requireNotNull(day("date"))
+            val meal = PlannedMeal(serverId("recipe", required("recipeId")), date,
+                MealSlot.entries.single { it.name.equals(required("slot"), true) },
+                positive("servings"), stringOrEmpty("note"),
+                if (getBoolean("cooked")) optLong("cookedAt", date.millis()) else null,
+                id = serverId("meal", id()), createdAt = now)
+            add(row, CloudRecords.meal(meal))
+        }
+        val month = YearMonth.now()
+        for (window in listOf(month, month.minusMonths(1))) {
+            for (row in rows("expiry:list", "outcomes", window.toString())) with(row) {
+                val kind = required("outcome")
+                require(kind in setOf("used", "wasted"))
+                val date = requireNotNull(day("on"))
+                add(row, CloudRecords.outcome(PantryOutcome(required("name", 4096), kind == "wasted",
+                    date, day("expiresOn"), serverId("outcome", id()), date.millis())))
+            }
+        }
+        // Revalidate membership after the final download and before publishing
+        // any records. An error in any endpoint leaves the old copy intact.
+        if (api.homes().none { it.id == home.id }) throw ServerIssue("This kitchen is no longer available.")
+        store.writableDatabase.transaction {
+            val base = rawQuery("SELECT fields FROM server_base", null).use { cursor ->
+                buildMap {
+                    while (cursor.moveToNext()) {
+                        val record = CloudRecords.fromWire(JSONObject(cursor.getString(0)))
+                        put(record.id, record)
+                    }
+                }
+            }
+            val food = store.items().associateBy { it.id }
+            val local = buildMap {
+                food.values.forEach { put(it.id, CloudRecords.food(it)) }
+                store.recipes().forEach { put(it.id, CloudRecords.recipe(it)) }
+                store.meals().forEach { put(it.id, CloudRecords.meal(it)) }
+                store.outcomes().forEach { put(it.id, CloudRecords.outcome(it)) }
+            }
+            for ((id, pair) in remote) {
+                val (remoteId, row) = pair
+                val before = base[id]
+                val mine = local[id]
+                require(before == null || before.type == row.type)
+                require(mine == null || mine.type == row.type && before != null)
+                val fields = row.fields.toMutableMap()
+                // The web list omits creation dates for most entities.
+                if (before != null) for (field in listOf("createdAt", "updatedAt"))
+                    before.fields[field]?.let { fields[field] = it }
+                val incoming = row.copy(fields = fields.toMap())
+                if (before != null && mine != null) {
+                    for (field in before.fields.keys + mine.fields.keys) {
+                        if (before.fields[field] == mine.fields[field]) continue
+                        val value = mine.fields[field]
+                        if (value == null) fields.remove(field) else fields[field] = value
+                    }
+                }
+                // A local deletion is also a change. An absent server row is
+                // retained until deletion propagation can be confirmed.
+                if ((before == null || mine != null) && fields != mine?.fields) {
+                    val result = row.copy(fields = fields)
+                    store.photos.attach(fields["photo"] as? String)
+                    when (row.type) {
+                        CloudType.PantryItem, CloudType.ShoppingItem -> store.save(CloudRecords.toFood(result, food[id], rules))
+                        CloudType.Recipe -> store.saveRecipe(CloudRecords.toRecipe(result))
+                        CloudType.PlannedMeal -> store.saveMeal(CloudRecords.toMeal(result))
+                        CloudType.PantryOutcome -> store.recordOutcome(CloudRecords.toOutcome(result))
+                    }
+                }
+                replaceOrThrow("server_base", null, ContentValues().apply {
+                    put("id", id)
+                    put("remoteId", remoteId)
+                    put("fields", incoming.wire().toString())
+                    put("received", now)
+                })
+            }
+            execSQL("INSERT OR REPLACE INTO server_refresh VALUES (1, ?, ?, ?, ?)",
+                arrayOf<Any>(now, home.id, home.name, home.role))
+        }
+    }
+}

@@ -28,7 +28,7 @@ class CookLayoutTest {
     // Keep layout fixtures out of the local kitchen restored by MainActivity.
     private val key = HouseholdKey(recipe.id, recipe.id, TEST_ZONE, false, "development")
     private lateinit var selection: KitchenSelection
-    private var previous: HouseholdKey? = null
+    private var previous: KitchenSource? = null
 
     @org.junit.Before fun isolateFixture() {
         selection = KitchenSelection(ui.activity.application)

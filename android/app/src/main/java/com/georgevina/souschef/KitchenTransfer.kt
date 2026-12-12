@@ -37,7 +37,7 @@ internal class KitchenTransfer(
     private val destination = key.database
     private val sync = CloudSync(target, rules)
 
-    init { require(local.household == null && key.shared) }
+    init { require(local.source == null && key.shared) }
 
     // Derived IDs work for legacy local keys too. No two memberships expose
     // the same local identifier. A meal always points into its own household.

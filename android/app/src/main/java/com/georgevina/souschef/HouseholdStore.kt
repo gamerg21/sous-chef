@@ -13,7 +13,7 @@ internal data class HouseholdKey(
     val zone: String,
     val shared: Boolean,
     val environment: String,
-) {
+) : KitchenSource {
     init {
         require(account.isNotBlank() && owner.isNotBlank() && owner != "_defaultOwner")
         require(shared == (owner != account))
@@ -21,7 +21,7 @@ internal data class HouseholdKey(
         require(zone == "Kitchen" || (environment == "development" && zone == "SousChefAndroidTest"))
     }
 
-    val database: String get() {
+    override val database: String get() {
         val digest = MessageDigest.getInstance("SHA-256")
         listOf(environment, account, owner, zone, shared.toString()).forEach {
             require('\u0000' !in it)

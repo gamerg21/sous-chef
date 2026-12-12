@@ -63,9 +63,12 @@ internal fun SQLiteDatabase.foodRows(): List<Food> = rawQuery(
 }
 
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
-internal class KitchenStore(context: Context, val household: HouseholdKey? = null,
-                            val deletions: DeletionHistory = DeletionHistory(household)) :
-    SQLiteOpenHelper(context, household?.database ?: "kitchen.db", null, 11) {
+internal class KitchenStore(context: Context, val source: KitchenSource? = null,
+                            val deletions: DeletionHistory = DeletionHistory(source)) :
+    SQLiteOpenHelper(context, source?.database ?: "kitchen.db", null, 12) {
+    val household get() = source as? HouseholdKey
+    val scopeId get() = source?.database ?: "local"
+
     val photos by lazy { Photos(writableDatabase) }
     internal val planner by lazy { CookingPlanner(IngredientMatch(context.assets)) }
 
@@ -88,6 +91,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
         db.addFoodLabels()
         db.addCommunityUpdates()
         db.addHouseholdImports()
+        db.addServerRecords()
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -106,6 +110,7 @@ internal class KitchenStore(context: Context, val household: HouseholdKey? = nul
         if (oldVersion < 9) db.addFoodLabels()
         if (oldVersion < 10) db.addCommunityUpdates()
         if (oldVersion < 11) db.addHouseholdImports()
+        if (oldVersion < 12) db.addServerRecords()
     }
 
     private fun SQLiteDatabase.addFoodLabels() {
@@ -194,6 +199,7 @@ data class KitchenState(
     val selected: String = "local",
     val pending: Int = 0,
     val awaitingReceipt: Boolean = false,
+    val serverName: String? = null,
     val householdNotice: String? = null,
     val people: List<HouseholdPerson>? = null,
     val syncStatus: String? = null,
@@ -281,7 +287,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
         if (mutable.value.selected != selected) return
         var saved: PlannedMeal? = null
         change({ done(saved) }) {
-            if ((household?.database ?: "local") == selected) saved = dropPlan(source, target)
+            if (scopeId == selected) saved = dropPlan(source, target)
         }
     }
 
@@ -395,10 +401,54 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
         val plans = recipes.associate { it.id to db.planner.plan(it.ingredients, items) }
         val sync = db.household?.let { CloudSync(db, rules) }
         return KitchenState(items, recipes, plans, db.cookSession(), db.meals(), db.outcomes(), placement = rules,
-            selected = db.household?.database ?: "local", sharedRecipe = db.nextImport(), copies = db.communityCopies(),
+            serverName = if (db.source is ServerKey) db.serverHome()?.name else null,
+            selected = db.scopeId, sharedRecipe = db.nextImport(), copies = db.communityCopies(),
             deletion = db.deletions.latest,
             people = mutable.value.takeIf { it.selected == db.household?.database }?.people,
             pending = sync?.pending() ?: 0, awaitingReceipt = sync?.awaitingReceipt() == true)
+    }
+
+    internal val serverStatus = androidx.compose.runtime.mutableStateOf(ServerStatus())
+    private val companionServer = CompanionServer(application)
+
+    internal fun server(command: ServerCommand) {
+        val before = mutable.value
+        val rules = before.placement ?: return
+        if (before.busy || store.household != null || before.selected != store.scopeId) return
+        if (command != ServerCommand.Restore && (before.session?.keep == true || before.sharedRecipe != null)) {
+            serverStatus.value = serverStatus.value.copy(message = "Finish cooking or reviewing a shared recipe first.")
+            return
+        }
+        mutable.value = before.copy(busy = true)
+        viewModelScope.launch {
+            var after = before
+            try {
+                val status = withContext(Dispatchers.IO) {
+                    companionServer.run(command, store, rules) { next ->
+                        val loaded = load(next, rules)
+                        if (next !== store) {
+                            selection.select(next.source)
+                            store.close()
+                            store = next
+                        }
+                        after = loaded
+                    }
+                }
+                serverStatus.value = status
+                if (after.selected != before.selected) undo.dismiss()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val restored = withContext(Dispatchers.IO) { companionServer.restore(store) }
+                serverStatus.value = restored.copy(message = serverError(error))
+            } finally {
+                mutable.value = after
+            }
+            if (command != ServerCommand.Restore) {
+                refreshExpiry()
+                withContext(Dispatchers.IO) { TimerAlerts.sync(getApplication()) }
+            }
+        }
     }
 
     internal val transferReview = androidx.compose.runtime.mutableStateOf<KitchenTransferReview?>(null)
@@ -493,7 +543,7 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
     internal fun exchange(channel: HouseholdConnection?, leaving: HouseholdKey? = null, managing: HouseholdKey? = null) {
         val before = mutable.value
         val rules = before.placement
-        if (before.busy || rules == null) {
+        if (before.busy || rules == null || store.source is ServerKey) {
             channel?.close()
             return
         }

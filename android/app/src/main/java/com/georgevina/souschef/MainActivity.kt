@@ -298,7 +298,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         if (kitchen.setup.showHighlights && !state.error && state.session == null &&
             state.sharedRecipe == null && request == null && !state.syncing) {
             LaunchedEffect(kitchen.setup) { kitchen.setup.markSeen() }
-            val offerHousehold = BuildConfig.CLOUD_TAB && !BuildConfig.DEBUG && kitchen.currentHousehold == null
+            val offerHousehold = BuildConfig.CLOUD_TAB && !BuildConfig.DEBUG && state.selected == "local"
             WhatsNewScreen(BuildConfig.VERSION_NAME, kitchen.setup::hideHighlights,
                 household = if (!offerHousehold) null else ({
                     kitchen.setup.hideHighlights()
@@ -355,7 +355,9 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                             state.syncing -> "Syncing…"
                             state.pending > 0 -> state.kitchenLabel + " · " + state.pending + " pending"
                             else -> state.kitchenLabel
-                        }, color = colors.primary, style = MaterialTheme.typography.labelMedium)
+                        }, modifier = Modifier.widthIn(max = 124.dp), maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            color = colors.primary, style = MaterialTheme.typography.labelMedium)
                         IconButton({ assistant = true }, enabled = ready) {
                             Icon(painterResource(R.drawable.assistant), "Kitchen assistant")
                         }

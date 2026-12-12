@@ -8,33 +8,43 @@ import org.json.JSONObject
 
 // Keep the last selected cache for offline use. Never persist browser session
 // information, the invitation, or an Apple token alongside a kitchen.
+internal sealed interface KitchenSource { val database: String }
+
+internal data class ServerKey(override val database: String) : KitchenSource {
+    init { require(database.matches(Regex("""server-[a-f0-9]{64}\.db"""))) }
+}
+
 internal class KitchenSelection(context: Context) {
     private val app = context.applicationContext
     private val file = AtomicFile(File(context.noBackupFilesDir, "selected-kitchen"))
 
-    fun current(): HouseholdKey? = synchronized(KitchenWidgets) { readSelection() }
+    fun current(): KitchenSource? = synchronized(KitchenWidgets) { readSelection() }
 
-    private fun readSelection(): HouseholdKey? {
+    private fun readSelection(): KitchenSource? {
         if (!file.baseFile.exists()) return null
         val value = JSONObject(String(file.readFully(), Charsets.UTF_8))
+        if (value.has("server")) return ServerKey(value.getString("server"))
         return HouseholdKey(value.getString("account"), value.getString("owner"), value.getString("zone"),
             value.getBoolean("shared"), value.getString("environment"))
     }
 
-    fun select(key: HouseholdKey?) = synchronized(KitchenWidgets) {
+    fun select(key: KitchenSource?) = synchronized(KitchenWidgets) {
         writeSelection(key)
         // Replace the previous kitchen immediately, before any network finish
         // callback, even if the view model is closed during that callback.
         KitchenWidgets.refresh(app)
     }
 
-    private fun writeSelection(key: HouseholdKey?) {
+    private fun writeSelection(key: KitchenSource?) {
         if (key == null) {
             file.delete()
             return
         }
-        val value = JSONObject().put("account", key.account).put("owner", key.owner)
-            .put("zone", key.zone).put("shared", key.shared).put("environment", key.environment)
+        val value = when (key) {
+            is ServerKey -> JSONObject().put("server", key.database)
+            is HouseholdKey -> JSONObject().put("account", key.account).put("owner", key.owner)
+                .put("zone", key.zone).put("shared", key.shared).put("environment", key.environment)
+        }
         val stream = file.startWrite()
         try {
             stream.write(value.toString().toByteArray())

@@ -1,0 +1,162 @@
+package com.georgevina.souschef
+
+import java.io.IOException
+import java.net.Proxy
+import java.util.concurrent.TimeUnit
+import okhttp3.Cookie
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal class ServerIssue(val explanation: String) : IOException(explanation)
+internal class ServerSessionEnded : IOException()
+internal data class ServerHome(val id: String, val name: String, val role: String, val current: Boolean)
+
+internal fun serverAddress(address: String): HttpUrl? {
+    val text = address.trim().trimEnd('/')
+    if (text.isEmpty() || text.length > 2048 ||
+        text.any { it.isWhitespace() || it.isISOControl() || it in "@\\?#%" }) return null
+    if (Regex("""^(https?):(?!//)""", RegexOption.IGNORE_CASE).containsMatchIn(text)) return null
+    val raw = if ("://" in text) text else "https://$text"
+    if (raw.substringAfter("://").startsWith('/') || raw.substringAfter("://").contains("://") || raw.split('/').any { it == ".." || it == "." }) return null
+    val url = raw.toHttpUrlOrNull() ?: return null
+    if (!url.isHttps && !(BuildConfig.DEBUG && url.host in setOf("127.0.0.1", "localhost"))) return null
+    return url.newBuilder().addPathSegment("").build()
+}
+
+// Deliberately not a data class. Never include a session cookie in a UI
+// state, saved-state Bundle, log message or database filename.
+internal class ServerSession(val base: HttpUrl, val email: String, val token: String) {
+    init {
+        require(serverAddress(base.toString()) == base)
+        require(token.matches(Regex("[a-zA-Z0-9_-]{43}")))
+        require(validCommunityEmail(email))
+    }
+
+    fun key(home: ServerHome) = ServerKey("server-" +
+        photoDigest("$base\u0000$email\u0000${home.id}".toByteArray()) + ".db")
+}
+
+internal class ServerVault(private val file: EncryptedAccountFile) {
+    fun load() = file.read()?.let {
+        ServerSession(requireNotNull(serverAddress(it.required("base", 2048))), it.required("email", 320), it.required("token"))
+    }
+    fun save(session: ServerSession) {
+        file.write(JSONObject().put("base", session.base.toString()).put("email", session.email).put("token", session.token))
+    }
+    fun clear() = file.clear()
+}
+
+internal interface ServerReader {
+    val session: ServerSession
+    fun homes(): List<ServerHome>
+    fun rows(home: ServerHome, operation: String, month: String? = null): JSONObject
+    fun photo(path: String): ByteArray
+}
+
+internal class CompanionClient(override val session: ServerSession) : ServerReader {
+    companion object {
+        private const val COOKIE = "sous_chef_session"
+        private val http by lazy {
+            OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
+                .retryOnConnectionFailure(false).callTimeout(25, TimeUnit.SECONDS).build()
+        }
+
+        private fun request(base: HttpUrl, path: String, body: JSONObject?, session: ServerSession? = null): Request {
+            require(session == null || session.base == base)
+            val target = base.newBuilder().addPathSegments(path).build()
+            val builder = Request.Builder().url(target).header("Accept", "application/json")
+                .header("Cache-Control", "no-store").header("User-Agent", "SousChef-Android/${BuildConfig.VERSION_NAME}")
+            if (session != null) builder.header("Cookie", "$COOKIE=${session.token}")
+            if (body != null) builder.post(body.toString().toRequestBody("application/json".toMediaType()))
+            return builder.build()
+        }
+
+        private fun json(req: Request, limit: Int = 12_000_000, sessionCookie: ((String) -> Unit)? = null): JSONObject =
+            http.newCall(req).execute().use { response ->
+                if (response.code == 401 && req.header("Cookie") != null) throw ServerSessionEnded()
+                if (response.isRedirect) throw ServerIssue("Enter the final server address. Redirects aren’t followed.")
+                if (response.code != 200) {
+                    val detail = if (response.code == 400) runCatching {
+                        JSONObject(RecipeWeb.read(response.body!!.byteStream(), 8192, false).toString(Charsets.UTF_8))
+                            .optString("error")
+                    }.getOrNull() else null
+                    throw ServerIssue(when (detail) {
+                        "Invalid email or password" -> "Check your email and password."
+                        "Registration is closed" -> "This server is closed to new accounts."
+                        "Unable to create account with those details" -> "Couldn’t create this account. Try signing in."
+                        "Permission denied" -> "You no longer have access to this server kitchen."
+                        else -> "The server couldn’t complete the request. Check the address and your access."
+                    })
+                }
+                val data = JSONObject(RecipeWeb.read(response.body!!.byteStream(), limit, false).toString(Charsets.UTF_8))
+                if (sessionCookie != null) {
+                    val cookie = Cookie.parseAll(req.url, response.headers).singleOrNull {
+                        it.name == COOKIE && it.matches(req.url) && it.expiresAt > System.currentTimeMillis()
+                    } ?: throw ServerIssue("The server did not start a session.")
+                    sessionCookie(cookie.value)
+                }
+                data
+            }
+
+        fun authenticate(address: String, email: String, password: String, create: Boolean, name: String): CompanionClient {
+            val base = serverAddress(address) ?: throw ServerIssue("Enter the HTTPS address of your Sous Chef server.")
+            val user = email.trim().lowercase()
+            if (!validCommunityEmail(user)) throw ServerIssue("Enter your email address.")
+            if (password.isEmpty() || password.length > 128 || (create && password.length < 8))
+                throw ServerIssue("Check your password. New passwords need 8–128 characters.")
+            val status = json(request(base, "api/auth", null), 8192)
+            if (status.opt("authenticated") != false || status.optBoolean("demoMode"))
+                throw ServerIssue("Connect a private Sous Chef server.")
+            val body = JSONObject().put("flow", if (create) "signUp" else "signIn")
+                .put("email", user).put("password", password)
+            if (create) body.put("name", name.trim().take(100))
+            var token: String? = null
+            val result = json(request(base, "api/auth", body), 8192) { token = it }
+            if (result.opt("signingIn") != true) throw ServerIssue("Sign-in wasn’t completed.")
+            return CompanionClient(ServerSession(base, user, requireNotNull(token)))
+        }
+    }
+
+    fun signOut() {
+        json(request(session.base, "api/auth", JSONObject().put("flow", "signOut"), session), 8192)
+    }
+
+    internal fun call(path: String, args: JSONObject = JSONObject()): Any {
+        val body = JSONObject().put("path", path).put("args", args)
+        return json(request(session.base, "api/kitchen", body, session)).get("value")
+    }
+
+    override fun homes(): List<ServerHome> {
+        val rows = call("households:list") as JSONArray
+        if (rows.length() == 0) throw ServerIssue("Create a kitchen on the web server first.")
+        require(rows.length() <= 500)
+        return List(rows.length()) { index ->
+            val row = rows.getJSONObject(index)
+            ServerHome(row.id(), row.required("name"), row.required("role"), row.getBoolean("isCurrent"))
+        }.also { require(it.distinctBy(ServerHome::id).size == it.size) }
+    }
+
+    override fun rows(home: ServerHome, operation: String, month: String?): JSONObject {
+        val args = JSONObject().put("householdId", home.id)
+        if (month != null) args.put("month", month)
+        return call(operation, args) as JSONObject
+    }
+
+    override fun photo(path: String): ByteArray {
+        // Resolve only the server's file route. Never present a cookie to a
+        // user-supplied absolute URL, redirect, or unrelated server endpoint.
+        require(Regex("/api/files/[A-Za-z0-9_-]{1,256}").matches(path))
+        val req = request(session.base, path.drop(1), null, session)
+        return http.newCall(req).execute().use {
+            if (it.code == 401) throw ServerSessionEnded()
+            if (!it.isSuccessful) throw ServerIssue("Couldn’t download a kitchen photo. Try again.")
+            RecipeWeb.read(it.body!!.byteStream(), 8_000_000, false)
+        }
+    }
+}

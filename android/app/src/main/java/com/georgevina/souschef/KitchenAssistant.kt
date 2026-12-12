@@ -122,7 +122,7 @@ internal fun KitchenState.reviewAction(action: KitchenAction, input: String, tod
 // kitchen may be changed. Never rematch after a refresh or an account switch.
 internal fun KitchenStore.applyAction(review: KitchenReview, rules: Placement, today: LocalDate = LocalDate.now()) {
     writableDatabase.transaction {
-        if (review.changes == 0 || review.kitchen != (household?.database ?: "local") ||
+        if (review.changes == 0 || review.kitchen != scopeId ||
             review.day != today || items() != review.before) throw SQLException("Review the kitchen again")
         review.emptied.forEach { save(it.copy(quantity = BigDecimal.ZERO, expires = null)) }
         review.used.forEach { recordOutcome(PantryOutcome(it.name, false, today, it.expires)) }

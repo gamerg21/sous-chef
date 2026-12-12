@@ -41,6 +41,29 @@ class KitchenFlowTest {
         ui.onNodeWithText(text).performClick()
     }
 
+    @Test fun companionServerFormDropsPasswordAndRejectsInsecureRemoteWithoutLeavingLocalKitchen() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Companion server")
+        await("Server address")
+        ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.serverStatus.value.loaded && !kitchen.state.value.busy }
+        val inputs = ui.onAllNodes(hasSetTextAction())
+        inputs[0].performTextReplacement("http://example.org")
+        inputs[1].performTextReplacement("fixture@example.org")
+        inputs[2].performTextReplacement("temporary")
+        ui.onNodeWithText("Sign in to server").assertIsEnabled()
+        ui.activityRule.scenario.recreate()
+        await("fixture@example.org")
+        ui.onNodeWithText("Sign in to server").assertIsNotEnabled()
+        ui.onAllNodes(hasSetTextAction())[2].performTextReplacement("temporary")
+        ui.onNodeWithText("Sign in to server").performScrollTo().performClick()
+        await("Enter the HTTPS address of your Sous Chef server.")
+        assertEquals("local", kitchen.state.value.selected)
+        assertEquals(null, KitchenSelection(ui.activity).current())
+        assertEquals(false, kitchen.state.value.error)
+    }
+
     @Test fun assistantKeepsDraftAcrossRecreationAndRequiresConfirmationEvenForSpeech() {
         await("What’s in your kitchen?")
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
@@ -97,7 +120,7 @@ class KitchenFlowTest {
         tap("Community")
         await("No blocked cooks")
         ui.onNodeWithContentDescription("Back").performClick()
-        tap("Welcome tour")
+        ui.onNodeWithText("Welcome tour").performScrollTo().assertIsDisplayed().performClick()
         tap("Start cooking")
         tap("Continue")
         tap("Not now")

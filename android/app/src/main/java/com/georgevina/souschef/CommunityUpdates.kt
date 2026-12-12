@@ -59,7 +59,7 @@ private fun Recipe.revised(detail: PublishedRecipe, picture: String?): Recipe {
 // the local recipe may have changed during the confirmation and download.
 internal fun KitchenStore.resolveUpdate(update: CopyUpdate, detail: PublishedRecipe?) = writableDatabase.transaction {
     val copy = update.copy
-    if (update.kitchen != (household?.database ?: "local") ||
+    if (update.kitchen != scopeId ||
         communityCopies()[copy.origin to copy.remote] != copy ||
         update.latest <= maxOf(copy.revision, copy.dismissed)) throw SQLException("Stale community update")
     val values = ContentValues()

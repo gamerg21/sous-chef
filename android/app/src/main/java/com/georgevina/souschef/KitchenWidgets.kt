@@ -30,7 +30,7 @@ internal data class WidgetSnapshot(val kitchen: String, val window: Int, val exp
         // No second persistent copy of the household. The widget runs in the
         // app process and reads committed rows only. Never create, migrate or
         // repair a database from a launcher broadcast.
-        fun read(context: Context, key: HouseholdKey?, now: LocalDateTime, days: Int): WidgetSnapshot? {
+        fun read(context: Context, key: KitchenSource?, now: LocalDateTime, days: Int): WidgetSnapshot? {
             val file = context.getDatabasePath(key?.database ?: "kitchen.db")
             if (!file.isFile) return null
             return SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY) { }.use { db ->

@@ -9,18 +9,38 @@ requires a provisioned site and live verification.
 
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
-| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, settings for Household, Notifications, Community, barcode lookup, Undo and About, light and dark colors | Server and intelligence settings, typography, large-text and screen-reader review |
+| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, settings for Household, companion server, Notifications, Community, barcode lookup, Undo and About, light and dark colors | Intelligence settings, typography, large-text and screen-reader review |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, photos, notes, brand, live and still-photo barcode scanning, offline label scanning, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, AI label extraction and physical folding display review |
 | Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, popular, recent, quick, almost-ready, expiry and tag filters, wide library and detail views | Physical cookbook verification, AI workflows and physical folding display review |
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, resume bar, saved timers, notifications, stock preview and transactional deduction | Physical fold and alert delivery tests, companion-server cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses and grouping, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | AI recategorization and physical folding layout checks |
 | Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service | Apple-only accounts, live login and recovery, production report delivery and companion moderation sync |
-| Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer, member list, owner controls in Chrome, optional local kitchen copy, member leave confirmation and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner share changes, server connection and migration |
+| Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer, member list, owner controls in Chrome, optional local kitchen copy, member leave confirmation and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner share changes and migration |
+| Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, scoped household selection, manual downloads into isolated offline kitchens, field merge, photos, linked meals and recent outcomes | Bidirectional sync, deletion and retry handling, automatic refresh, server cooking, local migration, HTTP home servers and live HTTPS device verification |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup and pantry suggestions. Recipe detail handles cooking and shortages. | System-level voice invocation, live speech recognition and audio verification, AI recipe ideas |
 | Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four launcher shortcuts and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen equivalents and background household refresh |
 
 ## Evidence and boundaries
+
+- The [iOS server client](../ios/SousChef/Server/CompanionServer.swift)
+  links the working kitchen to one server and pushes edits before pulling.
+  Android currently downloads into a separate server copy to keep local
+  and CloudKit records out of the server connection. SQLite schema 12 keeps
+  original IDs, per-field baselines and the last successful refresh in the
+  selected database. The account cookie has its own Android Keystore alias
+  and no-backup file. Refresh checks membership before committing. A failed
+  request or revoked membership leaves the last offline copy in place.
+- On a Pixel 9 Pro XL the opt-in instrumentation test used the real standalone
+  web backend over a debug-only loopback connection with disposable data.
+  Account creation, session recovery, a second sign-in, two-household
+  switching, recipe links, meals, shopping, pantry, usage history, offline
+  database reopen and session revocation on sign-out passed. A local note
+  survived an independent server quantity edit. Automated tests also cover
+  corrupt photos, interrupted downloads, stale access, transaction rollback,
+  migration, scoped widgets, and clearing the password on recreation.
+  Production TLS, bidirectional sync and owner or guest iCloud interoperability
+  are separate checks.
 
 - The iOS [assistant](../ios/SousChef/Domain/KitchenAssistant.swift) and
   [intents](../ios/SousChef/Intents/KitchenIntents.swift) split a spoken

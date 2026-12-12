@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android adds companion-server sign-in, account creation, household switching, manual downloads and disconnect. Scoped offline kitchens keep edits independent from local and iCloud data. SQLite schema 12 tracks server IDs, field baselines and last refresh. Sessions use a separate Keystore alias. Added migration, rollback, photo and account tests and an opt-in Pixel test against a disposable standalone server. Uploads, deletion propagation and automatic server sync remain pending.
+
 - Android adds a Kitchen assistant for reviewed grocery lists, checking off purchases, marking batches used up, stock and expiry queries, recipe search and suggestions. Typed input works offline. Optional device speech input populates a draft and readout uses an offline English voice. Household and day checks protect the SQLite transaction. Full-screen views now draw the selected theme behind their controls. Added domain, activity recreation and isolated Pixel tests.
 
 - Android adds experimental owner controls through a dedicated Chrome session. Invite by email, phone or contact picker, prepare a private link for manual delivery, cancel an invitation, remove a member or stop sharing. The browser verifies the account, zone, participants, change tag and resulting share. Owner actions leave the offline queue alone. Added SDK request tests with intercepted responses, cancellation and stale membership tests, and a simulated owner review on the Pixel. Hosted and live CloudKit verification remain open.

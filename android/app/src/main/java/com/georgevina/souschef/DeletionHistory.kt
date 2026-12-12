@@ -16,7 +16,7 @@ internal data class DeletedRows(
 
 // Scoped to the open kitchen. Only Kitchen's serialized writer touches the
 // stack. A rotation retains the view model, a process restart forgets it.
-internal class DeletionHistory(private val household: HouseholdKey?) {
+internal class DeletionHistory(private val source: KitchenSource?) {
     private val stack = ArrayDeque<DeletedRows>()
     val latest get() = stack.lastOrNull()?.notice
 
@@ -29,13 +29,13 @@ internal class DeletionHistory(private val household: HouseholdKey?) {
     }
 
     fun delete(db: KitchenStore, operation: KitchenStore.() -> DeletedRows) {
-        require(db.household == household)
+        require(db.source == source)
         val deleted = db.writableDatabase.transaction { db.operation() }
         stack.addLast(deleted)
     }
 
     fun undo(db: KitchenStore, notice: DeleteNotice) {
-        require(db.household == household)
+        require(db.source == source)
         val entry = stack.lastOrNull()?.takeIf { it.notice == notice } ?: return
         db.restoreDeletion(entry)
         // Leave this action available on rollback.

@@ -218,7 +218,18 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                     fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
             }
             when (detail) {
-                "Household" -> Household(kitchen, state)
+                "Household" -> if (state.selected.startsWith("server-")) {
+                    Text("Disconnect the companion server before opening an iCloud household.")
+                    Button({ detail = "Companion server" }) { Text("Companion server") }
+                } else Household(kitchen, state)
+                "Companion server" -> {
+                    val server by kitchen.serverStatus
+                    LaunchedEffect(state.busy, server.loaded) {
+                        if (!state.busy && !server.loaded && kitchen.currentHousehold == null)
+                            kitchen.server(ServerCommand.Restore)
+                    }
+                    ServerSettings(state, server, kitchen::server)
+                }
                 "Notifications" -> Notifications(prefs)
                 "Community" -> CommunityPreferences(kitchen.community)
                 "Welcome" -> Welcome(prefs, back)
@@ -228,6 +239,10 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                     SettingRow("Household", state.householdSummary ?: state.kitchenLabel) { detail = "Household" }
                     SettingRow("Notifications", "Expiry reminders and cooking timers") { detail = "Notifications" }
                     SettingRow("Community", "Account, recipe source and hidden content") { detail = "Community" }
+                    SettingRow("Companion server", if (state.selected.startsWith("server-"))
+                        "Refresh or change your server kitchen" else "Connect your self-hosted Sous Chef kitchen") {
+                        detail = "Companion server"
+                    }
                     SectionTitle("Barcode lookups")
                     Row(Modifier.fillMaxWidth().toggleable(lookups, role = Role.Switch) {
                         lookups = it

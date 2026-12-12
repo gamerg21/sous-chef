@@ -2,7 +2,7 @@
 
 An early native Kotlin and Jetpack Compose build for Android 8.0 and later.
 The app starts with an empty local kitchen. It needs no account to use Pantry,
-Recipes, Cook and Shopping. The release build keeps data on the device.
+Recipes, Cook and Shopping. The default kitchen stays on the device.
 Uninstalling deletes the local kitchen.
 
 - First launch explains local storage and offers notifications. Existing
@@ -212,6 +212,53 @@ Uninstalling deletes the local kitchen.
   the development zone. Production iCloud access remains unavailable.
 
 See [Android parity](../docs/ANDROID_PARITY.md) for test coverage and outstanding features.
+
+## Companion server
+
+Open **Settings → Companion server** to sign in to a self-hosted Sous Chef
+server or create an account there. Enter its final HTTPS address, including
+any port and base path. Android does not follow redirects with credentials.
+This account is separate from Community. If an iCloud kitchen is active,
+return to the local kitchen first.
+
+Connecting downloads the selected web kitchen into a separate SQLite file.
+The server, account and kitchen determine which copy opens. The local kitchen
+and any iCloud cache stay separate. Returning to the same kitchen opens its
+previous copy and downloads changes to fields you haven’t edited locally.
+The active copy works offline after an app restart, including widgets,
+cooking, timers, shopping and reminders.
+
+Use **Refresh from server** to check membership and download pantry items,
+recipes, photos, groceries, meal plans and this month’s and last month’s
+pantry outcomes. After refreshing, select another kitchen under **Switch
+kitchen** if your account belongs to several. **Disconnect** forgets the
+saved session and reopens the local kitchen. Offline copies stay on the phone.
+Signing back in to the same account and kitchen reopens those edits.
+
+**Current limit** — Refresh is one-way. Changes on the phone stay on the
+phone. A deletion on the server does not remove the offline row, and a
+locally deleted row stays deleted on the phone. Automatic sync, uploading
+phone changes, importing a local kitchen into a server and cooking against
+server stock are still pending. Production builds require HTTPS.
+
+### Isolated server test
+
+Use a standalone build of this repository with a new temporary
+`SOUS_CHEF_DATA_DIR`, sign-up enabled, and no production credentials.
+Bind it to loopback on port 18064. With debug and instrumentation APKs
+installed, forward only this port to the device. The test creates a random
+account and two test kitchens, uses a separate Android Keystore alias and
+database filenames, and verifies sign-out. It skips unless explicitly enabled.
+
+```sh
+adb reverse --no-rebind tcp:18064 tcp:18064
+adb shell am instrument -w -e disposableServer true \
+  -e class com.georgevina.souschef.CompanionServerDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+adb reverse --remove tcp:18064
+```
+
+Stop the disposable server and remove only its temporary directory afterward.
 
 ## Kitchen assistant
 
