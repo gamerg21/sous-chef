@@ -16,6 +16,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,7 +46,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Page { Pantry, Shopping, Household }
+private enum class Page { Pantry, Recipes, Cook, Shopping, Household }
 
 @Composable
 fun SousChef(kitchen: Kitchen = viewModel()) {
@@ -61,6 +63,9 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
     )
     val state by kitchen.state.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf(Page.Pantry) }
+    var recipeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var writing by rememberSaveable { mutableStateOf(false) }
+    val tabs = rememberSaveableStateHolder()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf<Place?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -74,6 +79,23 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
     val checked = visible.count { it.checked }
     val ready = !state.busy && !state.error
     MaterialTheme(colorScheme = colors) {
+        state.session?.takeIf { it.showing }?.let { current ->
+            state.recipes.find { it.id == current.recipeId }?.let {
+                CookMode(current, it, state, kitchen)
+                return@MaterialTheme
+            }
+        }
+        val recipe = state.recipes.firstOrNull { it.id == recipeId }
+        if (writing && (recipeId == null || recipe != null)) {
+            RecipeEditor(recipe, state, { writing = false }) { result ->
+                kitchen.saveRecipe(result) { writing = false; recipeId = result.id }
+            }
+            return@MaterialTheme
+        }
+        if (recipe != null) {
+            RecipeDetail(recipe, state, kitchen, { recipeId = null }, { writing = true })
+            return@MaterialTheme
+        }
         editing?.let { id ->
             val original = state.items.find { it.id == id }
             if (ready && (id == "new" || original != null)) {
@@ -101,6 +123,8 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
                             icon = {
                                 Icon(when (tab) {
                                     Page.Pantry -> Icons.Default.Home
+                                    Page.Recipes -> Icons.AutoMirrored.Filled.List
+                                    Page.Cook -> Icons.Default.Star
                                     Page.Shopping -> Icons.Default.ShoppingCart
                                     Page.Household -> Icons.Default.Person
                                 }, null)
@@ -110,12 +134,13 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
                 }
             },
             floatingActionButton = {
-                if (page != Page.Household && ready) {
+                if (page != Page.Household && page != Page.Cook && ready) {
+                    val label = if (shopping) "Add to list" else if (page == Page.Recipes) "Add recipe" else "Add food"
                     ExtendedFloatingActionButton(
-                        onClick = { editing = "new" }, containerColor = colors.primary,
-                        modifier = Modifier.semantics { contentDescription = if (shopping) "Add to list" else "Add food" },
+                        onClick = { if (page == Page.Recipes) writing = true else editing = "new" }, containerColor = colors.primary,
+                        modifier = Modifier.semantics { contentDescription = label },
                         contentColor = colors.onPrimary, icon = { Icon(Icons.Default.Add, null) },
-                        text = { Text(if (shopping) "Add to list" else "Add food") }
+                        text = { Text(label) }
                     )
                 }
             }
@@ -135,6 +160,14 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
                 } else if (state.error) {
                     Text("Couldn’t access your kitchen. Check device storage and try again.")
                     TextButton(onClick = { kitchen.reload() }) { Text("Reload kitchen") }
+                } else if (page == Page.Cook) {
+                    tabs.SaveableStateProvider("cook") {
+                        CookList(state, today, kitchen) { recipeId = it.id }
+                    }
+                } else if (page == Page.Recipes) {
+                    tabs.SaveableStateProvider("recipes") {
+                        RecipeLibrary(state, { recipeId = it.id }, { kitchen.saveRecipe(it) })
+                    }
                 } else {
                     key(page) {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp),

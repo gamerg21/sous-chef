@@ -1,0 +1,45 @@
+# Android feature coverage
+
+The reference is the native iOS 1.3.2 app, build 40. Android is a separate
+Kotlin and Jetpack Compose app. Its private SQLite kitchen works offline.
+It has no production household sync yet. A successful browser experiment
+does not give the installed app access to iCloud.
+
+## Screen and integration audit
+
+| iOS reference | Android implementation | Remaining work |
+| --- | --- | --- |
+| App, Onboarding, Settings | Native light and dark colors, bottom navigation, device-local status, debug Household entry | Welcome and setup, settings, Community tab, move Household to settings, tablet layouts, typography, large-text and screen-reader review |
+| Pantry | Add, edit, delete, place suggestions from shared vocabulary, expiry ordering, search and location filter, copy to list | Categories, notes, amounts and low-stock thresholds, out of stock, use soon, outcomes, refill matching, undo, scan and multi-item import |
+| Recipes | Adaptive grid, search, favorites, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, nutrition, notes, text sharing | Photos and assets, review flows for URLs, text, scans and AI, incoming Android shares, statistics and wide layouts |
+| Cook | Ranked suggestions, use it up, ingredient checklist, step navigation, screen stays awake, saved progress, stock preview and transactional deduction | Timers, alerts, resume outside Cook, expiring food settings, planned meals, outcomes and companion-server cooking |
+| Plan | Cooking allocation accepts meal boundaries | Calendar, meal editor and history, weekly shortages, shopping reconciliation and serving targets |
+| Shopping | Check off, edit, remove, add recipe shortages, put away checked items together | Purchase review, categories, notes, multi-select, clear and undo, insights and suggested refills |
+| Community | No native client yet | Browse, search, accounts, save and publish, profiles, social actions, moderation and updates |
+| Cloud, household and server | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest | Native account session, invitations, private and shared zones, roles, record and asset mapping, offline changes, conflict handling, removal, server connection and migration |
+| Platform integrations | Android share sheet for recipe text and native date picker | Camera and photo picker, notifications, widgets, shortcuts, app links, voice actions, background refresh and timer controls |
+
+## Evidence and boundaries
+
+- SQLite schema 2 adds recipes, recipe references on groceries, unspecified
+  shopping amounts and one local cook session. The version 1 upgrade test
+  opens a populated database and checks IDs, quantities, dates, locations
+  and checked state across reopen. Uninstalling the app removes the kitchen.
+- The Android matcher reads the same ingredient vocabulary as iOS and web.
+  Its test reads all 263 cases from the shared fixture. Separate allocation
+  tests cover conversion tolerances, exact links, incompatible units, expiry
+  ordering, partial quantities and egg parts across meal boundaries.
+- Transaction tests cover repeat shopping additions, rejected stale previews,
+  a failed shopping write after a deduction, and removing a completed session.
+  Compose tests exercise groceries and recipe edits across activity recreation.
+- On a Pixel 9 Pro XL running Android 16, an in-place debug update opened the
+  existing local database. A disposable two-pear recipe found one pear in
+  stock, added the shortage twice, resumed at the same step after relaunch,
+  and finished with zero pears in stock and exactly one on the list.
+  The test recipe and shopping entry were removed. This test used no
+  production household data.
+- The browser test used two accounts in a development zone. Whether a newly
+  created web-only Apple Account can join remains unverified. Keep production
+  households separate from development and local fixtures.
+
+See the [Android build instructions](../android/README.md) for reproducible checks.

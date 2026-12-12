@@ -28,41 +28,53 @@ data class Food(
     val expires: LocalDate? = null,
     val shopping: Boolean = false,
     val checked: Boolean = false,
+    val recipeId: String? = null,
+    val unspecified: Boolean = false,
 ) {
-    val amount: String get() = quantity.stripTrailingZeros().toPlainString() + " " + unit
+    val amount: String get() = if (unspecified) unit else (quantity.stripTrailingZeros().toPlainString() + " " + unit).trim()
     fun asPurchase() = copy(id = UUID.randomUUID().toString(), shopping = true, expires = null, checked = false)
 }
 
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
-internal class KitchenStore(context: Context) : SQLiteOpenHelper(context, "kitchen.db", null, 1) {
+internal class KitchenStore(context: Context) : SQLiteOpenHelper(context, "kitchen.db", null, 2) {
+    internal val planner by lazy { CookingPlanner(IngredientMatch(context.assets)) }
+
     override fun onCreate(db: SQLiteDatabase) {
+        db.createRecipeTable()
+        db.createCookTable()
         db.execSQL("""CREATE TABLE food (
             id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, quantity TEXT NOT NULL,
             unit TEXT NOT NULL, place TEXT NOT NULL, expires TEXT,
             shopping INTEGER NOT NULL, checked INTEGER NOT NULL,
+            recipeId TEXT, unspecified INTEGER NOT NULL DEFAULT 0,
             CHECK (shopping = 1 OR checked = 0)
         )""")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        error("Missing migration from $oldVersion to $newVersion")
+        check(oldVersion == 1 && newVersion == 2)
+        db.execSQL("ALTER TABLE food ADD COLUMN recipeId TEXT")
+        db.execSQL("ALTER TABLE food ADD COLUMN unspecified INTEGER NOT NULL DEFAULT 0")
+        db.createRecipeTable()
+        db.createCookTable()
     }
 
     fun items(): List<Food> = readableDatabase.rawQuery(
-        """SELECT id,name,quantity,unit,place,expires,shopping,checked FROM food
+        """SELECT id,name,quantity,unit,place,expires,shopping,checked,recipeId,unspecified FROM food
            ORDER BY checked, expires IS NULL, expires, name COLLATE NOCASE, id""", null
     ).use { cursor ->
         buildList {
             while (cursor.moveToNext()) add(Food(
                 cursor.getString(0), cursor.getString(1), cursor.getString(2).toBigDecimal(),
                 cursor.getString(3), Place.valueOf(cursor.getString(4)),
-                cursor.getString(5)?.let(LocalDate::parse), cursor.getInt(6) == 1, cursor.getInt(7) == 1
+                cursor.getString(5)?.let(LocalDate::parse), cursor.getInt(6) == 1, cursor.getInt(7) == 1,
+                cursor.getString(8), cursor.getInt(9) == 1
             ))
         }
     }
 
     fun save(item: Food) {
-        require(item.name.isNotBlank() && item.quantity.signum() > 0 && item.unit.isNotBlank())
+        require(item.name.isNotBlank() && item.quantity.signum() > 0 && (item.shopping || item.unit.isNotBlank() && !item.unspecified))
         val values = ContentValues().apply {
             put("id", item.id)
             put("name", item.name.trim())
@@ -72,6 +84,8 @@ internal class KitchenStore(context: Context) : SQLiteOpenHelper(context, "kitch
             put("expires", item.expires?.toString())
             put("shopping", item.shopping)
             put("checked", item.checked)
+            put("recipeId", item.recipeId)
+            put("unspecified", item.unspecified)
         }
         writableDatabase.replaceOrThrow("food", null, values)
     }
@@ -87,12 +101,13 @@ internal class KitchenStore(context: Context) : SQLiteOpenHelper(context, "kitch
             val all = items()
             val stock = all.filterNot { it.shopping }.toMutableList()
             for (purchase in all.filter { it.shopping && it.checked }) {
+                val unit = purchase.unit.ifBlank { "each" }
                 val index = stock.indexOfFirst {
                     it.name.equals(purchase.name, ignoreCase = true) && it.place == purchase.place &&
-                        it.expires == purchase.expires && it.unit == purchase.unit
+                        it.expires == purchase.expires && it.unit == unit
                 }
                 if (index < 0) {
-                    val incoming = purchase.copy(shopping = false, checked = false)
+                    val incoming = purchase.copy(shopping = false, checked = false, unit = unit, recipeId = null, unspecified = false)
                     save(incoming)
                     stock.add(incoming)
                 } else {
@@ -108,6 +123,9 @@ internal class KitchenStore(context: Context) : SQLiteOpenHelper(context, "kitch
 
 data class KitchenState(
     val items: List<Food> = emptyList(),
+    val recipes: List<Recipe> = emptyList(),
+    val plans: Map<String, CookingPlan> = emptyMap(),
+    val session: CookSession? = null,
     val busy: Boolean = false,
     val error: Boolean = false,
     val placement: Placement? = null,
@@ -120,12 +138,30 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
 
     init { reload() }
 
+    internal fun preview(recipe: Recipe, scale: Double, items: List<Food>) =
+        store.planner.plan(recipe.ingredients, items, scale)
+
+    internal fun applyPlan(recipe: Recipe, scale: Double, preview: CookingPlan, cook: Boolean,
+                           addMissing: Boolean, done: (Int) -> Unit) {
+        val rules = mutable.value.placement ?: return
+        var changes = 0
+        change({ done(changes) }) { changes = this.applyPlan(recipe, scale, preview, cook, addMissing, rules) }
+    }
+
+    fun session(next: CookSession?) = change(sessionOnly = true) {
+        updateSession(next?.copy(touchedAt = System.currentTimeMillis()))
+    }
+
     fun reload() = change {}
     fun save(item: Food) = change { save(item) }
     fun delete(item: Food) = change { remove(item) }
     fun putAway() = change { putAway() }
+    fun saveRecipe(recipe: Recipe, onSuccess: () -> Unit = {}) = change(onSuccess) {
+        this.saveRecipe(recipe.copy(updatedAt = System.currentTimeMillis()))
+    }
+    fun removeRecipe(id: String, onSuccess: () -> Unit) = change(onSuccess) { removeRecipe(id) }
 
-    private fun change(operation: KitchenStore.() -> Unit) {
+    private fun change(onSuccess: () -> Unit = {}, sessionOnly: Boolean = false, operation: KitchenStore.() -> Unit) {
         val before = mutable.value
         if (before.busy) return
         mutable.value = before.copy(busy = true)
@@ -134,8 +170,15 @@ class Kitchen(application: Application) : AndroidViewModel(application) {
                 mutable.value = withContext(Dispatchers.IO) {
                     val rules = before.placement ?: Placement(getApplication<Application>().assets)
                     store.operation()
-                    KitchenState(store.items(), placement = rules)
+                    if (sessionOnly && !before.error) return@withContext before.copy(session = store.cookSession())
+                    val items = store.items()
+                    val recipes = store.recipes()
+                    val plans = recipes.associate { it.id to store.planner.plan(it.ingredients, items) }
+                    KitchenState(items, recipes, plans, store.cookSession(), placement = rules)
                 }
+                onSuccess()
+            } catch (_: org.json.JSONException) {
+                mutable.value = before.copy(busy = false, error = true)
             } catch (_: android.database.SQLException) {
                 mutable.value = before.copy(busy = false, error = true)
             }

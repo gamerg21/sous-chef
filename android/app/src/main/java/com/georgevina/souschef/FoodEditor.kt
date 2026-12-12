@@ -17,9 +17,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
-internal fun amountFrom(text: String) = text.trim().replace(',', '.')
-    .takeIf { it.matches(Regex("""[0-9]*\.?[0-9]+""")) }
-    ?.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
+internal fun amountFrom(text: String) = Units.parse(text)?.takeIf { it.signum() > 0 }
 
 @Composable
 internal fun FoodEditor(
@@ -28,7 +26,7 @@ internal fun FoodEditor(
 ) {
     var name by rememberSaveable { mutableStateOf(original?.name.orEmpty()) }
     var amount by rememberSaveable { mutableStateOf(original?.quantity?.toPlainString() ?: "1") }
-    var unit by rememberSaveable { mutableStateOf(original?.unit ?: "each") }
+    var unit by rememberSaveable { mutableStateOf(original?.unit?.ifBlank { "each" } ?: "each") }
     var chosen by rememberSaveable { mutableStateOf(original?.place ?: initialPlace) }
     var expiry by rememberSaveable { mutableStateOf(original?.expires?.toEpochDay()) }
     var deleting by rememberSaveable { mutableStateOf(false) }
@@ -44,7 +42,7 @@ internal fun FoodEditor(
                 Button(enabled = quantity != null && unit.isNotBlank() && name.isNotBlank(),
                     onClick = {
                         save((original ?: Food(name = "", shopping = shopping)).copy(
-                            name = name.trim(), quantity = requireNotNull(quantity), unit = unit.trim(), place = place, expires = date
+                            name = name.trim(), quantity = requireNotNull(quantity), unspecified = false, unit = unit.trim(), place = place, expires = date
                         ))
                     }) { Text("Save") }
             }

@@ -4,6 +4,16 @@ import android.content.res.AssetManager
 import java.text.Normalizer
 import org.json.JSONObject
 
+internal fun words(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD)
+    .replace(Regex("\\p{M}+"), "").lowercase().replace("&", " and ")
+    .split(Regex("[^\\p{L}\\p{N}%]+")).filter(String::isNotEmpty)
+
+internal fun stem(word: String): String {
+    var s = if (word.length > 3 && !word.endsWith("ss")) word.removeSuffix("s") else word
+    if (s.length > 4) s = s.removeSuffix("e")
+    return if (s.length > 3 && s.endsWith("y")) s.dropLast(1) + "i" else s
+}
+
 // Same vocabulary and precedence as src/lib/storage-placement.ts.
 class Placement(assets: AssetManager) {
     private data class Term(val place: Place, val parts: List<String>, val exact: Boolean)
@@ -14,16 +24,6 @@ class Placement(assets: AssetManager) {
         val rules = JSONObject(assets.open("food-storage.json").bufferedReader().use { it.readText() })
         modifiers = terms(rules.getJSONObject("modifiers"))
         foods = terms(rules.getJSONObject("foods"))
-    }
-
-    private fun words(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD)
-        .replace(Regex("\\p{M}+"), "").lowercase().replace("&", " and ")
-        .split(Regex("[^a-z0-9%]+")).filter(String::isNotEmpty)
-
-    private fun stem(word: String): String {
-        var s = if (word.length > 3 && !word.endsWith("ss")) word.removeSuffix("s") else word
-        if (s.length > 4) s = s.removeSuffix("e")
-        return if (s.length > 3 && s.endsWith("y")) s.dropLast(1) + "i" else s
     }
 
     private fun terms(group: JSONObject) = buildList {

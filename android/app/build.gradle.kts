@@ -12,7 +12,7 @@ val probeAssets = tasks.register<Sync>("prepareProbe") {
 }
 
 val foodAssets = tasks.register<Sync>("prepareFoodStorage") {
-    from("../../src/lib/food-storage.json")
+    from("../../src/lib/food-storage.json", "../../src/lib/ingredient-words.json")
     into(layout.buildDirectory.dir("generated/foodAssets"))
 }
 

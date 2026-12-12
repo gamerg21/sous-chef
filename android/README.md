@@ -1,19 +1,28 @@
 # Sous Chef for Android
 
 An early native Kotlin and Jetpack Compose build for Android 8.0 and later.
-The app starts with an empty local kitchen. It needs no account to use Pantry
-and Shopping. This build doesn't sync those lists with an iPhone or a server.
+The app starts with an empty local kitchen. It needs no account to use Pantry,
+Recipes, Cook and Shopping. This build does not sync with an iPhone or a server.
 Uninstalling deletes the local kitchen.
 
 - Add, edit, search and remove pantry items. Choose a storage location or
   accept the suggestion from the same food vocabulary as iOS and the web.
   Optional expiry dates sort first. Tap a row to edit or copy it to Shopping.
+- Write recipes, paste ingredient and step lines, and tap parsed lines to edit
+  their amounts, notes or pantry links. Search by name, ingredient or tag.
+  Filter by favorite or readiness, scale portions and share recipe text.
+- Cook ranks recipes by readiness. Use it up highlights ingredients expiring
+  within three days. Check off ingredients, close and resume a recipe, then
+  review stock changes before marking it cooked. A session with progress
+  stays available for 12 hours. Only the final confirmation deducts stock.
 - Add purchases with quantities and storage locations. Check off the ones
   you bought, then tap **Put away**. One SQLite transaction moves the checked
   rows into the pantry. Matching names, dates, units and locations combine.
   Different units remain separate. Unchecked rows stay on the list.
 - The debug build includes a separate CloudKit household experiment. There
   is no native account login, permanent cloud session or background sync.
+
+See [Android parity](../docs/ANDROID_PARITY.md) for test coverage and outstanding features.
 
 ## Build and check
 

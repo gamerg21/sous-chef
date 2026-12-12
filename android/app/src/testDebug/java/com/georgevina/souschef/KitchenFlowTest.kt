@@ -56,4 +56,34 @@ class KitchenFlowTest {
         tap("Household")
         ui.onNodeWithText("Open CloudKit test").assertExists()
     }
+
+    @Test fun writeScaleFavoriteEditAndRemoveRecipe() {
+        tap("Recipes")
+        await("Your recipe book")
+        ui.onNodeWithContentDescription("Add recipe").performClick()
+        ui.onNodeWithText("Recipe title").performTextInput("Sunday bread")
+        ui.onNodeWithText("Servings").performTextInput("2")
+        ui.onNodeWithText("One ingredient per line").performTextInput("1½ cups flour")
+        ui.onNodeWithText("Add ingredient").performScrollTo().performClick()
+        ui.onNodeWithText("One step per line").performScrollTo().performTextInput("Fold dough")
+        ui.activityRule.scenario.recreate()
+        await("New recipe")
+        tap("Save")
+        await("1½ cups flour")
+        ui.onNodeWithText("Fold dough").assertExists()
+        tap("+")
+        await("2¼ cups flour")
+        ui.onNodeWithContentDescription("Favorite Sunday bread").performClick()
+        ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Unfavorite Sunday bread").fetchSemanticsNodes().isNotEmpty() }
+        tap("Edit")
+        ui.onNodeWithText("Recipe title").performTextReplacement("Saturday bread")
+        tap("Save")
+        await("Saturday bread")
+        ui.onNodeWithContentDescription("Back to recipes").performClick()
+        tap("Favorites")
+        tap("Saturday bread")
+        ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
+        tap("Delete")
+        await("Your recipe book")
+    }
 }
