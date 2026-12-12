@@ -15,6 +15,10 @@ Uninstalling deletes the local kitchen.
   within three days. Check off ingredients, close and resume a recipe, then
   review stock changes before marking it cooked. A session with progress
   stays available for 12 hours. Only the final confirmation deducts stock.
+- Open **Cook → Meal plan** or **Add to meal plan** on a recipe. Choose a day,
+  meal slot and portions. Add the week's shortages to Shopping, or cook a
+  planned meal to deduct its scaled ingredients. Mark a meal cooked in the
+  editor to leave stock unchanged.
 - Add purchases with quantities and storage locations. Check off the ones
   you bought, then tap **Put away**. One SQLite transaction moves the checked
   rows into the pantry. Matching names, dates, units and locations combine.

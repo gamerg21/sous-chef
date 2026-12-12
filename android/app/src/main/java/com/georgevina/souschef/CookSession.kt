@@ -12,6 +12,7 @@ data class CookSession(
     val addMissing: Boolean = true,
     val showing: Boolean = true,
     val touchedAt: Long = System.currentTimeMillis(),
+    val mealId: String? = null,
 ) {
     val keep get() = page > 1 || gathered.isNotEmpty()
     fun active(now: Long) = now - touchedAt <= 12 * 60 * 60 * 1000L
@@ -26,13 +27,13 @@ internal fun SQLiteDatabase.createCookTable() {
 }
 
 internal fun KitchenStore.cookSession(now: Long = System.currentTimeMillis()) = readableDatabase.rawQuery(
-    "SELECT recipeId,scale,page,gathered,addMissing,showing,touchedAt FROM cook", null
+    "SELECT recipeId,scale,page,gathered,addMissing,showing,touchedAt,mealId FROM cook", null
 ).use { cursor ->
     if (!cursor.moveToFirst()) return@use null
     val ids = JSONArray(cursor.getString(3))
     CookSession(cursor.getString(0), cursor.getDouble(1), cursor.getInt(2),
         List(ids.length()) { ids.getString(it) }.toSet(), cursor.getInt(4) == 1,
-        cursor.getInt(5) == 1, cursor.getLong(6)).takeIf { it.active(now) }
+        cursor.getInt(5) == 1, cursor.getLong(6), cursor.getString(7)).takeIf { it.active(now) }
 }
 
 internal fun KitchenStore.updateSession(next: CookSession?) {
@@ -43,6 +44,7 @@ internal fun KitchenStore.updateSession(next: CookSession?) {
     writableDatabase.replaceOrThrow("cook", null, ContentValues().apply {
         put("id", 1)
         put("recipeId", next.recipeId)
+        put("mealId", next.mealId)
         put("scale", next.scale)
         put("page", next.page)
         put("gathered", JSONArray(next.gathered).toString())

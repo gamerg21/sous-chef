@@ -42,16 +42,31 @@ internal fun KitchenStore.applyPlan(recipe: Recipe, scale: Double, preview: Cook
     val current = recipes().firstOrNull { it.id == recipe.id }
     if (current != recipe || planner.plan(recipe.ingredients, items(), scale) != preview)
         throw StalePlan()
+    val mealId = if (cook) cookSession()?.takeIf { it.recipeId == recipe.id }?.mealId else null
     if (cook) {
         for ((food, remaining) in preview.deductions) {
             if (remaining <= CookingPlanner.EPS) remove(food)
             else save(food.copy(quantity = remaining.toBigDecimal().stripTrailingZeros()))
         }
-        writableDatabase.delete("cook", "recipeId = ?", arrayOf(recipe.id))
         val now = System.currentTimeMillis()
+        mealId?.let { id ->
+            val meal = meals().find { it.id == id && it.recipeId == recipe.id } ?: throw StalePlan()
+            if (meal.cookedAt != null || meal.scale(recipe) != scale) throw StalePlan()
+            saveMeal(meal.copy(cookedAt = now, updatedAt = now))
+        }
+        writableDatabase.delete("cook", "recipeId = ?", arrayOf(recipe.id))
         saveRecipe(recipe.copy(lastCookedAt = now, updatedAt = now))
     }
-    if (addMissing) addShortages(recipe, preview, placement) else 0
+    when {
+        !addMissing -> 0
+        mealId == null -> addShortages(recipe, preview, placement)
+        else -> {
+            // A weekly shop already covers these amounts, even on non-recipe rows.
+            val gap = MealPlanner.gap(MealPlanner.combine(preview.missing), items(), placement)
+            gap.changes.forEach { save(it) }
+            gap.changes.size
+        }
+    }
 }
 
 internal class StalePlan : SQLException("The kitchen changed. Review the ingredients again.")

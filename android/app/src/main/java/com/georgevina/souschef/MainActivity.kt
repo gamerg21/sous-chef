@@ -64,6 +64,7 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
     val state by kitchen.state.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf(Page.Pantry) }
     var recipeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var planning by rememberSaveable { mutableStateOf(false) }
     var writing by rememberSaveable { mutableStateOf(false) }
     val tabs = rememberSaveableStateHolder()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
@@ -94,6 +95,10 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
         }
         if (recipe != null) {
             RecipeDetail(recipe, state, kitchen, { recipeId = null }, { writing = true })
+            return@MaterialTheme
+        }
+        if (planning && state.placement != null) {
+            WeekPlanner(state, today, kitchen, { planning = false }) { recipeId = it.id }
             return@MaterialTheme
         }
         editing?.let { id ->
@@ -162,7 +167,7 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
                     TextButton(onClick = { kitchen.reload() }) { Text("Reload kitchen") }
                 } else if (page == Page.Cook) {
                     tabs.SaveableStateProvider("cook") {
-                        CookList(state, today, kitchen) { recipeId = it.id }
+                        CookList(state, today, kitchen, { planning = true }) { recipeId = it.id }
                     }
                 } else if (page == Page.Recipes) {
                     tabs.SaveableStateProvider("recipes") {
@@ -246,6 +251,7 @@ private fun FoodRow(item: Food, today: LocalDate, ready: Boolean, edit: () -> Un
             Column(Modifier.weight(1f)) {
                 Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     textDecoration = if (item.checked) TextDecoration.LineThrough else null)
+                if (item.note.isNotBlank()) Text(item.note, style = MaterialTheme.typography.bodySmall)
                 val days = item.expires?.let { ChronoUnit.DAYS.between(today, it) }
                 val expiry = when (days) {
                     null -> ""

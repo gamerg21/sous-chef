@@ -27,6 +27,7 @@ internal fun FoodEditor(
     var name by rememberSaveable { mutableStateOf(original?.name.orEmpty()) }
     var amount by rememberSaveable { mutableStateOf(original?.quantity?.toPlainString() ?: "1") }
     var unit by rememberSaveable { mutableStateOf(original?.unit?.ifBlank { "each" } ?: "each") }
+    var note by rememberSaveable { mutableStateOf(original?.note.orEmpty()) }
     var chosen by rememberSaveable { mutableStateOf(original?.place ?: initialPlace) }
     var expiry by rememberSaveable { mutableStateOf(original?.expires?.toEpochDay()) }
     var deleting by rememberSaveable { mutableStateOf(false) }
@@ -42,7 +43,7 @@ internal fun FoodEditor(
                 Button(enabled = quantity != null && unit.isNotBlank() && name.isNotBlank(),
                     onClick = {
                         save((original ?: Food(name = "", shopping = shopping)).copy(
-                            name = name.trim(), quantity = requireNotNull(quantity), unspecified = false, unit = unit.trim(), place = place, expires = date
+                            name = name.trim(), note = note.trim(), quantity = requireNotNull(quantity), unspecified = false, unit = unit.trim(), place = place, expires = date
                         ))
                     }) { Text("Save") }
             }
@@ -75,11 +76,12 @@ internal fun FoodEditor(
                     }) { Text(if (date == null) "Add expiry date" else "Expires $date") }
                     if (date != null) TextButton(onClick = { expiry = null }) { Text("Clear") }
                 }
+                OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Notes") })
                 if (original != null) {
                     if (!shopping) {
                         OutlinedButton(onClick = { buy(original) }, enabled = name == original.name &&
                             quantity == original.quantity && unit == original.unit && place == original.place &&
-                            date == original.expires, modifier = Modifier.fillMaxWidth()) {
+                            date == original.expires && note == original.note, modifier = Modifier.fillMaxWidth()) {
                             Text("Copy to shopping list")
                         }
                     }

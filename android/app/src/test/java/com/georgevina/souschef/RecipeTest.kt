@@ -23,8 +23,8 @@ class RecipeTest {
             old.execSQL("INSERT INTO food VALUES ('s','Peas','1','bag','Freezer',null,1,1)")
             old.version = 1
         }
-        val food = listOf(Food("p", "Milk", "0.250".toBigDecimal(), "L", Place.Fridge, LocalDate.parse("2030-04-10")),
-            Food("s", "Peas", unit = "bag", place = Place.Freezer, shopping = true, checked = true))
+        val food = listOf(Food("p", "Milk", "0.250".toBigDecimal(), "L", Place.Fridge, LocalDate.parse("2030-04-10"), createdAt = 0),
+            Food("s", "Peas", unit = "bag", place = Place.Freezer, shopping = true, checked = true, createdAt = 0))
         val recipe = Recipe(title = "Bread", ingredients = listOf(Ingredient("Milk", 1.5, "cup", "warm", "Whole milk"),
             Ingredient("Salt")), steps = listOf(RecipeStep("Mix"), RecipeStep("Bake")),
             servings = 5, favorited = true, tags = listOf("Breakfast"), caloriesKcal = 100.0,

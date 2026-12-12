@@ -25,7 +25,7 @@ import java.time.LocalDate
 private data class Suggestion(val recipe: Recipe, val plan: CookingPlan, val soon: List<Food>)
 
 @Composable
-internal fun CookList(state: KitchenState, today: LocalDate, kitchen: Kitchen, open: (Recipe) -> Unit) {
+internal fun CookList(state: KitchenState, today: LocalDate, kitchen: Kitchen, plan: () -> Unit, open: (Recipe) -> Unit) {
     var soonOnly by rememberSaveable { mutableStateOf(false) }
     val ranked = remember(state.recipes, state.items, today) {
         val soon = state.items.filter { !it.shopping && it.expires != null && it.expires <= today.plusDays(3) }
@@ -42,6 +42,12 @@ internal fun CookList(state: KitchenState, today: LocalDate, kitchen: Kitchen, o
         "Almost there" to ranked.filter { it.plan.gaps in 1..2 },
         "Needs a shop" to ranked.filter { it.plan.gaps > 2 })
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            val tonight = MealPlanner.tonight(state.meals, java.time.LocalDateTime.now())
+            val next = state.recipes.find { it.id == tonight?.recipeId }
+            OutlinedButton(plan, Modifier.fillMaxWidth()) { Text("Meal plan") }
+            if (next != null) Text("Today · " + next.title)
+        }
         val session = state.session
         if (session != null) state.recipes.find { it.id == session.recipeId }?.let { recipe ->
             item {
@@ -80,6 +86,11 @@ internal fun RecipeActions(recipe: Recipe, scale: Double, state: KitchenState, k
     val session = state.session
     val resume = session?.recipeId == recipe.id
     val context = LocalContext.current
+    var planning by rememberSaveable { mutableStateOf(false) }
+    if (planning) MealEditor(recipe, LocalDate.now(), null, state, kitchen, { planning = false }) {
+        planning = false
+        Toast.makeText(context, "Meal added for $it", Toast.LENGTH_SHORT).show()
+    }
     var replace by rememberSaveable { mutableStateOf(false) }
     fun start() = kitchen.session(CookSession(recipe.id, scale))
     if (replace) ConfirmRemoval("End the current cook and start ${recipe.title}?", "Start over", { replace = false }) {
@@ -106,6 +117,7 @@ internal fun RecipeActions(recipe: Recipe, scale: Double, state: KitchenState, k
             }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
                 Text(if (resume) "Resume cooking" else "Start cooking")
             }
+            TextButton({ planning = true }, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("Add to meal plan") }
         }
     }
 }

@@ -159,6 +159,7 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
+                if (recipe.ingredients.isEmpty()) RecipeActions(recipe, scale, state, kitchen)
                 if (recipe.steps.isNotEmpty()) SectionTitle("Steps")
                 recipe.steps.forEachIndexed { i, row ->
                     Row {
