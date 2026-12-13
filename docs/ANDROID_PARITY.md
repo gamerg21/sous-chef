@@ -601,9 +601,25 @@ requires a provisioned site and live verification.
   verified simultaneous stock deductions, a lost retry receipt and an
   offline reopen with a simulated owner. Live conflict handling and
   background delivery remain unverified.
-- Sync tests cover iOS-style grocery merging, a lost reply after an atomic
-  delete, database reopen and a failed photo upload before submission. The
-  next sync can incorporate a concurrent owner edit after that failure.
+- [Shopping merges](../android/app/src/main/java/com/georgevina/souschef/CloudSync.kt)
+  follow [ShoppingDuplicates](../ios/SousChef/Cloud/CloudRecordMapping.swift).
+  Android defers cleanup that requires an upload until CloudKit confirms
+  the page. [Tests](../android/app/src/test/java/com/georgevina/souschef/CloudSyncTest.kt)
+  cover check-offs in either creation order, a renamed keeper, a denied
+  write, later edits after a lost receipt and local cleanup without an upload.
+  The [Pixel](../android/app/src/androidTest/java/com/georgevina/souschef/HouseholdTransferTest.kt)
+  received a simulated owner check-off during a tagged delete. After a
+  conflict, a lost retry receipt and a database reopen, Android kept the
+  owner’s checked four litres and note alongside an open one-litre request.
+  The following sync sent no repeat write. A second Pixel check combined
+  101 pairs across two atomic uploads. After a lost reply on the last pair,
+  reopening SQLite and syncing kept the 101 older IDs with the larger
+  amounts and the other shopper’s notes without another upload. A [mobile Chromium test](../scripts/cloudkit-probe/native.browser.test.mjs)
+  verified that Apple’s SDK sent the delete and the unchanged keeper’s
+  tagged timestamp update together and surfaced the simulated conflict.
+  Live iOS races remain unverified.
+  Other tests cover failed photo staging before submission and recovery
+  after an atomic deletion.
 - SQLite schema 5 stores recipe and pantry images by digest within the
   selected kitchen. Android downsamples new images to 1,600 pixels, applies
   orientation and writes JPEG without original metadata. A staged draft

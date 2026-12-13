@@ -102,7 +102,8 @@ internal object CloudMerge {
     // Mirror ShoppingDuplicates on iOS. A second open line for the same
     // normalized food and unit means a duplicate request, not a second lot.
     // Keep the oldest identity, preserving its recipe link and local placement.
-    fun collapseShopping(rows: MutableMap<String, CloudRecord>) {
+    fun collapseShopping(rows: MutableMap<String, CloudRecord>): Map<String, List<CloudRecord>> {
+        val originals = mutableMapOf<String, List<CloudRecord>>()
         val groups = rows.values.filter {
             it.type == CloudType.ShoppingItem && it.number("checked")?.toLong() != 1L
         }.groupBy { normalizeName(it.string("name")) to normalizeName(it.string("unit")) }
@@ -111,6 +112,7 @@ internal object CloudMerge {
             val sorted = group.sortedWith(compareBy<CloudRecord> { it.number("createdAt")?.toLong() ?: 0L }
                 .thenBy { it.id.uppercase() })
             val keep = sorted.first()
+            originals[keep.id] = sorted
             val fields = keep.fields.toMutableMap()
             sorted.mapNotNull { it.number("quantity")?.toDouble() }.maxOrNull()?.let { fields["quantity"] = it }
             for (key in listOf("category", "note")) {
@@ -120,6 +122,7 @@ internal object CloudMerge {
             rows[keep.id] = keep.copy(fields = fields)
             sorted.drop(1).forEach { rows.remove(it.id) }
         }
+        return originals
     }
 
     fun changes(remote: Map<String, CloudRecord>, local: Map<String, CloudRecord>) =
@@ -259,14 +262,63 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         }
     }
 
+    // Keep all open lines until CloudKit accepts the tagged merge. Otherwise
+    // a rejected duplicate delete becomes a user delete on the next fetch,
+    // even when someone else just checked off or renamed that grocery.
+    private data class Plan(
+        val batches: SyncBatches<CloudOperation>,
+        val groceries: Map<String, GroceryMerge>
+    )
+
+    // A large group can exceed SQLite's single-row read limit if every
+    // grocery note is copied to the receipt. Only the keeper needs a merge
+    // base. For every other line, compare a kitchen-scoped version instead.
+    private class GroceryMerge(val keeper: CloudRecord, val others: Map<String, String>) {
+        fun cached() = JSONObject().put("keeper", keeper.cached()).put("others", JSONObject(others))
+
+        companion object {
+            fun read(json: JSONObject): GroceryMerge {
+                val others = json.getJSONObject("others")
+                return GroceryMerge(CloudRecords.fromCache(json.getJSONObject("keeper")),
+                    others.keys().asSequence().associateWith { others.getString(it) })
+            }
+        }
+    }
+
+    // Called in the same transaction as the receipt. A lost reply may be
+    // recovered after more offline edits. Apply only the fields the cook
+    // hasn't since edited, and never discard a changed second request.
+    private fun finishGroceries(groups: Map<String, GroceryMerge>, saved: Map<String, CloudRecord?>) {
+        if (groups.isEmpty()) return
+        val foods = store.items().associateBy { it.id }
+        for ((id, group) in groups) {
+            val keeper = requireNotNull(saved[id])
+            cloudCheck(keeper.type == CloudType.ShoppingItem && group.keeper.id == id)
+            foods[id]?.let { food ->
+                val current = CloudRecords.food(food)
+                val merged = requireNotNull(CloudMerge.reconcile(group.keeper, current, keeper))
+                if (current.fields != merged.fields) apply(merged, food)
+            }
+            for ((other, version) in group.others) {
+                val food = foods[other] ?: continue
+                if (food.shopping && food.foodVersion(store.scopeId) == version) store.remove(food)
+            }
+            database.delete("sync_groups", "action=?", arrayOf("groceries:$id"))
+        }
+    }
+
     // If the process died during a write, use the complete atomic batch to
     // establish whether it landed before merging further offline changes.
     private fun recover(before: MutableMap<String, CloudRecord>, remote: MutableMap<String, CloudRecord>) {
+        val groceries = mutableMapOf<String, GroceryMerge>()
         val attempt = database.rawQuery("SELECT id,operation FROM cloud_attempt", null).use { cursor ->
             buildMap {
                 while (cursor.moveToNext()) {
                     val value = cursor.getString(1)
-                    put(cursor.getString(0), if (value == "delete") null else CloudRecords.fromCache(JSONObject(value)))
+                    val id = cursor.getString(0)
+                    val record = if (value == "delete") null else JSONObject(value)
+                    record?.optJSONObject("openGroceries")?.let { groceries[id] = GroceryMerge.read(it) }
+                    put(id, record?.let(CloudRecords::fromCache))
                 }
             }
         }
@@ -285,6 +337,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             }
         }
         if (landed) {
+            finishGroceries(groceries, attempt)
             for ((id, sent) in attempt) {
                 if (sent == null) {
                     // A confirmed deletion can now be absent from every map
@@ -311,7 +364,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
     private fun reconcile(
         snapshot: Map<String, CloudRecord>,
         restoring: Boolean = false,
-    ): SyncBatches<CloudOperation> = database.transaction {
+    ): Plan = database.transaction {
         val before = baseline().toMutableMap()
         val remote = snapshot.mapValuesTo(linkedMapOf()) { (id, row) -> row.keepKnownDay(before[id]) }
         recover(before, remote)
@@ -339,12 +392,8 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             if (server == null) delete("cloud_base", "id = ?", arrayOf(id))
             else if (server != before[id]) saveBase(server)
         }
-        // Finish merging all devices before choosing keepers. Only the final
-        // projection reaches SQLite and the atomic change-tagged write batch.
-        // A first pull into a pristine cache must not rewrite an existing
-        // household simply because another device has duplicate groceries.
-        if (!restoring && touchedShopping && (before.isNotEmpty() || local.isNotEmpty()))
-            CloudMerge.collapseShopping(result)
+        // Commit the normal field merge now. Duplicate cleanup below stays
+        // provisional until its own page succeeds.
         for (id in ids) {
             val previous = local[id]
             val merged = result[id]
@@ -354,10 +403,36 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             }
         }
         store.refreshCooking(local)
-        val operations = CloudMerge.changes(remote, result)
+        // A first read and a personal restore must leave existing duplicate
+        // groceries alone. A failed page, however, must replan even if the
+        // next snapshot has the same tags. Replace only our own group links.
+        val retry = !restoring && delete("sync_groups", "action LIKE 'groceries:%'", null) > 0
+        val groups = if (!restoring && (touchedShopping || retry) && (before.isNotEmpty() || local.isNotEmpty()))
+            CloudMerge.collapseShopping(result) else emptyMap()
+        val operations = CloudMerge.changes(remote, result).toMutableList()
+        val changing = operations.mapTo(mutableSetOf()) { it.record.id }
+        val staged = mutableMapOf<String, GroceryMerge>()
+        val localOnly = mutableMapOf<String, GroceryMerge>()
+        val groceries = if (groups.isEmpty()) emptyMap() else store.items().associateBy { it.id }
+        for ((id, rows) in groups) {
+            val group = GroceryMerge(rows.first(), rows.drop(1).associate {
+                it.id to groceries.getValue(it.id).foodVersion(store.scopeId)
+            })
+            if (rows.none { it.id in changing }) {
+                localOnly[id] = group
+                continue
+            }
+            // Even an unchanged keeper needs a tag check when deleting
+            // another server row. The wire encoder adds updatedAt, as on iOS.
+            if (id !in changing) operations.add(CloudOperation(remote.getValue(id), "update", emptySet()))
+            staged[id] = group
+            for (row in rows) execSQL("INSERT INTO sync_groups(action,record) VALUES (?,?)",
+                arrayOf("groceries:$id", row.id))
+        }
+        finishGroceries(localOnly, result)
         try {
             val now = System.currentTimeMillis()
-            syncBatches(operations, remote, CLOUD_PAGE_BYTES, { it.record }, { it.kind == "delete" },
+            val batches = syncBatches(operations, remote, CLOUD_PAGE_BYTES, { it.record }, { it.kind == "delete" },
                 photo = { op ->
                     val digest = op.record.fields["photo"] as? String
                     if (digest == null || "photo" !in op.keys) null
@@ -371,6 +446,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
                 maxOf(it.wire(now).toString().toByteArray().size,
                     it.record.wire().toString().toByteArray().size) + 512
             }
+            Plan(batches, staged)
         } catch (_: SyncGroupTooLarge) { throw CloudFailure("BATCH_TOO_LARGE") }
     } ?: throw CheckoutConflict()
 
@@ -397,7 +473,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         downloadPhotos(gateway, remote)
         return database.transaction {
             if (awaitingReceipt() || pending() != 0) return@transaction false
-            val batches = reconcile(remote, restoring = true)
+            val batches = reconcile(remote, restoring = true).batches
             cloudCheck(batches.pages.isEmpty() && pending() == 0, "INVALID_RESPONSE")
             confirm(batches)
             true
@@ -412,10 +488,14 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         while (true) {
             val remote = gateway.snapshot()
             downloadPhotos(gateway, remote)
-            val batches = reconcile(remote)
+            val (batches, groceries) = reconcile(remote)
             try {
                 for (changes in batches.pages) {
-                    send(gateway, changes)
+                    val page = changes.mapNotNull { change ->
+                        val id = change.record.id
+                        groceries[id]?.let { id to it }
+                    }.toMap()
+                    send(gateway, changes, page)
                     sent += changes.size
                 }
             } catch (conflict: CloudWriteConflict) {
@@ -431,7 +511,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         }
     }
 
-    private fun send(gateway: CloudGateway, changes: List<CloudOperation>) {
+    private fun send(gateway: CloudGateway, changes: List<CloudOperation>, groceries: Map<String, GroceryMerge>) {
         val photos = changes.filter { "photo" in it.keys }
             .mapNotNull { it.record.fields["photo"] as? String }.distinct()
         for (key in photos) {
@@ -445,7 +525,10 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             for (operation in changes) {
                 insertOrThrow("cloud_attempt", null, ContentValues().apply {
                     put("id", operation.record.id)
-                    put("operation", if (operation.kind == "delete") "delete" else operation.record.cached().toString())
+                    // Local-only recovery metadata, never part of a CloudKit request.
+                    put("operation", if (operation.kind == "delete") "delete" else operation.record.cached().apply {
+                        groceries[operation.record.id]?.let { put("openGroceries", it.cached()) }
+                    }.toString())
                 })
             }
         }
@@ -469,6 +552,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
                     saveBase(server)
                 }
             }
+            finishGroceries(groceries, saved)
             delete("cloud_attempt", null, null)
         }
     }

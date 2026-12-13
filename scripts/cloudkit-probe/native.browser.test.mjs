@@ -14,6 +14,9 @@ const { chromium, devices } = createRequire(import.meta.url)("playwright");
 test("a conflict through the Apple SDK requires a fresh snapshot and new upload", (t) =>
   transfer(t, "conflict"));
 
+test("a shopping merge guards an unchanged keeper and rereads a concurrent check-off", (t) =>
+  transfer(t, "grocery"));
+
 for (const variant of [
   "invite",
   "invite-open",
@@ -170,6 +173,18 @@ async function transfer(
     recordChangeTag: "v1",
     fields: { checked: { type: "INT64", value: 1 } },
   };
+  function groceries() {
+    const checked = calls.some((call) => call.path === "shared/records/modify");
+    const fields = { name: { type: "STRING", value: "Milk" }, checked: { type: "INT64", value: 0 } };
+    return [
+      {
+        ...change,
+        recordChangeTag: checked ? "checked" : "v1",
+        fields: checked ? { ...fields, ...change.fields } : fields,
+      },
+      { recordName: remove, recordType: "ShoppingItem", recordChangeTag: "v2", fields },
+    ];
+  }
   const image = Buffer.alloc(100001, 97);
   const digest = createHash("sha256").update(image).digest("hex");
   const photo = {
@@ -282,6 +297,28 @@ async function transfer(
             { done: true, success: true },
           ];
   if (nativeInvite) commands.unshift({ invitation: "native_test_link" });
+  if (variant === "grocery") {
+    const [caller, snapshot] = commands;
+    const guard = { ...change, fields: { updatedAt: { type: "TIMESTAMP", value: 1750000000000 } } };
+    commands.splice(
+      0,
+      commands.length,
+      caller,
+      snapshot,
+      caller,
+      {
+        path: "shared/records/modify",
+        body: {
+          atomic: true,
+          zoneID,
+          operations: [operations[1], { operationType: "update", record: guard }],
+        },
+      },
+      caller,
+      snapshot,
+      { done: true, success: true },
+    );
+  }
   if (variant === "conflict") {
     const retry = structuredClone(commands.slice(0, 6));
     retry[5].body.operations[0].record.recordChangeTag = "owner-edit";
@@ -635,6 +672,7 @@ async function transfer(
                 zoneID,
                 moreComing: false,
                 records: [
+                  ...(variant === "grocery" ? groceries() : []),
                   ...(variant === "conflict"
                     ? [{ ...change, recordChangeTag: uploads ? "owner-edit" : "v1" }]
                     : []),
@@ -684,6 +722,20 @@ async function transfer(
           },
         });
       case "shared/records/modify":
+        if (variant === "grocery")
+          return route.fulfill({
+            headers,
+            json: {
+              records: [
+                { recordName: remove, serverErrorCode: "ATOMIC_ERROR" },
+                {
+                  recordName: name,
+                  serverErrorCode: "SERVER_RECORD_CHANGED",
+                  serverRecord: { ...change, zoneID },
+                },
+              ],
+            },
+          });
         if (variant === "conflict" && body.operations[0].record.recordChangeTag === "v1")
           return route.fulfill({
             headers,
@@ -1236,6 +1288,30 @@ async function transfer(
     );
     assert.equal(messages[0].account, "test-guest");
     assert.equal(messages[1].response.userRecordName, "test-guest");
+    if (variant === "grocery") {
+      const writes = calls.filter((call) => call.path === "shared/records/modify");
+      assert.equal(writes.length, 1);
+      const { operations, atomic } = writes[0].body;
+      assert.equal(atomic, true);
+      assert.deepEqual(
+        operations.map((op) => [op.operationType, op.record.recordName, op.record.recordChangeTag]),
+        [
+          ["delete", remove, "v2"],
+          ["update", name, "v1"],
+        ],
+      );
+      assert.deepEqual(operations[1].record.fields, {
+        updatedAt: { type: "TIMESTAMP", value: 1750000000000 },
+      });
+      assert.equal(messages[2].response.zones[0].records[0].fields.checked.value, 0);
+      assert.deepEqual(messages[4], { sequence: 4, error: "WRITE_CONFLICT" });
+      const [checked, open] = messages[6].response.zones[0].records;
+      assert.equal(checked.recordChangeTag, "checked");
+      assert.equal(checked.fields.checked.value, 1);
+      assert.equal(open.recordName, remove);
+      assert.equal(open.fields.checked.value, 0);
+      return;
+    }
     if (variant === "conflict") {
       assert.deepEqual(messages[6], { sequence: 6, error: "WRITE_CONFLICT" });
       assert.equal(messages[8].response.zones[0].records[0].recordChangeTag, "owner-edit");

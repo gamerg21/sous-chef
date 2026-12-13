@@ -1408,6 +1408,10 @@ the phone exchanges test kitchen records with the paired browser.
 After a shopping update from another device, matching unchecked items
 combine by name and unit. The oldest item keeps the largest amount and
 the earliest filled category and note. Checked items stay separate.
+If someone checks off or renames a matching grocery during sync, the
+app compares the entries again. When a merge needs an upload, both
+entries may stay visible until the household confirms the change. If
+a reply was lost, sync again before shopping to refresh the list.
 See the [Mac owner test](../docs/ANDROID_CLOUDKIT_PROBE.md#native-pixel-and-signed-mac-owner-test)
 for what has been verified against development CloudKit.
 

@@ -254,6 +254,137 @@ class HouseholdTransferTest {
         }
     }
 
+    @Test fun duplicateGroceriesCommitByPageAndRecoverTheLastPairOnce() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        val rules = Placement(app.assets)
+        val lines = List(101) { Food(name = "Fixture grocery $it", shopping = true, createdAt = 1) }
+        val duplicates = lines.associate { line ->
+            line.id to line.copy(id = newId(), createdAt = 2, quantity = 3.toBigDecimal(), note = "Family")
+        }
+        val remote = duplicates.values.associate { it.id to CloudRecords.food(it).copy(tag = "v1") }.toMutableMap()
+        var writes = 0
+        var last = ""
+        val gateway = object : CloudGateway {
+            override val key = key
+            override fun snapshot() = remote.toMap()
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                assertEquals(if (++writes == 1) 200 else 2, operations.size)
+                val creates = operations.filter { it.kind == "create" }.map { it.record }
+                val deletes = operations.filter { it.kind == "delete" }.map { it.record }
+                assertEquals(creates.map { duplicates.getValue(it.id).id }.toSet(), deletes.map { it.id }.toSet())
+                deletes.forEach { assertEquals(it, remote.remove(it.id)) }
+                creates.forEach { remote[it.id] = it.copy(tag = "v2") }
+                if (writes == 2) {
+                    last = creates.single().id
+                    throw java.io.IOException("Second page receipt lost")
+                }
+                return remote.toMap()
+            }
+        }
+        try {
+            KitchenStore(app, key).use { db ->
+                lines.forEach(db::save)
+                val sync = CloudSync(db, rules)
+                assertThrows(java.io.IOException::class.java) { sync.sync(gateway) }
+                assertEquals(2, writes)
+                assertTrue(sync.awaitingReceipt())
+                val remaining = db.items()
+                assertEquals(102, remaining.size)
+                assertEquals(100, remaining.count { it.id != last && it.createdAt == 1L && it.note == "Family" })
+                assertEquals("", remaining.single { it.id == last }.note)
+                assertTrue(remaining.any { it.id == duplicates.getValue(last).id })
+            }
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                assertEquals(0, sync.sync(gateway))
+                assertEquals(2, writes)
+                assertFalse(sync.awaitingReceipt())
+                assertEquals(0, sync.pending())
+                val rows = db.items()
+                assertEquals(lines.map { it.id }.toSet(), rows.map { it.id }.toSet())
+                assertTrue(rows.all { it.quantity.toInt() == 3 && it.note == "Family" })
+            }
+        } finally { app.deleteDatabase(key.database) }
+    }
+
+    @Test fun simultaneousCheckOffSurvivesARejectedGroceryMergeAndLostRetryReceipt() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        val rules = Placement(app.assets)
+        val zone = JSONObject().put("zoneName", key.zone).put("ownerRecordName", key.owner)
+        val marker = CloudRecords.food(Food(name = TEST_MARKER)).copy(tag = "marker")
+        val mine = Food(name = "Milk", shopping = true, unit = "l", createdAt = 1, place = Place.Fridge)
+        val other = mine.copy(id = newId(), createdAt = 2, quantity = 4.toBigDecimal(), note = "For cake")
+        val records = mutableMapOf(marker.id to marker, other.id to CloudRecords.food(other).copy(tag = "old"))
+        var writes = 0
+        var reads = 0
+        val transport = object : CloudTransport {
+            override val environment = key.environment
+            override fun request(path: String, body: JSONObject): JSONObject = when (path) {
+                "public/users/caller" -> JSONObject().put("userRecordName", key.account)
+                "shared/changes/zone" -> {
+                    reads++
+                    assertFalse(body.getJSONArray("zones").getJSONObject(0).has("syncToken"))
+                    JSONObject().put("zones", JSONArray().put(JSONObject().put("zoneID", zone)
+                        .put("records", JSONArray(records.values.map { it.wire() })).put("moreComing", false)))
+                }
+                "shared/records/modify" -> {
+                    assertTrue(body.getBoolean("atomic"))
+                    assertFalse(body.toString().contains("openGroceries"))
+                    val ops = body.getJSONArray("operations").let { list -> List(list.length()) { list.getJSONObject(it) } }
+                    val create = ops.single { it.getString("operationType") == "create" }.getJSONObject("record")
+                    assertEquals(mine.id, create.getString("recordName"))
+                    val fields = create.getJSONObject("fields")
+                    when (++writes) {
+                        1 -> {
+                            val deletion = ops.single { it.getString("operationType") == "delete" }.getJSONObject("record")
+                            assertEquals(other.id, deletion.getString("recordName"))
+                            assertEquals("old", deletion.getString("recordChangeTag"))
+                            assertEquals(4, fields.getJSONObject("quantity").getInt("value"))
+                            records[other.id] = CloudRecords.food(other.copy(checked = true)).copy(tag = "checked")
+                            throw CloudFailure("WRITE_CONFLICT")
+                        }
+                        2 -> {
+                            assertEquals(1, ops.size)
+                            assertEquals(1, fields.getJSONObject("quantity").getInt("value"))
+                            assertFalse(fields.has("note"))
+                            records[mine.id] = CloudRecords.food(mine).copy(tag = "new")
+                            throw java.io.IOException("Lost retry receipt")
+                        }
+                        else -> error("Repeated grocery write")
+                    }
+                }
+                else -> error("Unexpected request")
+            }
+        }
+        try {
+            KitchenStore(app, key).use { it.save(mine) }
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                assertThrows(java.io.IOException::class.java) { sync.sync(CloudKitGateway(key, transport)) }
+                assertEquals(2, reads)
+                assertEquals(2, writes)
+                assertTrue(sync.awaitingReceipt())
+            }
+            KitchenStore(app, key).use { db ->
+                val shopping = ShoppingList(db.items())
+                assertEquals(mine, shopping.open.single())
+                assertEquals(other.id, shopping.cart.single().id)
+                assertEquals("For cake", shopping.cart.single().note)
+                assertEquals(4, shopping.cart.single().quantity.toInt())
+                val sync = CloudSync(db, rules)
+                assertEquals(0, sync.sync(CloudKitGateway(key, transport)))
+                assertFalse(sync.awaitingReceipt())
+                assertEquals(0, sync.pending())
+                assertEquals(2, writes)
+                assertEquals(2, ShoppingList(db.items()).all.size)
+            }
+        } finally { app.deleteDatabase(key.database) }
+    }
+
     @Test fun ownerEditDuringStockUploadRebasesOnceThenRecoversLostReplyOffline() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")

@@ -363,6 +363,152 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun checkedGroceryCannotBeDeletedAsADuplicateOnRetry() {
+        val mine = Food(name = "Milk", shopping = true, createdAt = 1)
+        val other = mine.copy(id = newId(), createdAt = 2, quantity = 4.toBigDecimal(), note = "For cake")
+        remote.set(CloudRecords.food(other))
+        val racing = object : CloudGateway by remote {
+            var writes = 0
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                if (++writes == 1) {
+                    assertEquals(setOf("create", "delete"), operations.map { it.kind }.toSet())
+                    remote.set(CloudRecords.food(other.copy(checked = true)))
+                    throw CloudWriteConflict()
+                }
+                return remote.commit(operations)
+            }
+        }
+        KitchenStore(app, key).use { db ->
+            db.save(mine)
+            val sync = CloudSync(db, placement)
+            sync.sync(racing)
+            assertEquals(setOf(mine.id, other.id), remote.rows.keys)
+            assertEquals(mine, db.items().single { it.id == mine.id })
+            assertTrue(db.items().single { it.id == other.id }.checked)
+            assertEquals(0, sync.pending())
+        }
+    }
+
+    @Test fun olderGroceryBecomingCheckedLeavesMyNewerRequestOpen() {
+        val owner = Food(name = "Bread", shopping = true, createdAt = 1)
+        val mine = owner.copy(id = newId(), createdAt = 2, note = "Wholemeal", quantity = 2.toBigDecimal())
+        remote.set(CloudRecords.food(owner))
+        val racing = object : CloudGateway by remote {
+            var writes = 0
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                if (++writes == 1) {
+                    assertEquals("update", operations.single().kind)
+                    remote.set(CloudRecords.food(owner.copy(checked = true)))
+                    throw CloudWriteConflict()
+                }
+                return remote.commit(operations)
+            }
+        }
+        KitchenStore(app, key).use { db ->
+            db.save(mine)
+            CloudSync(db, placement).sync(racing)
+            assertEquals(setOf(owner.id, mine.id), remote.rows.keys)
+            assertEquals(CloudRecords.food(owner.copy(checked = true)).fields, remote.rows.getValue(owner.id).fields)
+            assertEquals(mine, db.items().single { it.id == mine.id })
+        }
+    }
+
+    @Test fun unchangedKeeperIsProtectedWhenTheOwnerRenamesItDuringDeletion() {
+        val old = Food(name = "Bread", shopping = true, createdAt = 1)
+        val duplicate = old.copy(id = newId(), createdAt = 2)
+        val changed = old.copy(name = "Rye")
+        remote.set(CloudRecords.food(old))
+        remote.set(CloudRecords.food(duplicate))
+        val racing = object : CloudGateway by remote {
+            var writes = 0
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                writes++
+                assertEquals(1, writes)
+                assertEquals(duplicate.id, operations.single { it.kind == "delete" }.record.id)
+                val guard = operations.single { it.kind == "update" }
+                assertEquals(remote.rows.getValue(old.id), guard.record)
+                assertEquals(setOf("updatedAt"), guard.wire(10).getJSONObject("record")
+                    .getJSONObject("fields").keys().asSequence().toSet())
+                remote.set(CloudRecords.food(changed))
+                throw CloudWriteConflict()
+            }
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(0, sync.sync(remote))
+            remote.set(CloudRecords.food(duplicate))
+            assertEquals(0, sync.sync(racing))
+            assertEquals(1, racing.writes)
+            assertEquals(setOf("Bread", "Rye"), db.items().map { it.name }.toSet())
+            assertEquals(0, sync.pending())
+        }
+    }
+
+    @Test fun rejectedGroceryMergeReplansEvenWithoutAnotherServerEdit() {
+        val old = Food(name = "Tea", shopping = true, createdAt = 1)
+        val extra = old.copy(id = newId(), createdAt = 2, note = "Green")
+        remote.set(CloudRecords.food(extra))
+        val denied = object : CloudGateway by remote {
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> =
+                throw CloudFailure("WRITE_DENIED")
+        }
+        KitchenStore(app, key).use { db ->
+            db.save(old)
+            val sync = CloudSync(db, placement)
+            assertEquals("WRITE_DENIED", assertThrows(CloudFailure::class.java) { sync.sync(denied) }.code)
+            assertEquals(setOf(old.id, extra.id), db.items().map { it.id }.toSet())
+            assertFalse(sync.awaitingReceipt())
+            assertEquals("create", sync.pendingOperations().single().kind)
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(2, sync.sync(remote))
+            assertEquals(old.copy(note = "Green"), db.items().single())
+            assertEquals(0, sync.sync(remote))
+            assertEquals(1, remote.requests)
+        }
+    }
+
+    @Test fun lostReceiptKeepsAnOfflineCheckAndLaterKeeperEditAcrossReopen() {
+        val old = Food(name = "Rice", shopping = true, createdAt = 1)
+        val extra = old.copy(id = newId(), createdAt = 2, quantity = 3.toBigDecimal(), note = "Long grain")
+        remote.set(CloudRecords.food(old))
+        remote.interrupted = true
+        KitchenStore(app, key).use { db ->
+            db.save(extra)
+            val sync = CloudSync(db, placement)
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            assertTrue(sync.awaitingReceipt())
+            assertEquals(2, db.items().size)
+            db.save(db.items().single { it.id == old.id }.copy(note = "New note"))
+            db.save(extra.copy(checked = true))
+        }
+        remote.interrupted = false
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(2, sync.sync(remote))
+            assertFalse(sync.awaitingReceipt())
+            val items = db.items().associateBy { it.id }
+            assertEquals(old.copy(quantity = 3.toBigDecimal(), note = "New note"), items.getValue(old.id))
+            assertEquals(extra.copy(checked = true), items.getValue(extra.id))
+            assertEquals(0, sync.sync(remote))
+            assertEquals(2, remote.requests)
+        }
+    }
+
+    @Test fun alreadyRequestedQuantityCanBeCombinedLocallyWithoutWritingTheHousehold() {
+        val owner = Food(name = "Limes", shopping = true, createdAt = 1, quantity = 4.toBigDecimal())
+        remote.set(CloudRecords.food(owner))
+        KitchenStore(app, key).use { db ->
+            db.save(owner.copy(id = newId(), createdAt = 2, quantity = 2.toBigDecimal()))
+            val sync = CloudSync(db, placement)
+            assertEquals(0, sync.sync(remote))
+            assertEquals(owner, db.items().single())
+            assertEquals(0, remote.requests)
+            assertEquals(0, sync.pending())
+        }
+    }
+
     @Test fun acknowledgedDeleteMissingFromBothSidesLeavesNoPendingWorkOnReopen() {
         remote.set(CloudRecords.food(food))
         KitchenStore(app, key).use { db ->

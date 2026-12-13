@@ -549,6 +549,25 @@ On a shopping update the app combines duplicate open rows using the same
 name, unit, oldest identity, largest quantity and first filled metadata
 rules as iOS. Checked items stay separate.
 
+A duplicate merge that requires an upload stays provisional. SQLite
+keeps each entry until the household confirms the atomic page. A deletion
+and its surviving entry share a batch. Even a surviving entry with no
+changed fields receives a tagged timestamp update if the batch deletes a
+household row. That prevents a concurrent check-off or rename from being
+ignored. The first read into an empty cache and a personal restore still
+preserve pre-existing duplicates. A smaller local request already covered
+by a remote entry can be combined without writing to the household.
+
+A rejected merge leaves the original requests available for a fresh
+comparison. The existing `sync_groups` table retains the related IDs for
+another attempt, including after process restart. For an uncertain write,
+the keeper’s `cloud_attempt` entry includes its original fields and a
+version hash for each other grocery in that merge. This metadata stays
+in the phone’s journal. Recovery applies a confirmed merge in the same
+transaction as its receipt, preserves later edits and removes only
+unchanged duplicates. Ordinary receipts from earlier builds still decode.
+No schema migration or CloudKit record change is required for the journal.
+
 Cooking records the affected pantry IDs in the same SQLite transaction
 as the meal, shopping changes and dated outcomes. Empty lots disappear
 offline. For a matching ID, creation time, normalized name and unit, the
