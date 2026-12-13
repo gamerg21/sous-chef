@@ -27,6 +27,7 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: 
     val scope = listOf(state.selected, server.host, server.email, server.selected?.id)
     var sync by remember(scope) { mutableStateOf(false) }
     var disconnect by remember(scope) { mutableStateOf(false) }
+    var background by remember(scope, server.automatic) { mutableStateOf(false) }
     var enable by remember(scope) { mutableStateOf(false) }
     val ready = server.loaded && !state.busy && !server.syncing && server.importReview == null
     val controls = ready && !state.error && state.serverCook == ServerCookState.None
@@ -57,9 +58,18 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: 
                     Text("Sync automatically", Modifier.weight(1f))
                     Switch(server.automatic, onCheckedChange = null, enabled = canSwitch)
                 }
+                if (server.automatic && server.host.startsWith("https://")) {
+                    Row(Modifier.fillMaxWidth().toggleable(server.background, enabled = canSwitch, role = Role.Switch) { on ->
+                        if (on) background = true else send(ServerCommand.Automatic(home.id, true))
+                    }, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("Sync in background", Modifier.weight(1f))
+                        Switch(server.background, onCheckedChange = null, enabled = canSwitch)
+                    }
+                }
                 Text(when {
                     state.amountPending -> "Pull down or refresh to check household amounts without sending your edits."
                     state.session?.showing == false -> "While cooking is paused, pull down to download changes. Sync now also sends your edits and deletions."
+                    server.background -> "Syncs after edits and periodically while you’re away. Pull down to sync now."
                     server.automatic -> "Syncs when you open this kitchen and after edits. Pull down to sync now."
                     else -> "Pull down or refresh to download changes. Sync now also sends your edits and deletions."
                 }, style = MaterialTheme.typography.bodyMedium)
@@ -89,6 +99,14 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: 
                 Text("Turn on sync")
             }
         }, dismissButton = { TextButton({ enable = false }) { Text("Cancel") } })
+    if (background && server.automatic && server.selected != null && server.host?.startsWith("https://") == true)
+        AlertDialog(onDismissRequest = { background = false },
+            title = { Text("Sync ${server.selected.name} in the background?") },
+            text = { Text("While this kitchen is selected, download changes and send offline edits, photos and deletions even when Sous Chef is closed. Other members will see your changes. This can use mobile data. Android controls when sync runs.") },
+            confirmButton = {
+                TextButton({ background = false; send(ServerCommand.Automatic(server.selected.id, true, background = true)) },
+                    enabled = canSwitch) { Text("Allow background sync") }
+            }, dismissButton = { TextButton({ background = false }) { Text("Cancel") } })
     if (sync && server.selected != null) AlertDialog(onDismissRequest = { sync = false },
         title = { Text("Sync with ${server.selected.name}?") },
         text = { Text("Send offline changes, including photos and deletions, to this shared kitchen and download the latest changes. Other members can see each batch as it arrives, even if a later batch fails.") },

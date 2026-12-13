@@ -112,6 +112,27 @@ class CompanionServerTest {
         assertNull(vault.load())
     }
 
+    @Test fun existingAutomaticConsentNeverGrantsBackgroundAccess() {
+        val secret = KeyGenerator.getInstance("AES").generateKey()
+        val file = EncryptedAccountFile(app, "fixture-${newId()}") { secret }
+        val vault = ServerVault(file)
+        val kitchen = session.key(main).database
+        val legacy = JSONObject().put("base", session.base.toString()).put("email", session.email)
+            .put("token", session.token).put("automatic", org.json.JSONArray().put(kitchen))
+        file.write(legacy)
+        assertEquals(setOf(kitchen), vault.load()!!.automatic)
+        assertTrue(vault.load()!!.background.isEmpty())
+        val key = session.key(other).database
+        assertThrows(IllegalArgumentException::class.java) {
+            ServerSession(session.base, session.email, session.token, setOf(kitchen), background = setOf(key))
+        }
+        val local = serverAddress("http://nas.lan")!!
+        assertThrows(IllegalArgumentException::class.java) {
+            ServerSession(local, session.email, session.token, setOf(kitchen), local.toString(), setOf(kitchen))
+        }
+        vault.clear()
+    }
+
     @Test fun scopedSelectionSurvivesReopenAndKeepsWidgetsAndUndoSeparated() {
         val key = session.key(main)
         assertNotEquals(key, session.key(other))

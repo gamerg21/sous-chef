@@ -254,8 +254,9 @@ class Kitchen internal constructor(
     private val companionServer: CompanionServer,
     private val effects: KitchenEffects = KitchenEffects(application),
     initialSource: KitchenSource? = runCatching { KitchenSelection(application).current() }.getOrNull(),
+    private val manageJobs: Boolean = false,
 ) : AndroidViewModel(application) {
-    constructor(application: Application) : this(application, CompanionServer(application))
+    constructor(application: Application) : this(application, CompanionServer(application), manageJobs = true)
 
     internal val requestedTimer = androidx.compose.runtime.mutableStateOf<TimerTarget?>(null)
     internal val invitation = androidx.compose.runtime.mutableStateOf<KitchenInvitation?>(null)
@@ -317,7 +318,8 @@ class Kitchen internal constructor(
 
     init {
         viewModelScope.launch(Dispatchers.IO) { effects.shortcuts() }
-        change {
+        val previous = if (manageJobs) ServerJobs.attach(this) else null
+        change(waitFor = previous) {
             // Only restore a session with meaningful progress. A completed
             // pantry update must never become another editable cook on launch.
             if (cookSession()?.keep != true) updateSession(null)
@@ -861,6 +863,7 @@ class Kitchen internal constructor(
 
     private fun change(onSuccess: () -> Unit = {}, sessionOnly: Boolean = false,
                        onFailure: (() -> Unit)? = null, staleMessage: String? = null,
+                       waitFor: kotlinx.coroutines.Job? = null,
                        operation: KitchenStore.() -> Unit) {
         val before = mutable.value
         if (before.busy) return
@@ -868,6 +871,7 @@ class Kitchen internal constructor(
         viewModelScope.launch {
             var stale = false
             try {
+                waitFor?.join()
                 mutable.value = withContext(Dispatchers.IO) {
                     val rules = before.placement ?: Placement(getApplication<Application>().assets)
                     try {
@@ -951,9 +955,24 @@ class Kitchen internal constructor(
     internal val serverStatus = androidx.compose.runtime.mutableStateOf(ServerStatus())
 
     internal val mealEditorOpen = androidx.compose.runtime.mutableStateOf(false)
-    internal val autoSync = ServerAutoSync(viewModelScope, exchange = ::syncInForeground)
+    internal val autoSync = ServerAutoSync(viewModelScope) { syncAutomatically(it) }
+    internal var syncScreen: String? = null
+    private var stopped = false
 
-    private suspend fun syncInForeground(key: String): ServerAutoSync.Result {
+    internal fun setStopped(value: Boolean) {
+        stopped = value
+        if (value && manageJobs && serverStatus.value.background)
+            ServerJobs.schedule(getApplication(), enabled = true, leaving = true)
+    }
+
+    internal suspend fun syncWhileAway(): Boolean {
+        val key = mutable.value.selected
+        if (!stopped || syncScreen != key || !serverStatus.value.background || mutable.value.checkoutPending ||
+            mutable.value.serverCook != ServerCookState.None) return false
+        return syncAutomatically(key, background = true) != ServerAutoSync.Result.Done
+    }
+
+    private suspend fun syncAutomatically(key: String, background: Boolean = false): ServerAutoSync.Result {
         val before = mutable.value
         val status = serverStatus.value
         if (!status.automatic || before.amountPending || key != store.scopeId || store.source !is ServerKey)
@@ -963,22 +982,27 @@ class Kitchen internal constructor(
         serverStatus.value = status.copy(syncing = true, message = null, needsAttention = false)
         try {
             val result = withContext(Dispatchers.IO) {
-                companionServer.automatic(store, rules) { apply ->
+                companionServer.automatic(store, rules, background) { apply ->
                     // Only the local publish step needs the kitchen writer.
                     // A draft or a cook opened during download takes priority.
                     withContext(Dispatchers.Main.immediate) {
                         val current = mutable.value
-                        if (mealEditorOpen.value || !autoSync.active(key) || !current.canSyncServer(key)) throw ServerDeferred()
-                        mutable.value = current.copy(busy = true)
-                        try {
-                            mutable.value = withContext(Dispatchers.IO) {
-                                apply()
-                                load(store, rules)
+                        val allowed = autoSync.active(key) || background && stopped && syncScreen == key
+                        if (mealEditorOpen.value || !allowed || !current.canSyncServer(key)) throw ServerDeferred()
+                        // Finish a started local transaction and publish the matching
+                        // state even if Android stops the job during the commit.
+                        withContext(kotlinx.coroutines.NonCancellable) {
+                            mutable.value = current.copy(busy = true)
+                            try {
+                                mutable.value = withContext(Dispatchers.IO) {
+                                    apply()
+                                    load(store, rules)
+                                }
+                            } finally {
+                                if (mutable.value.busy) mutable.value = current
                             }
-                        } finally {
-                            if (mutable.value.busy) mutable.value = current
+                            refreshExpiry()
                         }
-                        refreshExpiry()
                     }
                 }
             }
@@ -993,6 +1017,7 @@ class Kitchen internal constructor(
             val restored = if (e is ServerSessionEnded) withContext(Dispatchers.IO) {
                 companionServer.restore(store)
             } else status
+            if (manageJobs && e is ServerSessionEnded) ServerJobs.schedule(getApplication(), false)
             val retry = e is java.io.IOException && e !is ServerIssue && e !is ServerSessionEnded
             serverStatus.value = restored.copy(needsAttention = true, message = serverError(e) +
                 if (retry) " Will retry while the kitchen is open." else "")
@@ -1076,6 +1101,12 @@ class Kitchen internal constructor(
                 serverStatus.value = restored.copy(message = serverError(error), needsAttention = true)
             } finally {
                 mutable.value = after
+            }
+            if (manageJobs) {
+                val current = serverStatus.value
+                if (!ServerJobs.schedule(getApplication(), current.background, stopped) && current.background)
+                    serverStatus.value = current.copy(needsAttention = true,
+                        message = "Android couldn’t schedule background sync. Reopen this kitchen to try again.")
             }
             if (command != ServerCommand.Restore) {
                 refreshExpiry()
@@ -1489,6 +1520,6 @@ class Kitchen internal constructor(
         preparedExport?.close()
         discardBackup()
         connection?.close()
-        store.close()
+        if (manageJobs) ServerJobs.detach(this) { store.close() } else store.close()
     }
 }

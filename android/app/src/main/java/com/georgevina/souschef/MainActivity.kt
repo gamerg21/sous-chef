@@ -98,6 +98,16 @@ class MainActivity : ComponentActivity() {
         receive(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        kitchen.setStopped(false)
+    }
+
+    override fun onStop() {
+        kitchen.setStopped(!isChangingConfigurations)
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -262,6 +272,10 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         }
         if (server.automatic && server.importReview == null && !kitchen.mealEditorOpen.value && editing == null && !writing && !reviewing && assistant == null &&
             importing == null && state.sharedRecipe == null && state.session?.keep != true && !state.error) {
+            DisposableEffect(kitchen, state.selected) {
+                kitchen.syncScreen = state.selected
+                onDispose { kitchen.syncScreen = null }
+            }
             ServerSyncLifecycle(state.selected, kitchen.autoSync)
         }
     }

@@ -34,7 +34,9 @@ function proxy(req, res) {
     for (const cookie of response.headers["set-cookie"] ?? []) {
       if (/^sous_chef_session=.+;.*; *Secure/i.test(cookie)) secureCookies++;
     }
-    res.writeHead(response.statusCode, response.headers);
+    // The ADB reverse tunnel can leave a pooled socket half-open after
+    // Node's keep-alive timeout while Android defers a scheduled job.
+    res.writeHead(response.statusCode, { ...response.headers, connection: "close" });
     response.pipe(res);
   });
   upstream.on("error", () => res.writeHead(502).end());

@@ -17,7 +17,7 @@ requires a provisioned site and live verification.
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, removal review across household edits, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts and review of competing offline purchases | Live iOS and Android checkouts, live model and physical folding layout checks |
 | Community | Branded recipe links, guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email and Apple sign-in, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Site association for direct taps, TalkBack review, Apple Services ID setup and real Chrome return, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with a header shortcut, pull-down review, per-kitchen confirmation times, isolated offline caches and batched uploads, field merges, amount and unit review, and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
-| Companion server | [HTTPS and confirmed local HTTP](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, amount and unit review, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Home Wi-Fi connections and public certificate chains. Public HTTP stays blocked. |
+| Companion server | [HTTPS and confirmed local HTTP](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, separate opt-in HTTPS background sync, pull-to-refresh, offline edits, field merge, amount and unit review, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Overnight delivery, reboot recovery, home Wi-Fi connections and public certificate chains. Public HTTP stays blocked. |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
 | Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders with recipe and pantry actions, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera and exact alarm checks, launcher placement, lock screen delivery, silent mode behavior and background household refresh |
 
@@ -413,6 +413,27 @@ requires a provisioned site and live verification.
   Returning to the first kitchen restored its setting and stock.
   Production TLS and owner or guest iCloud interoperability
   are separate checks.
+
+- [Background companion sync](../android/app/src/main/java/com/georgevina/souschef/ServerSyncJob.kt)
+  is an Android option for HTTPS kitchens. iOS checks the companion on
+  activation and schedules edits after 1.5 seconds. Android cancels
+  foreground starts on pause and requests a connected job on stop only
+  with additional consent. A persisted 30-minute job can catch later
+  updates. The system can defer both jobs. Neither job contains credentials,
+  household identifiers or records. The stopped app reuses its active model.
+  Without a model, the worker opens only the existing selected server
+  database with encrypted consent and checks membership again. Opening
+  the app cancels that worker and waits for its writer to finish before
+  loading the kitchen. iCloud continues to use the foreground browser flow.
+  The [Pixel HTTPS test](../android/app/src/androidTest/java/com/georgevina/souschef/ServerBackgroundDeviceTest.kt)
+  ran in a separate installation against a temporary server. It checked
+  foreground-only consent and a second private kitchen, uploaded rice and
+  downloaded apples without an activity, then saved a note in MainActivity
+  and stopped it before the foreground delay. The owner saw the note while
+  the activity was stopped. Disabling background sync removed both jobs.
+  After the owner removed the guest, beans stayed offline. This test
+  covers Android job dispatch with an active network. It does not measure
+  delivery after process death, a reboot or an overnight idle period.
 
 - The [local import](../android/README.md#import-a-local-kitchen) uses
   iOS’s one-to-one matching rules for stock, recipes, shopping and meals.

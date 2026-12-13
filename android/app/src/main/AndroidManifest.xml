@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
@@ -15,6 +16,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules" android:label="Sous Chef"
         android:icon="@drawable/sous_chef" android:theme="@style/Theme.SousChef"
         android:supportsRtl="true">
+        <service android:name=".ServerSyncJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
         <!-- Chrome must bind across packages. This AndroidX service only relays to the caller-supplied session callback. -->
         <service android:name="androidx.browser.customtabs.PostMessageService" android:enabled="${cloudTabEnabled}" android:exported="true"/>
         <provider android:name=".RecipeBackupProvider"

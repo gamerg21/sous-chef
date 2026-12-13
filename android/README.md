@@ -656,7 +656,21 @@ sync waits and pulling down requests a download. You can still choose
 switching server kitchens. The automatic setting is saved with
 the encrypted server session for each kitchen. Switching kitchens pauses
 the previous one. Disconnecting or session expiry clears the choices.
-There is no scheduled background upload while the app is closed.
+
+**Sync in background** needs a separate confirmation after you enable
+automatic sync on an HTTPS kitchen. Existing sessions stay foreground-only.
+Leaving the app requests a sync. Android also schedules a network-connected
+check about every 30 minutes and may delay it. This can use mobile data.
+The job uses the currently selected server kitchen and its existing encrypted
+session. It checks membership before sending changes, including photos and
+deletions. Paused cooks, shared recipe reviews and unresolved checkout or
+amount reviews defer background sync. Check Settings after reconnecting if
+changes haven’t arrived.
+
+Turn off **Sync in background** to keep automatic sync while the app is
+open. Turning off automatic sync also removes background consent for that
+kitchen. Local HTTP servers continue to sync only in the foreground.
+Local kitchens and iCloud households never use these jobs.
 
 Two-way sync requires the server with `companion:capabilities` version 1.
 Older servers still support downloads. Configure `APP_URL` with the origin
@@ -910,14 +924,18 @@ node fixtures/companion-https.mjs "$certs" &
 fixture=$!
 ```
 
-Wait for `Disposable HTTPS fixture ready`. If installation or forwarding
-fails, stop and clean up only the packages and ports created by this run.
+Wait for `Disposable HTTPS fixture ready`. The background test uses the
+separate test package’s actual session vault and kitchen selection. Use
+a fresh installation. It waits for Android to run each job on an available
+network, so battery restrictions or scheduling delays can cause a timeout.
+If installation or forwarding fails, stop and clean up only the packages
+and ports created by this run.
 
 ```sh
 adb reverse --no-rebind tcp:18065 tcp:18065
 adb reverse --no-rebind tcp:18066 tcp:18066
 adb shell am instrument -w -e disposableServer true -e disposableTls true \
-  -e class com.georgevina.souschef.CompanionServerDeviceTest \
+  -e class com.georgevina.souschef.ServerBackgroundDeviceTest,com.georgevina.souschef.CompanionServerDeviceTest \
   com.georgevina.souschef.companioncheck.test/androidx.test.runner.AndroidJUnitRunner
 adb reverse --remove tcp:18065
 adb reverse --remove tcp:18066

@@ -3,6 +3,8 @@ package com.georgevina.souschef
 import android.database.sqlite.SQLiteDatabase
 import androidx.core.database.sqlite.transaction
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -41,6 +43,7 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
             // network is busy, including a cook that touches several tables.
             val batches = uploads(store, capabilities, rules, publish)
             for (changes in batches.pages) {
+                currentCoroutineContext().ensureActive()
                 val request = prepare(store, changes)
                 finish(store, request, false, rules, publish = publish)
             }
@@ -252,6 +255,7 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
                                refreshOnly: Boolean = false, publish: ServerPublish) {
         require(request.getString("householdId") == home.id)
         if (settle) request.put("settle", true)
+        currentCoroutineContext().ensureActive()
         val reply = api.commit(request)
         val ops = request.getJSONArray("changes")
         val results = reply.getJSONArray("results")

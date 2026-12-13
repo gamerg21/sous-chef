@@ -9,6 +9,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import org.json.JSONObject
 import org.json.JSONArray
@@ -98,10 +99,60 @@ class ServerSyncFlowTest {
             assertEquals(400, api.amount)
             assertEquals(400, kitchen.state.value.items.single().quantity.toInt())
             assertFalse(kitchen.serverStatus.value.needsAttention)
+
+            ui.runOnIdle { kitchen.server(ServerCommand.Automatic(home.id, true, background = true)) }
+            waitFor { kitchen.serverStatus.value.background && !kitchen.state.value.busy }
+            ui.runOnIdle { kitchen.save(kitchen.state.value.items.single().copy(quantity = 325.toBigDecimal())) }
+            waitFor { kitchen.state.value.items.single().quantity.toInt() == 325 }
+            ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            ui.runOnIdle { kitchen.setStopped(true) }
+            assertFalse(kitchen.autoSync.active(key.database))
+            val pass = ui.runOnIdle {
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { kitchen.syncWhileAway() }
+            }
+            waitFor { pass.isCompleted }
+            assertFalse(pass.isCancelled)
+            assertEquals(listOf(-50, -50, -75), received.toList())
+            assertEquals(325, api.amount)
+            assertEquals(325, kitchen.state.value.items.single().quantity.toInt())
+            assertFalse(kitchen.serverStatus.value.needsAttention)
         } finally {
             hold.countDown()
             ui.runOnIdle { vm.clear() }
         }
+    }
+
+    @Test fun backgroundNeedsSeparateConsentAndEncryptedTransport() {
+        val home = ServerHome("first", "Test kitchen", "owner", true)
+        val state = KitchenState(selected = "server-" + "a".repeat(64) + ".db", serverName = home.name)
+        var status by mutableStateOf(ServerStatus(true, "https://example.org", "cook@example.org", home))
+        val sent = mutableListOf<ServerCommand.Automatic>()
+        ui.setContent {
+            MaterialTheme {
+                ServerSettings(state, status) { command ->
+                    val change = command as ServerCommand.Automatic
+                    sent.add(change)
+                    status = status.copy(automatic = change.enabled, background = change.background)
+                }
+            }
+        }
+        fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
+        val toggle = "Sync in background"
+        ui.onNodeWithText(toggle).assertDoesNotExist()
+        ui.runOnIdle { status = status.copy(automatic = true) }
+        tap(toggle)
+        ui.onNodeWithText("Cancel").performClick()
+        ui.runOnIdle { assertTrue(sent.isEmpty()) }
+        tap(toggle)
+        ui.onNodeWithText("Allow background sync").performClick()
+        ui.runOnIdle { assertTrue(sent.single().background) }
+        tap(toggle)
+        ui.runOnIdle {
+            assertTrue(status.automatic)
+            assertFalse(status.background)
+            status = status.copy(host = "http://kitchen.lan")
+        }
+        ui.onNodeWithText(toggle).assertDoesNotExist()
     }
 
     @Test fun automaticNeedsConfirmationAndStopsOnPauseOrDisable() = runTest {

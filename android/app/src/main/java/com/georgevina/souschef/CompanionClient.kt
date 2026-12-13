@@ -1,6 +1,8 @@
 package com.georgevina.souschef
 
 import java.io.IOException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import okhttp3.Cookie
@@ -32,7 +34,8 @@ internal fun serverAddress(address: String): HttpUrl? {
 // Deliberately not a data class. Never include a session cookie in a UI
 // state, saved-state Bundle, log message or database filename.
 internal class ServerSession(val base: HttpUrl, val email: String, val token: String,
-                             val automatic: Set<String> = emptySet(), val confirmedHttp: String? = null) {
+                             val automatic: Set<String> = emptySet(), val confirmedHttp: String? = null,
+                             val background: Set<String> = emptySet()) {
     init {
         require(serverAddress(base.toString()) == base)
         require(confirmedHttp == if (base.isHttps) null else base.toString())
@@ -40,6 +43,7 @@ internal class ServerSession(val base: HttpUrl, val email: String, val token: St
         require(validCommunityEmail(email))
         require(automatic.size <= 500)
         automatic.forEach { ServerKey(it) }
+        require(background.isEmpty() || base.isHttps && automatic.containsAll(background))
     }
 
     fun key(home: ServerHome) = serverKey(base.toString(), email, home)
@@ -57,11 +61,13 @@ internal class ServerVault(private val file: EncryptedAccountFile) {
         if (!base.isHttps && approved != base.toString()) return@let null
         ServerSession(base, it.required("email", 320), it.required("token"),
             it.optJSONArray("automatic")?.let { keys -> List(keys.length()) { index -> keys.getString(index) }.toSet() }.orEmpty(),
-            approved)
+            approved,
+            it.optJSONArray("background")?.let { keys -> List(keys.length()) { index -> keys.getString(index) }.toSet() }.orEmpty())
     }
     @Synchronized fun save(session: ServerSession) {
         file.write(JSONObject().put("base", session.base.toString()).put("email", session.email).put("token", session.token)
-            .put("confirmedHttp", session.confirmedHttp).put("automatic", JSONArray(session.automatic)))
+            .put("confirmedHttp", session.confirmedHttp).put("automatic", JSONArray(session.automatic))
+            .put("background", JSONArray(session.background)))
     }
     @Synchronized fun clear() = file.clear()
     @Synchronized fun clearIfCurrent(session: ServerSession) {
@@ -87,8 +93,14 @@ internal interface ServerWriter : ServerReader {
     fun absent(home: ServerHome, records: JSONArray): Set<String>
 }
 
-internal class CompanionClient(override val session: ServerSession) : ServerWriter {
-    private val http by lazy { transport.forServer(session.base, session.confirmedHttp) }
+internal class CompanionClient(override val session: ServerSession, private val job: Job? = null) : ServerWriter {
+    private val http by lazy {
+        val client = transport.forServer(session.base, session.confirmedHttp)
+        if (job == null) client else client.newBuilder().addInterceptor { chain ->
+            job.ensureActive()
+            chain.proceed(chain.request())
+        }.callTimeout(10, TimeUnit.SECONDS).build()
+    }
     private val ideaHttp by lazy {
         http.newBuilder().readTimeout(55, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build()
     }
