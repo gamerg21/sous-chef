@@ -234,7 +234,9 @@ export async function exchange(
     )
       throw new Error("UNEXPECTED_ZONE");
   }
-  const photos = photoBridge();
+  let photos = photoBridge();
+  let conflicts = 0;
+  let retryToken;
   async function projectAll(rows) {
     const projected = [];
     for (const row of rows) {
@@ -509,6 +511,10 @@ export async function exchange(
       if (body.zones?.length !== 1 || complete) throw new Error("INVALID_REQUEST");
       const request = body.zones[0];
       verify(request.zoneID);
+      if (conflicts) {
+        if (conflicts > 1 || request.syncToken !== retryToken) throw new Error("INVALID_REQUEST");
+        await checkCaller();
+      }
       let page;
       if (removing) {
         if (request.syncToken !== finalToken) throw new Error("INVALID_REQUEST");
@@ -557,6 +563,12 @@ export async function exchange(
       });
       if (records.some((r) => !r.deleted && r.recordType === "PantryItem" && r.fields.name?.value === marker))
         marked = true;
+      if (conflicts) {
+        await checkCaller();
+        if (page.moreComing && (!page.syncToken || typeof page.syncToken !== "string"))
+          throw new Error("INCOMPLETE_SNAPSHOT");
+        retryToken = page.syncToken;
+      }
       complete = page.moreComing === false;
       const people =
         !personal && !creating && !removing && complete && marked && body.includePeople === true
@@ -601,12 +613,31 @@ export async function exchange(
     }
     let result;
     try {
-      result = check(await batch.commit());
+      result = await batch.commit();
     } catch (error) {
-      if ((error.serverErrorCode || error.ckErrorCode) === "PERMISSION_FAILURE")
-        throw new Error("WRITE_DENIED");
-      throw error;
+      if (!error?.serverErrorCode && !error?.ckErrorCode) throw error;
+      result = { errors: [error] };
     }
+    // CloudKit can report an atomic failure on the siblings before the
+    // conflicting row. Never grant a retry for a partial or uncertain write.
+    const failures = result.errors?.length ? result.errors : result.serverErrorCode ? [result] : [];
+    if (failures.length && result.records?.length) throw new Error("UNCONFIRMED_WRITE");
+    if (failures.length) {
+      const codes = failures.map((e) => e.serverErrorCode || e.ckErrorCode);
+      const changed = (code) => code === "CONFLICT" || code === "SERVER_RECORD_CHANGED";
+      if (codes.some(changed) && codes.every((code) => changed(code) || code === "ATOMIC_ERROR")) {
+        // A new read must start at the beginning of the same zone. Drop
+        // staging, signed photo URLs and the development marker together.
+        conflicts++;
+        complete = false;
+        marked = production;
+        retryToken = undefined;
+        photos = photoBridge();
+        throw new Error("WRITE_CONFLICT");
+      }
+      if (codes.includes("PERMISSION_FAILURE")) throw new Error("WRITE_DENIED");
+    }
+    check(result);
     photos.finishBatch();
     return { records: await projectAll(result.records) };
   }

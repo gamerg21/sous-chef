@@ -595,6 +595,97 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun secondConflictStopsWithLatestMergeAndPreservesTheDeltaOnReopen() {
+        remote.set(CloudRecords.food(food))
+        var attempts = 0
+        val racing = object : CloudGateway by remote {
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                val item = operations.single().record
+                assertEquals(remote.rows.getValue(item.id).tag, item.tag)
+                assertEquals(if (attempts == 0) 8 else 5, item.number("quantity")!!.toInt())
+                remote.set(CloudRecords.food(food.copy(quantity = (if (++attempts == 1) 7 else 6).toBigDecimal(),
+                    note = "Owner $attempts")))
+                throw CloudWriteConflict()
+            }
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.save(food.copy(quantity = 8.toBigDecimal()))
+            assertThrows(CloudWriteConflict::class.java) { sync.sync(racing) }
+            assertEquals(2, attempts)
+            assertFalse(sync.awaitingReceipt())
+            assertEquals(1, sync.pending())
+            assertEquals("5 L", db.items().single().amount)
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(1, sync.sync(remote))
+            assertEquals("4 L", db.items().single().amount)
+            assertEquals("Owner 2", db.items().single().note)
+            assertEquals(0, sync.pending())
+        }
+    }
+
+    @Test fun conflictAfterConfirmedPageReplansOnlyRemainingRowsAndAcceptsNewOwnerFields() {
+        val additions = List(215) { Food(name = "Stock $it") }
+        var firstPage = emptySet<String>()
+        var attempts = 0
+        val racing = object : CloudGateway by remote {
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                val ids = operations.map { it.record.id }.toSet()
+                when (++attempts) {
+                    1 -> firstPage = ids.also { assertEquals(200, it.size) }
+                    2 -> {
+                        val row = remote.rows.getValue(firstPage.first())
+                        remote.set(row.copy(fields = row.fields + ("notes" to "Owner note")))
+                        throw CloudWriteConflict()
+                    }
+                    3 -> {
+                        assertTrue(firstPage.intersect(ids).isEmpty())
+                        assertEquals(15, ids.size)
+                    }
+                    else -> error("Too many writes")
+                }
+                return remote.commit(operations)
+            }
+        }
+        KitchenStore(app, key).use { db ->
+            additions.forEach(db::save)
+            val sync = CloudSync(db, placement)
+            assertEquals(215, sync.sync(racing))
+            assertEquals(3, attempts)
+            assertEquals(215, remote.rows.size)
+            assertEquals(1, db.items().count { it.note == "Owner note" })
+            assertEquals(0, sync.pending())
+        }
+    }
+
+    @Test fun interruptedConflictRefreshKeepsTheOfflineEditAndCannotSendWithAChangedCaller() {
+        remote.set(CloudRecords.food(food))
+        var attempts = 0
+        val racing = object : CloudGateway by remote {
+            override fun snapshot(): Map<String, CloudRecord> {
+                if (attempts > 0) throw CloudFailure("ACCOUNT_CHANGED")
+                return remote.snapshot()
+            }
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                attempts++
+                throw CloudWriteConflict()
+            }
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.save(food.copy(note = "Offline"))
+            assertEquals("ACCOUNT_CHANGED", assertThrows(CloudFailure::class.java) { sync.sync(racing) }.code)
+            assertEquals(1, attempts)
+            assertFalse(sync.awaitingReceipt())
+            assertEquals("Offline", db.items().single().note)
+            assertEquals(1, sync.pending())
+        }
+    }
+
     @Test fun rejectedWriteRetainsOfflineChangeWithoutAnUncertainReceipt() {
         val item = food.asPurchase()
         remote.set(CloudRecords.food(item))

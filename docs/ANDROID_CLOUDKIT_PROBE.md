@@ -471,9 +471,26 @@ derives pending changes from a per-household SQLite baseline, sends changed
 fields with record change tags and journals an attempted atomic write.
 On a shopping update the app combines duplicate open rows using the same
 name, unit, oldest identity, largest quantity and first filled metadata
-rules as iOS. Checked items stay separate. A failed acknowledgement can
-be reconciled on the next sync. An ambiguous
-conflicting edit pauses the transfer.
+rules as iOS. Checked items stay separate.
+
+When iCloud rejects an atomic batch for a record version conflict, the
+browser returns `WRITE_CONFLICT`. It discards staged uploads, photo URLs
+and the development marker. A single retry starts at the first page of
+that same zone. The browser checks the account before and after reading
+each page and checks the continuation token. After the complete snapshot
+the app merges against the latest versions, recomputes the remaining
+batches and stages any photos again. A second conflict stops the sync.
+Confirmed pages retain their own baselines. A lost reply or mixed result
+keeps the attempted write for verification on the next sync. An ambiguous
+result pauses the transfer to avoid applying a stock change twice.
+
+The Chromium fixture exercised the Apple SDK with an intercepted conflict
+and atomic errors on adjacent records. It verified the second snapshot,
+new record version and repeated photo staging. The Pixel test simulated
+a 75 g offline deduction and a 100 g owner deduction from 500 g of rice.
+After a conflict and a lost reply, reopening SQLite showed 325 g and the
+owner’s note. The next read confirmed the result without another upload.
+A live simultaneous edit through Apple still needs verification.
 
 Apple stores pantry expiries as timestamps. The Android SQLite snapshot
 keeps both the day and the instant. A matching timestamp retains the

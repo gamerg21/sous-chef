@@ -267,7 +267,12 @@ internal class CloudKitGateway(
         val now = System.currentTimeMillis()
         val body = JSONObject().put("zoneID", zoneId()).put("atomic", true)
             .put("operations", JSONArray(operations.map { it.wire(now) }))
-        val response = transport.request("$scope/records/modify", body).checked().getJSONArray("records")
+        val response = try {
+            transport.request("$scope/records/modify", body).checked().getJSONArray("records")
+        } catch (e: CloudFailure) {
+            if (e.code == "WRITE_CONFLICT") throw CloudWriteConflict()
+            throw e
+        }
         val expected = operations.associateBy { it.record.id }.toMutableMap()
         val saved = mutableMapOf<String, CloudRecord>()
         cloudCheck(response.length() == operations.size, "UNCONFIRMED_WRITE")

@@ -943,6 +943,13 @@ If it does not fit, Android keeps the edits on the phone and stops before
 uploading. Reviewed imports need a separate confirmation for each group
 of copies.
 
+If someone else changes the same item during upload, Android can refresh
+the household and try once more during that sync. It does this only when
+the browser confirms that iCloud rejected the batch because of conflicting
+versions. If the kitchen changes again, sync again when ready. A lost
+reply is different. Android checks the next full download before sending
+more changes and pauses if it can’t confirm the result.
+
 For iCloud pantry items Android remembers the expiry day it first read
 and keeps it while the Apple timestamp is unchanged. On a first download
 or a new timestamp, the phone uses its local date. Two devices far apart

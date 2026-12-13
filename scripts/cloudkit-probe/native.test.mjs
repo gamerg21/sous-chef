@@ -74,6 +74,131 @@ test("browser bridge forwards the checked batch and strips photo URLs", async ()
   assert.deepEqual(writes, [item]);
 });
 
+test("only a confirmed conflict permits one fresh read of the same household", async () => {
+  const stale = { serverErrorCode: "CONFLICT" };
+  const denied = { serverErrorCode: "PERMISSION_FAILURE" };
+  const withToken = structuredClone(fetchZone);
+  withToken.body.zones[0].syncToken = "old";
+  const other = structuredClone(fetchZone);
+  other.body.zones[0].zoneID.ownerRecordName = "other";
+  for (const [scenario, result, expected] of [
+    ["twice", { errors: [stale] }, "WRITE_CONFLICT"],
+    ["mixed", { errors: [stale], records: [item] }, "UNCONFIRMED_WRITE"],
+    ["denied", { errors: [stale, denied] }, "WRITE_DENIED"],
+    ["offline", new Error("NETWORK_UNAVAILABLE"), "NETWORK_UNAVAILABLE"],
+    ["marker", { errors: [{ ckErrorCode: "SERVER_RECORD_CHANGED" }] }, "WRITE_CONFLICT"],
+    ["account", { errors: [stale] }, "WRITE_CONFLICT"],
+  ]) {
+    const api = container([fixture], []);
+    const db = api.sharedCloudDatabase;
+    let reads = 0;
+    let writes = 0;
+    db.fetchRecordZoneChanges = async () => {
+      reads++;
+      const records = scenario === "marker" && reads === 2 ? [] : [fixture];
+      return { zones: [{ zoneID, records, moreComing: false }] };
+    };
+    db.newRecordsBatch = () => ({
+      update() {},
+      commit: async () => {
+        writes++;
+        if (result instanceof Error) throw result;
+        return result;
+      },
+    });
+    const retry = expected === "WRITE_CONFLICT";
+    const commands = [fetchZone, modify, ...(retry ? [modify, other, withToken] : []), fetchZone];
+    if (scenario === "twice" || scenario === "marker") commands.push(modify, fetchZone);
+    const replies = [];
+    await assert.rejects(
+      exchange(
+        api,
+        "resume",
+        async (message) => {
+          if (message.sequence === 2 && scenario === "account")
+            api.fetchCurrentUserIdentity = async () => ({ userRecordName: "other" });
+          replies.push(message.error);
+          const cmd = commands[message.sequence];
+          return cmd ? { ...cmd, sequence: message.sequence + 1 } : { done: true, success: false };
+        },
+        "development",
+        "guest",
+      ),
+      /CHECK_PHONE/,
+    );
+    assert.equal(replies[2], expected, scenario);
+    if (retry)
+      assert.deepEqual(replies.slice(3, 6), ["INVALID_REQUEST", "UNEXPECTED_ZONE", "INVALID_REQUEST"]);
+    if (scenario === "twice") assert.equal(replies[7], "WRITE_CONFLICT");
+    if (scenario === "marker") assert.equal(replies[7], "INVALID_REQUEST");
+    assert.equal(replies.at(-1), scenario === "account" ? "ACCOUNT_CHANGED" : "INVALID_REQUEST", scenario);
+    assert.equal(writes, scenario === "twice" ? 2 : 1, scenario);
+    assert.equal(reads, retry && scenario !== "account" ? 2 : 1, scenario);
+  }
+});
+
+test("retrying a conflict checks each page and the current account before releasing data", async () => {
+  for (const switchAccount of [false, true]) {
+    const api = container([], []);
+    const db = api.sharedCloudDatabase;
+    let reads = 0;
+    let writes = 0;
+    db.fetchRecordZoneChanges = async ([request]) => {
+      reads++;
+      assert.equal(request.syncToken, reads === 3 ? "next" : undefined);
+      if (switchAccount && reads === 3)
+        api.fetchCurrentUserIdentity = async () => ({ userRecordName: "other" });
+      return {
+        zones: [
+          {
+            zoneID,
+            records: reads === 2 ? [item] : [fixture],
+            moreComing: reads === 2,
+            syncToken: reads === 2 ? "next" : "final",
+          },
+        ],
+      };
+    };
+    db.newRecordsBatch = () => ({
+      update() {},
+      commit: async () => {
+        if (!writes++) throw { serverErrorCode: "CONFLICT" };
+        return { records: [item] };
+      },
+    });
+    const page = structuredClone(fetchZone);
+    page.body.zones[0].syncToken = "next";
+    const commands = [fetchZone, modify, fetchZone, modify, fetchZone, page, modify];
+    const replies = [];
+    const run = exchange(
+      api,
+      "resume",
+      async (message) => {
+        replies.push(message);
+        const cmd = commands[message.sequence];
+        return cmd ? { ...cmd, sequence: message.sequence + 1 } : { done: true, success: !switchAccount };
+      },
+      "development",
+      "guest",
+    );
+    if (switchAccount) await assert.rejects(run, /CHECK_PHONE/);
+    else await run;
+    assert.equal(replies[2].error, "WRITE_CONFLICT");
+    assert.equal(replies[3].response.zones[0].syncToken, "next");
+    assert.equal(replies[4].error, "INVALID_REQUEST");
+    assert.equal(replies[5].error, "INVALID_REQUEST");
+    if (switchAccount) {
+      assert.deepEqual(replies[6], { sequence: 6, error: "ACCOUNT_CHANGED" });
+      assert.equal(replies[7].error, "INVALID_REQUEST");
+    } else {
+      assert.equal(replies[6].response.zones[0].moreComing, false);
+      assert.equal(replies[7].response.records[0].recordName, id);
+    }
+    assert.equal(reads, 3);
+    assert.equal(writes, switchAccount ? 1 : 2);
+  }
+});
+
 test("missing marker, wrong scope, force updates and partial snapshots block writes", async () => {
   for (const [records, commands] of [
     [[], [fetchZone, modify]],

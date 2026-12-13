@@ -9,6 +9,9 @@ import org.json.JSONObject
 private const val CLOUD_PAGE_BYTES = 7_000_000
 
 internal open class CloudFailure(val code: String) : IOException(code)
+// Only a rejected atomic record batch can authorize a new full snapshot
+// in this browser session. A missing receipt must go through recover().
+internal class CloudWriteConflict : CloudFailure("WRITE_CONFLICT")
 internal class PersonalZoneRemoved : CloudFailure("PERSONAL_ZONE_REMOVED")
 internal class SharedZoneRemoved(val household: HouseholdKey) : CloudFailure("SHARED_ZONE_REMOVED")
 internal fun cloudCheck(condition: Boolean, code: String = "INVALID_RESPONSE") {
@@ -346,12 +349,28 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
     fun sync(gateway: CloudGateway): Int {
         requireActive()
         cloudCheck(store.household == gateway.key, "WRONG_HOUSEHOLD")
-        val remote = gateway.snapshot()
-        downloadPhotos(gateway, remote)
-        val batches = reconcile(remote)
-        for (changes in batches.pages) send(gateway, changes)
-        batches.confirmed(database)
-        return batches.pages.sumOf { it.size }
+        var sent = 0
+        var retried = false
+        while (true) {
+            val remote = gateway.snapshot()
+            downloadPhotos(gateway, remote)
+            val batches = reconcile(remote)
+            try {
+                for (changes in batches.pages) {
+                    send(gateway, changes)
+                    sent += changes.size
+                }
+            } catch (conflict: CloudWriteConflict) {
+                if (retried || awaitingReceipt()) throw conflict
+                // Earlier pages already advanced their own baselines. Rebuild
+                // the remaining edits against fresh tags, including unit and
+                // quantity changes, instead of resending the rejected request.
+                retried = true
+                continue
+            }
+            batches.confirmed(database)
+            return sent
+        }
     }
 
     private fun send(gateway: CloudGateway, changes: List<CloudOperation>) {
@@ -376,7 +395,8 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             gateway.commit(changes)
         } catch (e: Exception) {
             // Only a definitive rejection clears a submitted request.
-            if (e is CloudFailure && e.code in setOf("CONFLICT", "ATOMIC_REJECTED", "WRITE_DENIED")) {
+            if (e is CloudWriteConflict ||
+                e is CloudFailure && e.code in setOf("CONFLICT", "ATOMIC_REJECTED", "WRITE_DENIED")) {
                 database.delete("cloud_attempt", null, null)
             }
             throw e

@@ -144,6 +144,7 @@ internal fun syncMessage(error: Throwable): String = when ((error as? CloudFailu
     "OWNER_UNCONFIRMED" -> "Couldn’t confirm the household change. Sync before retrying."
     "LEAVE_UNCONFIRMED" -> "Couldn’t confirm whether you left. Your copy is still here. Sync to check your access."
     "TEST_MARKER_REQUIRED" -> "The test kitchen marker is missing. Sync stopped."
+    "WRITE_CONFLICT" -> "Someone changed this kitchen again. Your edits are still on this device. Sync again to merge them."
     "CONFLICT", "ATOMIC_REJECTED" -> "iCloud rejected the update. Changes are still on this device. Retry sync."
     "WRITE_DENIED" -> "iCloud didn’t allow this change. Your edits are still on this device."
     "PERMISSION_FAILURE" -> "Couldn’t verify access. Your copy is still on this device. Check your account and sync again."

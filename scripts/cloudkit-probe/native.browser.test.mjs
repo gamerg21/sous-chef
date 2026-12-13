@@ -11,6 +11,9 @@ import { test } from "node:test";
 import { containerIdentifier, marker } from "./probe.mjs";
 const { chromium, devices } = createRequire(import.meta.url)("playwright");
 
+test("a conflict through the Apple SDK requires a fresh snapshot and new upload", (t) =>
+  transfer(t, "conflict"));
+
 for (const variant of ["usb", "development", "production"])
   test(variant + " passes the complete Apple SDK snapshot and tagged operations to Android", (t) =>
     transfer(t, variant),
@@ -260,6 +263,11 @@ async function transfer(
             },
             { done: true, success: true },
           ];
+  if (variant === "conflict") {
+    const retry = structuredClone(commands.slice(0, 6));
+    retry[5].body.operations[0].record.recordChangeTag = "owner-edit";
+    commands.splice(6, 0, ...retry);
+  }
   if (exit) {
     commands.splice(
       0,
@@ -566,6 +574,9 @@ async function transfer(
                 zoneID,
                 moreComing: false,
                 records: [
+                  ...(variant === "conflict"
+                    ? [{ ...change, recordChangeTag: uploads ? "owner-edit" : "v1" }]
+                    : []),
                   {
                     recordName: "0575BCD7-B4DA-4603-8171-E92D1F4D66C4",
                     recordType: "PantryItem",
@@ -612,6 +623,17 @@ async function transfer(
           },
         });
       case "shared/records/modify":
+        if (variant === "conflict" && body.operations[0].record.recordChangeTag === "v1")
+          return route.fulfill({
+            headers,
+            json: {
+              records: [
+                { recordName: remove, serverErrorCode: "ATOMIC_ERROR" },
+                { recordName: name, serverErrorCode: "CONFLICT", serverRecord: { ...change, zoneID } },
+                { recordName: recipe.recordName, serverErrorCode: "ATOMIC_ERROR" },
+              ],
+            },
+          });
         if (leaving)
           return route.fulfill({
             headers,
@@ -1058,6 +1080,19 @@ async function transfer(
     assert.equal(calls.filter((c) => c.path === "public/records/accept").length, 1);
     assert.equal(messages[0].account, "test-guest");
     assert.equal(messages[1].response.userRecordName, "test-guest");
+    if (variant === "conflict") {
+      assert.deepEqual(messages[6], { sequence: 6, error: "WRITE_CONFLICT" });
+      assert.equal(messages[8].response.zones[0].records[0].recordChangeTag, "owner-edit");
+      assert.equal(messages[12].response.records[0].recordChangeTag, "v4");
+      assert.equal(messages[15].response.records[0].recordChangeTag, "v6");
+      assert.equal(calls.filter((c) => c.path === "shared/changes/zone").length, 2);
+      const writes = calls.filter((c) => c.path === "shared/records/modify");
+      assert.equal(writes.length, 3);
+      assert.equal(writes[1].body.operations[0].record.recordChangeTag, "owner-edit");
+      assert.equal(uploads, 3);
+      assert.ok(!JSON.stringify(messages).includes("downloadURL"));
+      return;
+    }
     assert.equal(messages[2].response.zones[0].records[0].fields.photo.value, digest);
     assert.equal(messages[2].response.zones[0].moreComing, false);
     assert.deepEqual(messages[2].response.zones[0].people, [

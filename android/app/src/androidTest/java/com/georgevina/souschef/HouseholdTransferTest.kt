@@ -242,6 +242,81 @@ class HouseholdTransferTest {
         }
     }
 
+    @Test fun ownerEditDuringStockUploadRebasesOnceThenRecoversLostReplyOffline() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        val rules = Placement(app.assets)
+        val zone = JSONObject().put("zoneName", key.zone).put("ownerRecordName", key.owner)
+        val marker = CloudRecords.food(Food(name = TEST_MARKER)).copy(tag = "m").wire()
+        val rice = Food(name = "Rice", unit = "g", quantity = 500.toBigDecimal())
+        var row = CloudRecords.food(rice).copy(tag = "v1")
+        var reads = 0
+        var writes = 0
+        val transport = object : CloudTransport {
+            override val environment = key.environment
+            override fun request(path: String, body: JSONObject): JSONObject = when (path) {
+                "public/users/caller" -> JSONObject().put("userRecordName", key.account)
+                "shared/changes/zone" -> {
+                    reads++
+                    assertFalse(body.getJSONArray("zones").getJSONObject(0).has("syncToken"))
+                    JSONObject().put("zones", JSONArray().put(JSONObject().put("zoneID", zone)
+                        .put("records", JSONArray().put(marker).put(row.wire())).put("moreComing", false)))
+                }
+                "shared/records/modify" -> {
+                    assertTrue(body.getBoolean("atomic"))
+                    val ops = body.getJSONArray("operations")
+                    assertEquals(1, ops.length())
+                    val change = ops.getJSONObject(0).getJSONObject("record")
+                    assertEquals(row.id, change.getString("recordName"))
+                    assertEquals(row.tag, change.getString("recordChangeTag"))
+                    val patch = change.getJSONObject("fields")
+                    assertEquals(setOf("quantity", "updatedAt"), patch.keys().asSequence().toSet())
+                    val grams = patch.getJSONObject("quantity").getInt("value")
+                    when (++writes) {
+                        1 -> {
+                            assertEquals(425, grams)
+                            row = CloudRecords.food(rice.copy(quantity = 400.toBigDecimal(), note = "Owner")).copy(tag = "v2")
+                            throw CloudFailure("WRITE_CONFLICT")
+                        }
+                        2 -> {
+                            assertEquals(325, grams)
+                            row = row.copy(tag = "v3", fields = row.fields + ("quantity" to grams.toDouble()))
+                            throw java.io.IOException("Lost reply after merge")
+                        }
+                        else -> error("Repeated deduction")
+                    }
+                }
+                else -> error("Unexpected request")
+            }
+        }
+        try {
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                assertEquals(0, sync.sync(CloudKitGateway(key, transport)))
+                db.save(rice.copy(quantity = 425.toBigDecimal()))
+            }
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                assertThrows(java.io.IOException::class.java) { sync.sync(CloudKitGateway(key, transport)) }
+                assertEquals(3, reads)
+                assertEquals(2, writes)
+                assertTrue(sync.awaitingReceipt())
+            }
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                val saved = db.items().single { it.id == rice.id }
+                assertEquals(325, saved.quantity.toInt())
+                assertEquals("Owner", saved.note)
+                assertEquals(0, sync.sync(CloudKitGateway(key, transport)))
+                assertFalse(sync.awaitingReceipt())
+                assertEquals(0, sync.pending())
+                assertEquals(2, writes)
+                assertEquals(325, db.items().single { it.id == rice.id }.quantity.toInt())
+            }
+        } finally { app.deleteDatabase(key.database) }
+    }
+
     @Test fun changingTimeZonesPreservesAppleTimestampAndOfflineExpiryAcrossLostReply() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
