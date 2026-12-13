@@ -200,7 +200,7 @@ internal class CommunityAccount(
     }
 
     suspend fun read(origin: String, url: HttpUrl): JSONObject {
-        if (connection?.origin == origin) {
+        if (connection?.origin == origin && url.encodedPath.startsWith("/api/v2/")) {
             try { return authenticated(origin) { service, active -> service.get(active, url) } }
             catch (_: ConnectionExpired) { /* Browsing is also available anonymously. */ }
         }

@@ -140,6 +140,7 @@ internal class CommunityAccess(val origin: String, private val transport: Commun
             url.port == service.port && url.username.isEmpty() && url.password.isEmpty() &&
             url.encodedPath.startsWith("/api/"))
         val reply = request(url, body, token)
+        if (body == null && reply.status in setOf(404, 405, 501)) throw MissingJsonEndpoint()
         return when (reply.status) {
             in 200..299 -> reply.data
             401 -> throw ConnectionExpired()

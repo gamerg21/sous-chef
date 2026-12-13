@@ -27,6 +27,56 @@ class CommunityTest {
 
     private fun client(origin: String = COMMUNITY) = CommunityClient(origin, app.cacheDir) { JSONObject(listing) }
 
+    @Test fun missingFeedConfirmsLegacyBeforeSearchAndKeepsInlineSnapshotOutOfTheCard() = runBlocking {
+        val calls = mutableListOf<HttpUrl>()
+        val api = CommunityClient("https://example.org/base", app.cacheDir, publicTransport = CommunityTransport {
+            error("No save counts on old services")
+        }) { url ->
+            calls.add(url)
+            when (url.encodedPath) {
+                "/base/api/v2/recipes" -> throw MissingJsonEndpoint()
+                "/base/api/v1/recipes" -> JSONObject("""{"recipes":[$listing]}""")
+                "/base/api/v1/recipes/public" -> JSONObject(listing)
+                else -> error("Unexpected request")
+            }
+        }
+        val page = api.page(Feed(search = "  Apple & pear  "))
+        assertTrue(api.legacy)
+        assertNull(page.cursor)
+        assertEquals("1", calls[1].queryParameter("limit"))
+        assertEquals(setOf("limit", "search"), calls.last().queryParameterNames)
+        assertEquals("Apple & pear", calls.last().queryParameter("search"))
+        val card = page.rows.single()
+        assertEquals("Apple pie", card.title)
+        assertEquals("", card.photo)
+        val detail = api.detail(card.id)
+        assertEquals("Chef", detail.recipe.communityAuthor)
+        assertEquals(2, detail.listing.revision)
+        assertTrue(detail.legacy && detail.tips.isEmpty() && detail.recipe.notes.isBlank())
+        assertEquals("", detail.recipe.ingredients.single().mappingLabel)
+        assertTrue(ReportTarget(detail.origin, card, legacy = true).mail(ReportReason.Other, "").contains("/api/v1/recipes/public"))
+        assertNull(api.countSave(card.id, CommunityConfig(app)))
+        assertTrue(api.revisions(listOf(card.id)).isEmpty())
+        assertEquals(4, calls.size)
+    }
+
+    @Test fun missingItemOrFailedProbeNeverSilentlyChangesService() = runBlocking {
+        for (response in listOf("ok", "offline", "malformed")) {
+            val api = CommunityClient(COMMUNITY, app.cacheDir) { url ->
+                require(url.encodedPath.startsWith("/api/v2/"))
+                if (url.queryParameter("limit") != "1") throw MissingJsonEndpoint()
+                when (response) {
+                    "ok" -> JSONObject("""{"recipes":[]}""")
+                    "offline" -> throw java.io.IOException()
+                    else -> JSONObject()
+                }
+            }
+            assertTrue(runCatching { api.detail("unknown") }.isFailure)
+            assertTrue(runCatching { api.page(Feed(tag = "missing")) }.isFailure)
+            assertFalse(api.legacy)
+        }
+    }
+
     @Test fun anonymousQueriesEncodeFiltersAndExcludePrivateFields() = runBlocking {
         val calls = mutableListOf<HttpUrl>()
         val api = CommunityClient("https://example.com/base", app.cacheDir) {

@@ -12,7 +12,8 @@ internal const val COMMUNITY_GUIDELINES = "https://souschefkitchen.app/community
 internal const val REPORT_EMAIL = "community@souschefkitchen.app"
 internal enum class ReportOutcome { Received, Email }
 
-internal data class ReportTarget(val origin: String, val listing: Publication, val tip: PublicTip? = null) {
+internal data class ReportTarget(val origin: String, val listing: Publication, val tip: PublicTip? = null,
+                                 val legacy: Boolean = false) {
     val kind get() = if (tip == null) "recipe" else "tip"
     val author get() = tip?.author ?: listing.author
     val subject get() = "Sous Chef community report: ${listing.id}"
@@ -21,8 +22,10 @@ internal data class ReportTarget(val origin: String, val listing: Publication, v
         appendLine("Recipe ID: ${listing.id}")
         appendLine("Title: ${listing.title}")
         appendLine("Author: ${listing.author.name} (${listing.author.id})")
-        appendLine("Community service: $origin")
-        appendLine("Recipe link: $origin/api/v2/recipes/${listing.id}")
+        if (!origin.startsWith("companion-")) {
+            appendLine("Community service: $origin")
+            appendLine("Recipe link: $origin/api/${if (legacy) "v1" else "v2"}/recipes/${listing.id}")
+        }
         tip?.let { appendLine("Tip by ${it.author.name} (${it.id}): ${it.text}") }
         appendLine("Reason: ${reason.label}")
         appendLine("Note: ${note.trim().ifEmpty { "None" }}")

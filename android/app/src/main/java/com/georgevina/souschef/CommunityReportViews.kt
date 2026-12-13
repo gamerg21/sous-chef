@@ -57,7 +57,7 @@ internal fun ConfirmBlock(cook: PublicCook, dismiss: () -> Unit, block: () -> Un
 }
 
 @Composable
-internal fun ReportDialog(target: ReportTarget, close: (Boolean) -> Unit,
+internal fun ReportDialog(target: ReportTarget, close: (Boolean) -> Unit, emailOnly: Boolean = false,
                           send: suspend (ReportReason, String) -> ReportOutcome) {
     val action = rememberAction()
     var reason by remember(target) { mutableStateOf<ReportReason?>(null) }
@@ -91,7 +91,9 @@ internal fun ReportDialog(target: ReportTarget, close: (Boolean) -> Unit,
                         OutlinedTextField(note, { if (it.length <= 500) note = it }, Modifier.fillMaxWidth(),
                             enabled = !action.busy, label = { Text("Add details (optional)") },
                             supportingText = { Text("${note.length} of 500 characters") }, minLines = 2, maxLines = 6)
-                        Text("Your report goes to moderators at ${target.origin}. This ${target.kind} will be hidden on this device.")
+                        val service = if (target.origin.startsWith("companion-")) "your server’s community" else target.origin
+                        Text(if (emailOnly) "Review the email draft before sending. This recipe will be hidden on this device."
+                            else "Your report goes to moderators at $service. This ${target.kind} will be hidden on this device.")
                     }
                 }
             }
@@ -101,7 +103,7 @@ internal fun ReportDialog(target: ReportTarget, close: (Boolean) -> Unit,
             Button({
                 val selected = reason ?: return@Button
                 action.run { outcome = send(selected, note) }
-            }, Modifier.fillMaxWidth(), enabled = reason != null && !action.busy) { Text("Send") }
+            }, Modifier.fillMaxWidth(), enabled = reason != null && !action.busy) { Text(if (emailOnly) "Prepare email" else "Send") }
         } else Button(finish, Modifier.fillMaxWidth()) { Text("Done") }
     }
 }

@@ -15,6 +15,8 @@ import kotlin.coroutines.resumeWithException
 
 internal class RecipeReadError(message: String) : IOException(message)
 
+internal class MissingJsonEndpoint : IOException()
+
 internal object RecipeWeb {
     private const val PAGE_LIMIT = 4_000_000
     private const val IMAGE_LIMIT = 8_000_000
@@ -101,6 +103,7 @@ internal object RecipeWeb {
                     try {
                         response.use {
                             if (product && it.code == 404) throw ProductMissing()
+                            if (json && !product && it.code in setOf(404, 405, 501)) throw MissingJsonEndpoint()
                             val body = it.body
                             if (!it.isSuccessful || body == null) throw IOException("Could not open resource")
                             val limit = if (product) 512_000 else if (json) 12_000_000 else if (image) IMAGE_LIMIT else PAGE_LIMIT

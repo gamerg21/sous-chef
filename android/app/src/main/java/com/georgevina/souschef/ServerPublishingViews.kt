@@ -47,6 +47,7 @@ internal fun ServerShareForm(
             val cook = account.profile
             when {
                 !account.configured -> error = "Community isn’t configured on this kitchen server."
+                account.legacy -> error = "Update your kitchen server to review sharing options."
                 cook == null -> error = "Connect a Community account on your kitchen server’s website, then refresh."
                 else -> {
                     if (consent) {

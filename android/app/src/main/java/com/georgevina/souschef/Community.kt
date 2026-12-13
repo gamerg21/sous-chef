@@ -5,6 +5,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
 import androidx.core.content.edit
 import androidx.core.database.sqlite.transaction
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.HttpUrl
 import org.json.JSONObject
 import java.io.File
@@ -99,7 +101,7 @@ internal data class PublicTip(val author: PublicCook, val rating: Int, val text:
 internal data class PublishedRecipe(val origin: String, val listing: Publication, val recipe: Recipe,
                                     val image: ByteArray?, val tips: List<PublicTip>, val viewer: RecipeViewer? = null,
                                     val hasPhoto: Boolean = listing.photo.isNotEmpty() || image != null,
-                                    val serverRecipeId: String? = null)
+                                    val serverRecipeId: String? = null, val legacy: Boolean = false)
 internal data class RecipeViewer(val following: Boolean, val own: Boolean, val made: Made?)
 internal data class Made(val rating: Int, val tip: String)
 internal data class TipPage(val tips: List<PublicTip>, val cursor: String?)
@@ -132,6 +134,26 @@ internal fun JSONObject.listing() = Publication(id(), getInt("revision"), getJSO
     optDouble("rating").takeIf { it in 1.0..5.0 },
     optJSONObject("viewer")?.optBoolean("liked") ?: optBoolean("liked"),
     optString("shareUrl").takeIf { it.startsWith("https://") && RecipeWeb.link(it) != null }, optBoolean("saved"))
+
+// A v1 companion flattens the snapshot and repeats the inline data URI
+// in photoUrl. Never treat that URI as a remote image or retain it per row.
+private fun JSONObject.legacySnapshot(): JSONObject {
+    require(!optBoolean("removed") && !optBoolean("underReview"))
+    return getJSONObject("snapshot").apply {
+        put("id", this@legacySnapshot.id())
+        put("revision", this@legacySnapshot.optInt("revision", 0))
+        put("author", this@legacySnapshot.getJSONObject("author"))
+    }
+}
+
+private fun JSONObject.legacyListing(): Publication {
+    val author = optJSONObject("author")
+    val cook = PublicCook(if (author == null || author.isNull("id")) "" else author.id(),
+        author?.text("name", 256).orEmpty().ifBlank { "Community cook" })
+    return Publication(id(), optInt("revision", 0).coerceAtLeast(0), cook, required("title", 500), text("description", 10000),
+        strings("tags"), rows("ingredients", 200) { it.required("name", 500) }, "",
+        0, 0, 0, number("totalTimeMinutes")?.roundToInt(), null)
+}
 
 private fun JSONObject.tipRows() = rows("tips", 100) {
     PublicTip(it.getJSONObject("author").cook(), it.getInt("rating").also { n -> require(n in 1..5) },
@@ -178,7 +200,13 @@ internal class CommunitySocial(val viewer: String, private val post: suspend (St
 internal class CommunityClient(val origin: String, private val cache: File, val social: CommunitySocial? = null,
     private val publicTransport: CommunityTransport? = null,
     val server: ServerCommunity? = null,
+    legacy: Boolean = false,
     private val get: suspend (HttpUrl) -> JSONObject = { JSONObject(RecipeWeb.json(it)) }) {
+    private val mode = MutableStateFlow(legacy)
+    val compatibility = mode.asStateFlow()
+    val legacy get() = mode.value
+    @Volatile private var modern = false
+
     private val base = if (server == null) {
         requireNotNull(RecipeWeb.link(origin)).also { require(communityOrigin(origin) == origin) }
     } else {
@@ -191,12 +219,31 @@ internal class CommunityClient(val origin: String, private val cache: File, val 
             addPathSegment(it)
         }
     }
+    // A missing cook, tag or recipe is not evidence of an old API.
+    // Probe an unfiltered feed before switching. Never fall back on denial,
+    // bad JSON, rate limits, timeout or a transient service failure.
+    private suspend fun missingFeed(): Boolean {
+        if (server != null || modern) return false
+        return try {
+            get(path("recipes").addQueryParameter("limit", "1").build()).getJSONArray("recipes")
+            modern = true
+            false
+        } catch (_: MissingJsonEndpoint) { !modern }
+    }
+
+    private fun v1() = checkNotNull(base).newBuilder().addPathSegments("api/v1/recipes")
+
     suspend fun revisions(ids: Collection<String>): Map<String, Int> {
+        if (legacy) return emptyMap()
         val found = mutableMapOf<String, Int>()
         for (batch in ids.distinct().sorted().chunked(100)) {
             require(batch.all { it.matches(Regex("[A-Za-z0-9_-]{1,256}")) })
-            val result = get(path("revisions").addQueryParameter("ids", batch.joinToString(",")).build())
-                .getJSONObject("revisions")
+            val result = try {
+                get(path("revisions").addQueryParameter("ids", batch.joinToString(",")).build()).getJSONObject("revisions")
+            } catch (e: MissingJsonEndpoint) {
+                if (missingFeed()) return emptyMap()
+                throw e
+            }
             for (id in batch) {
                 require(result.has(id))
                 if (result.isNull(id)) continue
@@ -210,12 +257,29 @@ internal class CommunityClient(val origin: String, private val cache: File, val 
     }
 
     fun countSave(id: String, config: CommunityConfig): Int? {
+        if (legacy) return null
         val transport = publicTransport ?: return null
         if (config.origin != origin || !config.accepted(origin)) return null
         return CommunityAccess(origin, transport).recordSave(id, config.clientKey(origin, "save"))
     }
 
     suspend fun page(feed: Feed, cursor: String? = null): CommunityPage {
+        if (legacy) {
+            if (cursor != null) return CommunityPage(emptyList(), null)
+            val page = server?.legacyFeed(feed) ?: get(v1().addQueryParameter("search", feed.search.trim())
+                .addQueryParameter("limit", "50").build())
+            val rows = page.rows("recipes", 50) {
+                (if (server == null) it.legacySnapshot() else it).legacyListing()
+            }.filter {
+                when {
+                    feed.search.isNotBlank() -> true
+                    feed.author.isNotBlank() -> it.author.id == feed.author
+                    feed.tag.isNotBlank() -> it.tags.any { tag -> tag.equals(feed.tag, ignoreCase = true) }
+                    else -> true
+                }
+            }
+            return CommunityPage(rows, null)
+        }
         if (feed.sort == "following") {
             require(feed.search.isEmpty() && feed.author.isEmpty() && feed.tag.isEmpty())
             return requireNotNull(social).following(cursor)
@@ -229,7 +293,13 @@ internal class CommunityClient(val origin: String, private val cache: File, val 
             else if (feed.tag.isNotBlank()) url.addQueryParameter("tag", feed.tag)
         }
         if (!cursor.isNullOrEmpty()) url.addQueryParameter("cursor", cursor)
-        return get(url.build()).page(cursor)
+        return try {
+            get(url.build()).page(cursor).also { modern = true }
+        } catch (e: MissingJsonEndpoint) {
+            if (cursor != null || !missingFeed()) throw e
+            mode.value = true
+            page(feed)
+        }
     }
     suspend fun tips(id: String, cursor: String? = null): TipPage {
         server?.let {
@@ -245,11 +315,19 @@ internal class CommunityClient(val origin: String, private val cache: File, val 
     suspend fun cook(id: String) = (server?.cook(id) ?: get(path("cooks", id).build())).cook().also { require(it.id == id) }
 
     suspend fun detail(id: String): PublishedRecipe {
-        val response = server?.detail(id) ?: get(path("recipes", id).addQueryParameter("photo", "inline").build())
-        val listing = response.listing()
+        require(id.matches(Regex("[A-Za-z0-9_-]{1,256}")))
+        val response = if (legacy) server?.legacyDetail(id) ?: get(v1().addPathSegment(id).build()).legacySnapshot()
+            else try {
+                server?.detail(id) ?: get(path("recipes", id).addQueryParameter("photo", "inline").build())
+            } catch (e: MissingJsonEndpoint) {
+                if (!missingFeed()) throw e
+                mode.value = true
+                return detail(id)
+            }
+        val listing = if (legacy) response.legacyListing() else response.listing()
         require(listing.id == id && !response.optBoolean("removed"))
-        val snap = response.getJSONObject("snapshot")
-        require(snap.getInt("version") == 1)
+        val snap = if (legacy) response else response.getJSONObject("snapshot")
+        require((legacy && !snap.has("version")) || snap.getInt("version") == 1)
         val recipe = Recipe(title = snap.required("title", 500), summary = snap.text("description", 10000),
             servings = snap.number("servings")?.roundToInt()?.coerceAtLeast(1),
             totalTimeMinutes = snap.number("totalTimeMinutes")?.roundToInt(), tags = snap.strings("tags"),
@@ -259,7 +337,7 @@ internal class CommunityClient(val origin: String, private val cache: File, val 
                 Ingredient(it.required("name", 500), it.number("quantity"), it.text("unit", 128), it.text("note", 1000))
             }, steps = snap.rows("steps", 200) { RecipeStep(it.required("text", 8000)) })
         require(RecipeCodec.encode(recipe).toByteArray().size <= 500_000)
-        if (social?.viewer != listing.author.id && (CommunityContent.hidden(listing) || CommunityContent.hidden(recipe)))
+        if ((legacy || social?.viewer != listing.author.id) && (CommunityContent.hidden(listing) || CommunityContent.hidden(recipe)))
             throw FilteredPublication()
         val image = (snap.opt("photoDataUrl") as? String)?.let {
             try {
@@ -268,14 +346,14 @@ internal class CommunityClient(val origin: String, private val cache: File, val 
                 PhotoCodec.fromStream(bytes.inputStream(), cache)
             } catch (_: Exception) { null }
         }
-        val serverId = if (server != null && response.getBoolean("saved")) response.required("savedRecipeId") else null
-        val tips = if (response.isNull("tips")) emptyList() else response.tipRows()
-        val viewer = response.optJSONObject("viewer")?.let { flags ->
+        val serverId = if (!legacy && server != null && response.getBoolean("saved")) response.required("savedRecipeId") else null
+        val tips = if (legacy || response.isNull("tips")) emptyList() else response.tipRows()
+        val viewer = response.optJSONObject("viewer")?.takeUnless { legacy }?.let { flags ->
             RecipeViewer(flags.getBoolean("following"), flags.getBoolean("own"),
                 flags.optJSONObject("made")?.let { Made(it.getInt("rating"), it.text("tip")) })
         }
         return PublishedRecipe(origin, listing, recipe, image, tips, viewer,
-            listing.photo.isNotEmpty() || !snap.isNull("photoDataUrl"), serverId)
+            listing.photo.isNotEmpty() || !snap.isNull("photoDataUrl"), serverId, legacy)
     }
 }
 

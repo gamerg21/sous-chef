@@ -41,7 +41,7 @@ internal fun ServerCommunityScreen(state: KitchenState, kitchen: Kitchen, server
         account = null
         try {
             val result = server.account()
-            if (result.configured) config.serverFilters(server.origin, server.hidden())
+            if (result.configured && !result.legacy) config.serverFilters(server.origin, server.hidden())
             account = result
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { error = "Couldn’t reach Community through this server. Check your connection or update the server." }
@@ -62,7 +62,7 @@ internal fun ServerCommunityScreen(state: KitchenState, kitchen: Kitchen, server
     }
     val cache = LocalContext.current.cacheDir
     val profile = status.profile
-    val client = remember(server, profile?.id) { server.client(cache, profile) }
+    val client = remember(server, profile?.id, status.legacy) { server.client(cache, profile, status.legacy) }
     var editing by rememberSaveable { mutableStateOf(false) }
     val publishing = kitchen.serverPublishing
     val share by publishing.state.collectAsState()
@@ -76,7 +76,7 @@ internal fun ServerCommunityScreen(state: KitchenState, kitchen: Kitchen, server
                 { operation, id -> publishing.remove(server, operation, owner, id) }, { shared = false })
         }
         TextButton({ editing = true }) {
-            Text("${server.home.name} · ${profile?.name ?: if (status.connected) "Check account" else "Guest"}")
+            Text("${server.home.name} · ${profile?.name ?: if (status.legacy) "Search and save" else if (status.connected) "Check account" else "Guest"}")
         }
         if (editing) {
             val action = rememberAction()
@@ -84,7 +84,9 @@ internal fun ServerCommunityScreen(state: KitchenState, kitchen: Kitchen, server
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(server.host)
-                    if (profile == null) {
+                    if (status.legacy) {
+                        Text("This server supports search and saving private copies. Update it for likes, profiles and recipe updates. Hidden recipes and blocked cooks stay on this device.")
+                    } else if (profile == null) {
                         Text(if (status.connected) "Couldn’t verify your profile. Reconnect Community on your server’s website."
                             else "Browse as a guest or connect a Community account on your server’s website to follow cooks, like and rate recipes.")
                     } else {
@@ -108,6 +110,6 @@ internal fun ServerCommunityScreen(state: KitchenState, kitchen: Kitchen, server
                 }
             }
         }
-        key(server.key.database, profile?.id) { CommunityBrowser(state, kitchen, client, config, result?.result, open) }
+        key(server.key.database, profile?.id, status.legacy) { CommunityBrowser(state, kitchen, client, config, result?.result, open) }
     }
 }

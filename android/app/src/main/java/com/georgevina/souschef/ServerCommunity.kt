@@ -9,7 +9,8 @@ internal data class ServerCommunityAccount(
     val configured: Boolean,
     val connected: Boolean,
     val profile: PublicCook?,
-    val moderator: Boolean
+    val moderator: Boolean,
+    val legacy: Boolean = false
 )
 
 // Account filters apply across this server user's households. Recipe access
@@ -41,7 +42,7 @@ internal class ServerCommunity(
                 "feed", "followingFeed", "recipe", "saveRecipe", "updates", "applyUpdate", "dismissUpdate",
                 "publication", "publicationSource", "publishReviewed" ->
                     args.put("householdId", home.id)
-                "me", "tags", "tips", "cook", "follow", "like", "made", "removeMade", "report",
+                "connection", "listRecipes", "getRecipe", "me", "tags", "tips", "cook", "follow", "like", "made", "removeMade", "report",
                 "hidden", "hide", "updateProfile", "myRecipes", "unpublish", "modReports", "modResolve" -> Unit
                 else -> error("Unsupported server community request")
             }
@@ -54,7 +55,11 @@ internal class ServerCommunity(
         }
 
     suspend fun account(): ServerCommunityAccount {
-        val reply = request("me")
+        val reply = try { request("me") } catch (e: ServerIssue) {
+            if (!e.unknownOperation) throw e
+            val old = request("connection")
+            return ServerCommunityAccount(old.getBoolean("configured"), old.getBoolean("connected"), null, false, true)
+        }
         val me = reply.optJSONObject("me")
         val configured = reply.getBoolean("configured")
         val connected = reply.getBoolean("connected")
@@ -64,11 +69,21 @@ internal class ServerCommunity(
 
     private suspend fun verify(viewer: String?) {
         val status = account()
-        if (!status.configured || status.profile?.id != viewer || (status.connected && status.profile == null))
+        if (status.legacy || !status.configured || status.profile?.id != viewer || (status.connected && status.profile == null))
             throw CommunityProblem("The server’s Community account changed or is unavailable. Refresh before trying again.")
     }
 
-    fun client(cache: File, profile: PublicCook?): CommunityClient {
+    suspend fun legacyFeed(feed: Feed): JSONObject {
+        val page = request("listRecipes", JSONObject().put("search", feed.search.trim()).put("limit", 50))
+        if (page.has("available") && !page.getBoolean("available"))
+            throw CommunityProblem("The server’s community feed is unavailable. Try again later.")
+        return page
+    }
+
+    suspend fun legacyDetail(id: String) = request("getRecipe", JSONObject().put("id", id))
+
+    fun client(cache: File, profile: PublicCook?, legacy: Boolean = false): CommunityClient {
+        require(!legacy || profile == null)
         val social = profile?.let { cook ->
             CommunitySocial(cook.id) { path, args ->
                 val operation = when (path) {
@@ -83,7 +98,7 @@ internal class ServerCommunity(
                 request(operation, args)
             }
         }
-        return CommunityClient(origin, cache, social, server = this)
+        return CommunityClient(origin, cache, social, server = this, legacy = legacy)
     }
 
     suspend fun feed(query: Feed, cursor: String?): JSONObject {
@@ -206,7 +221,11 @@ internal class ServerCommunity(
 
     suspend fun updates(): List<ServerOffer> {
         val ids = mutableSetOf<String>()
-        return request("updates").rows("updates", 1000) {
+        val result = try { request("updates") } catch (e: ServerIssue) {
+            if (!e.unknownOperation) throw e
+            return emptyList()
+        }
+        return result.rows("updates", 1000) {
             val remote = it.required("remoteId")
             val recipe = it.required("recipeId")
             val saved = it.getInt("savedRevision")
@@ -265,19 +284,29 @@ internal class ServerCommunity(
             if (confirmed) null else "Couldn’t confirm the response. Check for updates before trying again."
         }
 
-    // Download only. Ordinary sync can replay writes after a lost receipt.
-    // Never replay, upload or recreate a locally deleted recipe from Browse.
-    suspend fun save(store: KitchenStore, rules: Placement, detail: PublishedRecipe): String =
+    // Only the selected recipe can be saved. Refresh the mirror without
+    // uploading unrelated edits or recreating a locally deleted copy.
+    suspend fun save(store: KitchenStore, rules: Placement, detail: PublishedRecipe,
+                     retryReceipt: String? = null): String =
         withContext(Dispatchers.IO) {
             require(store.source == key && store.serverHome()?.id == home.id)
             if (store.readableDatabase.serverPending() != null || store.serverCookState() != ServerCookState.None)
                 throw CommunityProblem("Finish syncing this kitchen before saving.")
-            val remote = ensureSaved(detail)
+            require(detail.origin == origin)
+            active()
+            val remote = if (detail.legacy) {
+                val api = writer()
+                require(api.session.key(home) == key)
+                store.createLegacyCopy(api, home, detail, retryReceipt, ::active)
+            } else ensureSaved(detail)
+            active()
             val mapped = store.readableDatabase.rawQuery("SELECT id FROM server_base WHERE remoteId=?",
                 arrayOf(remote)).use { it.moveToFirst() }
             if (!mapped) download(store, rules)
-            store.serverRecipeIds()[remote] ?: throw CommunityProblem(
+            val local = store.serverRecipeIds()[remote] ?: throw CommunityProblem(
                 "This recipe is saved on the server. Sync your kitchen and check for a pending deletion.")
+            if (detail.legacy) store.linkLegacyCopy(detail, local)
+            local
         }
 
     // The server's save endpoint inserts a copy on every call. Check the

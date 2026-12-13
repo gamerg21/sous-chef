@@ -423,11 +423,14 @@ class Kitchen internal constructor(application: Application, private val compani
     }
 
     internal fun saveFromServer(server: ServerCommunity, detail: PublishedRecipe, open: (String) -> Unit,
+                                retry: String? = null, uncertain: (String) -> Unit = {},
                                 failure: (String) -> Unit) {
         viewModelScope.launch {
             try {
-                val id = withServerCopy(server) { db, rules -> server.save(db, rules, detail) }
+                val id = withServerCopy(server) { db, rules -> server.save(db, rules, detail, retry) }
                 open(id)
+            } catch (e: UnconfirmedCopy) {
+                uncertain(e.attempt)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

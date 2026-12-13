@@ -16,6 +16,9 @@ internal class CommunityKitchen : ServerWriter {
     override val session = ServerSession(serverAddress("https://server.example.org")!!, "member@example.org", "A".repeat(43))
     val home = ServerHome("kitchen", "Orchard", "owner", false)
     val key = session.key(home)
+    var legacy = false
+    var accountFailure: IOException? = null
+    var legacyDraft: JSONObject? = null
     var active = true
     var viewer: String? = "tester"
     var moderator = false
@@ -31,7 +34,24 @@ internal class CommunityKitchen : ServerWriter {
     val calls = mutableListOf<String>()
     val route = ServerCommunity(key, home, session.base.toString(), session.email, { active }) { this }
     override fun homes() = listOf(home)
-    override fun upload(bytes: ByteArray): String = error("unexpected upload")
+    override fun createCommunityCopy(args: JSONObject): String {
+        calls.add("create")
+        require(args.required("householdId") == home.id && args.getString("visibility") == "private")
+        legacyDraft = args
+        if (droppedReply) throw IOException("Lost response")
+        saved = true
+        return "serverPie"
+    }
+    override fun upload(bytes: ByteArray): String {
+        require(legacy && saved)
+        calls.add("upload")
+        return "photo"
+    }
+    override fun attachCommunityPhoto(recipe: String, storage: String) {
+        require(recipe == "serverPie" && storage == "photo")
+        calls.add("attach")
+        throw IOException("Missing photo receipt")
+    }
     override fun photo(path: String): ByteArray = error("unexpected download")
     override fun absent(home: ServerHome, records: JSONArray): Set<String> = error("unexpected prune")
     override fun commit(batch: JSONObject): JSONObject = error("unexpected upload")
@@ -50,6 +70,25 @@ internal class CommunityKitchen : ServerWriter {
     }
     override fun community(operation: String, args: JSONObject): JSONObject {
         calls.add(operation)
+        if (operation == "me") accountFailure?.let { throw it }
+        if (legacy) {
+            val recipe = JSONObject("""{"id":"pie","title":"Pear pie","author":{"name":"Ada","id":"baker"},
+                "tags":["Dessert"],"ingredients":[{"name":"Pear","note":"MAPPING: mapping: Ripe"}],
+                "photoUrl":"data:image/jpeg;base64,AAAA","steps":[{"text":"Bake"}]}""")
+            return when (operation) {
+                "me", "updates", "hidden" -> throw ServerIssue("missing", unknownOperation = true)
+                "connection" -> JSONObject("""{"configured":true,"connected":true}""")
+                "listRecipes" -> {
+                    require(args.length() == 2 && args.getInt("limit") == 50 && args.getString("search") in setOf("", "Pear"))
+                    JSONObject().put("recipes", JSONArray().put(recipe))
+                }
+                "getRecipe" -> {
+                    require(args.length() == 1 && args.getString("id") == "pie")
+                    recipe
+                }
+                else -> error("unsupported request: $operation")
+            }
+        }
         if (operation in setOf("recipe", "saveRecipe", "feed", "followingFeed", "updates", "applyUpdate", "dismissUpdate",
                 "publication", "publicationSource", "publishReviewed"))
             require(args.getString("householdId") == home.id)
@@ -119,6 +158,91 @@ internal class CommunityKitchen : ServerWriter {
 @Config(sdk = [34])
 class ServerCommunityTest {
     private val app: Application get() = RuntimeEnvironment.getApplication()
+
+    @Test fun v1SearchAndScopedSaveReuseReceiptAfterRestartWithoutRevivingDeletedCopies() = runBlocking {
+        val api = CommunityKitchen().apply { legacy = true }
+        val status = api.route.account()
+        assertTrue(status.legacy && status.configured && status.connected && status.profile == null)
+        val browser = api.route.client(app.cacheDir, status.profile, status.legacy)
+        assertNull(browser.social)
+        val row = browser.page(Feed(search = "  Pear ")).rows.single()
+        assertEquals(listOf("Pear"), row.ingredients)
+        assertEquals("", row.photo)
+        assertEquals(row, browser.page(Feed(tag = "dessert")).rows.single())
+        assertTrue(browser.page(Feed(author = "other")).rows.isEmpty())
+        assertTrue(browser.visiblePage(Feed(), null, emptySet(), setOf("baker"), emptySet()).rows.isEmpty())
+        assertTrue(browser.page(Feed(), "old").rows.isEmpty())
+        assertTrue(api.route.updates().isEmpty())
+        val report = ReportTarget(api.route.origin, row).mail(ReportReason.Other, "Review")
+        assertFalse(report.contains(api.route.origin) || report.contains("/api/v2"))
+        val detail = browser.detail(row.id)
+        val rules = Placement(app.assets)
+        val local = KitchenStore(app, api.key).use { db ->
+            ServerMirror(api, api.home).refresh(db, rules)
+            api.route.save(db, rules, detail.copy(recipe = detail.recipe.copy(notes = "Private")))
+        }
+        val draft = requireNotNull(api.legacyDraft)
+        assertFalse(draft.toString().contains("Private"))
+        assertEquals("Ripe", draft.getJSONArray("ingredients").getJSONObject(0).getString("note"))
+        KitchenStore(app, api.key).use { db ->
+            assertEquals(local, api.route.save(db, rules, detail))
+            assertEquals(local, db.communityLinks()[api.route.origin to row.id])
+            assertEquals("Ada", db.recipes().single().communityAuthor)
+            db.deleteRecipe(db.recipes().single())
+            assertTrue(runCatching { api.route.save(db, rules, detail) }.exceptionOrNull() is CommunityProblem)
+            assertTrue(db.recipes().isEmpty())
+        }
+        assertEquals(1, api.calls.count { it == "create" })
+    }
+
+    @Test fun unconfirmedLegacyCopyRequiresExplicitMatchingRetryAcrossRestart() = runBlocking {
+        val api = CommunityKitchen().apply { legacy = true; droppedReply = true }
+        val detail = api.route.client(app.cacheDir, null, true).detail("pie")
+        val rules = Placement(app.assets)
+        val attempt = KitchenStore(app, api.key).use { db ->
+            ServerMirror(api, api.home).refresh(db, rules)
+            (runCatching { api.route.save(db, rules, detail) }.exceptionOrNull() as UnconfirmedCopy).attempt
+        }
+        KitchenStore(app, api.key).use { db ->
+            for (stale in listOf(null, "pending:wrong")) {
+                val result = runCatching { api.route.save(db, rules, detail, stale) }.exceptionOrNull()
+                assertEquals(attempt, (result as UnconfirmedCopy).attempt)
+            }
+            assertEquals(1, api.calls.count { it == "create" })
+            api.active = false
+            assertTrue(runCatching { api.route.save(db, rules, detail, attempt) }.exceptionOrNull() is CommunityProblem)
+            api.active = true
+            api.droppedReply = false
+            api.route.save(db, rules, detail, attempt)
+            assertEquals(2, api.calls.count { it == "create" })
+            assertEquals(1, db.recipes().size)
+        }
+    }
+
+    @Test fun missingPhotoResponseKeepsRecipeReceiptAndNeverRepeatsUpload() = runBlocking {
+        val api = CommunityKitchen().apply { legacy = true }
+        val detail = api.route.client(app.cacheDir, null, true).detail("pie").copy(image = byteArrayOf(1))
+        val rules = Placement(app.assets)
+        KitchenStore(app, api.key).use { db ->
+            ServerMirror(api, api.home).refresh(db, rules)
+            val failure = runCatching { api.route.save(db, rules, detail) }.exceptionOrNull()
+            assertTrue((failure as CommunityProblem).reason.contains("photo"))
+        }
+        KitchenStore(app, api.key).use { db ->
+            val id = api.route.save(db, rules, detail)
+            assertEquals(id, db.recipes().single().id)
+        }
+        assertEquals(listOf("create", "upload", "attach"), api.calls.filter { it != "getRecipe" })
+    }
+
+    @Test fun noDowngradeForPermissionOrTransportErrors() = runBlocking {
+        val api = CommunityKitchen()
+        for (error in listOf(ServerIssue("Permission denied"), IOException(), ServerSessionEnded())) {
+            api.accountFailure = error
+            assertEquals(error.javaClass, runCatching { api.route.account() }.exceptionOrNull()?.javaClass)
+        }
+        assertEquals(listOf("me", "me", "me"), api.calls)
+    }
 
     @Test fun moderatorStatusAndOwnerAreCheckedBeforeQueueAndResolution() = runBlocking {
         val api = CommunityKitchen()

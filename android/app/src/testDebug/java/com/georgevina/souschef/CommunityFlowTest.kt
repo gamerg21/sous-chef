@@ -50,6 +50,35 @@ class CommunityFlowTest {
         assertFalse(model.communityConfig.accepted(model.communityConfig.origin))
     }
 
+    @Test fun legacySearchDetailsAndEmailDraftUseOnlyAvailableControls() {
+        val app = ui.activity.application
+        val api = CommunityKitchen().apply { legacy = true }
+        val model = ui.runOnIdle {
+            ViewModelProvider(ui.activity, ViewModelProvider.AndroidViewModelFactory(app))[Kitchen::class.java]
+        }
+        model.communityConfig.accept(api.route.origin)
+        ui.setContent {
+            val state by model.state.collectAsState()
+            MaterialTheme { ServerCommunityScreen(state, model, api.route, { error("direct") }) { error("open") } }
+        }
+        tap("Orchard · Search and save")
+        tap("Close")
+        ui.onNodeWithText("Trending").assertDoesNotExist()
+        ui.onNodeWithText("Following").assertDoesNotExist()
+        ui.onNodeWithText("Search public recipes").performTextInput("Pear")
+        ui.onNodeWithContentDescription("Search community").performClick()
+        tap("Pear pie")
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("Save recipe").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("By Ada").assertHasNoClickAction()
+        ui.onNodeWithText("Report recipe").performScrollTo().performClick()
+        ui.onNodeWithText("Spam or scam").performScrollTo().performClick()
+        tap("Prepare email")
+        tap("Done")
+        ui.waitForIdle()
+        assertTrue(model.communityConfig.hidden(false, api.route.origin).containsKey("pie"))
+        assertTrue(api.calls.all { it in setOf("me", "connection", "listRecipes", "getRecipe") })
+    }
+
     @Test fun optOutLeavesRemindersOff() {
         val app = ui.activity.application
         val setup = FirstLaunch(app)

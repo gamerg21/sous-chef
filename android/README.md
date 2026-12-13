@@ -429,9 +429,27 @@ new one. If the connection fails, try again. **Download saved copy** gets
 the existing recipe without uploading other edits. Finish pending sync
 or cooking first. Find downloaded recipes under **Recipes** when offline.
 
-This requires the server’s v2 Community operations. If unavailable,
 **Use direct Community instead** switches to this phone’s separate
 Community account and filters. The web server keeps the linked account token.
+
+#### Older Community services
+
+On older servers, **Search and save** shows up to 50 matching recipes.
+The phone checks pantry matches and keeps hides and blocks on this device.
+Reporting prepares a draft you can review and send by email. Social features
+and recipe updates require a newer service. These limits also apply when
+browsing an older Community address directly.
+
+When connected to an older kitchen server, Android saves a private copy
+of the recipe you reviewed in the selected kitchen. This server version
+can’t look up a saved Community recipe by publication. Android remembers
+the server ID on this phone. If you see **Check your kitchen**, check
+Recipes on the server first. **Save again** can create a second copy if
+the first write succeeded. Copies saved this way have no server update
+link. The server attaches photos in a second step so other kitchen
+members can open them. If that step fails, tap **Save recipe** to get
+the existing copy. The phone won’t upload the photo a second time.
+Direct saves keep their local link and open offline.
 
 #### Publish from a server kitchen
 
@@ -770,6 +788,19 @@ cook’s list and updates it to public with a JPEG and source URL. It removes
 the post by ID and checks the original offline recipe. The mock checks for
 private fields and duplicate requests. No live accounts or deployments
 are needed.
+
+### Pre-v2 server test
+
+Use a checkout with commit `157f3c0` in its history. From the repository
+root, run `bash scripts/android-server-community/legacy.sh`. It extracts the historical
+server to a temporary directory and starts the fixture on the same
+loopback port. Run the USB command above with `-e legacyFixture true`
+and `-e class com.georgevina.souschef.LegacyCommunityDeviceTest`. Check for two passing
+device tests and one passing Vitest test. The server checks that both
+private copies landed in the second kitchen and that the interrupted
+save ran only once. A second test member can read the saved photo.
+The direct test uses synthetic responses and a
+disposable local cache. Run the two server fixtures separately.
 
 ## Isolated Community device test
 

@@ -13,7 +13,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class ServerIssue(val explanation: String) : IOException(explanation)
+internal class ServerIssue(val explanation: String, val unknownOperation: Boolean = false) : IOException(explanation)
 internal class ServerSessionEnded : IOException()
 internal data class ServerHome(val id: String, val name: String, val role: String, val current: Boolean)
 
@@ -67,6 +67,8 @@ internal interface ServerReader {
 }
 
 internal interface ServerWriter : ServerReader {
+    fun attachCommunityPhoto(recipe: String, storage: String): Unit = throw ServerIssue("Update your kitchen server.")
+    fun createCommunityCopy(args: JSONObject): String = throw ServerIssue("Update your kitchen server.")
     fun community(operation: String, args: JSONObject): JSONObject = throw ServerIssue("Community isn’t supported.")
     suspend fun generateIdea(args: JSONObject): JSONObject = throw ServerIssue("Recipe ideas aren’t supported.")
     fun commit(batch: JSONObject): JSONObject
@@ -125,7 +127,7 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
                         "Unable to create account with those details" -> "Couldn’t create this account. Try signing in."
                         "Permission denied" -> "You no longer have access to this server kitchen."
                         else -> "The server couldn’t complete the request. Check the address and your access."
-                    })
+                    }, unknownOperation = detail == "Unknown operation")
                 }
                 val data = JSONObject(RecipeWeb.read(response.body!!.byteStream(), limit, false).toString(Charsets.UTF_8))
                 if (sessionCookie != null) {
@@ -178,6 +180,23 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
         val req = request(session.base, "api/kitchen", body, session)
         return json(if (path.startsWith("community:")) oneShot(req) else req,
             idea = path == "recipeIdeas:preview").get("value")
+    }
+
+    // Legacy Community saves have no household parameter. The ordinary
+    // recipe endpoint supports explicit scope, even on the earliest servers.
+    override fun createCommunityCopy(args: JSONObject): String {
+        require(args.required("householdId").isNotBlank() && args.getString("visibility") == "private")
+        val body = JSONObject().put("path", "recipes:create").put("args", args)
+        val req = oneShot(request(session.base, "api/kitchen", body, session))
+        return json(req, 8192).required("value").also { require(it.matches(Regex("[a-zA-Z0-9_-]+"))) }
+    }
+
+    override fun attachCommunityPhoto(recipe: String, storage: String) {
+        val body = JSONObject().put("path", "storage:saveStorageId")
+            .put("args", JSONObject().put("recipeId", recipe).put("storageId", storage))
+        val req = oneShot(request(session.base, "api/kitchen", body, session))
+        val result = json(req, 8192).getJSONObject("value")
+        require(result.required("url") == "/api/files/$storage")
     }
 
     override fun community(operation: String, args: JSONObject) =

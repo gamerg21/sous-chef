@@ -53,7 +53,7 @@ internal class ServerImport(private val local: KitchenStore, private val target:
         require(catalog.getString("householdId") == home.id)
         val revision = catalog.required("revision")
         require(revision.matches(Regex("[0-9a-f]{64}")))
-        val copied = target.readableDatabase.rawQuery("SELECT copyId, remoteId FROM server_imports", null).use { c ->
+        val copied = target.readableDatabase.rawQuery("SELECT copyId, remoteId FROM server_imports WHERE copyId NOT LIKE 'community:%'", null).use { c ->
             buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) }
         }
         val claimed = copied.values.toSet()
