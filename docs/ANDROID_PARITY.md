@@ -11,7 +11,7 @@ requires a provisioned site and live verification.
 | --- | --- | --- |
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with pending changes, kitchen switching and recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Live model verification, large text in secondary screens, physical TalkBack and visual review |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, live label inference and physical folding display review |
-| Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, searchable ingredient links, draft recovery after conflicting edits, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares with offline lookup of saved pages, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook verification, live provider and on-device output, physical folding display review |
+| Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, searchable ingredient links, draft recovery after conflicting edits, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares with offline lookup of saved pages, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook camera capture, live provider and on-device output, physical folding display review |
 | Cook | Today’s planned meal with scaled cooking and a refreshed review after household edits, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, Stop and Open alerts, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, real shared household changes during cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, accent-insensitive recipe search, drag to add and move, serving steppers, notes, snacks, review of concurrent changes, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries with separate addition and top-up counts, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts and review of competing offline purchases | Live iOS and Android checkouts, live model and physical folding layout checks |
@@ -19,7 +19,7 @@ requires a provisioned site and live verification.
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with a header shortcut, pull-down review, per-kitchen confirmation times, isolated offline caches and batched uploads, field merges and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
 | Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | HTTP home servers and live HTTPS device verification |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
-| Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders with recipe and pantry actions, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen delivery, silent mode behavior and background household refresh |
+| Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders with recipe and pantry actions, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera and reminder delivery checks, launcher placement, lock screen delivery, silent mode behavior and background household refresh |
 
 ## Evidence and boundaries
 
@@ -832,7 +832,31 @@ requires a provisioned site and live verification.
   update, then was removed. The library was empty afterward.
   These tests used Android intents directly and did not
   exercise the system chooser in another app.
-- Scans use a bundled English model and support six pages. Page images
+- The [Android photo strip](../android/app/src/main/java/com/georgevina/souschef/ScanInput.kt)
+  follows [PhotoStrip on iOS](../ios/SousChef/UI/PhotoStrip.swift) with
+  up to four label images or six cookbook pages, removable previews and
+  direct Camera and Photos actions. Android only opens a previously
+  authorized camera on first entry into an empty scan. Manual arrows
+  allow reordering after a picker returns. Compose tests checked the
+  remaining selection limit, the final single slot, cancellation,
+  malformed images, an over-limit provider, restored six-image label
+  drafts and camera cancellation across recreation.
+- The [Pixel picker check](../android/README.md#pixel-photo-picker-check)
+  used Android 16’s system photo picker with camera permission off.
+  Two marked pages were selected in reverse gallery order, read by
+  offline English OCR and reviewed. The title image became the cover.
+  Canceling a new selection and canceling a cover replacement preserved
+  the prior state. After removing the originals, the reopened SQLite
+  kitchen retained one pending recipe, two servings, three ingredients,
+  three steps and the cover without its test metadata. The test did
+  not use an Apple account or capture a physical book.
+- The same Pixel chose an isolated UPC-A image and a separate oat label
+  through the real system picker. Online lookup and Gemini Nano were
+  disabled. The draft kept stock unchanged through the nutrition review.
+  After saving and reopening, one pending 500 g batch retained the barcode
+  and 375 kcal per 100 g. No label photo was attached. Only the generated
+  media was selected. Physical camera capture remains unverified.
+- Scans use a bundled English model. Page images
   stay in private cache outside the recipe database. Removing a page,
   canceling the import or saving the recipe deletes the corresponding
   temporary files. The next import prunes abandoned pages after 24 hours.

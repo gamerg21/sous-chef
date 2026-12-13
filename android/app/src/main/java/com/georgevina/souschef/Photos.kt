@@ -106,7 +106,8 @@ internal object PhotoCodec {
             val orientation = runCatching {
                 ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)
             }.getOrDefault(1)
-            return encode(requireNotNull(BitmapFactory.decodeFile(file.path, options)), orientation)
+            val bitmap = requireNotNull(BitmapFactory.decodeFile(file.path, options))
+            return try { encode(bitmap, orientation) } finally { bitmap.recycle() }
         } finally {
             file.delete()
         }
@@ -124,11 +125,15 @@ internal object PhotoCodec {
             if (orientation in listOf(2, 4, 5, 7)) postScale(-1f, 1f)
         }
         val fitted = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true)
-        for (quality in listOf(80, 68, 55)) {
-            val output = ByteArrayOutputStream()
-            check(fitted.compress(Bitmap.CompressFormat.JPEG, quality, output))
-            if (output.size() <= maxBytes) return output.toByteArray()
+        try {
+            for (quality in listOf(80, 68, 55)) {
+                val output = ByteArrayOutputStream()
+                check(fitted.compress(Bitmap.CompressFormat.JPEG, quality, output))
+                if (output.size() <= maxBytes) return output.toByteArray()
+            }
+            throw IllegalArgumentException("Photo too large")
+        } finally {
+            if (fitted !== bitmap) fitted.recycle()
         }
-        throw IllegalArgumentException("Photo too large")
     }
 }

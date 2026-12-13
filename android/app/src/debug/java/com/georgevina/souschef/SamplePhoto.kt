@@ -17,41 +17,44 @@ internal fun SamplePhoto(importPhoto: (() -> ByteArray) -> Unit) {
 
 @Composable
 internal fun SampleScan(index: Int, product: Boolean, add: (() -> ByteArray) -> Unit) {
-    DropdownMenuItem({ Text(if (product) "Use test label" else "Use test page") }, onClick = {
-        add {
-            val bitmap = androidx.core.graphics.createBitmap(1200, 1500)
-            val page = android.graphics.Canvas(bitmap)
-            page.drawColor(android.graphics.Color.WHITE)
-            val font = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-            fun line(text: String, y: Int, size: Float = 48f) {
-                font.textSize = size
-                page.drawText(text, 100f, y.toFloat(), font)
-            }
-            if (product) {
-                line("Pixel Test Oats", 200, 86f)
-                line("Rolled oats", 400, 60f)
-                line("Keep in a cool dry place", 510)
-                line("Net weight 500 g", 640)
-                line("Serving size 40 g", 780)
-                line("Calories 150", 910)
-                line("Protein 5 g", 1040)
-                line("Sodium 80 mg", 1170)
-            } else if (index == 0) {
-                line("Pixel Lemon Toast", 200, 88f)
-                line("Serves 2", 320)
-                line("Ingredients", 480, 64f)
-                line("2 slices bread", 590)
-                line("1 tbsp butter", 685)
-                line("1 lemon", 780)
-            } else {
-                line("Instructions", 220, 64f)
-                line("1. Toast the bread for 3 minutes.", 350)
-                line("2. Spread butter on both slices.", 450)
-                line("3. Sprinkle the lemon zest on top.", 550)
-            }
-            try { PhotoCodec.encode(bitmap) } finally { bitmap.recycle() }
-        }
-    })
+    androidx.compose.material3.TextButton(onClick = { add { sampleScanImage(index, product) } }) {
+        Text(if (product) "Use test label" else "Use test page")
+    }
+}
+
+internal fun sampleScanImage(index: Int, product: Boolean, mark: (android.graphics.Canvas) -> Unit = {}): ByteArray {
+    val bitmap = androidx.core.graphics.createBitmap(1200, 1500)
+    val page = android.graphics.Canvas(bitmap)
+    page.drawColor(android.graphics.Color.WHITE)
+    val font = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    fun line(text: String, y: Int, size: Float = 48f) {
+        font.textSize = size
+        page.drawText(text, 100f, y.toFloat(), font)
+    }
+    if (product) {
+        line("Pixel Test Oats", 200, 86f)
+        line("Rolled oats", 400, 60f)
+        line("Keep in a cool dry place", 510)
+        line("Net weight 500 g", 640)
+        line("Serving size 40 g", 780)
+        line("Calories 150", 910)
+        line("Protein 5 g", 1040)
+        line("Sodium 80 mg", 1170)
+    } else if (index == 0) {
+        line("Pixel Lemon Toast", 200, 88f)
+        line("Serves 2", 320)
+        line("Ingredients", 480, 64f)
+        line("2 slices bread", 590)
+        line("1 tbsp butter", 685)
+        line("1 lemon", 780)
+    } else {
+        line("Instructions", 220, 64f)
+        line("1. Toast the bread for 3 minutes.", 350)
+        line("2. Spread butter on both slices.", 450)
+        line("3. Sprinkle the lemon zest on top.", 550)
+    }
+    mark(page)
+    return try { PhotoCodec.encode(bitmap) } finally { bitmap.recycle() }
 }
 
 @Composable

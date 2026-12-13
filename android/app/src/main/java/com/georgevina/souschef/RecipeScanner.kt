@@ -54,7 +54,7 @@ private object RecipeScanner {
     }
 
     suspend fun read(context: Context, keys: List<String>, pages: ScanPages, product: Boolean): String = mutex.withLock {
-        require(keys.size in 1..6)
+        require(keys.size in 1..MAX_COOKBOOK_PAGES)
         val ocr = TessBaseAPI()
         try {
             check(ocr.init(model(context).absolutePath, "eng"))

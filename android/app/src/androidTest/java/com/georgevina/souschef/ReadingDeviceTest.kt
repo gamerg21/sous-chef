@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -85,6 +86,9 @@ class ReadingDeviceTest {
         check(root.mkdir())
         val context = object : ContextWrapper(ui.activity) {
             override fun getApplicationContext(): Context = this
+            override fun checkPermission(permission: String, pid: Int, uid: Int) =
+                if (permission == android.Manifest.permission.CAMERA) android.content.pm.PackageManager.PERMISSION_DENIED
+                else super.checkPermission(permission, pid, uid)
             override fun getCacheDir(): File = root
             override fun getNoBackupFilesDir(): File = root
             override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
@@ -123,7 +127,6 @@ class ReadingDeviceTest {
         }
         node("Notes").performScrollTo().performTextReplacement("Keep my note")
         openScanner()
-        tap("Add label photo")
         tap("Use test label")
         node("Page 1").assertExists()
         tap("Read label")
@@ -162,7 +165,6 @@ class ReadingDeviceTest {
         node("Food name").performTextReplacement("My oats")
         node("Quantity").performTextReplacement("2")
         openScanner()
-        tap("Add label photo")
         tap("Use test label")
         node("Page 1").assertExists()
         tap("Read label")
@@ -192,9 +194,14 @@ class ReadingDeviceTest {
                 save = { recipe, finish -> db.importRecipe(recipe, null); finish() })
         }
         for (index in 1..2) {
-            tap("Add page")
             tap("Use test page")
             node("Page $index").assertExists()
+        }
+        if (InstrumentationRegistry.getArguments().getString("captureScanStrip") == "true") {
+            val image = ui.onRoot().captureToImage().asAndroidBitmap()
+            File(ui.activity.cacheDir, "scan-strip.png").outputStream().use {
+                check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+            }
         }
         tap("Read recipe")
         node("Organized by Gemini Nano", true).assertExists()

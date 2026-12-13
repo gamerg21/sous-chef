@@ -186,7 +186,8 @@ Uninstalling deletes the local kitchen.
   Check the brand, ingredients, allergens and amounts.
   Choose a count or weight and use **+** or **−** for multiple packages.
   Turn off **Open Food Facts lookups** in **Settings → Intelligence and Lookups** to hide the online action.
-- **Scan label** reads up to six English package photos offline. Review up
+- **Scan label** reads up to four English package photos offline. A longer
+  label draft from an older build can still be read or trimmed. Review up
   to 6,000 characters of text. Correcting the text refreshes suggestions.
   A ready Gemini Nano model can identify the printed brand, name and aisle.
   Without it the first line suggests the name. Both paths can read explicit
@@ -278,10 +279,17 @@ Uninstalling deletes the local kitchen.
   links and skips private network destinations. For a sign-in page or a
   site without readable recipe data, copy the text and paste it instead.
 - Under **Import recipe**, choose **Scan** to photograph or select up to
-  six English recipe pages. Put them in reading order, then tap **Read
-  recipe**. Check quantities, units and step order before saving. Cancel
-  in review to change the pages. The debug menu includes **Use test page**
-  for a two-page sample that needs no personal photos.
+  six English recipe pages. If camera permission is already granted, an
+  empty cookbook or label scanner opens the available camera once.
+  Dismiss the camera to choose **Photos**. The picker requests the
+  remaining slots and your selection order. Android’s
+  [document picker fallback](https://developer.android.com/training/data-storage/shared/photo-picker)
+  can ignore the limit. Check the page numbers, use the arrows to reorder
+  and remove any unwanted images. A damaged page can be selected again
+  without losing readable pages. Tap **Read recipe** and check quantities,
+  units and step order before saving. Cancel in review to change the pages.
+  Debug builds include **Use test page** for a two-page sample that
+  needs no personal photos.
 - In **Cook**, choose **All recipes** for readiness or **Use it up** to
   prioritize the most expiring food, then the earliest date. Each suggestion
   shows up to three dated ingredients. Swipe a suggestion right to start or
@@ -497,6 +505,38 @@ Use the same command with one of the following arguments in place of
 - `-e backupChooser true` opens the system share sheet with a synthetic
   recipe. Dismiss it without choosing a recipient. The test checks the
   returned screen and removes its temporary file.
+
+### Pixel photo picker check
+
+On an unlocked Android 13 or newer test device with the debug and
+instrumentation APKs installed, run the following optional check.
+
+```sh
+adb shell am instrument -w -e photoPicker true \
+  -e class com.georgevina.souschef.PhotoPickerDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The test creates two marked JPEGs in a new `Toast########` album in
+Pictures. Follow the terminal prompts within two minutes per picker.
+
+1. Cancel the first selection.
+2. Select the generated **Pixel Lemon Toast** page first and
+   **Instructions** second, then confirm. Use only the marked test photos.
+3. After local OCR, select the title page again as the recipe cover.
+4. Cancel the replacement picker.
+
+The test removes its original JPEGs before saving, reopens an isolated
+kitchen and checks the text, photo and pending recipe. The system may
+leave an empty album. No real kitchen, camera grant or Apple session
+is needed.
+
+For the pantry check, replace `-e photoPicker true` with
+`-e pantryPicker true`. Choose the generated barcode image first,
+then the marked **Pixel Test Oats** label from the same test album.
+Product lookups and model inference are off in the isolated test
+context. The check reviews the recognized text, saves one batch and
+reopens it to verify the barcode, weight and nutrition.
 
 ## Companion server
 

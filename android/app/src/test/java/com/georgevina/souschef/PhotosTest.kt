@@ -36,6 +36,9 @@ class PhotosTest {
             saveAttributes()
         }
         val authority = app.packageName + ".camera"
+        // Robolectric gives each test a new cache root but may reuse the
+        // provider class. Attach the manifest provider to this application.
+        FileProvider().attachInfo(app, requireNotNull(app.packageManager.resolveContentProvider(authority, 0)))
         assertThrows(IllegalArgumentException::class.java) {
             FileProvider.getUriForFile(app, authority, File(app.cacheDir, "other.jpg"))
         }
