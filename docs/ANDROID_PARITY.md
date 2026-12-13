@@ -12,7 +12,7 @@ requires a provisioned site and live verification.
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with pending changes, kitchen switching and recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Large text in secondary screens, physical TalkBack and visual review |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, natural name sorting, location counts, accent-insensitive search with location filters, Use soon preview, relative expiry labels and adaptive two-column sections, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode and package camera capture, physical folding display review |
 | Recipes | Adaptive grid, grouped add menu, accent-insensitive search with position recovery, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, searchable ingredient links, draft recovery after conflicting edits, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares with offline lookup of saved pages, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook camera capture, live companion provider output and physical folding display review |
-| Cook | Today’s planned meal with scaled cooking and a refreshed review after household edits, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, Stop and Open alerts, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold, audible alerts and exact alarm timing, real shared household changes during cooking |
+| Cook | Today’s planned meal with scaled cooking and a refreshed review after household edits, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, Stop and Open alerts, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold, audible alerts and physical-device exact alarm timing, real shared household changes during cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, accent-insensitive recipe search, drag to add and move, serving steppers, notes, snacks, review of concurrent changes, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries with separate addition and top-up counts, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, removal review across household edits, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts and review of competing offline purchases | Live iOS and Android checkouts and physical folding layout checks |
 | Community | Branded recipe links, guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email and Apple sign-in, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Site association for direct taps, TalkBack review, Apple Services ID setup and real Chrome return, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
@@ -886,8 +886,12 @@ requires a provisioned site and live verification.
   after first use or the app notification settings before then.
   [Exact alarms](https://developer.android.com/develop/background-work/services/alarms)
   have a separate system screen on Android 12 and later. Without access,
-  the scheduler uses an inexact alarm. The live countdown can remain
-  visible with finish alerts blocked and vice versa.
+  the scheduler uses an inexact alarm. On Android 12 and later, revoking
+  access stops the app and removes existing exact alarms. While precise
+  timing is enabled, the app also schedules an inexact backup 15 seconds
+  after the next deadline. Normal delivery cancels or replaces that backup.
+  Both paths check the selected kitchen and the same delivery history.
+  The live countdown can remain visible with finish alerts blocked and vice versa.
   [Tests](../android/app/src/test/java/com/georgevina/souschef/AlertAccessTest.kt)
   cover app denial, independently disabled channels, silent timers, missing
   settings screens and an unchanged reminder preference. A separate
@@ -929,8 +933,8 @@ requires a provisioned site and live verification.
   opened Cook with only Vanilla yogurt, then Pantry with only the expiring
   yogurt. A kitchen switch cleared both the notification and alarm and left
   the original rows intact. Notification access was granted only to the
-  disposable package, which was removed. Shade taps, lock-screen appearance,
-  sound and device reboot remain unverified.
+  disposable package, which was removed. That physical test did not
+  exercise shade taps, lock-screen appearance, sound or a reboot.
 - The [custom timer](../android/app/src/main/java/com/georgevina/souschef/TimerDial.kt)
   follows the [iOS dial](../ios/SousChef/Features/Cook/CustomTimerSheet.swift)
   with five minutes initially selected, a twelve-hour maximum, a duration
@@ -975,6 +979,22 @@ requires a provisioned site and live verification.
   It did not exercise shade taps, exact alarm permission, a reboot or sound.
   We removed the temporary test package. The debug app’s notifications
   remained off.
+- On a disposable Android 15 emulator, granting access changed an active
+  countdown to an exact alarm. We rebooted across the scheduled pantry
+  reminder. After startup the shade showed the updated yogurt reminder
+  and the running countdown. The system scheduled the reminder for the
+  following day. Rice and Beans fired 45 seconds apart, the second with
+  the screen asleep. Tapping **Stop** in the shade cleared Rice alone.
+  **Open** restored the Lemon rice step with both timers done. **Show in
+  Pantry** waited for the cooking screen to close, then showed only yogurt.
+  These checks used silent channels. They do not establish audible behavior
+  or notification visibility on a securely locked phone.
+- Turning off exact access on Android 15 originally removed the only
+  scheduled timer alarm and killed the process. With the backup installed,
+  Rice fired once at its precise deadline. Turning access off left one
+  inexact wake-up for Beans. With the screen asleep, Android started a new
+  process and posted Beans once about 68 seconds late. No timer alarm
+  remained. This was one emulator run. Timing depends on the device.
 - Earlier Pixel testing used a disposable recipe. A 12-second timer finished while
   another counted down across tabs and an in-place APK update. The resume
   bar reopened the right step. Canceling one timer left the other running

@@ -263,6 +263,43 @@ class TimerTest {
         assertTrue(manager.activeNotifications.isEmpty())
     }
 
+    @Test fun revokingExactAccessLeavesOneFallbackAndNeverReplaysACompletedTimer() {
+        val manager = app.getSystemService(NotificationManager::class.java)!!
+        val alarms = app.getSystemService(AlarmManager::class.java)!!
+        fun pending() = shadowOf(alarms).scheduledAlarms
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        shadowOf(manager).setNotificationsEnabled(true)
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val later = CookTimer("Rest", 240, now, 0)
+        KitchenStore(app).use { db ->
+            db.saveRecipe(recipe)
+            db.updateSession(CookSession(recipe.id, 1.0).add(timer).add(later))
+        }
+        TimerAlerts.refresh(app, now)
+        TimerAlerts.refresh(app, now + 1000)
+        assertEquals(2, pending().size)
+        // Android removes the precise wake-up with no permission-change broadcast.
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        alarms.cancel(pending().single { it.triggerAtMs == timer.ends }.operation!!)
+        val fallback = pending().single()
+        assertTrue(fallback.windowLengthMs != 0L)
+        assertEquals(timer.ends + 15_000L, fallback.triggerAtMs)
+        TimerAlerts.refresh(app, fallback.triggerAtMs)
+        assertEquals(later.ends, pending().single().triggerAtMs)
+        val done = manager.activeNotifications.single { it.tag == tag(timer) }
+        manager.cancel(done.tag, done.id)
+        TimerAlerts.refresh(app, fallback.triggerAtMs + 1000L)
+        assertNull(manager.activeNotifications.firstOrNull { it.tag == tag(timer) })
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        TimerAlerts.refresh(app, later.ends - 10_000L)
+        assertEquals(2, pending().size)
+        KitchenSelection(app).select(HouseholdKey("guest", "owner", TEST_ZONE, true, "development"))
+        TimerAlerts.refresh(app, later.ends)
+        assertTrue(pending().isEmpty())
+        assertTrue(manager.activeNotifications.isEmpty())
+        KitchenSelection(app).select(null)
+    }
+
     @Test fun systemCountdownReschedulesAndAlertsOnlyOncePerDeadlineAndOnlyInSelectedKitchen() {
         val manager = app.getSystemService(NotificationManager::class.java)!!
         val alarm = shadowOf(app.getSystemService(AlarmManager::class.java)!!)
@@ -275,13 +312,15 @@ class TimerTest {
             db.updateSession(CookSession(recipe.id, 1.0, showing = false).add(timer).add(other))
         }
         TimerAlerts.refresh(app, now)
-        assertEquals(other.ends, alarm.scheduledAlarms.single().triggerAtMs)
+        assertEquals(listOf(other.ends, other.ends + 15_000L),
+            alarm.scheduledAlarms.map { it.triggerAtMs }.sorted())
         val countdown = manager.activeNotifications.single().notification
         assertEquals(TimerAlerts.RUNNING, countdown.channelId)
         assertEquals(other.ends, countdown.`when`)
         assertEquals(other.id, shadowOf(countdown.contentIntent).savedIntent.getStringExtra(TimerAlerts.TIMER_ID))
         TimerAlerts.refresh(app, other.ends)
-        assertEquals(timer.ends, alarm.scheduledAlarms.single().triggerAtMs)
+        assertEquals(listOf(timer.ends, timer.ends + 15_000L),
+            alarm.scheduledAlarms.map { it.triggerAtMs }.sorted())
         val done = manager.activeNotifications.single { it.tag == tag(other) }
         assertEquals("Cool done", done.notification.extras.getString(Notification.EXTRA_TITLE))
         manager.cancel(done.tag, done.id)

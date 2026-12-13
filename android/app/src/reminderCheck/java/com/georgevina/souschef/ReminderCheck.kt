@@ -34,6 +34,11 @@ class ReminderCheck : Activity() {
                 when (step) {
                     "arm" -> arm()
                     "timers" -> timers()
+                    "restart" -> {
+                        // Stagger deadlines to exercise rearming after both boot and delivery.
+                        arm()
+                        timers(requireNotNull(KitchenSelection(this).current()))
+                    }
                     "stopTimer", "openTimer" -> timerAction(step)
                     "cook", "pantry" -> open(step)
                     "switch" -> switch()
@@ -56,17 +61,17 @@ class ReminderCheck : Activity() {
         check(stored.sound == null && !stored.shouldVibrate())
     }
 
-    private fun timers() {
-        check(alertAccess().notifications && KitchenSelection(this).current() == null)
+    private fun timers(existing: KitchenSource? = null) {
+        check(alertAccess().notifications && KitchenSelection(this).current() == existing)
         silentChannel(TimerAlerts.RUNNING)
         silentChannel(TimerAlerts.DONE)
-        val kitchen = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val kitchen = existing ?: HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         FirstLaunch(this).complete()
         intelligenceSettings().edit().putBoolean("enabled", false).apply()
         val recipe = Recipe(title = "Lemon rice", steps = listOf(RecipeStep("Stir in the lemon.")))
         val now = System.currentTimeMillis()
-        val rice = CookTimer("Rice", 25, now, 0)
-        val beans = CookTimer("Beans", 25, now, 0)
+        val rice = CookTimer("Rice", if (existing == null) 25 else 120, now, 0)
+        val beans = CookTimer("Beans", if (existing == null) 25 else 165, now, 0)
         KitchenStore(this, kitchen).use { db ->
             db.saveRecipe(recipe)
             db.updateSession(CookSession(recipe.id, 1.0, page = 1, showing = false).add(rice).add(beans))
@@ -75,7 +80,9 @@ class ReminderCheck : Activity() {
         TimerAlerts.refresh(this)
         val countdown = manager.activeNotifications.single().notification
         check(countdown.channelId == TimerAlerts.RUNNING && countdown.timeoutAfter > 0)
-        report.writeText("timers ${rice.ends / 1000}")
+        val times = "timers ${rice.ends / 1000}"
+        report.writeText(if (existing == null) times else
+            "${report.readText()} $times ${beans.ends / 1000} exact=${TimerAlerts.exact(this)}")
     }
 
     private fun timerAction(step: String) {

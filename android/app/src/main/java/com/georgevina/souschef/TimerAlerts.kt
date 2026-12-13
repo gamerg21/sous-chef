@@ -158,8 +158,10 @@ internal object TimerAlerts {
         val access = context.alertAccess()
         val elapsed = android.os.SystemClock.elapsedRealtime()
         val alarm = context.getSystemService(AlarmManager::class.java) ?: return
-        val tick = PendingIntent.getBroadcast(context, 0, Intent(context, TimerReceiver::class.java).setAction(TICK),
-            PendingIntent.FLAG_IMMUTABLE)
+        fun tick(code: Int) = PendingIntent.getBroadcast(context, code,
+            Intent(context, TimerReceiver::class.java).setAction(TICK), PendingIntent.FLAG_IMMUTABLE)
+        val primary = tick(0)
+        val backup = if (Build.VERSION.SDK_INT >= 31) tick(1) else null
         val prefs = preferences(context)
         val delivered = prefs.getStringSet("delivered", emptySet()).orEmpty()
         val recent = prefs.getStringSet("recent", emptySet()).orEmpty()
@@ -211,15 +213,23 @@ internal object TimerAlerts {
         if (next == null || !access.canCountDown) manager.cancel(COUNTDOWN_ID)
         val wake = next?.ends ?: retry
         if (wake == null) {
-            alarm.cancel(tick)
+            alarm.cancel(primary)
+            if (backup != null) alarm.cancel(backup)
         } else {
-            // One pending alarm for the nearest deadline. The receiver drains
-            // all due timers before scheduling the next one.
-            try {
-                if (access.exact) alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wake, tick)
-                else alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wake, tick)
-            } catch (_: SecurityException) {
-                alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wake, tick)
+            // Revoking exact access stops our process and drops pending exact
+            // alarms without a callback. Keep a separate inexact wake-up on
+            // those releases. Give normal delivery time to cancel or replace
+            // it. Both broadcasts drain the same persisted deadlines once.
+            if (access.exact && backup != null) {
+                alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wake + 15_000L, backup)
+            }
+            val precise = access.exact && try {
+                alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wake, primary)
+                true
+            } catch (_: SecurityException) { false }
+            if (!precise) {
+                alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wake, primary)
+                if (backup != null) alarm.cancel(backup)
             }
         }
         if (schedule != null) {

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android cooking timers now keep an inexact backup on Android 12 and later so turning off exact alarm access mid-countdown can still produce a late alert. Both alarms use the same offline kitchen and delivery history. The isolated reminder check now exercises staggered timers and a pantry reminder across restarts and permission changes. Pixel tests read recipe accessibility actions on the UI thread and scroll to shopping review rows before verifying them.
+
 - Android household sync now checks the Apple Account across paginated reads, photo transfers and write confirmation. The browser rejects missing, repeated and substituted continuation tokens. Mixed write receipts keep the SQLite journal so a later offline change can sync without replaying a previous deduction. Added simulated account changes and interrupted writes to browser and Pixel coverage.
 
 - Android’s live barcode scanner now reads the CameraX preview crop and highlights detected bars while checking a second frame. Camera discovery and preview startup have separate timeouts. Barcode and photo actions wrap onto extra rows at large text sizes. New tests cover two products in one YUV frame, rotated highlights, cancellation and narrow screens.

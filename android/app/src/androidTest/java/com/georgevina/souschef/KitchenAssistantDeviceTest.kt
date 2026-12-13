@@ -53,6 +53,13 @@ class KitchenAssistantDeviceTest {
             if (!node.isDisplayed()) node.performScrollTo()
             node.assertIsDisplayed().performClick()
         }
+        // The keyboard can still be receding when the new LazyColumn
+        // appears. Scroll to the result even when it is not composed yet.
+        fun reveal(label: String, substring: Boolean = false) {
+            val result = hasText(label, substring = substring)
+            ui.onNode(hasScrollToIndexAction()).performScrollToNode(result)
+            ui.onNode(result).assertIsDisplayed()
+        }
         fun enter(text: String) = ui.onNode(hasSetTextAction()).performTextReplacement(text)
         try {
             KitchenStore(app, key).use { db ->
@@ -78,7 +85,7 @@ class KitchenAssistantDeviceTest {
                 tap("Add groceries")
                 enter("Bread, 2 L Whole milk and mac and cheese, bread")
                 tap("Review")
-                ui.onNodeWithText("Already listed").assertExists()
+                reveal("Already listed")
                 tap("Edit")
                 ui.runOnIdle { assertEquals(listOf(milk), db.items()) }
                 tap("Review")
@@ -92,11 +99,11 @@ class KitchenAssistantDeviceTest {
                 tap("Ran out")
                 enter("milk")
                 tap("Review")
-                ui.onNodeWithText("Mark used up").assertExists()
-                ui.onNodeWithText("Already listed").assertExists()
+                reveal("Mark used up")
+                reveal("Already listed")
                 tap("Confirm changes")
                 tap("Shopping list")
-                ui.onNodeWithText("mac and cheese ·", substring = true).assertExists()
+                reveal("mac and cheese ·", substring = true)
                 ui.runOnIdle { assertEquals(5, state.pending) }
             }
             KitchenStore(app, key).use { db ->

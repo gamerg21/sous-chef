@@ -28,6 +28,12 @@ import org.junit.runner.RunWith
 class ExpiryDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    // Reading merged semantics can observe Compose state while a swipe
+    // animates. Fetch after synchronization, then inspect on the UI thread.
+    private fun SemanticsNodeInteraction.cardActions() = fetchSemanticsNode().let { node ->
+        ui.runOnIdle { node.config[SemanticsActions.CustomActions] }
+    }
+
     // Send both real immutable PendingIntents back to the foreground test
     // host. No notification post, permission request or app kitchen launch.
     @Test fun expiryActionsKeepDraftsAndFilterTheRightHouseholdOffline() {
@@ -104,7 +110,7 @@ class ExpiryDeviceTest {
                 ui.runOnIdle { kitchen.navigate(KitchenRequest(KitchenLink.UseSoon, kitchen = "local")) }
                 ui.onNodeWithText(recipe.title).assertIsDisplayed()
                 val row = ui.onNodeWithTag("planRecipe-${recipe.id}")
-                assertEquals(listOf("Cook"), row.fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label })
+                assertEquals(listOf("Cook"), row.cardActions().map { it.label })
                 row.performTouchInput { swipeRight() }
                 ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.session?.showing == true }
                 assertEquals(recipe.id, kitchen.state.value.session?.recipeId)
@@ -179,7 +185,7 @@ class ExpiryDeviceTest {
                         check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
                     }
                 }
-                val buttons = card.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+                val buttons = card.cardActions()
                 assertEquals(listOf("Resume cooking", "Add missing to shopping"), buttons.map { it.label })
                 card.performTouchInput { swipeLeft() }
                 ready()
@@ -188,7 +194,7 @@ class ExpiryDeviceTest {
                 val topUp = updated.single { it.id == open.id }
                 assertEquals(0, topUp.quantity.compareTo(70.toBigDecimal()))
                 assertEquals(setOf(milk, berries, open.copy(quantity = topUp.quantity), manual, checked), updated)
-                val repeat = row(recipe).fetchSemanticsNode().config[SemanticsActions.CustomActions].last()
+                val repeat = row(recipe).cardActions().last()
                 ui.runOnIdle { assertTrue(repeat.action()) }
                 ready()
                 assertEquals(updated, state().items.toSet())

@@ -361,8 +361,9 @@ Uninstalling deletes the local kitchen.
   session.
 - For alerts outside Sous Chef, use **Enable alerts** in Cook. Without
   notification permission, check the timer in the app. Android may delay
-  background delivery without **Exact alarms** access. The active kitchen
-  alone supplies the countdown notification. Switching kitchens hides its
+  background delivery without **Exact alarms** access. If you turn this
+  access off during cooking, an inexact backup can still alert you late.
+  The active kitchen alone supplies the countdown notification. Switching kitchens hides its
   timers. The deadlines remain with the original kitchen on this device.
   If the app temporarily cannot read a saved timer, it retries for up
   to ten minutes after the deadline. Check the timer in Cook if an alert
@@ -1225,8 +1226,31 @@ may also post a group summary.
    **Open**. Confirm Cook resumes Lemon rice with both timers done.
 3. Remove the fresh package with `pixel uninstall "$pkg"`.
 
-Check tray taps, a reboot before the chosen time, sound and lock screen
-behavior separately on a dedicated test device.
+For restart and permission changes use a fresh disposable emulator only.
+The check package declares the same optional **Alarms & reminders** access
+as the app. The ordinary checks above need only notifications. Use the
+same installation and shell function with the emulator serial, replacing
+`checkReminder arm` with `checkReminder restart`. Expect `armed` and the
+reminder timestamp, then `timers` with the Rice and Beans timestamps
+(120 and 165 seconds ahead) and the initial exact alarm access state.
+If the result still says `starting`, read the result file again. Open
+the package’s system settings with the command below.
+
+```sh
+pixel shell am start -a android.settings.REQUEST_SCHEDULE_EXACT_ALARM -d "package:$pkg"
+```
+
+1. Enable access, then reboot the disposable emulator. Unlock if required.
+   Verify the yogurt reminder and tomorrow’s scheduled reminder. In the
+   shade tap **Stop** on Rice and **Open** on Beans. Both should be done
+   in Lemon rice. Tap **Show in Pantry** on the reminder. Close the cooking
+   screen and check that **Use soon** shows only yogurt.
+2. Repeat with a fresh installation. Enable access. After the Rice alert,
+   disable access before Beans finishes. Leave the app closed. Check
+   `pixel shell dumpsys alarm` for one pending inexact `COOK_TIMER_DUE`
+   alarm. Allow for delayed delivery. Expect one alert per timer, then
+   no pending timer alarm. All fixture channels are silent.
+3. Remove only the new test package after each run. Test sound separately.
 
 ### Isolated cooking checks
 
