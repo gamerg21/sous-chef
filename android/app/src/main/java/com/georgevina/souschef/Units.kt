@@ -46,6 +46,11 @@ internal object Units {
         Measure("for garnish", "qualitative", null, listOf("for-garnish", "for garnish", "garnish")),
         Measure("optional", "qualitative", null, listOf("optional")),
     )
+    val pickerGroups = listOf("Count" to "count", "Weight" to "mass", "Volume" to "volume",
+        "Packages" to "package", "Other" to "qualitative").map { (title, kind) ->
+        title to catalog.filter { it.kind == kind }
+    }
+
     private fun key(value: String) = value.trim().lowercase()
     private val byName = buildMap { catalog.forEach { unit -> unit.labels.forEach { put(key(it), unit) } } }
     fun find(label: String) = byName[key(label)]

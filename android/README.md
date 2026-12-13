@@ -338,9 +338,15 @@ Uninstalling deletes the local kitchen.
   Shopping menu on a phone. Wide screens show it alongside the list.
 - Add purchases with quantities and storage locations. Check off the ones
   you bought, then tap **Put away**. Review amounts, units, locations and
-  dates, then tap **Add to pantry**. One SQLite transaction moves the checked
-  rows into the pantry. A matching empty pantry entry is refilled first.
-  Other purchases become separate lots. Unchecked rows stay on the list.
+  dates, then tap **Add to pantry**. The unit arrow lists common measures.
+  You can also type a custom unit. Tap **Add expiry date** to choose a
+  shortcut or open the calendar. **Clear** removes the date.
+- If a change arrives while you’re putting purchases away, tap **Review
+  changes**. Your edits stay on unchanged items. Check the new amounts on
+  updated items before saving. If nobody has anything checked, tap **Back
+  to list**. The app moves all confirmed items in one SQLite transaction,
+  refilling the newest matching empty entry first. Other purchases become
+  separate lots. Unchecked rows stay on the list.
 - The debug build can open a separate test household through Chrome and
   CloudKit JS. Edits persist offline. A manual foreground connection syncs
   the development zone. Production iCloud access remains unavailable.
@@ -883,6 +889,21 @@ The agenda test checks the totals before and after reopening. Pass
 with synthetic ingredients in `cache/week-fixture-*.png`. The Shopping test
 simulates an owner’s independent grocery note and an interrupted CloudKit
 write, reopens SQLite and checks that recovery sends no duplicate changes.
+
+### Isolated checkout check
+
+Run this with both debug APKs installed on an unlocked test device.
+
+```sh
+adb shell am instrument -w -e class com.georgevina.souschef.PurchaseDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+This test uses a disposable SQLite kitchen and an in-memory CloudKit
+gateway. It edits a checked quantity through a second connection, reviews
+the changes, stocks two items offline and simulates a lost upload response.
+Add `-e captureCart true` before the runner to save the synthetic review to
+`cache/purchase-fixture.png` in the debug app.
 
 ### On-device model checks
 

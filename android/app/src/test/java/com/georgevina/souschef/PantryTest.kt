@@ -121,6 +121,45 @@ class PantryTest {
         }
     }
 
+    @Test fun editedCheckedRowsCannotReceiveAStaleQuantityOrAnotherKitchensDraft() {
+        val original = Food(name = "Oats", quantity = 2.toBigDecimal(), unit = "bags", shopping = true, checked = true)
+        val stable = Food(name = "Jam", shopping = true, checked = true)
+        val drafts = listOf(Purchase(original).copy(amount = "3"), Purchase(stable).copy(
+            place = Place.Fridge, expires = today.plusDays(7), amount = "4", unit = "jar"))
+        KitchenStore(app).use { db ->
+            db.save(stable)
+            for (next in listOf(original.copy(name = "Rice"), original.copy(quantity = 6.toBigDecimal()),
+                original.copy(unit = "g"), original.copy(note = "Whole"), original.copy(place = Place.Freezer),
+                original.copy(expires = today), original.copy(recipeId = newId()), original.copy(category = "Pantry"),
+                original.copy(unspecified = true), original.copy(checked = false))) {
+                db.save(next)
+                val before = db.items()
+                assertThrows(CartChanged::class.java) { db.putAway(drafts) }
+                assertEquals(before, db.items())
+                val updated = drafts.reviewChanges(before.filter { it.checked }.map { Purchase(it) })
+                assertEquals(drafts.last(), updated.single { it.id == stable.id })
+                assertEquals(if (next.checked) Purchase(next) else null, updated.find { it.id == next.id })
+            }
+            db.save(original)
+            val fromElsewhere = listOf(Purchase(original, "different"), drafts.last())
+            assertThrows(CartChanged::class.java) { db.putAway(fromElsewhere) }
+            assertEquals(setOf(stable, original), db.items().toSet())
+            assertEquals(Purchase(original.copy(quantity = BigDecimal("2.00"))).original, drafts.first().original)
+            db.putAway(drafts)
+            assertEquals("3 bags", db.items().single { it.name == "Oats" }.amount)
+            assertEquals("4 jar", db.items().single { it.name == "Jam" }.amount)
+        }
+    }
+
+    @Test fun storageChoicesMatchTheIosCatalogAndFixedDayExpiryShortcuts() {
+        assertEquals(listOf("Count", "Weight", "Volume", "Packages", "Other"), Units.pickerGroups.map { it.first })
+        assertEquals(Units.catalog.filterNot { it.kind in listOf("temperature", "time") }.toSet(),
+            Units.pickerGroups.flatMap { it.second }.toSet())
+        val leap = LocalDate.of(2028, 2, 28)
+        assertEquals(listOf("2028-03-02", "2028-03-06", "2028-03-13", "2028-03-29", "2028-08-28"),
+            expiryShortcuts.map { leap.plusDays(it.second).toString() })
+    }
+
     @Test fun placementTriesNameThenCategoryAndKeepsUnknownShoppingAmount() {
         val rules = Placement(app.assets)
         assertEquals(Place.Fridge, rules.suggest("Milk", "Frozen"))

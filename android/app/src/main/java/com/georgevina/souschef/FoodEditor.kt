@@ -11,7 +11,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
@@ -182,13 +181,9 @@ internal fun FoodEditor(
                 OutlinedTextField(name, { suggestedName = false; name = it.take(120) }, Modifier.fillMaxWidth(),
                     label = { Text("Food name") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(amount, { editedAmount = true; suggestedAmount = false; amount = it.take(20) }, Modifier.weight(1f),
-                        label = { Text("Quantity") }, isError = quantity == null, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                    OutlinedTextField(unit, { editedAmount = true; suggestedAmount = false; unit = it.take(20) }, Modifier.weight(1f),
-                        label = { Text("Unit") }, singleLine = true)
-                }
+                AmountAndUnit(amount, quantity == null, unit, name, allowNone = shopping,
+                    onAmount = { editedAmount = true; suggestedAmount = false; amount = it },
+                    onUnit = { editedAmount = true; suggestedAmount = false; unit = it })
                 if (quantity == null) Text(if (shopping) "Use a number greater than zero." else "Enter zero or a positive amount.", color = MaterialTheme.colorScheme.error)
                 if (!shopping && facts != null) PackageControls(facts, quantity?.toDouble(), unit) { value, label ->
                     suggestedAmount = false

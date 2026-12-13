@@ -192,6 +192,42 @@ class KitchenDisplayTest {
         assertEquals(null, kitchen.state.value.session?.mealId)
     }
 
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    @Test fun reviewAtDoubleTextSupportsUnitsCalendarAndAnEmptiedCart() {
+        val kitchen = display(2f)
+        ui.onNodeWithContentDescription("Shopping").performClick()
+        ui.onNodeWithText("Put away (1)").assertIsDisplayed().performClick()
+        fun tap(text: String) = ui.onNodeWithText(text).performScrollTo().assertIsDisplayed().performClick()
+        val amount = ui.onNodeWithContentDescription("Amount of Lemons")
+        val units = ui.onNodeWithContentDescription("Choose unit for Lemons")
+        assertTrue(units.getUnclippedBoundsInRoot().top >= amount.getUnclippedBoundsInRoot().bottom)
+        units.performScrollTo().performClick()
+        tap("optional")
+        ui.onNodeWithText("optional").assertIsDisplayed()
+        tap("Freezer")
+        ui.onNodeWithText("Freezer").assertIsSelected()
+        tap("Add expiry date")
+        tap("Choose date")
+        ui.runOnIdle {
+            val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.DatePickerDialog
+            dialog.updateDate(2031, 0, 20)
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        }
+        ui.onNodeWithText(LocalDate.of(2031, 1, 20).expiryLabel()).performScrollTo().assertIsDisplayed()
+        tap("Clear")
+        tap("Add expiry date")
+        tap("6 months")
+        ui.onNodeWithText(LocalDate.now().plusDays(182).expiryLabel()).performScrollTo().assertIsDisplayed()
+        val lemon = kitchen.state.value.items.single { it.checked }
+        KitchenStore(ui.activity.application).use { it.save(lemon.copy(checked = false)) }
+        ui.onNodeWithText("Add to pantry").performClick()
+        ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.onNodeWithText("Add to pantry").assertIsNotEnabled()
+        tap("Back to list")
+        ui.onNodeWithText("Put away (1)").assertDoesNotExist()
+        assertEquals(lemon.copy(checked = false), kitchen.state.value.items.single { it.id == lemon.id })
+    }
+
     @Test fun accessibleActionsChangeOnlyTheSelectedFoodAndGrocery() {
         val kitchen = display(2f)
         fun action(name: String, label: String) {

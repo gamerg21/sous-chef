@@ -173,8 +173,8 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
             val purchases = if (review == null) checked else {
                 val byId = review.associateBy { it.id }
                 if (byId.size != review.size || byId.keys != checked.map { it.id }.toSet())
-                    throw android.database.SQLException("Checked items changed")
-                checked.map { byId.getValue(it.id).stock(it) }
+                    throw CartChanged()
+                checked.map { byId.getValue(it.id).stock(it, scopeId) }
             }
             for (purchase in purchases) {
                 val unit = purchase.unit.ifBlank { "each" }
@@ -401,7 +401,18 @@ class Kitchen internal constructor(
         change({ undo.dismiss() }) { deletions.undo(this, notice) }
     }
 
-    internal fun putAway(review: List<Purchase>, done: () -> Unit) = change(done) { putAway(review) }
+    internal fun putAway(review: List<Purchase>, done: () -> Unit) {
+        var saved = false
+        change({ if (saved) done() }) {
+            try {
+                putAway(review)
+                saved = true
+            } catch (_: CartChanged) {
+                // The transaction rolled back. Reload the cart and keep the
+                // review open so unchanged drafts can still be used.
+            }
+        }
+    }
     internal fun commitRecipe(before: Recipe?, recipe: Recipe, done: () -> Unit) = change(done) {
         saveRecipeEdit(before, recipe.copy(updatedAt = System.currentTimeMillis()))
     }

@@ -465,6 +465,68 @@ class KitchenFlowTest {
         ui.onNodeWithText("Open Food Facts lookups").assertIsOn()
     }
 
+    @Test fun pantryCalendarSurvivesRotationAndCommitsOnlyOnConfirmation() {
+        await("What’s in your kitchen?")
+        ui.onNodeWithContentDescription("Add food").performClick()
+        fun scrollTap(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
+        fun picker() = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.DatePickerDialog
+        scrollTap("Add expiry date")
+        scrollTap("Choose date")
+        val first = ui.runOnIdle { picker().apply { updateDate(2032, 1, 29) } }
+        ui.activityRule.scenario.recreate()
+        ui.runOnIdle {
+            val next = picker()
+            assertTrue(!first.isShowing && next !== first && next.isShowing)
+            assertEquals(29, next.datePicker.dayOfMonth)
+            next.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        }
+        val date = java.time.LocalDate.of(2032, 2, 29).expiryLabel()
+        scrollTap(date)
+        scrollTap("Choose date")
+        ui.runOnIdle { picker().apply { updateDate(2033, 7, 1); cancel() } }
+        ui.onNodeWithText(date).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun puttingAwayRechecksAnExternalEditAfterRotationAndKeepsUnchangedDrafts() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        val oats = Food(name = "Oats", quantity = 2.toBigDecimal(), unit = "bag", shopping = true, checked = true)
+        val jam = Food(name = "Jam", shopping = true, checked = true, unit = "jar")
+        ui.runOnIdle { kitchen.save(oats) }
+        ready()
+        ui.runOnIdle { kitchen.save(jam) }
+        ready()
+        tap("Shopping")
+        tap("Put away (2)")
+        fun amount(name: String) = ui.onNodeWithContentDescription("Amount of $name")
+        amount("Jam").performTextReplacement("4")
+        ui.onAllNodesWithText("Add expiry date")[0].performClick()
+        ui.onNodeWithText("1 week").performScrollTo().performClick()
+        val date = java.time.LocalDate.now().plusDays(7)
+        ui.activityRule.scenario.recreate()
+        await(date.expiryLabel())
+        amount("Jam").assertTextContains("4")
+        // A separate connection updates the same ID without notifying Compose.
+        val changed = oats.copy(quantity = 6.toBigDecimal(), note = "Another cook")
+        KitchenStore(ui.activity.application).use { it.save(changed) }
+        tap("Add to pantry")
+        await("Cart changed")
+        ui.onNodeWithText("Add to pantry").assertIsNotEnabled()
+        assertEquals(setOf(changed, jam), kitchen.state.value.items.toSet())
+        assertTrue(!kitchen.state.value.error)
+        tap("Review changes")
+        amount("Jam").assertTextContains("4")
+        await(date.expiryLabel())
+        amount("Oats").performScrollTo().assertTextContains("6")
+        tap("Add to pantry")
+        await("What do you need?")
+        val after = kitchen.state.value.items
+        assertEquals("4 jar", after.single { it.name == "Jam" && it.expires == date }.amount)
+        assertEquals("6 bag", after.single { it.name == "Oats" && it.note == "Another cook" }.amount)
+        assertTrue(after.none { it.shopping })
+    }
+
     @Test fun groceriesSurviveRecreationAndMoveIntoTheFridge() {
         tap("Shopping")
         ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Add to list").fetchSemanticsNodes().isNotEmpty() }
