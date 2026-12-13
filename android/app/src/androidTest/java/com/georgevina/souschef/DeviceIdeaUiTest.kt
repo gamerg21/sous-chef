@@ -112,6 +112,7 @@ class DeviceIdeaUiTest {
                 gate.complete(Unit)
                 ui.onNodeWithText("Review recipe").assertExists()
                 tap("Cancel")
+                tap("Discard recipe")
                 assertTrue(db.recipes().isEmpty())
                 tap("Anything")
                 ui.onNodeWithText("What sounds good?").performTextReplacement("Simple supper")

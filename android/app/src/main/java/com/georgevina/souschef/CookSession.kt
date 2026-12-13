@@ -24,6 +24,22 @@ data class CookSession(
     fun active(now: Long) = serverToken != null && added == null || now - maxOf(touchedAt, timers.maxOfOrNull { it.ends } ?: touchedAt) <= 12 * 60 * 60 * 1000L
 }
 
+// Pages are positional in SQLite, but a step keeps its ID across edits.
+internal fun CookSession.afterEditing(before: Recipe, after: Recipe): CookSession {
+    val positions = after.steps.mapIndexed { index, step -> step.id to index }.toMap()
+    fun destination(index: Int) = before.steps.getOrNull(index)?.let { positions[it.id] }
+    val nextPage = when {
+        page <= 0 -> 0
+        page > before.steps.size -> after.steps.size + 1
+        else -> destination(page - 1)?.plus(1) ?: minOf(page, after.steps.size)
+    }
+    return copy(page = nextPage, gathered = gathered.intersect(after.ingredients.map { it.id }.toSet()),
+        timers = timers.map { timer ->
+            val index = timer.customStep?.let(::destination)
+            if (index == null) timer else timer.copy(customStep = index)
+        })
+}
+
 internal fun SQLiteDatabase.createCookTable() {
     execSQL("""CREATE TABLE cook (id INTEGER PRIMARY KEY CHECK(id=1), recipeId TEXT NOT NULL,
         scale REAL NOT NULL, page INTEGER NOT NULL, gathered TEXT NOT NULL, addMissing INTEGER NOT NULL,

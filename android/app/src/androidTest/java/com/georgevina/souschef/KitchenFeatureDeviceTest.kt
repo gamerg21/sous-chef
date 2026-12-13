@@ -76,6 +76,43 @@ class KitchenFeatureDeviceTest {
         assertEquals(KitchenFeature.FIND_RECIPE.request("Fixture pears"), KitchenRequest.from(search))
     }
 
+    @Test fun offlineRecipeEditKeepsThePausedStepAndLinkedMealAcrossReopen() {
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        val flour = Ingredient("Flour", 1.0, "cup", "sifted", "Bread flour")
+        val salt = Ingredient("Salt")
+        val old = Recipe(title = "Test dough", tags = listOf("Family, quick"), ingredients = listOf(flour, salt),
+            steps = listOf(RecipeStep("Mix"), RecipeStep("Rest"), RecipeStep("Bake")))
+        val meal = PlannedMeal(old.id, java.time.LocalDate.now())
+        val timer = CookTimer("Proof", 300, customStep = 1)
+        val paused = CookSession(old.id, 1.0, page = 2, showing = false, gathered = setOf(flour.id, salt.id),
+            mealId = meal.id, timers = listOf(timer))
+        val edited = old.copy(ingredients = listOf(flour), steps = old.steps.relocate(1, 0),
+            tags = old.tags.withNewTags("bread, Bread"))
+        try {
+            KitchenStore(app, key).use { db ->
+                db.saveRecipeEdit(null, old)
+                db.saveMeal(meal)
+                db.updateSession(paused)
+                db.saveRecipeEdit(old, edited)
+                assertThrows(StalePlan::class.java) { db.saveRecipeEdit(old, old.copy(title = "Out of date")) }
+            }
+            KitchenStore(app, key).use { db ->
+                val result = db.recipes().single()
+                assertEquals(edited, result)
+                assertEquals(listOf("Family, quick", "bread"), result.tags)
+                assertEquals(edited, CloudRecords.toRecipe(CloudRecords.fromWire(CloudRecords.recipe(result).wire())))
+                assertEquals(meal, db.meals().single())
+                assertEquals(paused.copy(page = 1, gathered = setOf(flour.id), timers = listOf(timer.copy(customStep = 0))),
+                    db.cookSession())
+                assertEquals(2, CloudSync(db, Placement(app.assets)).pending())
+                db.removeRecipe(result.id)
+                assertThrows(StalePlan::class.java) { db.saveRecipeEdit(result, old) }
+                assertTrue(db.recipes().isEmpty())
+            }
+        } finally { app.deleteDatabase(key.database) }
+    }
+
     @Test fun scaledRecipeKeepsItsShortagesAndResumePointAcrossOfflineReopen() {
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         check(!app.getDatabasePath(key.database).exists())

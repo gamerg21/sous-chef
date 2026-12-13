@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android recipe editing now supports drag and arrow reordering, inline instructions, pantry name matching, a unit picker, time and serving controls, and individual tags. Cancelling a review asks before discarding it. Edits preserve existing tags containing commas and remap paused cooking progress by step ID in the same transaction. Stale edits cannot overwrite or recreate a changed recipe. Added Compose and offline Pixel coverage.
+
 - Android recipe details now show pantry coverage, scaled shortages, source links and a pinned Start or Resume cooking action. Wide screens can expand the recipe into two scrolling panes. Cooking keeps the step visible at larger text sizes, moves End cooking into the options menu and gives pantry actions more room. Added Compose layout and interaction coverage and isolated Pixel tests for scaled shopping, session recovery and duplicate deduction prevention.
 
 - Fixed Android household sync treating a time-zone change as an edit to a pantry expiry. SQLite snapshots and pending receipts now retain the calendar day. The CloudKit adapter also retains the original timestamp and sends local noon for a new date. Companion sync continues to send calendar dates. Added Pixel coverage for lost replies, travel, independent household edits and date removal using a simulated Apple zone and a disposable SQLite server.

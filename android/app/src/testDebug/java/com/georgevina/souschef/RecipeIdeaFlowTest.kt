@@ -168,6 +168,7 @@ class RecipeIdeaFlowTest {
         node("Review recipe").assertExists()
         assertTrue(kitchen.state.value.recipes.isEmpty())
         tap("Cancel")
+        tap("Discard recipe")
         node("Vegetarian").assertExists()
         node("Google AI · test-model").assertExists()
         tap("Suggest a recipe")

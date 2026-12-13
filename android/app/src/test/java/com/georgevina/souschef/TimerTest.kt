@@ -29,6 +29,25 @@ class TimerTest {
     private val now = System.currentTimeMillis()
     private val timer = CookTimer("Step 1", 120, now)
 
+    @Test fun recipeEditingRemapsPagesAndPreservesCommittedOrPendingCooks() {
+        val old = recipe.copy(steps = listOf(RecipeStep("Mix"), RecipeStep("Rest"), RecipeStep("Serve")))
+        val edited = old.copy(steps = old.steps.dropLast(1))
+        val active = CookSession(old.id, 1.5, page = 3, timers = listOf(timer))
+        assertEquals(2, active.afterEditing(old, edited).page)
+        assertEquals(0, active.afterEditing(old, old.copy(steps = emptyList())).page)
+        assertEquals(0, active.copy(page = 0).afterEditing(old, edited).page)
+        assertEquals(3, active.copy(page = 4).afterEditing(old, edited).page)
+        KitchenStore(app).use { db ->
+            db.saveRecipeEdit(null, old)
+            for (locked in listOf(active.copy(added = 0), active.copy(serverToken = newId()))) {
+                db.updateSession(locked)
+                db.saveRecipeEdit(old, edited)
+                assertEquals(locked, db.cookSession())
+                db.saveRecipeEdit(edited, old)
+            }
+        }
+    }
+
     private fun tag(value: CookTimer) = TimerTarget.forTimer("local", recipe.id, value).address.toString()
 
     private fun allow(): NotificationManager {

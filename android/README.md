@@ -185,8 +185,14 @@ Uninstalling deletes the local kitchen.
   with a camera app or select a single image with the system picker.
   Change or remove it before saving. The debug build also offers **Use test
   image** to exercise the flow without accessing personal media.
-- Write recipes, paste ingredient and step lines, and tap parsed lines to edit
-  their amounts, notes or pantry links. Search by name, ingredient or tag.
+- Write recipes or paste one ingredient or step per line. Tap a parsed
+  ingredient to edit its amount, choose a unit or link a pantry item.
+  Edit a step in place. Choose **Reorder**, drag a handle or use the
+  arrows, then tap **Done**. Save includes lines still in the entry boxes.
+- Use the plus and minus buttons for servings and minutes or enter a
+  number directly. Add tags with the keyboard or plus button. Commas
+  separate new tags. Tap a saved tag in the editor to remove it.
+- Search by name, ingredient or tag.
   Filter by favorite or readiness, scale portions and share recipe text.
 - Tap the chart beside **Recipes** to find recipes that use expiring food,
   take up to 20 minutes, or are missing just one or two ingredients.
@@ -212,8 +218,9 @@ Uninstalling deletes the local kitchen.
 - In **Recipes**, choose **Import recipe** to paste recipe text or
   schema.org JSON, or open a public recipe page. Android also accepts
   shared text and links from other apps. Tap **Review recipe** or **Import
-  from link**, edit the result and choose **Save**. Cancel in the editor
-  takes you back to the original input. Dismiss removes that shared input.
+  from link**, edit the result and choose **Save**. Choose **Cancel** and
+  **Discard recipe** to return to the original input, or **Keep editing**
+  to stay with the draft. Dismiss removes that shared input.
   Pending shares stay in the selected kitchen on this device.
 - Text imports work offline. Structured recipe JSON has priority.
   When **Use Gemini Nano** is enabled and ready, the app can organize

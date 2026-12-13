@@ -224,7 +224,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         val recipe = state.recipes.firstOrNull { it.id == recipeId }
         if (writing && (recipeId == null || recipe != null)) {
             RecipeEditor(recipe, state, { writing = false }) { result ->
-                kitchen.saveRecipe(result) { writing = false; recipeId = result.id }
+                kitchen.commitRecipe(recipe, result) { writing = false; recipeId = result.id }
             }
             return@MaterialTheme
         }

@@ -368,6 +368,10 @@ class Kitchen internal constructor(application: Application, private val compani
     }
 
     internal fun putAway(review: List<Purchase>, done: () -> Unit) = change(done) { putAway(review) }
+    internal fun commitRecipe(before: Recipe?, recipe: Recipe, done: () -> Unit) = change(done) {
+        saveRecipeEdit(before, recipe.copy(updatedAt = System.currentTimeMillis()))
+    }
+
     fun saveRecipe(recipe: Recipe, onSuccess: () -> Unit = {}) = change(onSuccess) {
         writableDatabase.transaction {
             photos.attach(recipe.photo)
