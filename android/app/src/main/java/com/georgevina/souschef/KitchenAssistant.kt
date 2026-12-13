@@ -125,13 +125,17 @@ internal fun KitchenStore.applyAction(review: KitchenReview, rules: Placement, t
         if (review.changes == 0 || review.kitchen != scopeId ||
             review.day != today || items() != review.before) throw SQLException("Review the kitchen again")
         review.emptied.forEach { save(it.copy(quantity = BigDecimal.ZERO, expires = null)) }
-        review.used.forEach { recordOutcome(PantryOutcome(it.name, false, today, it.expires)) }
+        review.used.forEach {
+            val outcome = PantryOutcome(it.name, false, today, it.expires)
+            recordOutcome(outcome)
+            linkEdits(listOf(it.id, outcome.id))
+        }
         review.checks.forEach { save(it.copy(checked = true)) }
         review.additions.forEach(::save)
         if (household != null) {
             try {
                 val sync = CloudSync(this@applyAction, rules)
-                if (sync.awaitingReceipt() || sync.pending() > MAX_CLOUD_CHANGES) throw SQLException("Sync first")
+                if (sync.awaitingReceipt()) throw SQLException("Sync first")
             } catch (failure: CloudFailure) {
                 throw SQLException("Cannot prepare changes", failure)
             }

@@ -304,7 +304,20 @@ On a shopping update the app combines duplicate open rows using the same
 name, unit, oldest identity, largest quantity and first filled metadata
 rules as iOS. Checked items stay separate. A failed acknowledgement can
 be reconciled on the next sync. An ambiguous
-conflicting edit pauses the transfer. The current batch limit is 200 edits.
+conflicting edit pauses the transfer.
+
+One connection can carry multiple atomic requests of up to 200 edits each.
+Android plans these requests before writing, using a 7 MB target for record
+data and a 22 MB budget for distinct staged photos per batch. Each request
+checks the caller again and sends disjoint record IDs. Only the current
+request enters the SQLite journal. Confirmed batches advance the baseline
+immediately. If a linked group cannot fit, the phone stops before sending
+anything. A [Pixel test](../android/app/src/androidTest/java/com/georgevina/souschef/HouseholdTransferTest.kt)
+used a simulated shared zone to commit two batches of 200, drop the second
+receipt, close the database and recover. The next sync sent just one
+remaining creation and one later edit. The browser tests exercised two
+photo-bearing requests against simulated Apple responses.
+
 Unattended sync, permanent sign-in and production access remain outstanding.
 
 For recipe and pantry photos the browser downloads the asset and passes a
@@ -313,7 +326,7 @@ time and validates each digest and image before merging. On upload it sends
 changed images to the paired browser, which hands blobs to Apple's SDK for
 the atomic record batch. A null photo clears the asset. Unchanged images
 are omitted from patches. Signed URLs stay in the browser. The development
-bridge permits 1.5 MB per photo and 24 MB of staged uploads per exchange.
+bridge permits 1.5 MB per photo and 24 MB of staged uploads per atomic request.
 An unreadable image or oversized transfer stops the sync. Each fresh
 snapshot still downloads photos in Chrome, even for cached records.
 

@@ -98,6 +98,7 @@ internal class CloudKitGateway(
     override var people: List<HouseholdPerson>? = null
         private set
     private var verified = false
+    private val committed = mutableSetOf<String>()
     // A separate, one-shot member session. Never send a client-selected
     // record operation or a private database request to leave a household.
     private var leaveSent = false
@@ -159,6 +160,7 @@ internal class CloudKitGateway(
         cloudCheck(!leaving && !managing, "WRONG_HOUSEHOLD")
         verified = false
         people = null
+        committed.clear()
         verifyCaller()
         val records = mutableMapOf<String, CloudRecord>()
         val cursors = mutableSetOf<String>()
@@ -219,8 +221,9 @@ internal class CloudKitGateway(
     }
 
     override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
-        cloudCheck(verified && operations.isNotEmpty() && operations.size <= 200, "SNAPSHOT_REQUIRED")
+        cloudCheck(verified && operations.isNotEmpty() && operations.size <= SYNC_BATCH_LIMIT, "SNAPSHOT_REQUIRED")
         verified = false
+        cloudCheck(operations.all { committed.add(it.record.id) }, "RECORD_COLLISION")
         verifyCaller()
         val now = System.currentTimeMillis()
         val body = JSONObject().put("zoneID", zoneId()).put("atomic", true)
@@ -243,6 +246,9 @@ internal class CloudKitGateway(
             else saved[id] = decode(record)
         }
         cloudCheck(expected.isEmpty(), "UNCONFIRMED_WRITE")
+        // Later pages use disjoint IDs from the same complete snapshot.
+        // A failed receipt keeps this channel closed to further writes.
+        verified = true
         return saved
     }
 }

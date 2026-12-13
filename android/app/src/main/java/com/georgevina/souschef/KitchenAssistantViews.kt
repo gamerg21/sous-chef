@@ -162,8 +162,7 @@ private fun ActionInput(action: KitchenAction, selected: String, draft: String, 
 private fun ColumnScope.ActionReview(state: KitchenState, today: LocalDate, action: KitchenAction,
                                       plan: KitchenReview, save: () -> Unit) {
     val stale = state.selected != plan.kitchen || plan.before != state.items || plan.day != today
-    val blocked = state.awaitingReceipt ||
-        (state.selected.startsWith("household-") && state.pending + plan.changes + plan.used.size > MAX_CLOUD_CHANGES)
+    val blocked = state.awaitingReceipt
     LazyColumn(Modifier.widthIn(max = 680.dp).weight(1f).fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
         if (plan.emptied.isNotEmpty()) {

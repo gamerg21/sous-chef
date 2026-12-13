@@ -129,7 +129,8 @@ async function transfer(t, variant, leaving = false, ownerAction = null) {
       title: { type: "STRING", value: "Soup" },
     },
   };
-  let uploaded = false;
+  const secondRecipe = { ...recipe, recordName: "8117ACB7-F779-44C1-8B67-0014CD43FF6F" };
+  let uploads = 0;
   const operations = [
     { operationType: "update", record: change },
     {
@@ -207,6 +208,12 @@ async function transfer(t, variant, leaving = false, ownerAction = null) {
             path: "shared/records/modify",
             body: { atomic: true, zoneID, operations },
           },
+          { path: "shared/photos/stage", body: { digest, data: image.toString("base64") } },
+          { path: "public/users/caller", body: {} },
+          {
+            path: "shared/records/modify",
+            body: { atomic: true, zoneID, operations: [{ operationType: "create", record: secondRecipe }] },
+          },
           { done: true, success: true },
         ];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -260,7 +267,7 @@ async function transfer(t, variant, leaving = false, ownerAction = null) {
     if (url.href === photo.value.downloadURL)
       return route.fulfill({ headers, body: image, contentType: "image/jpeg" });
     if (url.href === "https://test.icloud-content.com/upload") {
-      uploaded = request.postDataBuffer().includes(image);
+      if (request.postDataBuffer().includes(image)) uploads++;
       return route.fulfill({
         headers,
         json: { singleFile: { fileChecksum: "receipt" } },
@@ -411,6 +418,13 @@ async function transfer(t, variant, leaving = false, ownerAction = null) {
           return route.fulfill({
             headers,
             json: { records: [{ recordName: "cloudkit.zoneshare", deleted: true }] },
+          });
+        if (body.operations[0].record.recordName === secondRecipe.recordName)
+          return route.fulfill({
+            headers,
+            json: {
+              records: [{ ...secondRecipe, recordChangeTag: "v6", fields: { ...secondRecipe.fields, photo } }],
+            },
           });
         return route.fulfill({
           headers,
@@ -670,7 +684,10 @@ async function transfer(t, variant, leaving = false, ownerAction = null) {
     assert.equal(messages[4].response.digest, digest);
     assert.equal(messages[6].response.records[2].fields.photo.value, digest);
     assert.ok(!JSON.stringify(messages).includes("downloadURL"));
-    assert.ok(uploaded);
+    assert.equal(uploads, 2);
+    assert.equal(messages[9].response.records[0].recordChangeTag, "v6");
+    assert.equal(messages[9].response.records[0].fields.photo.value, digest);
+    assert.equal(calls.filter((c) => c.path === "shared/records/modify").length, 2);
     const body = calls.find((c) => c.path === "shared/records/modify").body;
     assert.equal(body.atomic, true);
     assert.deepEqual(body.zoneID, zoneID);

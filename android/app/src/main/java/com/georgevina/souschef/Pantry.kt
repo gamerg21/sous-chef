@@ -44,7 +44,9 @@ internal fun KitchenStore.saveEdit(item: Food, wasted: Boolean? = null, today: L
             if (old != null && !old.out && item.expires != null) {
                 val past = item.expires < today
                 if (past && wasted == null) throw android.database.SQLException("Choose an outcome")
-                recordOutcome(PantryOutcome(item.name, past && wasted == true, today, item.expires))
+                val outcome = PantryOutcome(item.name, past && wasted == true, today, item.expires)
+                recordOutcome(outcome)
+                linkEdits(listOf(item.id, outcome.id))
             }
             save(item.copy(expires = null))
         } else save(item)

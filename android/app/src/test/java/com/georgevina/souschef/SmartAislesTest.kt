@@ -101,15 +101,16 @@ class SmartAislesTest {
         }
     }
 
-    @Test fun rejectsOverfullPendingCloudBatch() {
+    @Test fun acceptsAislesBeyondFirstCloudPage() {
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         val item = Food(name = "Milk", shopping = true)
         val review = AisleReview(key.database, listOf(AisleChange(item, "Dairy")), true, false, null)
         KitchenStore(app, key).use { db ->
             db.save(item)
-            repeat(MAX_CLOUD_CHANGES) { db.save(Food(name = "Food $it")) }
-            assertThrows(SQLException::class.java) { db.applyAisles(review, rules) }
-            assertEquals(item, db.items().single { it.shopping })
+            repeat(SYNC_BATCH_LIMIT) { db.save(Food(name = "Food $it")) }
+            db.applyAisles(review, rules)
+            assertEquals(item.copy(category = "Dairy"), db.items().single { it.shopping })
+            assertEquals(SYNC_BATCH_LIMIT + 1, CloudSync(db, rules).pending())
         }
     }
 

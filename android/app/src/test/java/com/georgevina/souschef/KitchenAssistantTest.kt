@@ -119,12 +119,13 @@ class KitchenAssistantTest {
         }
     }
 
-    @Test fun unsentHouseholdBatchLimitRollsBackTheWholeList() {
+    @Test fun reviewedListCanCrossTheFirstHouseholdPage() {
         KitchenStore(app, key()).use { db ->
-            repeat(MAX_CLOUD_CHANGES - 1) { db.save(Food(name = "Batch $it")) }
+            repeat(SYNC_BATCH_LIMIT - 1) { db.save(Food(name = "Batch $it")) }
             val review = db.review(KitchenAction.Add, "Milk and toast")
-            assertThrows(SQLException::class.java) { db.applyAction(review, rules, today) }
-            assertEquals(review.before, db.items())
+            db.applyAction(review, rules, today)
+            assertEquals(SYNC_BATCH_LIMIT + 1, CloudSync(db, rules).pending())
+            assertEquals(2, db.items().count { it.shopping })
         }
     }
 

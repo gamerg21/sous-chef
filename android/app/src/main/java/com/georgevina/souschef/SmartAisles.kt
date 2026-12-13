@@ -105,7 +105,7 @@ internal fun KitchenStore.applyAisles(review: AisleReview, rules: Placement) {
         if (household != null) {
             try {
                 val sync = CloudSync(this@applyAisles, rules)
-                if (sync.awaitingReceipt() || sync.pending() > MAX_CLOUD_CHANGES) throw SQLException("Sync first")
+                if (sync.awaitingReceipt()) throw SQLException("Sync first")
             } catch (e: CloudFailure) { throw SQLException("Cannot prepare changes", e) }
         }
     }

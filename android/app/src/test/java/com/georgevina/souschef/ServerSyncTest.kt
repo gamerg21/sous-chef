@@ -315,4 +315,108 @@ class ServerSyncTest {
         assertTrue(fields.has("expiresOn") && fields.isNull("expiresOn"))
         assertTrue(serverChanges(base, mapOf(oats.id to CloudRecords.food(oats.copy(brand = "New")))).isEmpty())
     }
+
+    private fun acknowledge(batch: JSONObject): JSONObject {
+        val results = JSONArray()
+        val changes = batch.getJSONArray("changes")
+        for (i in 0 until changes.length()) {
+            val change = changes.getJSONObject(i)
+            val local = change.getString("localId")
+            results.put(JSONObject().put("localId", local).put("id", change.optString("remoteId", "srv-$local")))
+        }
+        return reply(batch, false).put("applied", true).put("results", results)
+    }
+
+    @Test fun largeUploadSettlesOnlyTheLostPageAndKeepsLaterEditsPrivateOnRefresh() {
+        val api = Api()
+        val sync = ServerSync(api, home)
+        val rows = List(405) { Food(name = "Offline $it") }
+        KitchenStore(app, key).use { db ->
+            rows.forEach(db::save)
+            api.answer = {
+                assertFalse(it.has("settle"))
+                assertEquals(200, it.getJSONArray("changes").length())
+                if (it.getInt("sequence") == 2) throw IOException("Lost second reply")
+                acknowledge(it)
+            }
+            assertThrows(IOException::class.java) { sync.run(db, rules, true) }
+            assertEquals(200, db.serverBase().size)
+            assertNotNull(db.readableDatabase.serverPending())
+        }
+        KitchenStore(app, key).use { db ->
+            val interrupted = api.batches.last()
+            val edited = interrupted.getJSONArray("changes").getJSONObject(0).getString("localId")
+            db.save(rows.single { it.id == edited }.copy(note = "Later edit"))
+            api.answer = {
+                assertTrue(it.getBoolean("settle"))
+                assertEquals(interrupted.getJSONArray("changes").toString(), it.getJSONArray("changes").toString())
+                assertEquals(2, it.getInt("sequence"))
+                acknowledge(it)
+            }
+            sync.run(db, rules, false)
+            assertEquals(3, api.batches.size)
+            assertEquals(6, serverChanges(db.serverBase(), db.serverRows()).size)
+            api.answer = {
+                assertEquals(3, it.getInt("sequence"))
+                val changes = it.getJSONArray("changes")
+                assertEquals(6, changes.length())
+                val change = (0 until 6).map(changes::getJSONObject).single { op -> op.has("remoteId") }
+                assertEquals("srv-$edited", change.getString("remoteId"))
+                assertEquals("Later edit", change.getJSONObject("fields").getString("notes"))
+                acknowledge(it)
+            }
+            sync.run(db, rules, true)
+            assertTrue(serverChanges(db.serverBase(), db.serverRows()).isEmpty())
+            assertEquals(406, db.items().size)
+        }
+    }
+
+    @Test fun largeCookSendsTheDeductionOnlyOnceAndResolvesEarlierRecipe() {
+        val api = Api()
+        KitchenStore(app, key).use { db ->
+            val plan = startCook(db, api)
+            repeat(200) { db.save(Food(name = "Other $it")) }
+            api.answer = { batch ->
+                val result = acknowledge(batch)
+                if (batch.getInt("sequence") == 1) {
+                    assertFalse(batch.has("cook"))
+                    assertEquals(200, batch.getJSONArray("changes").length())
+                } else {
+                    assertEquals(1, batch.getJSONArray("changes").length())
+                    assertEquals("srv-${porridge.id}", batch.getJSONObject("cook").getString("recipe"))
+                    api.quantity = 400
+                    result.put("shoppingChanges", 0)
+                }
+                result
+            }
+            kotlinx.coroutines.runBlocking { ServerSync(api, home).cook(db, rules, porridge, serving, plan) }
+            assertEquals(2, api.batches.size)
+            assertEquals(400, db.items().single { it.name == "Oats" }.quantity.toInt())
+            assertEquals(0, db.cookSession()?.added)
+            assertEquals(ServerCookState.None, db.serverCookState())
+        }
+    }
+
+    @Test fun multiBytePayloadSplitsByBytesAndRacingRestockKeepsItsNewLink() {
+        val api = Api()
+        KitchenStore(app, key).use { db ->
+            val bought = Food(name = "Carrots", shopping = true, checked = true)
+            db.save(bought)
+            val description = "é".repeat(2900)
+            repeat(175) { db.saveRecipe(Recipe(title = "Dish $it", notes = description)) }
+            api.answer = {
+                assertTrue(it.toString().toByteArray().size < 950_000)
+                if (it.getInt("sequence") == 1) db.putAway()
+                acknowledge(it)
+            }
+            ServerSync(api, home).run(db, rules, true)
+            assertEquals(2, api.batches.size)
+            assertEquals(2, serverChanges(db.serverBase(), db.serverRows()).size)
+            db.readableDatabase.rawQuery("SELECT COUNT(*) FROM sync_groups", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(2, it.getInt(0))
+            }
+            assertEquals(1, db.items().count { it.name == bought.name && !it.shopping })
+        }
+    }
 }

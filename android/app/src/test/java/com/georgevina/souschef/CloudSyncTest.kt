@@ -386,4 +386,118 @@ class CloudSyncTest {
             assertEquals(1, remote.requests)
         }
     }
+
+    @Test fun cookAndRestockAreAtomicAcrossReopenAtAPageBoundary() {
+        val oats = Food(name = "Oats", quantity = 100.toBigDecimal(), unit = "g", expires = date)
+        val shopping = Food(name = "Jam", shopping = true, checked = true)
+        val breakfast = Recipe(title = "Breakfast", ingredients = listOf(
+            Ingredient("Oats", 100.0, "g"), Ingredient("Peaches", 2.0, "each")))
+        val meal = PlannedMeal(breakfast.id, date)
+        remote.set(CloudRecords.food(oats))
+        remote.set(CloudRecords.food(shopping))
+        remote.set(CloudRecords.recipe(breakfast))
+        remote.set(CloudRecords.meal(meal))
+        val group: Set<String>
+        val refill: String
+        KitchenStore(app, key).use { db ->
+            CloudSync(db, placement).sync(remote)
+            db.putAway()
+            refill = db.items().single { it.name == "Jam" }.id
+            db.updateSession(CookSession(breakfast.id, 1.0, mealId = meal.id))
+            val preview = db.planner.plan(breakfast.ingredients, db.items(), 1.0)
+            assertEquals(1, db.applyPlan(breakfast, 1.0, preview, true, true, placement))
+            group = setOf(oats.id, breakfast.id, meal.id, db.outcomes().single().id, db.items().single { it.shopping }.id)
+            repeat(401) { db.save(Food(name = "Extra $it")) }
+        }
+        val pages = mutableListOf<Set<String>>()
+        KitchenStore(app, key).use { db ->
+            val gateway = object : CloudGateway by remote {
+                override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                    pages.add(operations.map { it.record.id }.toSet())
+                    return remote.commit(operations)
+                }
+            }
+            val sync = CloudSync(db, placement)
+            assertEquals(408, sync.sync(gateway))
+            assertTrue(pages.all { it.size <= SYNC_BATCH_LIMIT })
+            assertEquals(3, pages.size)
+            assertEquals(1, pages.count { it.containsAll(group) })
+            assertEquals(1, pages.count { it.containsAll(setOf(shopping.id, refill)) })
+            assertEquals(0, sync.pending())
+            assertTrue(db.meals().single().cookedAt != null)
+            assertFalse(remote.rows.containsKey(oats.id))
+            assertFalse(remote.rows.containsKey(shopping.id))
+            assertEquals(0, sync.sync(gateway))
+        }
+    }
+
+    @Test fun oversizedRelatedGroupIsRejectedBeforeWritingAnyPage() {
+        KitchenStore(app, key).use { db ->
+            repeat(202) { db.save(Food(name = "Independent $it")) }
+            db.saveRecipe(recipe)
+            repeat(200) { db.saveMeal(PlannedMeal(recipe.id, date.plusDays(it.toLong()))) }
+            val sync = CloudSync(db, placement)
+            assertEquals("BATCH_TOO_LARGE", assertThrows(CloudFailure::class.java) { sync.sync(remote) }.code)
+            assertEquals(0, remote.requests)
+            assertFalse(sync.awaitingReceipt())
+            assertEquals(403, sync.pending())
+        }
+    }
+
+    @Test fun oldQueueSurvivesSchemaUpgradeAndRejectsAConflictOnLaterPage() {
+        val original = List(215) { Food(name = "Row $it") }
+        KitchenStore(app, key).use { db ->
+            original.forEach(db::save)
+            db.writableDatabase.execSQL("DROP TABLE sync_groups")
+            db.writableDatabase.version = 15
+        }
+        KitchenStore(app, key).use { db ->
+            assertEquals(16, db.readableDatabase.version)
+            assertEquals(original.toSet(), db.items().toSet())
+            var attempts = 0
+            val gateway = object : CloudGateway by remote {
+                override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                    if (++attempts == 2) throw CloudFailure("CONFLICT")
+                    return remote.commit(operations)
+                }
+            }
+            val sync = CloudSync(db, placement)
+            assertEquals("CONFLICT", assertThrows(CloudFailure::class.java) { sync.sync(gateway) }.code)
+            assertEquals(15, sync.pending())
+            assertFalse(sync.awaitingReceipt())
+            val first = remote.rows.values.first()
+            remote.set(first.copy(fields = first.fields + ("notes" to "Updated by owner")))
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(15, sync.sync(remote))
+            assertEquals(0, sync.pending())
+            assertEquals(1, db.items().count { it.note == "Updated by owner" })
+            assertEquals(215, remote.rows.size)
+        }
+    }
+
+    @Test fun repeatedPhotosUseOneUploadSlotAndLargePhotosStartANewPage() {
+        val records = List(3) { CloudRecords.food(Food(name = "Photo $it")) }
+        KitchenStore(app, key).use { db ->
+            val batches = db.readableDatabase.syncBatches(records, emptyMap(), 10000, { it }, { false },
+                photo = { (if (it === records.last()) "second" else "first") to 12_000_000L }) { 100 }
+            assertEquals(listOf(records.take(2), records.takeLast(1)), batches.pages)
+        }
+    }
+
+    @Test fun upgradeOfCleanHouseholdAllowsIndependentLaterStockChanges() {
+        repeat(201) { remote.set(CloudRecords.food(Food(name = "Stock $it"))) }
+        KitchenStore(app, key).use { db ->
+            CloudSync(db, placement).sync(remote)
+            db.writableDatabase.execSQL("DROP TABLE sync_groups")
+            db.writableDatabase.version = 15
+        }
+        KitchenStore(app, key).use { db ->
+            db.items().forEach { db.save(it.copy(quantity = 2.toBigDecimal())) }
+            assertEquals(201, CloudSync(db, placement).sync(remote))
+            assertEquals(2, remote.requests)
+            assertTrue(remote.rows.values.all { it.number("quantity") == 2.0 })
+        }
+    }
 }

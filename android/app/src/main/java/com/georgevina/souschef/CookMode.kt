@@ -189,7 +189,7 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
     if (choosing && state.serverName != null && !pending && !mealChanged) {
         AlertDialog(onDismissRequest = { choosing = false },
             title = { Text("Update ${state.serverName}?") },
-            text = { Text("Cooking on the server sends your offline edits, including photos and deletions, then deducts from current shared stock. Updating offline uses this preview and shares the changes at the next sync.") },
+            text = { Text("Offline edits, photos and deletions may reach the server in batches. Cooking deducts shared stock only in the final batch. Updating offline uses this preview and syncs later.") },
             confirmButton = {
                 TextButton({
                     choosing = false

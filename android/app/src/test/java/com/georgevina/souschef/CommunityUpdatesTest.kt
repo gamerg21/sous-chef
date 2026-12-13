@@ -42,7 +42,7 @@ class CommunityUpdatesTest {
             local
         }
         KitchenStore(app).use { db ->
-            assertEquals(15, db.readableDatabase.version)
+            assertEquals(16, db.readableDatabase.version)
             val update = db.offer()
             assertEquals(CommunityCopy(origin, "jam", 1, saved), update.copy)
             db.resolveUpdate(update, null)

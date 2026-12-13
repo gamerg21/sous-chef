@@ -37,12 +37,12 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
                 throw ServerIssue("Update your server to sync edits. Downloads still work.")
             // Snapshot all tables together. Local saves can proceed while the
             // network is busy, including a cook that touches several tables.
-            val (base, rows) = db.transaction { store.serverBase() to store.serverRows() }
-            val changes = serverChanges(base, rows)
-            if (changes.isNotEmpty()) {
+            val batches = db.transaction { store.planUploads() }
+            for (changes in batches.pages) {
                 val request = prepare(store, changes)
                 finish(store, request, false, publish)
             }
+            batches.confirmed(db)
         }
         if (!refreshCook || upload) publish(ServerMirror(api, home).stage(store, rules, prune = upload))
     }
@@ -80,13 +80,36 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
         val capability = api.rows(home, "companion:capabilities")
         if (capability.optInt("version") != 1 || !capability.optBoolean("cooking"))
             throw ServerIssue("Update your server for shared cooking, or update the offline copy.")
-        val (changes, cook) = db.transaction {
-            val base = store.serverBase()
-            serverChanges(base, store.serverRows()) to store.cookRequest(recipe, session, plan, base)
+        val batches = db.transaction {
+            // Validate before sending anything. Independent earlier edits
+            // can be acknowledged first, but deduct stock exactly once.
+            store.cookRequest(recipe, session, plan, store.serverBase())
+            store.planUploads()
         }
-        val request = prepare(store, changes, cook, session)
+        for (page in batches.pages.dropLast(1)) {
+            finish(store, prepare(store, page), false) { apply -> apply() }
+        }
+        // The recipe or meal may now have a server identity. Recheck the
+        // cooking preview and resolve those IDs before the atomic deduction.
+        val cook = db.transaction { store.cookRequest(recipe, session, plan, store.serverBase()) }
+        val request = prepare(store, batches.pages.lastOrNull().orEmpty(), cook, session)
         finish(store, request, false) { apply -> apply() }
+        batches.confirmed(db)
         ServerMirror(api, home).refresh(store, rules, prune = true)
+    }
+
+    private fun KitchenStore.planUploads(): SyncBatches<ServerChange> {
+        val base = serverBase()
+        val changes = serverChanges(base, serverRows())
+        return try {
+            // Reserve space for the household, sequence and optional cook.
+            // Photo bytes are uploaded separately, as before.
+            readableDatabase.syncBatches(changes, base.mapValues { it.value.row }, 948_000,
+                { it.sent ?: base.getValue(it.op.getString("localId")).row },
+                { it.op.optBoolean("deleted") }) { it.op.toString().toByteArray().size }
+        } catch (_: SyncGroupTooLarge) {
+            throw ServerIssue("One linked set of edits is too large to sync together. Your changes are still on this device.")
+        }
     }
 
     private fun prepare(store: KitchenStore, changes: List<ServerChange>, cook: JSONObject? = null,
@@ -100,7 +123,7 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
             .put("sequence", sequence).put("changes", JSONArray(changes.map { it.op })).put("cook", cook)
             .put("importRevision", importReview?.revision)
         // Never split a cook, restock, or linked recipe across transactions.
-        if (changes.size > 200 || request.toString().toByteArray().size > 950_000)
+        if (changes.size > SYNC_BATCH_LIMIT || request.toString().toByteArray().size > 950_000)
             throw ServerIssue("Too many changes for one sync. Your offline changes are still on this device.")
         val uploads = mutableMapOf<String, String>()
         for ((op, _, photo) in changes) if (photo != null) {

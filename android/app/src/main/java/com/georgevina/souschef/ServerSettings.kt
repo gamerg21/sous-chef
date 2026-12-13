@@ -82,7 +82,7 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, send: (Se
         }, dismissButton = { TextButton({ enable = false }) { Text("Cancel") } })
     if (sync && server.selected != null) AlertDialog(onDismissRequest = { sync = false },
         title = { Text("Sync with ${server.selected.name}?") },
-        text = { Text("Send offline changes, including photos and deletions, to this shared kitchen and download the latest changes. Other members will see your edits.") },
+        text = { Text("Send offline changes, including photos and deletions, to this shared kitchen and download the latest changes. Other members can see each batch as it arrives, even if a later batch fails.") },
         confirmButton = {
             TextButton({ sync = false; send(ServerCommand.Sync) }, enabled = ready) { Text("Send changes") }
         }, dismissButton = { TextButton({ sync = false }) { Text("Cancel") } })

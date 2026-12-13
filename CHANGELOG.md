@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android now batches large offline uploads to the companion server and the CloudKit prototype. SQLite schema 16 tracks related record IDs for atomic inventory updates. Confirmed batches survive interruption. Later edits keep their own links and quantity deltas. Added coverage for interrupted second uploads, linked meals and purchases, schema upgrades, payload and photo budgets, and repeated SDK writes.
+
 - Added on-device Ask Sous Chef conversations to Android recipe details and cooking mode. Recent exchanges stay in the open dialog. Switching kitchens or closing chat cancels streaming. Tests cover follow-ups, failed answers, the cooking session and private fields excluded from the prompt.
 
 - Android now uses optional on-device line selection for pasted recipes, cookbook scans and unstructured web pages. The local reader keeps original measurements, metadata and longer lists. Label review can fill printed product details, scale nutrition and retain package-specific values without changing other batches. Added tests for malformed answers, OCR, conversions, offline reopen and CloudKit record encoding.

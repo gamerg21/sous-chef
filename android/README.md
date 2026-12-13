@@ -303,8 +303,13 @@ drops, open the same kitchen and refresh or sync again. A saved receipt
 determines whether the prior changes went through. Refresh can resolve an
 earlier request without sending later edits.
 
-A batch is atomic and limited to 200 records and about 950 KB of change
-data excluding photos. Larger batches remain local. A server unit change
+Large uploads run in batches of up to 200 records and about 950 KB of
+change data each, excluding photos. Other members can see earlier batches
+even if a later one fails. Retry sync to confirm the outstanding request
+and send the remaining edits. A cook, a purchase and its pantry update,
+or a new recipe and its linked meals stay together. If one linked group
+alone exceeds the limit, syncing stops before sending any batches.
+A server unit change
 can block a relative quantity edit. Review the amount and unit before
 retrying. If another member deleted a row you changed, save a new copy
 of any edits you want to keep and remove the obsolete row before retrying.
@@ -342,7 +347,8 @@ The preview uses the phone’s last known stock. On the last recipe step,
 tap **Update my pantry** and choose how to apply the meal.
 
 - **Cook on server** sends the kitchen’s pending edits and uses current
-  shared stock. It can use a recipe or meal created offline. A planned
+  shared stock. For a large upload, the deduction runs only in the last
+  batch. It can use a recipe or meal created offline. A planned
   meal uses its saved portions and is marked cooked in the same transaction.
   Check **Add missing items to shopping** to include any shortages the
   server finds, even when the phone predicts none. This requires a server
@@ -425,7 +431,8 @@ account and two test kitchens, uses a separate Android Keystore alias and
 database filenames, and verifies sign-out. Keep the screen unlocked for
 the Compose test. The second test runs without a visible activity and
 exercises the foreground scheduler against a separate disposable account.
-The third covers shared cooking, receipt recovery and an offline refill.
+The third covers shared cooking, receipt recovery, an offline refill and
+a three-batch upload that loses its second reply.
 The fourth imports from a disposable local database into a populated
 server kitchen, drops the reply and verifies recovery after reopening.
 All four tests require the opt-in argument.
@@ -614,6 +621,12 @@ It requires a dedicated verified site and a matching app signing certificate.
 The site is unprovisioned. An unsuccessful verification keeps the current
 kitchen open. Production sync is disabled by default. Use the USB option
 below for the separate development test.
+
+Android sends independent edits in batches of up to 200 records. A failed
+connection leaves confirmed batches in place. Sync again to check the
+last request and send the remaining changes. A linked group too large for
+one batch stays on the device. Reviewed imports still need a separate
+confirmation for each group of copies.
 
 **Settings → Household → People** shows the owner, members and pending
 invitations that iCloud returns during sync. Tap **Show all** on larger

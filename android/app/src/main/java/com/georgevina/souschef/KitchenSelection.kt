@@ -75,7 +75,7 @@ internal fun syncMessage(error: Throwable): String = when ((error as? CloudFailu
     "PERMISSION_FAILURE" -> "Couldn’t verify access. Your copy is still on this device. Check your account and sync again."
     "AUTHENTICATION_REQUIRED", "AUTHENTICATION_FAILED", "NOT_AUTHENTICATED" -> "Sign in again to refresh this kitchen."
     "UNCONFIRMED_WRITE" -> "Couldn’t verify the last update. Sync paused to avoid applying it twice."
-    "BATCH_TOO_LARGE" -> "Too many edits or photos in one sync. Changes are still saved locally."
+    "BATCH_TOO_LARGE" -> "A group of linked edits or photos is too large to sync together. Your changes are saved locally."
     "PHOTO_UNAVAILABLE", "PHOTO_MISMATCH", "INVALID_PHOTO_URL", "PHOTO_TOO_LARGE" ->
         "Couldn’t verify a kitchen photo. Check the photo and retry sync."
     "SITE_UNAVAILABLE" -> "Chrome couldn’t verify the Sous Chef iCloud site for this build. No household data was exchanged."

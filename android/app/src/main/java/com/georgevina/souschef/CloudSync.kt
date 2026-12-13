@@ -6,7 +6,7 @@ import java.io.IOException
 import kotlin.math.roundToLong
 import org.json.JSONObject
 
-internal const val MAX_CLOUD_CHANGES = 200
+private const val CLOUD_PAGE_BYTES = 7_000_000
 
 internal open class CloudFailure(val code: String) : IOException(code)
 internal class SharedZoneRemoved(val household: HouseholdKey) : CloudFailure("SHARED_ZONE_REMOVED")
@@ -209,7 +209,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         database.delete("cloud_attempt", null, null)
     }
 
-    private fun reconcile(remote: Map<String, CloudRecord>): List<CloudOperation> = database.transaction {
+    private fun reconcile(remote: Map<String, CloudRecord>): SyncBatches<CloudOperation> = database.transaction {
         val before = baseline().toMutableMap()
         recover(before, remote)
         val local = local()
@@ -239,14 +239,23 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             }
         }
         val operations = CloudMerge.changes(remote, result)
-        cloudCheck(operations.size <= MAX_CLOUD_CHANGES, "BATCH_TOO_LARGE")
-        for (operation in operations) {
-            insertOrThrow("cloud_attempt", null, ContentValues().apply {
-                put("id", operation.record.id)
-                put("operation", if (operation.kind == "delete") "delete" else operation.record.wire().toString())
-            })
-        }
-        operations
+        try {
+            val now = System.currentTimeMillis()
+            syncBatches(operations, remote, CLOUD_PAGE_BYTES, { it.record }, { it.kind == "delete" },
+                photo = { op ->
+                    val digest = op.record.fields["photo"] as? String
+                    if (digest == null || "photo" !in op.keys) null
+                    else digest to rawQuery("SELECT length(image) FROM photos WHERE digest=?", arrayOf(digest)).use {
+                        cloudCheck(it.moveToFirst(), "PHOTO_UNAVAILABLE")
+                        it.getLong(0)
+                    }
+                }) {
+                // A successful update returns the complete record, even when
+                // only one field changed. Leave space for response metadata.
+                maxOf(it.wire(now).toString().toByteArray().size,
+                    it.record.wire().toString().toByteArray().size) + 512
+            }
+        } catch (_: SyncGroupTooLarge) { throw CloudFailure("BATCH_TOO_LARGE") }
     }
 
     fun sync(gateway: CloudGateway): Int {
@@ -261,24 +270,35 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             PhotoCodec.decode(bytes, 200).recycle()
             store.photos.stage(bytes)
         }
-        val changes = reconcile(remote)
-        if (changes.isEmpty()) return 0
-        var submitted = false
-        val saved = try {
-            val photos = changes.filter { "photo" in it.keys }
-                .mapNotNull { it.record.fields["photo"] as? String }.distinct()
-            for (key in photos) {
-                val bytes = store.photos.read(key) ?: throw CloudFailure("PHOTO_UNAVAILABLE")
-                cloudCheck(photoDigest(bytes) == key, "PHOTO_MISMATCH")
-                gateway.uploadPhoto(key, bytes)
+        val batches = reconcile(remote)
+        for (changes in batches.pages) send(gateway, changes)
+        batches.confirmed(database)
+        return batches.pages.sumOf { it.size }
+    }
+
+    private fun send(gateway: CloudGateway, changes: List<CloudOperation>) {
+        val photos = changes.filter { "photo" in it.keys }
+            .mapNotNull { it.record.fields["photo"] as? String }.distinct()
+        for (key in photos) {
+            val bytes = store.photos.read(key) ?: throw CloudFailure("PHOTO_UNAVAILABLE")
+            cloudCheck(photoDigest(bytes) == key, "PHOTO_MISMATCH")
+            gateway.uploadPhoto(key, bytes)
+        }
+        // Journal exactly one atomic request. Confirmed pages advance
+        // their own baseline; untouched pages remain normal offline edits.
+        database.transaction {
+            for (operation in changes) {
+                insertOrThrow("cloud_attempt", null, ContentValues().apply {
+                    put("id", operation.record.id)
+                    put("operation", if (operation.kind == "delete") "delete" else operation.record.wire().toString())
+                })
             }
-            submitted = true
+        }
+        val saved = try {
             gateway.commit(changes)
         } catch (e: Exception) {
-            // No records could have changed if staging a photo failed. Keeping
-            // that attempt would block an unrelated owner edit on retry.
-            // After submission only definitive rejection clears the journal.
-            if (!submitted || e is CloudFailure && e.code in setOf("CONFLICT", "ATOMIC_REJECTED", "WRITE_DENIED")) {
+            // Only a definitive rejection clears a submitted request.
+            if (e is CloudFailure && e.code in setOf("CONFLICT", "ATOMIC_REJECTED", "WRITE_DENIED")) {
                 database.delete("cloud_attempt", null, null)
             }
             throw e
@@ -295,6 +315,5 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             }
             delete("cloud_attempt", null, null)
         }
-        return changes.size
     }
 }

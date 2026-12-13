@@ -165,6 +165,8 @@ internal class KitchenTransfer(
             plan.items.forEach(target::save)
             plan.meals.forEach(target::saveMeal)
             plan.history.forEach(target::recordOutcome)
+            target.linkEdits(plan.recipes.map { it.id } + plan.items.map { it.id } +
+                plan.meals.map { it.id } + plan.history.map { it.id })
             plan.receipts.forEach { execSQL("INSERT INTO household_imports VALUES (?)", arrayOf(it)) }
         }
     }

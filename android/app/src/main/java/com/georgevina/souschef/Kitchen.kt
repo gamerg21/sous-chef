@@ -65,7 +65,7 @@ internal fun SQLiteDatabase.foodRows(): List<Food> = rawQuery(
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
 internal class KitchenStore(context: Context, val source: KitchenSource? = null,
                             val deletions: DeletionHistory = DeletionHistory(source)) :
-    SQLiteOpenHelper(context, source?.database ?: "kitchen.db", null, 15) {
+    SQLiteOpenHelper(context, source?.database ?: "kitchen.db", null, 16) {
     val household get() = source as? HouseholdKey
     val scopeId get() = source?.database ?: "local"
 
@@ -95,6 +95,7 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
         db.addServerWrites()
         db.addServerCookToken()
         db.addServerImports()
+        db.addSyncGroups()
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -117,6 +118,7 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
         if (oldVersion < 13) db.addServerWrites()
         if (oldVersion < 14) db.addServerCookToken()
         if (oldVersion < 15) db.addServerImports()
+        if (oldVersion < 16) db.addSyncGroups(upgrade = source != null)
     }
 
     private fun SQLiteDatabase.addFoodLabels() {
@@ -180,12 +182,15 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
                         category = placeholder.category.ifBlank { purchase.category })
                     stock[stock.indexOf(placeholder)] = filled
                     save(filled)
+                    linkEdits(listOf(purchase.id, filled.id))
                     remove(purchase)
                     continue
                 }
-                save(purchase.copy(id = newId(), shopping = false, checked = false,
+                val stocked = purchase.copy(id = newId(), shopping = false, checked = false,
                     unit = unit, recipeId = null, unspecified = false, source = "manual",
-                    note = MealPlanner.withoutPlanNote(purchase.note), createdAt = System.currentTimeMillis()))
+                    note = MealPlanner.withoutPlanNote(purchase.note), createdAt = System.currentTimeMillis())
+                save(stocked)
+                linkEdits(listOf(purchase.id, stocked.id))
                 remove(purchase)
             }
         }
@@ -570,7 +575,8 @@ class Kitchen internal constructor(application: Application, private val compani
                 val restored = withContext(Dispatchers.IO) {
                     // A receipt can be durable even when the following download
                     // fails. Never show an editable pre-commit cook in that case.
-                    if (importing || cooking || before.serverCook != ServerCookState.None)
+                    if (importing || cooking || before.serverCook != ServerCookState.None ||
+                        command == ServerCommand.Sync || command == ServerCommand.Refresh)
                         after = runCatching { load(store, rules) }.getOrElse { before.copy(error = true) }
                     companionServer.restore(store)
                 }

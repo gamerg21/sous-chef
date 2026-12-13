@@ -16,8 +16,8 @@ requires a provisioned site and live verification.
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | Live model and physical folding layout checks |
 | Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service | Apple-only accounts, live login and recovery, production report delivery and companion moderation sync |
-| Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches, field merges, photo transfer, member list, owner controls in Chrome, optional local kitchen copy, member leave confirmation and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner share changes and migration |
-| Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Large offline edit batches, unlocked Pixel gesture and lifecycle verification, HTTP home servers and live HTTPS device verification |
+| Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and batched uploads, field merges, photo transfer, member list, owner controls in Chrome, optional local kitchen copy, member leave confirmation and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner share changes and migration |
+| Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Unlocked Pixel gesture and lifecycle verification, HTTP home servers and live HTTPS device verification |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | System-level voice invocation, live speech recognition and audio verification |
 | Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four launcher shortcuts and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen equivalents and background household refresh |
 
@@ -42,6 +42,25 @@ requires a provisioned site and live verification.
   the local or iCloud kitchen. The account cookie has its own Android Keystore alias
   and no-backup file. Refresh checks membership before committing. A failed
   request or revoked membership leaves the last offline copy in place.
+- [Batch planning](../android/app/src/main/java/com/georgevina/souschef/SyncBatches.kt)
+  supports large offline queues in both household sync paths. SQLite
+  schema 16 adds a list of related IDs for cooks, stock changes with
+  outcomes, purchases and reviewed household copies. Older kitchens with
+  pending stock changes lack these links, so Android conservatively groups
+  potentially related older edits until confirmed. A linked group that
+  exceeds a single request remains a limitation. Uploads use one snapshot
+  and acknowledge each batch separately. Later local edits keep their own
+  links. A server cook runs in the last batch and resolves previously
+  uploaded recipes or meals by their new server IDs.
+- The [Pixel server test](../android/app/src/androidTest/java/com/georgevina/souschef/ServerCookDeviceTest.kt)
+  used a disposable standalone instance. It saved 405 pantry items, one
+  recipe, a planned meal and a grocery. The second 200-row commit lost
+  its reply. Refresh confirmed the receipt without uploading new edits.
+  The final nine operations included one later edit. A concurrent 50 g
+  server deduction and a 25 g offline deduction left 425 g of the original
+  500 g. All three linked rows kept their identities. Another sync sent
+  no writes. [CloudKit queue verification](ANDROID_CLOUDKIT_PROBE.md#native-debug-sync-over-usb)
+  used simulated Apple responses.
 - On a Pixel 9 Pro XL the opt-in instrumentation test used the real standalone
   web backend over a debug-only loopback connection with disposable data.
   Account creation, session recovery, a second sign-in, two-household
@@ -140,7 +159,7 @@ requires a provisioned site and live verification.
   with controlled responses cover delayed suggestions, manual overrides,
   cancellation, model preparation and selective updates.
   [Store tests](../android/app/src/test/java/com/georgevina/souschef/SmartAislesTest.kt)
-  check stale edits, household isolation, CloudKit limits and malformed
+  check stale edits, household isolation, large CloudKit queues and malformed
   answers. On the Pixel 9 Pro XL, the
   [isolated device test](../android/app/src/androidTest/java/com/georgevina/souschef/DeviceModelTest.kt)
   verified offline sorting, rollback after another edit, checked items,
@@ -162,7 +181,7 @@ requires a provisioned site and live verification.
   changes together.
 - Android tests cover the iOS food examples, duplicate and ambiguous names,
   date boundaries, recipe ranking, stale edits, kitchen switches, injected
-  write failures and the household upload limit. A simulated speech result
+  write failures and reviewed additions across a household batch boundary. A simulated speech result
   remained a draft after activity recreation. The Pixel test used a random
   development database, saved offline, reopened it and sent five changes to
   an in-memory CloudKit fixture. A second Pixel test opened both a matching

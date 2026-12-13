@@ -119,4 +119,80 @@ class ServerCookDeviceTest {
             }
         }
     }
+
+    @Test fun recoverTheSecondOfThreePagesAndMergeIndependentChanges() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val client = CompanionClient.authenticate("http://127.0.0.1:18064",
+            "batch-${newId().lowercase()}@example.org", newId(), true, "Fixture")
+        var file: String? = null
+        try {
+            val home = client.homes().single()
+            val key = client.session.key(home)
+            check(!app.getDatabasePath(key.database).exists())
+            file = key.database
+            val rules = Placement(app.assets)
+            val recipe = Recipe(title = "Fruit salad", servings = 2,
+                ingredients = listOf(Ingredient("Apples", 2.0, "each")), steps = listOf(RecipeStep("Chop.")))
+            val meal = PlannedMeal(recipe.id, LocalDate.now())
+            val grocery = Food(name = "Apples", shopping = true, recipeId = recipe.id)
+            val sizes = mutableListOf<Int>()
+            var lost = ""
+            var remoteId = ""
+            val writer = object : ServerWriter by client {
+                override fun commit(batch: JSONObject): JSONObject {
+                    val changes = batch.getJSONArray("changes")
+                    sizes.add(changes.length())
+                    val result = client.commit(batch)
+                    if (sizes.size == 2) {
+                        val row = result.getJSONArray("results").getJSONObject(0)
+                        lost = row.getString("localId")
+                        remoteId = row.getString("id")
+                        throw IOException("Simulated second receipt lost")
+                    }
+                    return result
+                }
+            }
+            fun stock() = client.rows(home, "inventory:list").getJSONArray("items")
+            KitchenStore(app, key).use { db ->
+                ServerMirror(client, home).refresh(db, rules)
+                assertTrue(db.items().isEmpty())
+                db.saveRecipe(recipe)
+                db.saveMeal(meal)
+                db.save(grocery)
+                db.writableDatabase.beginTransaction()
+                try {
+                    repeat(405) { db.save(Food(name = "Batch $it", quantity = 500.toBigDecimal(), unit = "g")) }
+                    db.writableDatabase.setTransactionSuccessful()
+                } finally { db.writableDatabase.endTransaction() }
+                assertThrows(IOException::class.java) { ServerSync(writer, home).run(db, rules, true) }
+                assertEquals(listOf(200, 200), sizes)
+                assertEquals(397, stock().length())
+                val row = db.items().single { it.id == lost }
+                db.save(row.copy(note = "Later edit", quantity = 475.toBigDecimal()))
+            }
+            client.call("inventory:update", JSONObject().put("id", remoteId).put("quantityDelta", -50))
+            KitchenStore(app, key).use { db ->
+                val sync = ServerSync(writer, home)
+                sync.run(db, rules, false)
+                assertEquals(397, stock().length())
+                assertEquals(9, serverChanges(db.serverBase(), db.serverRows()).size)
+                sync.run(db, rules, true)
+                assertEquals(listOf(200, 200, 200, 9), sizes)
+                assertEquals(405, stock().length())
+                val changed = db.items().single { it.id == lost }
+                assertEquals("Later edit", changed.note)
+                assertEquals(425, changed.quantity.toInt())
+                assertEquals(recipe.id, db.recipes().single().id)
+                assertEquals(recipe.id, db.meals().single().recipeId)
+                assertEquals(recipe.id, db.items().single { it.shopping }.recipeId)
+                assertTrue(serverChanges(db.serverBase(), db.serverRows()).isEmpty())
+                sync.run(db, rules, true)
+                assertEquals(4, sizes.size)
+                assertEquals(405, stock().length())
+            }
+        } finally {
+            try { client.signOut() } finally { file?.let { app.deleteDatabase(it) } }
+        }
+    }
 }

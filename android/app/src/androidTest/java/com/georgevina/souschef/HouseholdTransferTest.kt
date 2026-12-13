@@ -304,4 +304,90 @@ class HouseholdTransferTest {
             app.deleteDatabase(key.database)
         }
     }
+
+    @Test fun offlinePagesKeepConfirmedWorkAndRecoverInterruptedSecondPage() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        val placement = Placement(app.assets)
+        val zone = JSONObject().put("zoneName", key.zone).put("ownerRecordName", key.owner)
+        val marker = CloudRecords.food(Food(name = TEST_MARKER)).copy(tag = "m")
+        val rows = linkedMapOf(marker.id to marker)
+        val sizes = mutableListOf<Int>()
+        val created = mutableSetOf<String>()
+        var interrupted = ""
+        var callers = 0
+        val transport = object : CloudTransport {
+            override val environment = key.environment
+            override fun request(path: String, body: JSONObject): JSONObject = when (path) {
+                "public/users/caller" -> {
+                    callers++
+                    JSONObject().put("userRecordName", key.account)
+                }
+                "shared/changes/zone" -> {
+                    val input = body.getJSONArray("zones").getJSONObject(0)
+                    val start = input.optInt("syncToken", 0)
+                    val records = rows.values.drop(start).take(input.getInt("resultsLimit"))
+                    val page = JSONObject().put("zoneID", zone).put("records", JSONArray(records.map { it.wire() }))
+                        .put("syncToken", (start + records.size).toString()).put("moreComing", start + records.size < rows.size)
+                    JSONObject().put("zones", JSONArray().put(page))
+                }
+                "shared/records/modify" -> {
+                    assertTrue(body.getBoolean("atomic"))
+                    assertEquals(key.owner, body.getJSONObject("zoneID").getString("ownerRecordName"))
+                    val ops = body.getJSONArray("operations")
+                    sizes.add(ops.length())
+                    val reply = JSONArray()
+                    for (index in 0 until ops.length()) {
+                        val op = ops.getJSONObject(index)
+                        val record = CloudRecords.fromWire(op.getJSONObject("record"))
+                        val previous = rows[record.id]
+                        if (previous == null) {
+                            assertEquals("create", op.getString("operationType"))
+                            assertTrue(created.add(record.id))
+                        } else {
+                            assertEquals("update", op.getString("operationType"))
+                            assertEquals(previous.tag, record.tag)
+                        }
+                        val saved = record.copy(tag = newId(), fields = previous?.fields.orEmpty() + record.fields)
+                        rows[record.id] = saved
+                        reply.put(saved.wire())
+                        if (sizes.size == 2) interrupted = record.id
+                    }
+                    if (sizes.size == 2) throw java.io.IOException("Simulated lost receipt")
+                    JSONObject().put("records", reply)
+                }
+                else -> error("Unexpected transfer")
+            }
+        }
+        try {
+            KitchenStore(app, key).use { db ->
+                db.writableDatabase.beginTransaction()
+                try {
+                    repeat(401) { db.save(Food(name = "Offline $it")) }
+                    db.writableDatabase.setTransactionSuccessful()
+                } finally { db.writableDatabase.endTransaction() }
+                val sync = CloudSync(db, placement)
+                assertThrows(java.io.IOException::class.java) { sync.sync(CloudKitGateway(key, transport)) }
+                assertEquals(listOf(200, 200), sizes)
+                assertEquals(201, sync.pending())
+                assertTrue(sync.awaitingReceipt())
+                db.save(db.items().single { it.id == interrupted }.copy(note = "Edited while offline"))
+            }
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, placement)
+                assertEquals(2, sync.sync(CloudKitGateway(key, transport)))
+                assertEquals(5, callers)
+                assertEquals(listOf(200, 200, 2), sizes)
+                assertEquals(401, created.size)
+                assertEquals("Edited while offline", rows.getValue(interrupted).string("notes"))
+                assertFalse(sync.awaitingReceipt())
+                assertEquals(0, sync.pending())
+                assertEquals(0, sync.sync(CloudKitGateway(key, transport)))
+                assertEquals(402, db.items().size)
+            }
+        } finally {
+            app.deleteDatabase(key.database)
+        }
+    }
 }

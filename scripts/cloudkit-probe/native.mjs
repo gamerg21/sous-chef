@@ -93,6 +93,10 @@ function photoBridge() {
       staged.set(key, new Blob([bytes], { type: "image/jpeg" }));
       return { digest: key };
     },
+    finishBatch() {
+      staged.clear();
+      total = 0;
+    },
     prepare(record) {
       const field = record.fields?.photo;
       if (!field) return;
@@ -408,6 +412,7 @@ export async function exchange(container, zone, post, environment, expectedAccou
         throw new Error("WRITE_DENIED");
       throw error;
     }
+    photos.finishBatch();
     return { records: await projectAll(result.records) };
   }
   let next = await post({
