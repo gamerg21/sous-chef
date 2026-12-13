@@ -683,8 +683,17 @@ uses simulated Apple responses. The hosted connection still needs live testing.
 For a connected member, **Leave household** requires the verified site.
 Sync pending changes first, then confirm in the app and in Chrome. This
 ends membership across devices and removes the shared copy from this
-phone after confirmation. Your separate local kitchen reopens. If the
-result is unclear, sync again to check access before retrying.
+phone after confirmation. If the result is unclear, sync again to check
+access before retrying.
+
+In Chrome, **Reopen my personal iCloud kitchen** is checked by default
+when leaving or syncing an existing membership. After a confirmed exit
+or loss of access, keep the tab open while Sous Chef verifies your Apple
+Account again. This step never uploads anything. If your personal kitchen
+has offline edits or an upload waiting for confirmation, it opens with
+those changes intact. Tap **Sync** to reconcile them. Uncheck the option
+to return to your local kitchen instead. The local kitchen also opens if
+the account changes or the personal kitchen is unavailable.
 
 For native test records, follow [Native debug sync over USB](../docs/ANDROID_CLOUDKIT_PROBE.md#native-debug-sync-over-usb)
 and use **Settings → Household → Connect test household**. The one-use listener on

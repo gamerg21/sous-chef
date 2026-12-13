@@ -677,9 +677,65 @@ class Kitchen internal constructor(application: Application, private val compani
                 app.deleteDatabase(key.database) || !app.getDatabasePath(key.database).exists()
             }.getOrDefault(false)
             store = KitchenStore(app)
-            val notice = if (removed) message else "Switched to your local kitchen. The previous copy couldn’t be removed."
+            val notice = if (removed) message else "$message The previous copy couldn’t be removed."
             runCatching { load(store, rules) }.getOrDefault(KitchenState(error = true))
                 .copy(syncStatus = notice, householdNotice = notice)
+        }
+    }
+
+    // Membership has already ended. Clear the former selection first, so
+    // a lost browser connection or process death cannot reopen it. The
+    // second handshake only authorizes a read of this member's private zone.
+    private suspend fun afterMembershipEnded(
+        member: HouseholdKey, rules: Placement, channel: HouseholdConnection, left: Boolean,
+    ): KitchenState {
+        val reason = if (left) "You left the household." else "Shared kitchen access ended."
+        val local = returnToLocal(member, rules, true, "$reason Your local kitchen is open.")
+        val app = getApplication<Application>()
+        if (local.error || withContext(Dispatchers.IO) { app.getDatabasePath(member.database).exists() }) {
+            withContext(Dispatchers.IO) { runCatching { channel.finish(left) } }
+            return local
+        }
+        mutable.value = local.copy(busy = true, syncing = true, householdNotice = null, syncStatus = reason)
+        return withContext(Dispatchers.IO) {
+            // Without the optional continuation, preserve the result of
+            // the original exchange, including a failed sync after removal.
+            var success = left
+            try {
+                val api = channel.openPersonalAfterExit() ?: return@withContext local
+                success = false
+                val personal = member.personalKey()
+                cloudCheck(api.key.account == personal.account, "ACCOUNT_CHANGED")
+                cloudCheck(api.key == personal, "WRONG_HOUSEHOLD")
+                val db = KitchenStore(app, personal)
+                try {
+                    val refreshed = CloudSync(db, rules).restorePersonal(api)
+                    val state = load(db, rules)
+                    val notice = if (refreshed) "$reason Your personal iCloud kitchen is open."
+                        else "$reason Your personal kitchen is open with offline changes. Sync to check for updates."
+                    selection.select(personal)
+                    store.close()
+                    store = db
+                    success = true
+                    state.copy(syncStatus = notice, householdNotice = notice)
+                } catch (e: Exception) {
+                    db.close()
+                    throw e
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                success = false
+                val detail = when ((e as? CloudFailure)?.code) {
+                    "ACCOUNT_CHANGED", "WRONG_HOUSEHOLD" -> "The Apple Account or kitchen changed."
+                    "ZONE_NOT_FOUND", "USER_DELETED_ZONE" -> "No personal iCloud kitchen was found."
+                    else -> "Couldn’t reopen your personal iCloud kitchen. Reconnect from Household."
+                }
+                val notice = "$reason Your local kitchen is open. $detail"
+                local.copy(syncStatus = notice, householdNotice = notice)
+            } finally {
+                runCatching { channel.finish(success) }
+            }
         }
     }
 
@@ -742,7 +798,7 @@ class Kitchen internal constructor(application: Application, private val compani
                         cloudCheck(api.key == leaving, "WRONG_HOUSEHOLD")
                         CloudSync(store, rules).leave(api)
                     }
-                    returnToLocal(leaving, rules, true, "You left the household. Your local kitchen is open.")
+                    afterMembershipEnded(leaving, rules, requireNotNull(channel), left = true)
                 } else withContext(Dispatchers.IO) {
                     val api = channel?.open()
                     val key = api?.key
@@ -774,7 +830,7 @@ class Kitchen internal constructor(application: Application, private val compani
                         throw e
                     }
                 }
-                withContext(Dispatchers.IO) { runCatching { channel?.finish(true) } }
+                if (leaving == null) withContext(Dispatchers.IO) { runCatching { channel?.finish(true) } }
                 if (personalReview != null) {
                     joiningWithLocal = false
                     transferReview.value = personalReview
@@ -788,10 +844,11 @@ class Kitchen internal constructor(application: Application, private val compani
                 val key = store.household
                 val revoked = previewing == null && e is SharedZoneRemoved &&
                     e.household == key && key?.shared == true
-                val result = if (key != null && (revoked || code == "ACCOUNT_CHANGED")) {
-                    returnToLocal(key, rules, revoked, if (revoked)
-                        "Shared kitchen access ended. Switched to local kitchen."
-                    else "Apple Account changed. Switched to local kitchen. Previous edits remain on this device.")
+                val result = if (revoked) {
+                    afterMembershipEnded(requireNotNull(key), rules, requireNotNull(channel), left = false)
+                } else if (key != null && code == "ACCOUNT_CHANGED") {
+                    returnToLocal(key, rules, false,
+                        "Apple Account changed. Switched to local kitchen. Previous edits remain on this device.")
                 } else {
                     // A fetch can succeed before a send fails. Refresh native rows and pending counts.
                     withContext(Dispatchers.IO) {
@@ -804,7 +861,7 @@ class Kitchen internal constructor(application: Application, private val compani
                         else runCatching { load(store, rules) }.getOrDefault(before).copy(people = null, syncStatus = message)
                     }
                 }
-                withContext(Dispatchers.IO) { runCatching { channel?.finish(false) } }
+                if (!revoked) withContext(Dispatchers.IO) { runCatching { channel?.finish(false) } }
                 mutable.value = result
             } finally {
                 channel?.close()

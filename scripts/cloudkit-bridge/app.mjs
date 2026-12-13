@@ -209,11 +209,17 @@ action("connect", async () => {
   }
   el("actions").hidden = false;
   el("invitation").hidden = channel.mode !== "connect";
+  if (channel.mode === "guest" || channel.mode === "leave") {
+    el("return-option").hidden = false;
+    if (channel.mode === "guest")
+      el("return-label").textContent =
+        "Reopen my personal iCloud kitchen on this phone if shared access has ended";
+  }
   if (channel.mode === "leave") {
     el("sync").hidden = true;
     el("leave").hidden = false;
     status(
-      "You’ll lose access to this kitchen on all devices. Other members keep their access. Your own kitchen stays separate.",
+      "You’ll lose access to this kitchen on all devices. Other members keep their access. Reopening your own kitchen won’t upload changes.",
     );
     return;
   }
@@ -243,23 +249,53 @@ async function transfer(target) {
       ? "Leaving the household"
       : "Syncing with this phone";
   status(action + ". Keep this tab open.");
-  await exchange(
+  const reopen = (leaving || channel.mode === "guest") && el("reopen").checked;
+  async function post(message) {
+    transferring = true;
+    try {
+      return await channel.post(message);
+    } catch (error) {
+      if (error.message !== "BATCH_TOO_LARGE") throw error;
+      return channel.post({ sequence: message.sequence, error: "BATCH_TOO_LARGE" });
+    }
+  }
+  const exit = await exchange(
     container,
     target,
-    async (message) => {
-      transferring = true;
-      try {
-        return await channel.post(message);
-      } catch (error) {
-        if (error.message !== "BATCH_TOO_LARGE") throw error;
-        return channel.post({ sequence: message.sequence, error: "BATCH_TOO_LARGE" });
-      }
-    },
+    (message) => post(reopen && message.sequence === 0 ? { ...message, reopen: true } : message),
     site.environment,
     account,
     leaving,
     personal,
   );
+  if (exit && reopen) {
+    const reason = exit === "left" ? "You left the household." : "Shared kitchen access ended.";
+    status(reason + " Reopening your personal kitchen. Keep this tab open.");
+    let started = false;
+    try {
+      await exchange(
+        container,
+        null,
+        (message) => {
+          started = true;
+          return post(message);
+        },
+        site.environment,
+        account,
+        false,
+        true,
+      );
+      await stop(reason + " Your personal kitchen is open in Sous Chef.");
+    } catch (error) {
+      if (!started && !done) {
+        // Fail the second handshake immediately, without undoing the exit.
+        const code = error.message === "ACCOUNT_CHANGED" ? "ACCOUNT_CHANGED" : "REQUEST_FAILED";
+        await post({ sequence: 0, error: code }).catch(() => {});
+      }
+      await stop(reason + " Couldn’t reopen your personal kitchen. Return to Sous Chef.");
+    }
+    return;
+  }
   const result = personal ? "Preview ready" : leaving ? "You left the household" : "Kitchen synced";
   await stop(result + ". Return to Sous Chef.");
 }

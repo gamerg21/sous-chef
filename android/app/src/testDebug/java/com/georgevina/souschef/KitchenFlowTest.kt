@@ -1205,4 +1205,103 @@ class KitchenFlowTest {
         assertEquals(listOf(true, false, true, true), finishes)
         assertEquals(false, ui.activity.getDatabasePath(personal.database).exists())
     }
+
+    @Test fun exitReopensPersonalAfterReceiptOrRemovalAndKeepsPhoneDataSeparate() {
+        personalExit("left")
+    }
+
+    @Test fun exitAfterVerifiedRemovalReturnsToPersonalAndKeepsUnsentChanges() {
+        personalExit("removed")
+    }
+
+    @Test fun exitWithMissingPersonalKitchenKeepsDepartureAndOpensDeviceKitchen() {
+        personalExit("missing")
+    }
+
+    @Test fun exitWithChangedAccountDoesNotOpenAnyPrivateCache() {
+        personalExit("different")
+    }
+
+    private fun personalExit(scenario: String) {
+        val app = ui.activity.application
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val member = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val mine = member.personalKey()
+        val local = Food(name = "Local pears")
+        val shared = Food(name = "Other kitchen pears")
+        val personal = Food(name = "Personal pears", shopping = true)
+        val unsent = personal.copy(name = "Offline pears")
+        if (scenario == "removed") KitchenStore(app, mine).use { it.save(unsent) }
+        var departing = false
+        var confirmed = false
+        var attempts = 0
+        var finished: Boolean? = null
+        val channel = object : HouseholdConnection {
+            override fun open() = object : CloudGateway {
+                override val key = member
+                override fun snapshot(): Map<String, CloudRecord> {
+                    if (departing) {
+                        confirmed = true
+                        throw SharedZoneRemoved(member)
+                    }
+                    return mapOf(shared.id to CloudRecords.food(shared).copy(tag = "shared"))
+                }
+                override fun leave() { confirmed = true }
+                override fun commit(operations: List<CloudOperation>) = error("Unexpected household upload")
+            }
+            override fun openPersonalAfterExit(): CloudGateway {
+                check(confirmed && !app.getDatabasePath(member.database).exists())
+                check(KitchenSelection(app).current() == null)
+                attempts++
+                return object : CloudGateway {
+                    override val key = if (scenario == "different") HouseholdKey("other", "other", TEST_ZONE,
+                        false, "development") else mine
+                    override fun snapshot(): Map<String, CloudRecord> {
+                        check(scenario != "different")
+                        if (scenario == "missing") throw CloudFailure("ZONE_NOT_FOUND")
+                        return mapOf(personal.id to CloudRecords.food(personal).copy(tag = "personal"))
+                    }
+                    override fun commit(operations: List<CloudOperation>) = error("Unexpected personal upload")
+                }
+            }
+            override fun finish(success: Boolean) { finished = success }
+            override fun close() = Unit
+        }
+        fun ready() = ui.waitUntil(10000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.runOnIdle { kitchen.save(local) }
+        ready()
+        ui.runOnIdle { kitchen.exchange(channel) }
+        ready()
+        tap("Start fresh with theirs")
+        assertEquals(0, attempts)
+        departing = true
+        ui.runOnIdle { kitchen.exchange(channel, leaving = member.takeUnless { scenario == "removed" }) }
+        ready()
+        await("Household update")
+        val restored = scenario in listOf("left", "removed")
+        assertEquals(1, attempts)
+        assertEquals(restored, finished)
+        assertEquals(false, app.getDatabasePath(member.database).exists())
+        assertEquals(if (restored) mine else null, KitchenSelection(app).current())
+        assertEquals(if (scenario == "removed") 1 else 0, kitchen.state.value.pending)
+        val expected = when (scenario) {
+            "removed" -> unsent.name
+            "left" -> personal.name
+            else -> local.name
+        }
+        assertEquals(listOf(expected), kitchen.state.value.items.map { it.name })
+        val notice = requireNotNull(kitchen.state.value.householdNotice)
+        org.junit.Assert.assertTrue(notice.startsWith(if (scenario == "removed") "Shared kitchen access ended." else "You left the household."))
+        tap("OK")
+        ui.activityRule.scenario.recreate()
+        ready()
+        if (restored) {
+            tap("Shopping")
+            await(expected)
+            ui.runOnIdle { kitchen.useLocal() }
+            ready()
+        }
+        assertEquals(listOf(local), kitchen.state.value.items)
+        assertEquals(null, KitchenSelection(app).current())
+    }
 }

@@ -30,7 +30,12 @@ for (const variant of ["development", "production"])
     transfer(t, variant, false, null, true),
   );
 
-async function transfer(t, variant, leaving = false, ownerAction = null, personal = false) {
+for (const exit of ["left", "removed", "changed", "missing"])
+  test("reopening the member's private kitchen after exit: " + exit, (t) =>
+    transfer(t, exit === "removed" ? "production" : "development", exit !== "removed", null, false, exit),
+  );
+
+async function transfer(t, variant, leaving = false, ownerAction = null, personal = false, exit = null) {
   const hosted = variant !== "usb";
   const production = variant === "production";
   const environment = production ? "production" : "development";
@@ -231,6 +236,33 @@ async function transfer(t, variant, leaving = false, ownerAction = null, persona
             },
             { done: true, success: true },
           ];
+  if (exit) {
+    commands.splice(
+      0,
+      commands.length,
+      { path: "public/users/caller", body: {} },
+      leaving
+        ? { path: "shared/household/leave", body: { zoneID } }
+        : { path: "shared/changes/zone", body: { zones: [{ zoneID }] } },
+      { done: true, success: true, reopen: true },
+      ...(exit === "changed"
+        ? [{ done: true, success: false }]
+        : [
+            { sequence: 1, path: "public/users/caller", body: {} },
+            { sequence: 2, path: "private/changes/zone", body: { zones: [{ zoneID: privateZone }] } },
+            ...(exit === "missing"
+              ? [{ done: true, success: false }]
+              : [
+                  {
+                    sequence: 3,
+                    path: "private/records/modify",
+                    body: { zoneID: privateZone, atomic: true, operations },
+                  },
+                  { done: true, success: true },
+                ]),
+          ]),
+    );
+  }
   page.on("pageerror", (e) => errors.push(e.message));
   await page.context().route("**/*", async (route) => {
     const request = route.request();
@@ -307,6 +339,8 @@ async function transfer(t, variant, leaving = false, ownerAction = null, persona
               redirectURL: popup,
             },
           });
+        if (exit === "changed" && calls.some((call) => call.path === "shared/records/modify"))
+          return route.fulfill({ headers, json: { userRecordName: "different-person" } });
         return route.fulfill({
           headers,
           json: { userRecordName: ownerAction ? "test-owner" : "test-guest" },
@@ -315,6 +349,11 @@ async function transfer(t, variant, leaving = false, ownerAction = null, persona
       case "public/records/accept":
         return route.fulfill({ headers, json: { results: [share] } });
       case "private/changes/zone":
+        if (exit === "missing")
+          return route.fulfill({
+            headers,
+            json: { zones: [{ zoneID: privateZone, serverErrorCode: "ZONE_NOT_FOUND" }] },
+          });
         return route.fulfill({
           headers,
           json: {
@@ -378,6 +417,8 @@ async function transfer(t, variant, leaving = false, ownerAction = null, persona
         });
       }
       case "shared/changes/zone":
+        if (exit === "removed")
+          return route.fulfill({ headers, json: { zones: [{ zoneID, serverErrorCode: "ZONE_NOT_FOUND" }] } });
         return route.fulfill({
           headers,
           json: {
@@ -469,14 +510,23 @@ async function transfer(t, variant, leaving = false, ownerAction = null, persona
     if (hosted) {
       await page.goto(origin + "/");
       await page.evaluate(
-        ({ environment, commands, leaving, ownerAction, personal }) => {
+        ({ environment, commands, leaving, ownerAction, personal, exit }) => {
           const pair = (name) => {
             const bus = new MessageChannel();
             window.postMessage(
               JSON.stringify({
                 protocol: "souschef.cloudkit.1",
                 environment: name,
-                mode: personal ? "personal" : ownerAction ? "manage" : leaving ? "leave" : "connect",
+                mode:
+                  exit === "removed"
+                    ? "guest"
+                    : personal
+                      ? "personal"
+                      : ownerAction
+                        ? "manage"
+                        : leaving
+                          ? "leave"
+                          : "connect",
               }),
               location.origin,
               [bus.port2],
@@ -508,7 +558,7 @@ async function transfer(t, variant, leaving = false, ownerAction = null, persona
             };
           };
         },
-        { environment, commands, leaving, ownerAction, personal },
+        { environment, commands, leaving, ownerAction, personal, exit },
       );
       await page.evaluate(
         () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
@@ -659,11 +709,40 @@ async function transfer(t, variant, leaving = false, ownerAction = null, persona
       }
       return;
     }
+    if (exit) {
+      await page.locator("#return-option").waitFor();
+      assert.equal(await page.isChecked("#reopen"), true);
+      await page.click(leaving ? "#leave" : "#sync");
+      const failed = exit === "missing" || exit === "changed";
+      await page.getByText(failed ? /Couldn’t reopen/ : /Your personal kitchen is open/).waitFor();
+      const answers = await page.evaluate(() => window.received);
+      assert.deepEqual(errors, []);
+      assert.equal(answers[0].reopen, true);
+      assert.equal(answers[0].shared, true);
+      if (leaving) assert.equal(answers[2].response.left, true);
+      else assert.equal(answers[2].error, "ZONE_NOT_FOUND");
+      const requests = calls.map((call) => call.path).filter((path) => !path.startsWith("public/"));
+      assert.deepEqual(requests, [
+        "shared/changes/zone",
+        ...(leaving ? ["shared/records/lookup", "shared/records/modify"] : []),
+        ...(exit === "changed" ? [] : ["private/changes/zone"]),
+      ]);
+      assert.equal(answers[3].sequence, 0);
+      if (exit === "changed") assert.equal(answers[3].error, "ACCOUNT_CHANGED");
+      else {
+        assert.equal(answers[3].personal, true);
+        assert.equal(answers[3].shared, false);
+        assert.equal(answers[3].owner, "test-guest");
+        assert.equal(answers.at(-1).error, failed ? "ZONE_NOT_FOUND" : "INVALID_REQUEST");
+      }
+      return;
+    }
     if (leaving) {
       await page.locator("#leave").waitFor();
       assert.equal(await page.isVisible("#sync"), false);
       assert.equal(await page.isVisible("#invitation"), false);
       assert.equal(calls.filter((c) => c.path.startsWith("shared/")).length, 0);
+      await page.uncheck("#reopen");
       await page.click("#leave");
       await page
         .getByText(/You left the household/)
@@ -672,6 +751,7 @@ async function transfer(t, variant, leaving = false, ownerAction = null, persona
       messages.push(...(await page.evaluate(() => window.received)));
       assert.deepEqual(errors, []);
       assert.equal(messages[0].leaving, true);
+      assert.equal(messages[0].reopen, undefined);
       assert.equal(messages[0].resume, true);
       assert.equal(messages[0].shared, true);
       assert.deepEqual(messages[2].response, { account: "test-guest", left: true, zoneID });

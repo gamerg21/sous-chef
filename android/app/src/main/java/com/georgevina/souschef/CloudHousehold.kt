@@ -161,8 +161,8 @@ internal fun LeaveHousehold(state: KitchenState, ready: Boolean, leave: () -> Un
         title = { Text("Leave this household?") },
         text = {
             Text(reason ?: "You’ll lose access to the shared kitchen and its copy will be removed from this phone. " +
-                "Your local kitchen will reopen. The owner and other members keep their kitchen. " +
-                "You’ll confirm with your Apple Account in Chrome.")
+                "The owner and other members keep their kitchen. Confirm in Chrome and choose whether to reopen " +
+                "your personal iCloud kitchen. Otherwise, the kitchen on this phone will open.")
         },
         confirmButton = { TextButton({
             asking = false

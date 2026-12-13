@@ -126,6 +126,8 @@ internal class TabExchange(
     override val environment = site.environment
     private var sequence = 0
     private var connected = false
+    private var departure: CloudKitGateway? = null
+    private var personalRead: TabExchange? = null
 
     fun startMessage(): String = JSONObject()
         .put("protocol", "souschef.cloudkit.1")
@@ -149,11 +151,12 @@ internal class TabExchange(
     }
 
     override fun open(): CloudGateway {
+        cloudCheck(!connected && personalRead == null, "INVALID_SESSION")
         val hello = response(300)
         cloudCheck(hello.getString("environment") == environment && hello.getString("zone") == site.zone,
             "WRONG_HOUSEHOLD")
         cloudCheck(hello.optBoolean("leaving") == leaving && hello.optBoolean("managing") == managing &&
-            hello.optBoolean("personal") == preview,
+            hello.optBoolean("personal") == preview && (!hello.has("reopen") || current?.shared == true),
             "WRONG_HOUSEHOLD")
         val account = hello.getString("account")
         cloudCheck(account.isNotBlank() && account != "_defaultOwner", "MISSING_IDENTITY")
@@ -169,10 +172,25 @@ internal class TabExchange(
             cloudCheck(owner.isNotBlank() && owner != "_defaultOwner" && shared == (owner != account), "WRONG_HOUSEHOLD")
             HouseholdKey(account, owner, site.zone, shared, environment)
         }
-        return CloudKitGateway(key, this, leaving, managing)
+        return CloudKitGateway(key, this, leaving, managing).also {
+            if (current?.shared == true && hello.opt("reopen") == true) departure = it
+        }
+    }
+
+    override fun openPersonalAfterExit(): CloudGateway? {
+        val gateway = departure ?: return null
+        cloudCheck(gateway.membershipEnded && connected && personalRead == null, "LEAVE_UNCONFIRMED")
+        // End the shared session before receiving a new private handshake.
+        // Frame counters stay monotonic on the verified port across the two sessions.
+        connected = false
+        messages.send(JSONObject().put("done", true).put("success", true).put("reopen", true))
+        val read = TabExchange(site, gateway.key.personalKey(), messages, preview = true)
+        personalRead = read
+        return read.open()
     }
 
     override fun request(path: String, body: JSONObject): JSONObject {
+        cloudCheck(connected && personalRead == null, "INVALID_SESSION")
         if (preview) {
             cloudCheck(path == "public/users/caller" || path == "private/changes/zone" ||
                 path == "private/photos/read", "INVALID_REQUEST")
@@ -183,6 +201,7 @@ internal class TabExchange(
     }
 
     override fun finish(success: Boolean) {
+        personalRead?.let { it.finish(success); return }
         if (connected && !messages.closed) {
             connected = false
             messages.send(JSONObject().put("done", true).put("success", success))

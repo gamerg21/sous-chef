@@ -102,6 +102,8 @@ internal class CloudKitGateway(
     // A separate, one-shot member session. Never send a client-selected
     // record operation or a private database request to leave a household.
     private var leaveSent = false
+    var membershipEnded = false
+        private set
     override fun leave() {
         cloudCheck(leaving && !managing && key.shared && !leaveSent, "WRONG_HOUSEHOLD")
         verifyCaller()
@@ -120,6 +122,7 @@ internal class CloudKitGateway(
         cloudCheck(receipt.opt("left") == true && receipt.optString("account") == key.account &&
             receipt.optJSONObject("zoneID")?.optString("zoneName") == key.zone &&
             receipt.optJSONObject("zoneID")?.optString("ownerRecordName") == key.owner, "LEAVE_UNCONFIRMED")
+        membershipEnded = true
     }
 
     // The owner makes one selection in Chrome. The phone checks the session
@@ -177,8 +180,10 @@ internal class CloudKitGateway(
                 if (zones?.length() == 1) zones.optJSONObject(0)?.optJSONObject("zoneID")?.let(::checkZone)
                 reply.only("zones")
             } catch (e: CloudFailure) {
-                if (key.shared && e.code in setOf("ZONE_NOT_FOUND", "USER_DELETED_ZONE"))
+                if (key.shared && e.code in setOf("ZONE_NOT_FOUND", "USER_DELETED_ZONE")) {
+                    membershipEnded = true
                     throw SharedZoneRemoved(key)
+                }
                 throw e
             }
             checkZone(response.getJSONObject("zoneID"))

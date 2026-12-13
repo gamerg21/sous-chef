@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android can reopen a member’s personal iCloud kitchen after a confirmed departure or removal. The verified Chrome connection offers this by default and rechecks the account before a read-only refresh. Local storage remains selected if the refresh fails. Private edits and uncertain uploads wait for an explicit sync. Browser and Android tests use simulated responses. Live verification remains open.
+
 - Android household members can preview a personal iCloud kitchen through a separate read-only Chrome connection. The review stays in memory until confirmed. The shared offline cache saves copies with source-specific IDs and receipts, preserving existing local import history. Tests cover a changed account or zone, declined reviews, interrupted writes, linked meals across batches and photo validation. Apple service responses are simulated. Live hosted verification remains open.
 
 - Android now stacks pantry and shopping quantities, cooking actions and storage filters when larger text needs more room. Add controls moved into the header to keep list rows clear. Screen readers can adjust stock, copy items and delete from row actions. Compose tests cover five tabs, compact phones and a dark tablet.

@@ -485,4 +485,84 @@ class HouseholdTransferTest {
             app.deleteDatabase(member.database)
         }
     }
+
+    @Test fun confirmedExitReopensPersonalThroughFreshReadOnlyTabAndSurvivesRestart() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val member = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val own = member.personalKey()
+        check(!app.getDatabasePath(member.database).exists() && !app.getDatabasePath(own.database).exists())
+        val rules = Placement(app.assets)
+        val marker = CloudRecords.food(Food(name = TEST_MARKER)).copy(tag = "m")
+        val shopping = Food(name = "Personal apricots", shopping = true)
+        val rows = JSONArray().put(marker.wire()).put(CloudRecords.food(shopping).copy(tag = "p").wire())
+        val worker = Executors.newSingleThreadExecutor()
+        lateinit var browser: TabMessages
+        val phone = TabMessages { browser.accept(it) }
+        browser = TabMessages { phone.accept(it) }
+        val session = TabExchange(CloudSite.Development, member, phone, leaving = true)
+        val tab = worker.submit {
+            try {
+                fun greeting(shared: Boolean) {
+                    val hello = JSONObject().put("sequence", 0).put("environment", member.environment)
+                        .put("zone", member.zone).put("account", member.account)
+                        .put("shared", shared).put("resume", shared)
+                    if (shared) hello.put("leaving", true).put("reopen", true)
+                    else hello.put("personal", true).put("owner", own.owner)
+                    browser.send(hello)
+                }
+                fun next(index: Int, path: String, response: (JSONObject) -> JSONObject) {
+                    val request = browser.receive(10)
+                    assertEquals(index, request.getInt("sequence"))
+                    assertEquals(path, request.getString("path"))
+                    browser.send(JSONObject().put("sequence", index)
+                        .put("response", response(request.getJSONObject("body"))))
+                }
+                fun identity() = next(1, "public/users/caller") { JSONObject().put("userRecordName", member.account) }
+                greeting(true)
+                identity()
+                next(2, "shared/household/leave") {
+                    val zone = it.getJSONObject("zoneID")
+                    assertEquals(member.owner, zone.getString("ownerRecordName"))
+                    JSONObject().put("zoneID", zone).put("account", member.account).put("left", true)
+                }
+                val ack = browser.receive(10)
+                assertTrue(ack.getBoolean("success") && ack.getBoolean("done") && ack.getBoolean("reopen"))
+                greeting(false)
+                identity()
+                next(2, "private/changes/zone") {
+                    val zone = it.getJSONArray("zones").getJSONObject(0).getJSONObject("zoneID")
+                    assertFalse(zone.has("ownerRecordName"))
+                    assertFalse(it.has("includePeople"))
+                    assertEquals(TEST_ZONE, zone.getString("zoneName"))
+                    JSONObject().put("zones", JSONArray().put(JSONObject().put("zoneID", zone)
+                        .put("records", rows).put("moreComing", false)))
+                }
+                val done = browser.receive(10)
+                assertTrue(done.getBoolean("done") && done.getBoolean("success"))
+                assertFalse(done.has("reopen"))
+            } catch (failure: Throwable) {
+                phone.fail("INVALID_RESPONSE")
+                throw failure
+            }
+        }
+        try {
+            KitchenStore(app, member).use { db -> CloudSync(db, rules).leave(session.open()) }
+            val personal = requireNotNull(session.openPersonalAfterExit())
+            assertEquals(own, personal.key)
+            KitchenStore(app, own).use { db -> assertTrue(CloudSync(db, rules).restorePersonal(personal)) }
+            session.finish(true)
+            tab.get(12, TimeUnit.SECONDS)
+            KitchenStore(app, own).use { db ->
+                assertEquals(shopping.id, db.items().single { it.shopping }.id)
+                assertEquals(0, CloudSync(db, rules).pending())
+            }
+            KitchenStore(app, member).use { db -> assertTrue(db.items().isEmpty()) }
+        } finally {
+            session.close()
+            browser.fail("CANCELLED")
+            worker.shutdownNow()
+            app.deleteDatabase(member.database)
+            app.deleteDatabase(own.database)
+        }
+    }
 }

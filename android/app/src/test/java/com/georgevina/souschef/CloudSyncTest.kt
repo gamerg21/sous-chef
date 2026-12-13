@@ -500,4 +500,74 @@ class CloudSyncTest {
             assertTrue(remote.rows.values.all { it.number("quantity") == 2.0 })
         }
     }
+
+    @Test fun personalReturnPreservesDuplicateOpenRowsAndDoesNotSendOfflineChanges() {
+        val personal = key.personalKey()
+        val source = Server(personal)
+        val tea = Food(name = "Tea", shopping = true)
+        val second = tea.copy(id = newId(), quantity = 3.toBigDecimal())
+        source.set(CloudRecords.food(tea))
+        KitchenStore(app, personal).use { db ->
+            val sync = CloudSync(db, placement)
+            assertThrows(CloudFailure::class.java) { sync.restorePersonal(remote) }
+            assertTrue(sync.restorePersonal(source))
+            source.set(CloudRecords.food(second))
+            assertTrue(sync.restorePersonal(source))
+            assertEquals(setOf(tea.id, second.id), db.items().map { it.id }.toSet())
+            assertEquals(0, sync.pending())
+            db.save(tea.copy(note = "Offline edit"))
+            source.rows.remove(tea.id)
+            assertFalse(sync.restorePersonal(source))
+            assertEquals(0, source.requests)
+            assertEquals(1, sync.pending())
+            assertEquals("Offline edit", db.items().single { it.id == tea.id }.note)
+        }
+        KitchenStore(app, key).use { db ->
+            assertThrows(CloudFailure::class.java) { CloudSync(db, placement).restorePersonal(remote) }
+        }
+    }
+
+    @Test fun personalReturnCannotResolveOrReplayAnUnconfirmedWriteWhenTheDiffIsEmpty() {
+        val personal = key.personalKey()
+        val source = Server(personal)
+        source.set(CloudRecords.food(food))
+        KitchenStore(app, personal).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.restorePersonal(source)
+            source.interrupted = true
+            db.save(food.copy(note = "Sent"))
+            assertThrows(IOException::class.java) { sync.sync(source) }
+            db.save(food)
+        }
+        KitchenStore(app, personal).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(0, sync.pending())
+            assertTrue(sync.awaitingReceipt())
+            assertFalse(sync.restorePersonal(source))
+            assertEquals(1, source.requests)
+            assertTrue(sync.awaitingReceipt())
+            assertEquals(food.note, db.items().single().note)
+            source.interrupted = false
+            assertEquals(1, sync.sync(source))
+            assertFalse(sync.awaitingReceipt())
+            assertEquals(food.note, source.rows.getValue(food.id).string("notes"))
+        }
+    }
+
+    @Test fun incompletePersonalDownloadLeavesExistingSnapshotAndBaselineUntouched() {
+        val personal = key.personalKey()
+        val source = Server(personal)
+        source.set(CloudRecords.food(food))
+        KitchenStore(app, personal).use { db ->
+            val sync = CloudSync(db, placement)
+            assertTrue(sync.restorePersonal(source))
+            source.rows.clear()
+            source.set(CloudRecords.recipe(recipe.copy(photo = "a".repeat(64))))
+            assertThrows(CloudFailure::class.java) { sync.restorePersonal(source) }
+            assertEquals(food.id, db.items().single().id)
+            assertTrue(db.recipes().isEmpty())
+            assertEquals(0, sync.pending())
+            assertEquals(0, source.requests)
+        }
+    }
 }

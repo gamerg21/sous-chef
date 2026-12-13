@@ -309,4 +309,63 @@ class CloudTabTest {
             expect("INVALID_REQUEST") { preview.request(path, JSONObject()) }
         }
     }
+
+    @Test fun personalReadRequiresAConfirmedExitAndFreshSameAccountHandshake() {
+        for (scenario in listOf("left", "removed", "unconfirmed", "wrong", "different", "ambiguous", "off")) {
+            val leaving = scenario !in listOf("removed", "ambiguous")
+            var received = 0
+            var restarts = 0
+            var ended = false
+            lateinit var input: TabMessages
+            input = TabMessages { message ->
+                val request = JSONObject(String(Base64.getDecoder().decode(message.substringAfterLast(':'))))
+                val answer = JSONObject()
+                if (request.optBoolean("done")) {
+                    if (request.optBoolean("reopen")) {
+                        restarts++
+                        assertTrue(request.getBoolean("success"))
+                        input.accept(frame(++received, hello(shared = false).put("personal", scenario != "wrong")
+                            .put("account", if (scenario == "different") "another" else guest.account)))
+                    } else ended = true
+                } else {
+                    val command = request.getString("path")
+                    when (command) {
+                        "public/users/caller" -> answer.put("userRecordName", guest.account)
+                        "shared/household/leave" -> answer.put("left", scenario != "unconfirmed")
+                            .put("account", guest.account).put("zoneID", request.getJSONObject("body").getJSONObject("zoneID"))
+                        "shared/changes/zone" -> answer.put("serverErrorCode",
+                            if (scenario == "removed") "ZONE_NOT_FOUND" else "PERMISSION_FAILURE")
+                        else -> error("Unexpected call $command")
+                    }
+                    input.accept(frame(++received, JSONObject().put("sequence", request.getInt("sequence"))
+                        .put("response", answer)))
+                }
+            }
+            val channel = TabExchange(dev, guest, input, leaving = leaving)
+            input.accept(frame(0, hello(resume = true).put("reopen", scenario != "off").put("leaving", leaving)))
+            val api = channel.open()
+            if (scenario != "off") expect("LEAVE_UNCONFIRMED") { channel.openPersonalAfterExit() }
+            when (scenario) {
+                "removed" -> assertThrows(SharedZoneRemoved::class.java) { api.snapshot() }
+                "unconfirmed" -> expect("LEAVE_UNCONFIRMED") { api.leave() }
+                "ambiguous" -> expect("PERMISSION_FAILURE") { api.snapshot() }
+                else -> api.leave()
+            }
+            when (scenario) {
+                "off" -> assertNull(channel.openPersonalAfterExit())
+                "unconfirmed", "ambiguous" -> expect("LEAVE_UNCONFIRMED") { channel.openPersonalAfterExit() }
+                "different" -> expect("ACCOUNT_CHANGED") { channel.openPersonalAfterExit() }
+                "wrong" -> expect("WRONG_HOUSEHOLD") { channel.openPersonalAfterExit() }
+                else -> {
+                    assertEquals(guest.personalKey(), channel.openPersonalAfterExit()?.key)
+                    expect("INVALID_SESSION") { channel.request("shared/changes/zone", JSONObject()) }
+                    expect("LEAVE_UNCONFIRMED") { channel.openPersonalAfterExit() }
+                }
+            }
+            assertEquals(if (scenario in listOf("off", "unconfirmed", "ambiguous")) 0 else 1, restarts)
+            channel.finish(scenario == "left" || scenario == "removed")
+            assertTrue(ended)
+            channel.close()
+        }
+    }
 }

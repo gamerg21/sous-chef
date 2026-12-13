@@ -58,6 +58,8 @@ internal class KitchenSelection(context: Context) {
 
 internal interface HouseholdConnection : AutoCloseable {
     fun open(): CloudGateway
+    // Only a verified, confirmed departure can negotiate this optional second read.
+    fun openPersonalAfterExit(): CloudGateway? = null
     fun finish(success: Boolean)
 }
 

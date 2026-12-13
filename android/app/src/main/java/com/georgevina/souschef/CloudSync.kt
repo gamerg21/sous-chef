@@ -209,7 +209,10 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         database.delete("cloud_attempt", null, null)
     }
 
-    private fun reconcile(remote: Map<String, CloudRecord>): SyncBatches<CloudOperation> = database.transaction {
+    private fun reconcile(
+        remote: Map<String, CloudRecord>,
+        restoring: Boolean = false,
+    ): SyncBatches<CloudOperation> = database.transaction {
         val before = baseline().toMutableMap()
         recover(before, remote)
         val local = local()
@@ -229,7 +232,8 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         // projection reaches SQLite and the atomic change-tagged write batch.
         // A first pull into a pristine cache must not rewrite an existing
         // household simply because another device has duplicate groceries.
-        if (touchedShopping && (before.isNotEmpty() || local.isNotEmpty())) CloudMerge.collapseShopping(result)
+        if (!restoring && touchedShopping && (before.isNotEmpty() || local.isNotEmpty()))
+            CloudMerge.collapseShopping(result)
         for (id in ids) {
             val previous = local[id]
             val merged = result[id]
@@ -258,9 +262,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         } catch (_: SyncGroupTooLarge) { throw CloudFailure("BATCH_TOO_LARGE") }
     }
 
-    fun sync(gateway: CloudGateway): Int {
-        cloudCheck(store.household == gateway.key, "WRONG_HOUSEHOLD")
-        val remote = gateway.snapshot()
+    private fun downloadPhotos(gateway: CloudGateway, remote: Map<String, CloudRecord>) {
         // Validate all missing bytes before merging any records. Images staged
         // during an interrupted snapshot are unreferenced and expire automatically.
         for (key in remote.values.mapNotNull { it.fields["photo"] as? String }.distinct()) {
@@ -270,6 +272,29 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             PhotoCodec.decode(bytes, 200).recycle()
             store.photos.stage(bytes)
         }
+    }
+
+    // Reopening a personal kitchen is a read, even when this device has
+    // outstanding edits. Only an explicit sync may resolve an uncertain
+    // write, merge a deletion or send the user's private offline work.
+    fun restorePersonal(gateway: CloudGateway): Boolean {
+        cloudCheck(store.household == gateway.key && !gateway.key.shared, "WRONG_HOUSEHOLD")
+        val remote = gateway.snapshot()
+        if (awaitingReceipt() || pending() != 0) return false
+        downloadPhotos(gateway, remote)
+        return database.transaction {
+            if (awaitingReceipt() || pending() != 0) return@transaction false
+            val batches = reconcile(remote, restoring = true)
+            cloudCheck(batches.pages.isEmpty() && pending() == 0, "INVALID_RESPONSE")
+            batches.confirmed(database)
+            true
+        }
+    }
+
+    fun sync(gateway: CloudGateway): Int {
+        cloudCheck(store.household == gateway.key, "WRONG_HOUSEHOLD")
+        val remote = gateway.snapshot()
+        downloadPhotos(gateway, remote)
         val batches = reconcile(remote)
         for (changes in batches.pages) send(gateway, changes)
         batches.confirmed(database)

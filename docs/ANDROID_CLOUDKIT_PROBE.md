@@ -191,8 +191,19 @@ review and sync outstanding edits first. The app also checks for an
 unconfirmed upload, even when reverting an edit made the pending count zero.
 Confirm in Sous Chef, sign in to the same Apple Account and confirm in Chrome.
 A successful leave removes this phone’s shared copy, refreshes widgets and
-alerts, and reopens the separate local kitchen. Reconnecting to a personal
-iCloud kitchen is manual.
+alerts, and selects the separate local kitchen before any further requests.
+
+For existing members, Chrome offers **Reopen my personal iCloud kitchen**
+by default during leave and sync. A verified leave receipt or confirmed
+removal during sync allows the app to request a second exchange. Both
+sides must agree to reopen. The same verified port keeps its frame order,
+but the app closes the shared session and checks the identity again before
+reading the member’s private zone. This read-only session permits identity,
+zone and photo reads. It cannot invite anyone, copy shared records or send
+edits. A clean personal cache refreshes after photo validation. Pending
+changes and uncertain writes wait for an explicit sync. Declining, losing
+the connection, switching accounts or finding no personal zone leaves the
+local kitchen selected. The USB test connection also returns to local.
 
 The browser accepts the leave operation only in a dedicated session for an
 existing guest. It rechecks the signed-in identity, verifies the development
@@ -206,8 +217,10 @@ triggers a second lookup for the same shared zone. An unscoped permission
 failure alone cannot clear the offline kitchen.
 
 Mobile Chromium tests intercepted Apple requests for both site configurations
-and verified the exact share operation and absence of private writes. An
-instrumented Pixel test used simulated responses and a disposable database.
+and verified the exact share operation and absence of private writes.
+Fixtures cover opting out, voluntary departure, removal, an account change
+between sessions and a missing private zone. Instrumented Pixel tests use
+simulated responses and disposable databases.
 The hosted site, real participant departure and Apple’s response format
 still need a live development check with a disposable invitation.
 

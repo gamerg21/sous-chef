@@ -237,6 +237,7 @@ export async function exchange(
   // shared database. The owner’s private database is never a valid target.
   let attempted = false;
   let left = false;
+  let removed = false;
   async function leave(body) {
     if (attempted || !shared || !resume || Object.keys(body).length !== 1) throw new Error("INVALID_REQUEST");
     attempted = true;
@@ -326,6 +327,7 @@ export async function exchange(
       if (error.zoneID) verify(error.zoneID);
       if (["ZONE_NOT_FOUND", "USER_DELETED_ZONE"].includes(code)) {
         await checkCaller();
+        removed = resume;
         throw error;
       }
       if (!["PERMISSION_FAILURE", "UNKNOWN_ITEM", "NOT_FOUND"].includes(code)) throw error;
@@ -350,6 +352,7 @@ export async function exchange(
           (reason === "PERMISSION_FAILURE" && confirmation.zoneID)
         ) {
           await checkCaller();
+          removed = resume;
           throw new Error("ZONE_NOT_FOUND");
         }
         throw confirmation;
@@ -359,6 +362,7 @@ export async function exchange(
   }
 
   async function execute(path, body) {
+    if (removed) throw new Error("INVALID_REQUEST");
     if (path === "public/users/caller") return checkCaller();
     if (leaving) {
       if (path !== "shared/household/leave") throw new Error("INVALID_REQUEST");
@@ -460,6 +464,9 @@ export async function exchange(
   }
   if (!next.success || (leaving && !left) || (personal && (!complete || !marked)))
     throw new Error("CHECK_PHONE");
+  // The app can acknowledge a verified exit and request another handshake.
+  // Never carry a shared zone, asset map or permissions into the next read.
+  if (next.reopen === true && next.success === true && (left || removed)) return left ? "left" : "removed";
 }
 
 async function postLocal(endpoint, message) {
