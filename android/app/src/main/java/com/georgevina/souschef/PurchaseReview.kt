@@ -204,30 +204,40 @@ internal val expiryShortcuts = listOf("3 days" to 3L, "1 week" to 7L, "2 weeks" 
 
 internal fun LocalDate.expiryLabel() = "Expires " + format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
 
+// Preserve the highlighted day through recreation, but update the form
+// only when the system calendar's confirmation button is pressed.
 @Composable
-internal fun ExpiryPicker(date: LocalDate?, update: (LocalDate?) -> Unit) {
+internal fun KitchenCalendar(initial: LocalDate, earliest: LocalDate? = null,
+                             cancel: () -> Unit, pick: (LocalDate) -> Unit) {
     val context = LocalContext.current
-    val focus = LocalFocusManager.current
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    var calendarDay by rememberSaveable { mutableStateOf<Long?>(null) }
-    fun pick(day: LocalDate?) { calendarDay = null; expanded = false; update(day) }
-    val onPick by rememberUpdatedState<(LocalDate) -> Unit> { pick(it) }
-    if (calendarDay != null) {
-        DisposableEffect(context) {
-            val day = LocalDate.ofEpochDay(requireNotNull(calendarDay))
-            val dialog = DatePickerDialog(context, { _, year, month, d -> onPick(LocalDate.of(year, month + 1, d)) },
-                day.year, day.monthValue - 1, day.dayOfMonth)
-            dialog.datePicker.setOnDateChangedListener { _, year, month, d ->
-                calendarDay = LocalDate.of(year, month + 1, d).toEpochDay()
-            }
-            dialog.setOnDismissListener { calendarDay = null }
-            dialog.show()
-            onDispose {
-                dialog.setOnDismissListener(null)
-                dialog.dismiss()
-            }
+    val onPick by rememberUpdatedState(pick)
+    val onCancel by rememberUpdatedState(cancel)
+    var highlighted by rememberSaveable { mutableLongStateOf(initial.toEpochDay()) }
+    DisposableEffect(context, earliest) {
+        val day = LocalDate.ofEpochDay(highlighted)
+        val dialog = DatePickerDialog(context, { _, year, month, d -> onPick(LocalDate.of(year, month + 1, d)) },
+            day.year, day.monthValue - 1, day.dayOfMonth)
+        if (earliest != null) dialog.datePicker.minDate =
+            earliest.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        dialog.datePicker.setOnDateChangedListener { _, year, month, d ->
+            highlighted = LocalDate.of(year, month + 1, d).toEpochDay()
+        }
+        dialog.setOnDismissListener { onCancel() }
+        dialog.show()
+        onDispose {
+            dialog.setOnDismissListener(null)
+            dialog.dismiss()
         }
     }
+}
+
+@Composable
+internal fun ExpiryPicker(date: LocalDate?, update: (LocalDate?) -> Unit) {
+    val focus = LocalFocusManager.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var calendar by rememberSaveable { mutableStateOf(false) }
+    fun pick(day: LocalDate?) { calendar = false; expanded = false; update(day) }
+    if (calendar) KitchenCalendar(date ?: LocalDate.now(), cancel = { calendar = false }, pick = ::pick)
     Column {
         FlowRow {
             TextButton(onClick = { focus.clearFocus(); expanded = !expanded },
@@ -246,7 +256,7 @@ internal fun ExpiryPicker(date: LocalDate?, update: (LocalDate?) -> Unit) {
                     FilterChip(date == today.plusDays(days), { pick(LocalDate.now().plusDays(days)) }, { Text(label) })
                 }
             }
-            TextButton(onClick = { calendarDay = (date ?: LocalDate.now()).toEpochDay() }) { Text("Choose date") }
+            TextButton(onClick = { calendar = true }) { Text("Choose date") }
         }
     }
 }

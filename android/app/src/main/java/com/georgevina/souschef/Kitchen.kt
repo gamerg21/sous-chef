@@ -335,14 +335,41 @@ class Kitchen internal constructor(
         updateSession(next?.copy(touchedAt = System.currentTimeMillis()))
     }
 
-    fun saveMeal(meal: PlannedMeal, done: () -> Unit = {}) = change(done) {
-        writableDatabase.transaction {
-            this@change.saveMeal(meal.copy(updatedAt = System.currentTimeMillis()))
-            val current = editableCook()
-            if (current?.mealId == meal.id && current.recipeId == meal.recipeId) {
-                val recipe = storedRecipe(meal.recipeId)
-                if (meal.cookedAt != null || recipe == null) updateSession(null)
-                else adjustCooking(current, recipe, recipe)
+    // New plans and edits have different preconditions. A deleted meal
+    // must never be treated as a request to add one.
+    internal fun commitMeal(scope: String, before: PlannedMeal?, draft: PlannedMeal,
+                            decision: MealDecision? = null, recipeWasMissing: Boolean = false,
+                            conflict: (() -> Unit)? = null,
+                            done: (PlannedMeal) -> Unit = {}) {
+        var saved: PlannedMeal? = null
+        mealChange(scope, conflict, { saved?.let(done) }) {
+            saved = saveReviewedMeal(scope, before, draft, decision, recipeWasMissing)
+        }
+    }
+
+    internal fun removeMeal(scope: String, meal: PlannedMeal, done: () -> Unit) =
+        mealChange(scope, null, {
+            mutable.value.deletion?.let(undo::announce)
+            done()
+        }) { deleteMeal(meal) }
+
+    private fun mealChange(scope: String, conflict: (() -> Unit)?, done: () -> Unit,
+                           write: KitchenStore.() -> Unit) {
+        if (scope != mutable.value.selected || scope != store.scopeId) return
+        var stale: MealChanged? = null
+        change({
+            val issue = stale
+            when {
+                issue == null -> done()
+                issue.reviewable && conflict != null -> conflict()
+                else -> mutable.value = mutable.value.copy(householdNotice =
+                    "The meal or recipe changed. Check the latest plan before trying again.")
+            }
+        }) {
+            try {
+                write()
+            } catch (changed: MealChanged) {
+                stale = changed
             }
         }
     }
@@ -354,8 +381,6 @@ class Kitchen internal constructor(
             if (scopeId == selected) saved = dropPlan(source, target)
         }
     }
-
-    fun removeMeal(meal: PlannedMeal, done: () -> Unit) = deleting(done) { deleteMeal(meal) }
 
     internal fun week(start: LocalDate, state: KitchenState) =
         MealPlanner.shortages(start, state.meals, state.recipes, state.items, store.planner)

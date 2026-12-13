@@ -9,10 +9,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
@@ -80,44 +76,13 @@ internal fun ReviewedFoodEditor(
 
         val draft = pending
         if (draft != null && row != null && before?.grocery != null && latest != null) {
-            val conflicts = mutableListOf<GroceryConflict>()
-            before.grocery.merge(row, draft, conflicts)
+            val fields = FieldReview()
+            before.grocery.merge(row, draft, fields)
             fun resolve(keepMine: Boolean) {
                 pending = null
                 commit(draft, null, null, GroceryDecision(latest.version, keepMine))
             }
-            GroceryConflictDialog(conflicts, state.busy, { pending = null }, ::resolve)
-        }
-    }
-}
-
-// Let the choices scroll with the comparison. Three stacked actions plus a
-// fixed title can otherwise leave no room for the values in a short window.
-@Composable
-internal fun GroceryConflictDialog(conflicts: List<GroceryConflict>, busy: Boolean,
-                                   back: () -> Unit, resolve: (Boolean) -> Unit) {
-    val density = LocalDensity.current
-    Dialog(onDismissRequest = back) {
-        CompositionLocalProvider(LocalDensity provides density) {
-            Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Review changes", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-                    if (conflicts.isEmpty()) Text("The item changed again. Review your draft before saving.")
-                    else {
-                        Text("Choose which edits to keep. All other changes will be saved.")
-                        conflicts.forEach {
-                            HorizontalDivider()
-                            Text("${it.label}\nHousehold · ${it.household}\nYours · ${it.mine}")
-                        }
-                        Button({ resolve(true) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Use my changes") }
-                        OutlinedButton({ resolve(false) }, Modifier.fillMaxWidth(), enabled = !busy) {
-                            Text("Use household changes")
-                        }
-                    }
-                    TextButton(back, Modifier.fillMaxWidth()) { Text("Keep editing") }
-                }
-            }
+            EditConflictDialog(fields.conflicts, state.busy, { pending = null }, ::resolve)
         }
     }
 }

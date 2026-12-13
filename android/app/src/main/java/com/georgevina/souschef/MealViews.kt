@@ -1,6 +1,7 @@
 package com.georgevina.souschef
 
-import android.app.DatePickerDialog
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -37,6 +38,14 @@ import java.time.format.DateTimeFormatter
 
 internal fun LocalDate.label() = format(DateTimeFormatter.ofPattern("EEE, MMM d"))
 
+private val mealSaver = listSaver<PlannedMeal, String>(
+    save = { listOf(it.recipeId, it.day.toString(), it.slot.name, it.servings?.toString().orEmpty(),
+        it.note, it.cookedAt?.toString().orEmpty(), it.id, it.createdAt.toString(), it.updatedAt.toString()) },
+    restore = { PlannedMeal(it[0], LocalDate.parse(it[1]), MealSlot.valueOf(it[2]), it[3].toIntOrNull(),
+        it[4], it[5].toLongOrNull(), it[6], it[7].toLong(), it[8].toLong()) }
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MealEditor(recipe: Recipe?, day: LocalDate, meal: PlannedMeal?, state: KitchenState,
                         kitchen: Kitchen, dismiss: () -> Unit, saved: (LocalDate) -> Unit) {
@@ -44,57 +53,106 @@ internal fun MealEditor(recipe: Recipe?, day: LocalDate, meal: PlannedMeal?, sta
         kitchen.mealEditorOpen.value = true
         onDispose { kitchen.mealEditorOpen.value = false }
     }
-    val context = LocalContext.current
+    val scope = rememberSaveable { state.selected }
+    val before = meal?.let { rememberSaveable(saver = mealSaver) { it } }
+    val adding = before == null
+    val recipeWasMissing = rememberSaveable { !adding && recipe == null }
     var date by rememberSaveable { mutableLongStateOf(day.toEpochDay()) }
-    var slot by rememberSaveable { mutableStateOf(meal?.slot ?: MealSlot.Dinner) }
-    var note by rememberSaveable { mutableStateOf(meal?.note.orEmpty()) }
-    var servings by rememberSaveable { mutableStateOf(if (meal == null) (recipe?.servings ?: 2).toString() else meal.servings?.toString().orEmpty()) }
+    var calendar by rememberSaveable { mutableStateOf(false) }
+    var slot by rememberSaveable { mutableStateOf(before?.slot ?: MealSlot.Dinner) }
+    var note by rememberSaveable { mutableStateOf(before?.note.orEmpty()) }
+    var servings by rememberSaveable {
+        mutableStateOf(if (adding) (recipe?.servings ?: 2).coerceIn(1, 48).toString()
+            else before?.servings?.toString().orEmpty())
+    }
     var confirm by rememberSaveable { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<PlannedMeal?>(null) }
     val selected = LocalDate.ofEpochDay(date)
-    val limit = if (meal == null) 48 else maxOf(100, meal.servings ?: 0)
-    val invalid = (meal == null || servings.isNotBlank()) && (servings.toIntOrNull() ?: 0) !in 1..limit
-    AlertDialog(onDismissRequest = dismiss, title = { Text(recipe?.title ?: "Recipe unavailable") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton({
-                DatePickerDialog(context, { _, y, m, d -> date = LocalDate.of(y, m + 1, d).toEpochDay() },
-                    selected.year, selected.monthValue - 1, selected.dayOfMonth).apply {
-                    if (meal == null) datePicker.minDate = LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault())
-                        .toInstant().toEpochMilli()
-                }.show()
-            }) { Text(selected.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy"))) }
-            Column {
-                MealSlot.entries.chunked(2).forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        pair.forEach { choice ->
-                            FilterChip(slot == choice, { slot = choice }, { Text(choice.name) })
+    val limit = if (adding) 48 else maxOf(100, before?.servings ?: 0)
+    val invalid = (adding || servings.isNotBlank()) && (servings.toIntOrNull() ?: 0) !in 1..limit
+    val earliest = if (adding) LocalDate.now() else null
+    val past = earliest != null && selected < earliest
+    val available = if (recipe == null) recipeWasMissing && before != null
+        else before == null || before.recipeId == recipe.id
+    val ready = !invalid && !past && !state.busy && available && scope == state.selected
+    val dirty = before != null && (before.day != selected || before.slot != slot ||
+        before.servings != servings.toIntOrNull() || before.note != note)
+
+    fun commit(draft: PlannedMeal, decision: MealDecision? = null) {
+        kitchen.commitMeal(scope, before, draft, decision, recipeWasMissing,
+            conflict = { pending = draft }) { saved(it.day) }
+    }
+    fun submit(toggleCooked: Boolean = false) {
+        if (!ready) return
+        val row = before ?: PlannedMeal(requireNotNull(recipe).id, selected)
+        val cooked = if (!toggleCooked) row.cookedAt else if (row.cookedAt == null) System.currentTimeMillis() else null
+        commit(row.copy(day = selected, slot = slot, servings = servings.toIntOrNull(),
+            note = if (note == row.note) note else note.trim(), cookedAt = cooked))
+    }
+
+    val density = LocalDensity.current
+    Dialog(onDismissRequest = { if (!state.busy) dismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        CompositionLocalProvider(LocalDensity provides density) {
+            Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
+                Surface(Modifier.widthIn(max = 480.dp).fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(recipe?.title ?: "Recipe unavailable", style = MaterialTheme.typography.titleLarge)
+                            OutlinedButton({ calendar = true }, enabled = !state.busy) {
+                                Text(selected.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")))
+                            }
+                            if (past) Text("Choose today or a later date.", color = MaterialTheme.colorScheme.error)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                MealSlot.entries.forEach { choice ->
+                                    FilterChip(slot == choice, { slot = choice }, { Text(choice.name) })
+                                }
+                            }
+                            NumberStepper("Servings", servings, 1, limit, minimum = 1, invalid = invalid) { servings = it }
+                            if (invalid) Text("Enter 1 to $limit servings", color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall)
+                            OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Meal notes") })
+                            if (before != null) {
+                                if (meal != before) Text("This meal changed. Save to combine edits or review conflicts.")
+                                if (before.cookedAt == meal.cookedAt) {
+                                    TextButton({ submit(toggleCooked = true) }, enabled = ready) {
+                                        val action = if (before.cookedAt == null) "Mark cooked without using stock" else "Mark uncooked"
+                                        Text(if (dirty) "Save and " + action.replaceFirstChar { it.lowercase() } else action)
+                                    }
+                                }
+                                if (meal == before) TextButton({ confirm = true }, enabled = !state.busy) {
+                                    Text("Remove meal", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                            if (state.error) Text("Changes couldn’t be saved. Try again.", color = MaterialTheme.colorScheme.error)
+                        }
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(dismiss, enabled = !state.busy) { Text("Cancel") }
+                            Button({ submit() }, enabled = ready) { Text(if (adding) "Add meal" else "Save") }
                         }
                     }
                 }
             }
-            NumberStepper("Servings", servings, 1, limit, minimum = 1, invalid = invalid) { servings = it }
-            if (invalid) Text("Enter 1 to $limit servings", color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(note, { note = it }, label = { Text("Meal notes") })
-            if (meal != null) {
-                TextButton({
-                    val cooked = if (meal.cookedAt == null) System.currentTimeMillis() else null
-                    kitchen.saveMeal(meal.copy(cookedAt = cooked), dismiss)
-                }, enabled = !state.busy) {
-                    Text(if (meal.cookedAt == null) "Mark cooked without using stock" else "Mark uncooked")
-                }
-                TextButton({ confirm = true }) { Text("Remove meal", color = MaterialTheme.colorScheme.error) }
-            }
-            if (state.error) Text("Changes couldn’t be saved. Try again.", color = MaterialTheme.colorScheme.error)
         }
-    }, confirmButton = {
-        TextButton(onClick = {
-            val row = meal ?: PlannedMeal(requireNotNull(recipe).id, selected)
-            kitchen.saveMeal(row.copy(day = selected, slot = slot, servings = servings.toIntOrNull(),
-                note = note.trim())) { saved(selected) }
-        }, enabled = !invalid && !state.busy && recipe != null) { Text(if (meal == null) "Add meal" else "Save") }
-    }, dismissButton = { TextButton(dismiss) { Text("Cancel") } })
-    if (confirm && meal != null) ConfirmRemoval("Remove this meal from the plan?", "Remove", { confirm = false }) {
-        kitchen.removeMeal(meal, dismiss)
+    }
+    if (calendar) KitchenCalendar(selected, earliest, { calendar = false }) {
+        calendar = false
+        date = it.toEpochDay()
+    }
+    if (confirm && before != null) ConfirmRemoval("Remove this meal from the plan?", "Remove", { confirm = false }) {
+        confirm = false
+        kitchen.removeMeal(scope, before, dismiss)
+    }
+    val draft = pending
+    if (draft != null && before != null) {
+        val fields = FieldReview()
+        before.mergeEdits(meal, draft, fields)
+        EditConflictDialog(fields.conflicts, state.busy, { pending = null }) { keepMine ->
+            pending = null
+            commit(draft, MealDecision(meal, keepMine))
+        }
     }
 }
 
@@ -240,10 +298,18 @@ internal fun CookPlanner(state: KitchenState, today: LocalDate, days: Int, kitch
             replacing = null
         }
     }
-    state.meals.find { it.id == editing }?.let { meal ->
+    val edited = state.meals.find { it.id == editing }
+    val picked = recipes[chosen]
+    if ((editing != null && edited == null) || (chosen != null && picked == null)) {
+        if (state.householdNotice != null) LaunchedEffect(Unit) { cancel() }
+        else AlertDialog(onDismissRequest = ::cancel, title = { Text("Plan changed") },
+            text = { Text("This meal or recipe was removed. Your changes were not saved.") },
+            confirmButton = { TextButton(::cancel) { Text("Close") } })
+    }
+    edited?.let { meal ->
         MealEditor(recipes[meal.recipeId], meal.day, meal, state, kitchen, ::cancel, ::saved)
     }
-    recipes[chosen]?.let { MealEditor(it, today, null, state, kitchen, ::cancel, ::saved) }
+    picked?.let { MealEditor(it, today, null, state, kitchen, ::cancel, ::saved) }
     adding?.let { epoch ->
         val day = LocalDate.ofEpochDay(epoch)
         PlanRecipePicker(day, slot, { slot = it }, state, ::cancel) {
@@ -335,10 +401,10 @@ private fun PlannedMealRow(meal: PlannedMeal, recipe: Recipe?, state: KitchenSta
         if (recipe != null && canCook && recipe.ingredients.isNotEmpty())
             kitchen.preview(recipe, meal.scale(recipe), state.items).label else null
     }
-    fun remove() = kitchen.removeMeal(meal) {}
+    fun remove() = kitchen.removeMeal(state.selected, meal) {}
     fun update(next: PlannedMeal) {
         menu = false
-        kitchen.saveMeal(next)
+        kitchen.commitMeal(state.selected, meal, next, recipeWasMissing = recipe == null)
     }
     SwipeActions(!state.busy, ::remove, if (canCook) "Cook" else null, cook) {
         Surface(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {

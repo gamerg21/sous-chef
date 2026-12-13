@@ -66,6 +66,24 @@ class WeekPlannerLayoutTest {
         assertEquals(MealSlot.Lunch, kitchen.state.value.meals.single().slot)
     }
 
+    @Test fun doubleTextEditorKeepsAllFourMealSlotsAndNotesReachable() {
+        display(2f)
+        addLunch()
+        ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Edit meal"))
+        ui.onNodeWithText("Edit meal").performScrollTo().performClick()
+        for (choice in MealSlot.entries) {
+            ui.onNodeWithText(choice.name).performScrollTo().assertIsDisplayed().performClick()
+        }
+        ui.onNodeWithContentDescription("Increase Servings").performScrollTo().performClick()
+        ui.onNodeWithText("Meal notes").performScrollTo().performTextReplacement("Picnic")
+        ui.onNodeWithText("Save").assertIsDisplayed().performClick()
+        ready()
+        val saved = kitchen.state.value.meals.single()
+        assertEquals("Picnic", saved.note)
+        assertEquals(MealSlot.Snack, saved.slot)
+        assertEquals(3, saved.servings)
+    }
+
     @Test fun doubleTextPickerAndWeekControlsSurviveReflow() {
         display(2f)
         ui.onNodeWithContentDescription("Next week").assertIsDisplayed().performClick()

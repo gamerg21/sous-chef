@@ -61,8 +61,8 @@ class KitchenDisplayTest {
         var mine: Boolean? = null
         ui.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
-                GroceryConflictDialog(listOf(GroceryConflict("Notes", "Fresh leaves", "Mint tea"),
-                    GroceryConflict("Amount", "3 boxes", "1 bag")), false, {}, { mine = it })
+                EditConflictDialog(listOf(EditConflict("Notes", "Fresh leaves", "Mint tea"),
+                    EditConflict("Amount", "3 boxes", "1 bag")), false, {}, { mine = it })
             }
         }
         for (text in listOf("Review changes", "Fresh leaves", "1 bag", "Use my changes",

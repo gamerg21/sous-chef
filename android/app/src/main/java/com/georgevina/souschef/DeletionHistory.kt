@@ -57,7 +57,7 @@ internal fun KitchenStore.deleteFood(rows: List<Food>, name: String? = null) {
 }
 
 internal fun KitchenStore.deleteMeal(meal: PlannedMeal) = deletions.delete(this) {
-    if (meals().find { it.id == meal.id } != meal) throw SQLException("Meal changed")
+    if (meals().find { it.id == meal.id } != meal) throw MealChanged()
     writableDatabase.delete("meals", "id = ?", arrayOf(meal.id))
     writableDatabase.execSQL("UPDATE cook SET mealId = NULL WHERE mealId = ?", arrayOf(meal.id))
     DeletedRows(DeleteNotice("the planned meal"), meals = listOf(meal),

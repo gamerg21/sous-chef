@@ -14,7 +14,6 @@ internal data class GroceryAmount(val quantity: BigDecimal?, val unit: String) {
 }
 
 internal data class GroceryDecision(val version: String, val keepMine: Boolean)
-internal data class GroceryConflict(val label: String, val household: String, val mine: String)
 
 internal data class GroceryFields(
     val name: String, val amount: GroceryAmount, val place: Place, val expires: LocalDate?,
@@ -26,27 +25,18 @@ internal data class GroceryFields(
 
     // Start from the live record, including checkmark, recipe, provenance and
     // any fields the editor doesn't expose. Only apply the cook's edits.
-    fun merge(latest: Food, draft: Food, conflicts: MutableList<GroceryConflict>, keepMine: Boolean = true): Food {
+    fun merge(latest: Food, draft: Food, review: FieldReview): Food {
         val now = GroceryFields(latest)
         val mine = GroceryFields(draft)
-        fun <T> choose(label: String, base: T, current: T, proposed: T): T {
-            if (proposed == base) return current
-            if (current != base && current != proposed) {
-                fun display(value: T) = value?.toString()?.ifBlank { null } ?: "None"
-                conflicts += GroceryConflict(label, display(current), display(proposed))
-                if (!keepMine) return current
-            }
-            return proposed
-        }
-        val portion = choose("Amount", amount, now.amount, mine.amount)
+        val portion = review.choose("Amount", amount, now.amount, mine.amount)
         return latest.copy(
-            name = choose("Food name", name, now.name, mine.name),
+            name = review.choose("Food name", name, now.name, mine.name),
             quantity = if (portion == now.amount) latest.quantity else draft.quantity,
             unspecified = portion.quantity == null, unit = portion.unit,
-            place = choose("Put away in", place, now.place, mine.place),
-            expires = choose("Use by", expires, now.expires, mine.expires),
-            note = choose("Notes", note, now.note, mine.note),
-            category = choose("Aisle", category, now.category, mine.category),
+            place = review.choose("Put away in", place, now.place, mine.place),
+            expires = review.choose("Use by", expires, now.expires, mine.expires),
+            note = review.choose("Notes", note, now.note, mine.note),
+            category = review.choose("Aisle", category, now.category, mine.category),
         )
     }
 }
@@ -69,9 +59,9 @@ internal fun KitchenStore.saveReviewedFood(
             latest.shopping != draft.shopping || latest.shopping != (review.grocery != null) -> throw FoodChanged()
         review.grocery != null -> {
             if (decision != null && decision.version != latest.foodVersion(scope)) throw FoodChanged()
-            val conflicts = mutableListOf<GroceryConflict>()
-            val combined = review.grocery.merge(latest, draft, conflicts, decision?.keepMine ?: true)
-            if (conflicts.isNotEmpty() && decision == null) throw FoodChanged()
+            val fields = FieldReview(decision?.keepMine ?: true)
+            val combined = review.grocery.merge(latest, draft, fields)
+            if (fields.conflicts.isNotEmpty() && decision == null) throw FoodChanged()
             combined
         }
         review.version != latest.foodVersion(scope) -> throw FoodChanged()

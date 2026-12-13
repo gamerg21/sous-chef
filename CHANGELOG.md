@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android rechecks planned meals and recipe links inside SQLite before saving. Independent edits merge, competing moves and serving changes can be reviewed, and marking a meal cooked keeps a concurrent cook’s timestamp. The editor retains highlighted calendar dates through rotation, saves drafts when changing cooked status and reuses the grocery conflict review. Added tests for removed meals, surviving plans without recipes, accessibility, paused cooks and a simulated CloudKit receipt loss on a Pixel.
+
 - Android shopping edits preserve checkmarks, recipe links and independent household edits. When edits conflict, cooks can compare values and keep either version. Grocery saves, pantry adjustments, refills and copies recheck the item inside SQLite so a stale screen can’t recreate a stocked purchase or replace a newer batch. Added transaction, activity recreation and isolated Pixel coverage.
 
 - Android recipe import tests now wait for the saved detail view before checking the database after rotation. A Pixel test restores a shared recipe draft and verifies one offline copy and an empty inbox after saving.

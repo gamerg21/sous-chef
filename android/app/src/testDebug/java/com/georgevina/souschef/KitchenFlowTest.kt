@@ -707,7 +707,7 @@ class KitchenFlowTest {
         ui.onNodeWithText("Undo").assertDoesNotExist()
         ui.runOnIdle { kitchen.saveRecipe(recipe) }
         ready()
-        ui.runOnIdle { kitchen.saveMeal(meal) }
+        ui.runOnIdle { kitchen.commitMeal("local", null, meal) }
         ready()
         val saved = kitchen.state.value.meals.single { it.id == meal.id }
         tap("Recipes")
@@ -881,6 +881,111 @@ class KitchenFlowTest {
         ready()
     }
 
+    private fun openPlannedMeal(): Pair<Kitchen, PlannedMeal> {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val recipe = Recipe(title = "Lentil stew", servings = 2)
+        val meal = PlannedMeal(recipe.id, MealPlanner.start(java.time.LocalDate.now()), servings = 2)
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.runOnIdle { kitchen.saveRecipe(recipe) }
+        ready()
+        ui.runOnIdle { kitchen.commitMeal("local", null, meal) }
+        ready()
+        tap("Cook")
+        tap("Meal plan")
+        tap("Edit meal")
+        await("Meal notes")
+        return kitchen to kitchen.state.value.meals.single()
+    }
+
+    @Test fun plannedMealCalendarAndNotesSurviveRotationAndAnotherCookMovingDinner() {
+        val (kitchen, original) = openPlannedMeal()
+        val format = java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")
+        fun picker() = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.DatePickerDialog
+        val tomorrow = original.day.plusDays(1)
+        ui.onNodeWithText("Meal notes").performScrollTo().performTextReplacement("Fresh herbs")
+        ui.onNodeWithText(original.day.format(format)).performScrollTo().performClick()
+        val first = ui.runOnIdle {
+            picker().apply { updateDate(tomorrow.year, tomorrow.monthValue - 1, tomorrow.dayOfMonth) }
+        }
+        ui.activityRule.scenario.recreate()
+        ui.runOnIdle {
+            val next = picker()
+            assertTrue(!first.isShowing && next !== first && next.isShowing)
+            assertEquals(tomorrow.dayOfMonth, next.datePicker.dayOfMonth)
+            next.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        }
+        await(tomorrow.format(format))
+        val moved = original.copy(slot = MealSlot.Lunch, servings = 4)
+        KitchenStore(ui.activity.application).use { it.saveMeal(moved) }
+        tap("Save")
+        await("Review changes")
+        ui.onNodeWithText("Keep editing").performScrollTo().performClick()
+        await("Fresh herbs")
+        ui.activityRule.scenario.recreate()
+        tap("Save")
+        await("Review changes")
+        ui.onNodeWithText("Use household changes").performScrollTo().performClick()
+        await("Lunch · Serves 4")
+        val result = kitchen.state.value.meals.single()
+        assertEquals(moved.copy(note = "Fresh herbs", updatedAt = result.updatedAt), result)
+    }
+
+    @Test fun plannedMealFromRecipeRequiresAFutureOrCurrentDayAndAnExistingRecipe() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val recipe = Recipe(title = "Lentil stew", servings = 80)
+        ui.runOnIdle { kitchen.saveRecipe(recipe) }
+        ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        tap("Recipes")
+        tap(recipe.title)
+        ui.onNodeWithText("Add to meal plan").performScrollTo().performClick()
+        await("Add meal")
+        val today = java.time.LocalDate.now()
+        val format = java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")
+        ui.onNodeWithText(today.format(format)).performScrollTo().performClick()
+        ui.runOnIdle {
+            val picker = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.DatePickerDialog
+            assertEquals(today, java.time.Instant.ofEpochMilli(picker.datePicker.minDate)
+                .atZone(java.time.ZoneId.systemDefault()).toLocalDate())
+            picker.updateDate(today.year + 1, 0, 1)
+            picker.cancel()
+        }
+        await(today.format(format))
+        ui.onNodeWithText("48").assertExists()
+        ui.onNodeWithContentDescription("Increase Servings").assertIsNotEnabled()
+        KitchenStore(ui.activity.application).use { it.removeRecipe(recipe.id) }
+        tap("Add meal")
+        tap("OK")
+        ui.onNodeWithText("Meal notes").assertDoesNotExist()
+        assertTrue(kitchen.state.value.meals.isEmpty())
+        assertTrue(kitchen.state.value.recipes.isEmpty())
+    }
+
+    @Test fun plannedMealRemovedDuringEditingClosesAndNeverReturnsOnSave() {
+        val (kitchen, original) = openPlannedMeal()
+        KitchenStore(ui.activity.application).use { it.deleteMeal(original) }
+        tap("Save")
+        tap("OK")
+        await("No meals left to shop for")
+        ui.onNodeWithText("Meal notes").assertDoesNotExist()
+        ui.onNodeWithText("Edit meal").assertDoesNotExist()
+        assertTrue(!kitchen.mealEditorOpen.value && kitchen.state.value.meals.isEmpty())
+        KitchenStore(ui.activity.application).use { assertTrue(it.meals().isEmpty()) }
+    }
+
+    @Test fun plannedMealMarksCookedWithDraftAndPreservesExistingCookTime() {
+        val (kitchen, original) = openPlannedMeal()
+        ui.onNodeWithText("Meal notes").performScrollTo().performTextReplacement("Save half")
+        KitchenStore(ui.activity.application).use { it.saveMeal(original.copy(cookedAt = 123L)) }
+        ui.onNodeWithText("Save and mark cooked without using stock").performScrollTo().performClick()
+        await("No meals left to shop for")
+        val result = kitchen.state.value.meals.single()
+        assertEquals(123L, result.cookedAt)
+        assertEquals("Save half", result.note)
+        assertTrue(kitchen.state.value.items.isEmpty())
+    }
+
     @Test fun quickRecipeAndMealActionsRestoreTheLatestSlotAndServingCount() {
         enableUndo()
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
@@ -889,7 +994,7 @@ class KitchenFlowTest {
         fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
         ui.runOnIdle { kitchen.saveRecipe(recipe) }
         ready()
-        ui.runOnIdle { kitchen.saveMeal(meal) }
+        ui.runOnIdle { kitchen.commitMeal("local", null, meal) }
         ready()
         tap("Cook")
         tap("Meal plan")
@@ -953,7 +1058,7 @@ class KitchenFlowTest {
         ready()
         ui.runOnIdle { kitchen.saveRecipe(missing) }
         ready()
-        ui.runOnIdle { kitchen.saveMeal(PlannedMeal(recipe.id, today.minusDays(10))) }
+        ui.runOnIdle { kitchen.commitMeal("local", null, PlannedMeal(recipe.id, today.minusDays(10))) }
         ready()
     }
 

@@ -13,7 +13,7 @@ requires a provisioned site and live verification.
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, live label inference and physical folding display review |
 | Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, searchable ingredient links, draft recovery after conflicting edits, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook verification, live provider and on-device output, physical folding display review |
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, Stop and Open alerts, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, real shared household changes during cooking |
-| Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, accent-insensitive recipe search, drag to add and move, serving steppers, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries with separate addition and top-up counts, `souschef://plan` | Physical folding display review and live household sync |
+| Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, accent-insensitive recipe search, drag to add and move, serving steppers, notes, snacks, review of concurrent changes, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries with separate addition and top-up counts, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts and review of competing offline purchases | Live iOS and Android checkouts, live model and physical folding layout checks |
 | Community | Branded recipe links, guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email and Apple sign-in, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Site association for direct taps, unlocked Pixel grid and TalkBack review, Apple Services ID setup and real Chrome return, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and batched uploads, field merges and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
@@ -1144,6 +1144,30 @@ requires a provisioned site and live verification.
   to the current value counts as covered. The [layout tests](../android/app/src/testDebug/java/com/georgevina/souschef/WeekPlannerLayoutTest.kt)
   exercise a 320 dp phone with double text size and a 320 dp tall landscape
   view with enlarged text.
+- [Meal editing](../android/app/src/main/java/com/georgevina/souschef/MealViews.kt)
+  follows the [iOS add sheet](../ios/SousChef/Features/Plan/AddToPlanSheet.swift)
+  and [planned meal actions](../ios/SousChef/Features/Plan/PlannedMealRow.swift).
+  The Android calendar preserves a highlighted date through rotation. A
+  320 dp activity test uses all four meal slots, changes servings and
+  saves a note at double text size. A separate test cancels a date change
+  and removes the linked recipe before adding a meal.
+- The [local write](../android/app/src/main/java/com/georgevina/souschef/MealEdit.kt)
+  checks the kitchen, original meal and linked recipe. Two moves are
+  reviewed as complete schedules. Independent notes and portions merge.
+  A missing recipe prevents a new plan. An existing meal that already
+  lacked a recipe when opened can still be moved or marked cooked.
+  [Transaction tests](../android/app/src/test/java/com/georgevina/souschef/MealEditTest.kt)
+  cover repeated marks, stale deletes, a newer edit during review, and
+  rescaling a paused cook without changing a pending server request.
+- The [Pixel meal test](../android/app/src/androidTest/java/com/georgevina/souschef/MealEditDeviceTest.kt)
+  opened a two-serving dinner and edited its time and note. A simulated
+  CloudKit owner moved it to breakfast for four. Choosing the household
+  schedule retained the local note. The linked pause doubled its scale
+  with the timer intact. After reopening and losing an upload reply, the
+  gateway saw one update to the note and timestamp. The 500 g of rice
+  stayed in stock. This tests incoming changes already applied to SQLite.
+  Updates still in transit use CloudKit field merging at sync time. Live
+  Apple delivery and concurrent edits from an iPhone remain unverified.
 - Two [Pixel workflows](../android/app/src/androidTest/java/com/georgevina/souschef/WeekPlannerDeviceTest.kt)
   used isolated preferences and databases. Searching for “creme” found
   Crème pancakes. The four-serving plan preserved the stock, a checked

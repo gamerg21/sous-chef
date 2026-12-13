@@ -321,6 +321,12 @@ Uninstalling deletes the local kitchen.
   editor to leave stock unchanged. Swipe a planned meal right to cook or
   left to remove it. Long press to change its meal slot, adjust portions
   or mark it cooked without using stock.
+- When editing a meal, choosing **Save and mark cooked without using stock**
+  also saves your notes and portions. If another cook moves the same meal,
+  compare both schedules before saving. **Use household changes** and
+  **Use my changes** apply to the conflicting fields. Other edits stay
+  in place. **Keep editing** returns to the draft. If someone removed
+  the meal, saving won’t put it back on the plan.
 - **This week’s groceries** shows what all uncooked meals need beyond
   the pantry. An item can be missing from the pantry and already on your
   shopping list. Adding shortages counts checked purchases, tops up open
@@ -909,7 +915,7 @@ use disposable databases and preferences. No Apple or server account is
 required. To run the agenda and Shopping workflows, use
 
 ```sh
-adb shell am instrument -w -e class com.georgevina.souschef.WeekPlannerDeviceTest \
+adb shell am instrument -w -e class com.georgevina.souschef.WeekPlannerDeviceTest,com.georgevina.souschef.MealEditDeviceTest \
   com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
@@ -918,6 +924,10 @@ The agenda test checks the totals before and after reopening. Pass
 with synthetic ingredients in `cache/week-fixture-*.png`. The Shopping test
 simulates an owner’s independent grocery note and an interrupted CloudKit
 write, reopens SQLite and checks that recovery sends no duplicate changes.
+The meal editor test simulates an owner changing the time and servings
+while you edit a note, checks the linked paused cook and recovers a lost
+reply after reopening. Add `-e captureMeal true` to capture the synthetic
+editor in `cache/meal-fixture.png`.
 
 ### Isolated checkout check
 
