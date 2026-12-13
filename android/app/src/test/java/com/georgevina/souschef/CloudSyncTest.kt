@@ -820,8 +820,181 @@ class CloudSyncTest {
         }
     }
 
+    private val oats = Food(name = "Oats", quantity = 100.toBigDecimal(), unit = "g", expires = date)
+
+    private fun finishOats(amount: Double = 100.0) {
+        val breakfast = Recipe(title = "Breakfast", ingredients = listOf(Ingredient("Oats", amount, "g")))
+        remote.set(CloudRecords.food(oats))
+        remote.set(CloudRecords.recipe(breakfast))
+        KitchenStore(app, key).use { db ->
+            assertEquals(0, CloudSync(db, placement).sync(remote))
+            val preview = db.planner.plan(breakfast.ingredients, db.items(), 1.0)
+            db.applyPlan(breakfast, 1.0, preview, true, false, placement)
+            if (amount == 100.0) {
+                assertTrue(db.items().isEmpty())
+                assertEquals(date, db.outcomes().single().expires)
+            }
+        }
+    }
+
+    @Test fun emptyOfflineLotPreservesRemoteRefillAndItsDateAfterLostReply() {
+        finishOats()
+        val refill = oats.copy(quantity = "350.125".toBigDecimal(), expires = date.plusDays(18),
+            place = Place.Freezer, note = "Family pack")
+        remote.set(CloudRecords.food(refill))
+        remote.interrupted = true
+        val gateway = object : CloudGateway by remote {
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                val stock = operations.single { it.record.id == oats.id }
+                assertEquals("update", stock.kind)
+                assertEquals(setOf("quantity"), stock.keys)
+                return remote.commit(operations)
+            }
+        }
+        val expected = refill.copy(quantity = "250.125".toBigDecimal())
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertThrows(IOException::class.java) { sync.sync(gateway) }
+            assertTrue(sync.awaitingReceipt())
+            assertEquals(expected, db.items().single())
+        }
+        remote.interrupted = false
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(0, sync.sync(remote))
+            assertEquals(1, remote.requests)
+            assertEquals(0, sync.pending())
+            assertEquals(expected, db.items().single())
+            assertEquals(date, db.outcomes().single().expires)
+            assertEquals(1, remote.rows.values.count { it.type == CloudType.PantryOutcome })
+            assertTrue(db.readableDatabase.consumedLots().isEmpty())
+        }
+    }
+
+    @Test fun refillRacingTaggedDeleteBecomesADeductionOnRetry() {
+        finishOats()
+        var attempts = 0
+        val gateway = object : CloudGateway by remote {
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                val stock = operations.single { it.record.id == oats.id }
+                assertEquals(remote.rows.getValue(oats.id).tag, stock.record.tag)
+                if (++attempts == 1) {
+                    assertEquals("delete", stock.kind)
+                    remote.set(CloudRecords.food(oats.copy(quantity = 350.toBigDecimal())))
+                    throw CloudWriteConflict()
+                }
+                assertEquals("update", stock.kind)
+                return remote.commit(operations)
+            }
+        }
+        KitchenStore(app, key).use { db ->
+            assertEquals(3, CloudSync(db, placement).sync(gateway))
+            assertEquals(2, attempts)
+            assertEquals("250 g", db.items().single().amount)
+            assertEquals(250.0, remote.rows.getValue(oats.id).fields["quantity"])
+        }
+    }
+
+    @Test fun anotherRefillAfterRejectedUpdateOnlySubtractsTheOriginalLotOnce() {
+        finishOats()
+        remote.set(CloudRecords.food(oats.copy(quantity = 350.toBigDecimal())))
+        val denied = object : CloudGateway by remote {
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> =
+                throw CloudFailure("WRITE_DENIED")
+        }
+        KitchenStore(app, key).use { db ->
+            assertEquals("WRITE_DENIED", assertThrows(CloudFailure::class.java) {
+                CloudSync(db, placement).sync(denied)
+            }.code)
+            assertEquals("250 g", db.items().single().amount)
+            assertEquals(setOf(oats.id), db.readableDatabase.consumedLots())
+        }
+        remote.set(CloudRecords.food(oats.copy(quantity = 400.toBigDecimal())))
+        KitchenStore(app, key).use { db ->
+            assertEquals(3, CloudSync(db, placement).sync(remote))
+            assertEquals("300 g", db.items().single().amount)
+        }
+    }
+
+    @Test fun rejectedDeductionCannotOverwriteAReplacementMeasuredInKilograms() {
+        finishOats()
+        remote.set(CloudRecords.food(oats.copy(quantity = 350.toBigDecimal())))
+        val replacement = oats.copy(quantity = 2.toBigDecimal(), unit = "kg", note = "Bulk")
+        var attempts = 0
+        val gateway = object : CloudGateway by remote {
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                if (++attempts == 1) {
+                    val stock = operations.single { it.record.id == oats.id }
+                    assertEquals(250.0, stock.record.fields["quantity"])
+                    remote.set(CloudRecords.food(replacement))
+                    throw CloudWriteConflict()
+                }
+                assertTrue(operations.none { it.record.id == oats.id })
+                return remote.commit(operations)
+            }
+        }
+        KitchenStore(app, key).use { db ->
+            assertEquals(2, CloudSync(db, placement).sync(gateway))
+            assertEquals(2, attempts)
+            assertEquals(replacement, db.items().single())
+            assertTrue(db.readableDatabase.consumedLots().isEmpty())
+        }
+    }
+
+    @Test fun deliberateDeletionSupersedesTheRejectedRefillDeduction() {
+        finishOats()
+        remote.set(CloudRecords.food(oats.copy(quantity = 350.toBigDecimal())))
+        val denied = object : CloudGateway by remote {
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> =
+                throw CloudFailure("WRITE_DENIED")
+        }
+        KitchenStore(app, key).use { db ->
+            assertThrows(CloudFailure::class.java) { CloudSync(db, placement).sync(denied) }
+            db.deleteFood(listOf(db.items().single()))
+        }
+        remote.set(CloudRecords.food(oats.copy(quantity = 400.toBigDecimal())))
+        KitchenStore(app, key).use { db ->
+            assertEquals(3, CloudSync(db, placement).sync(remote))
+            assertFalse(remote.rows.containsKey(oats.id))
+        }
+    }
+
+    @Test fun partialDeductionKeepsNewMeasurementAndMergesAnIndependentNote() {
+        finishOats(50.0)
+        val replacement = oats.copy(quantity = 2.toBigDecimal(), unit = "kg")
+        remote.set(CloudRecords.food(replacement))
+        KitchenStore(app, key).use { db ->
+            db.save(db.items().single().copy(note = "Breakfast"))
+            assertEquals(2, CloudSync(db, placement).sync(remote))
+            assertEquals(replacement.copy(note = "Breakfast"), db.items().single())
+            assertTrue(db.readableDatabase.consumedLots().isEmpty())
+        }
+    }
+
+    @Test fun explicitRemovalAfterPartialCookStillDeletesARemotelyEditedLot() {
+        finishOats(50.0)
+        KitchenStore(app, key).use { db ->
+            db.deleteFood(listOf(db.items().single()))
+            remote.set(CloudRecords.food(oats.copy(quantity = 350.toBigDecimal())))
+            assertEquals(2, CloudSync(db, placement).sync(remote))
+            assertFalse(remote.rows.containsKey(oats.id))
+        }
+    }
+
+    @Test fun consumedLotNeverSubtractsFromAReplacementOrAnIncompatibleUnit() {
+        val original = CloudRecords.food(oats)
+        for (change in listOf(oats.copy(name = "Oil"), oats.copy(unit = "kg"),
+            oats.copy(createdAt = oats.createdAt + 1))) {
+            val replacement = CloudRecords.food(change.copy(quantity = 2.toBigDecimal()))
+            assertEquals(replacement, CloudMerge.reconcile(original, null, replacement, consumed = true))
+            assertNull(CloudMerge.reconcile(original, null, replacement))
+        }
+        assertNull(CloudMerge.reconcile(original, null, null, consumed = true))
+        assertNull(CloudMerge.reconcile(original, null, CloudRecords.food(oats.copy(quantity = 20.toBigDecimal())),
+            consumed = true))
+    }
+
     @Test fun cookAndRestockAreAtomicAcrossReopenAtAPageBoundary() {
-        val oats = Food(name = "Oats", quantity = 100.toBigDecimal(), unit = "g", expires = date)
         val shopping = Food(name = "Jam", shopping = true, checked = true)
         val breakfast = Recipe(title = "Breakfast", ingredients = listOf(
             Ingredient("Oats", 100.0, "g"), Ingredient("Peaches", 2.0, "each")))

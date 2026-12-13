@@ -55,6 +55,23 @@ internal fun KitchenStore.linkEdits(ids: Collection<String>, purchase: Boolean =
         db.execSQL("INSERT INTO sync_groups(action,record) VALUES (?,?)", arrayOf(action, id))
 }
 
+// A finished cook removes empty lots from the pantry. Keep its intent
+// across process death and rejected writes without storing another quantity
+// or linking independent cooks. Normal cook links still group the whole meal.
+internal fun SQLiteDatabase.markConsumed(id: String) {
+    check(inTransaction())
+    execSQL("INSERT INTO sync_groups(action,record) VALUES (?,?)", arrayOf("consumed:$id", id))
+}
+
+internal fun SQLiteDatabase.clearConsumption(id: String) {
+    delete("sync_groups", "action=?", arrayOf("consumed:$id"))
+}
+
+internal fun SQLiteDatabase.consumedLots(): Set<String> =
+    rawQuery("SELECT record FROM sync_groups WHERE action LIKE 'consumed:%'", null).use { rows ->
+        buildSet { while (rows.moveToNext()) add(rows.getString(0)) }
+    }
+
 internal class SyncGroupTooLarge : Exception()
 
 internal data class SyncBatches<T>(val pages: List<List<T>>, val through: Long) {

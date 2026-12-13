@@ -102,6 +102,16 @@ requires a provisioned site and live verification.
   edits. This exercises changes that have reached the local database.
   It cannot detect an edit still on another offline phone or establish
   live CloudKit delivery during cooking.
+- In the second Pixel run the same recipe used the last 100 g of rice
+  offline. A simulated household refill raised the shared total to 350 g.
+  After a dropped reply and a restart of the store, the Pixel showed 250 g
+  with the new note and expiry, one shopping line, and no repeat write.
+  [Sync tests](../android/app/src/test/java/com/georgevina/souschef/CloudSyncTest.kt)
+  cover a rejected deletion, a second refill after rejection, incompatible
+  units on retry, explicit deletion and preservation of the original dated
+  outcome. Android extends the [iOS quantity merge](../ios/SousChef/Cloud/CloudRecordMapping.swift)
+  to lots removed by cooking. It keeps the household amount if the lot was
+  replaced or remeasured. Live cross-device confirmation remains open.
 - [Cooking progress](../android/app/src/main/java/com/georgevina/souschef/CookSession.kt)
   follows the page, checkmarks, timer and resume rules in the
   [iOS session](../ios/SousChef/Features/Cook/CookSession.swift).

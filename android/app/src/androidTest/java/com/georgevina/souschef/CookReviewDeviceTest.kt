@@ -22,13 +22,22 @@ import org.junit.runner.RunWith
 class CookReviewDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun householdChangeDuringFinishNeedsFreshReviewBeforeOneOfflineDeduction() {
+    @Test fun householdChangeDuringFinishNeedsFreshReviewBeforeOneOfflineDeduction() =
+        finishMeal(useLast = false)
+
+    @Test fun offlineCookUsesLastRiceAndPreservesALaterHouseholdRefill() =
+        finishMeal(useLast = true)
+
+    private fun finishMeal(useLast: Boolean) {
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         val host = ui.activity
         val recipe = Recipe(title = "Rice bowl", servings = 2,
             ingredients = listOf(Ingredient("Rice", 100.0, "g"), Ingredient("Beans", 40.0, "g")),
             steps = listOf(RecipeStep("Simmer.")))
         val rice = Food(name = "Rice", unit = "g", quantity = 500.toBigDecimal())
+        val reviewed = rice.copy(quantity = (if (useLast) 100 else 600).toBigDecimal())
+        val refill = rice.copy(quantity = 350.toBigDecimal(), note = "New bag", expires = LocalDate.now().plusDays(30))
+        val expected = if (useLast) refill.copy(quantity = 250.toBigDecimal()) else rice
         val meal = PlannedMeal(recipe.id, LocalDate.now(), servings = 2, note = "Dinner for two")
         val timer = CookTimer("Rest", 900)
         val active = CookSession(recipe.id, 1.0, page = 2, mealId = meal.id, timers = listOf(timer))
@@ -43,6 +52,10 @@ class CookReviewDeviceTest {
                 assertEquals(4, operations.size)
                 assertEquals(setOf(CloudType.Recipe, CloudType.PlannedMeal, CloudType.PantryItem, CloudType.ShoppingItem),
                     operations.map { it.record.type }.toSet())
+                val stock = operations.single { it.record.id == rice.id }
+                assertEquals(setOf("quantity"), stock.keys)
+                assertEquals(rows.getValue(rice.id).tag, stock.record.tag)
+                assertEquals(CloudRecords.food(expected).fields, stock.record.fields)
                 for (op in operations) {
                     assertEquals(if (op.record.type == CloudType.ShoppingItem) "create" else "update", op.kind)
                     rows[op.record.id] = op.record.copy(tag = newId())
@@ -98,12 +111,12 @@ class CookReviewDeviceTest {
                 review()
                 ui.onNodeWithText("${moved.day.label()} · Lunch").performScrollTo().assertIsDisplayed()
                 ui.onNodeWithText(moved.note).assertExists()
-                rows[rice.id] = CloudRecords.food(rice.copy(quantity = 600.toBigDecimal())).copy(tag = newId())
+                rows[rice.id] = CloudRecords.food(reviewed).copy(tag = newId())
                 KitchenStore(app, key).use { assertEquals(0, sync(it)) }
                 update()
                 review()
-                ui.onNodeWithText("600 g → 500 g").performScrollTo().assertIsDisplayed()
-                if (InstrumentationRegistry.getArguments().getString("captureCookReview") == "true") {
+                ui.onNodeWithText(if (useLast) "100 g → 0 g" else "600 g → 500 g").performScrollTo().assertIsDisplayed()
+                if (!useLast && InstrumentationRegistry.getArguments().getString("captureCookReview") == "true") {
                     val image = ui.onRoot().captureToImage().asAndroidBitmap()
                     File(host.cacheDir, "cook-review.png").outputStream().use {
                         check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
@@ -121,7 +134,10 @@ class CookReviewDeviceTest {
             }
             KitchenStore(app, key).use { db ->
                 assertNull(db.cookSession())
-                assertEquals(500, db.items().single { !it.shopping }.quantity.toInt())
+                if (useLast) {
+                    assertTrue(db.items().none { !it.shopping })
+                    rows[rice.id] = CloudRecords.food(refill).copy(tag = newId())
+                } else assertEquals(500, db.items().single { !it.shopping }.quantity.toInt())
                 assertEquals("40 g", db.items().single { it.shopping }.amount)
                 assertNotNull(db.meals().single().cookedAt)
                 assertEquals(db.meals().single().cookedAt, db.recipes().single().lastCookedAt)
@@ -131,7 +147,10 @@ class CookReviewDeviceTest {
                 assertEquals(0, sync(db))
                 assertEquals(1, writes)
                 assertEquals(0, CloudSync(db, rules).pending())
-                assertEquals("500 g", db.items().single { !it.shopping }.amount)
+                val stock = db.items().single { !it.shopping }
+                assertEquals(expected.amount, stock.amount)
+                assertEquals(expected.expires, stock.expires)
+                assertEquals(expected.note, stock.note)
                 assertEquals(1, db.items().count { it.shopping })
                 assertEquals("Packed lunch", db.meals().single().note)
             }

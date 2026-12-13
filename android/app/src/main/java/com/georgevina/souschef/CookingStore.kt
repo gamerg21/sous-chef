@@ -82,6 +82,7 @@ internal fun KitchenStore.applyPlan(recipe: Recipe, scale: Double, preview: Cook
                 if (source is ServerKey) save(food.copy(quantity = BigDecimal.ZERO, expires = null))
                 else remove(food)
             } else save(food.copy(quantity = remaining.toBigDecimal().stripTrailingZeros()))
+            if (household != null) writableDatabase.markConsumed(food.id)
         }
         val now = System.currentTimeMillis()
         planned?.let { meal ->

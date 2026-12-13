@@ -44,21 +44,34 @@ internal interface CloudGateway {
 }
 
 internal object CloudMerge {
-    fun reconcile(base: CloudRecord?, local: CloudRecord?, remote: CloudRecord?): CloudRecord? {
+    fun reconcile(
+        base: CloudRecord?, local: CloudRecord?, remote: CloudRecord?, consumed: Boolean = false
+    ): CloudRecord? {
         val types = listOfNotNull(base, local, remote).map { it.type }.distinct()
         cloudCheck(types.size <= 1, "RECORD_TYPE_CHANGED")
         if (base == null) {
             if (local != null && remote != null) cloudCheck(local.fields == remote.fields, "RECORD_COLLISION")
             return remote ?: local
         }
-        // Deletions on either device take precedence, as on iOS.
-        if (remote == null || local == null) return null
+        if (remote == null) return null
+        // Only depletion by a cook represents a quantity delta. A deliberate
+        // deletion still wins, including deletions queued by older versions.
+        val cooked = consumed && base.type == CloudType.PantryItem
+        val replaced = cooked && !sameLot(base, remote)
+        if (local == null) return when {
+            !cooked -> null
+            replaced -> remote
+            else -> afterConsumption(base, remote)
+        }
         val fields = remote.fields.toMutableMap()
         for (key in base.fields.keys + local.fields.keys) {
             val original = base.fields[key]
             val mine = local.fields[key]
             val theirs = remote.fields[key]
             if (mine == original || mine == theirs) continue
+            // A rejected refill update can race a unit change on retry.
+            // Keep the replacement amount and still merge independent edits.
+            if (replaced && key == "quantity" && sameLot(base, local)) continue
             val value = when {
                 theirs == original -> mine
                 key == "quantity" && base.type == CloudType.PantryItem &&
@@ -71,6 +84,19 @@ internal object CloudMerge {
             if (value == null) fields.remove(key) else fields[key] = value
         }
         return remote.copy(fields = fields)
+    }
+
+    private fun sameLot(base: CloudRecord, row: CloudRecord) =
+        base.fields["createdAt"] == row.fields["createdAt"] &&
+            base.fields["unit"] == row.fields["unit"] &&
+            normalizeName(base.string("name")) == normalizeName(row.string("name"))
+
+    private fun afterConsumption(base: CloudRecord, remote: CloudRecord): CloudRecord? {
+        val original = base.number("quantity")?.toDouble() ?: return remote
+        val current = remote.number("quantity")?.toDouble() ?: return remote
+        if (current <= original) return null
+        val remaining = ((current - original) * 1000).roundToLong() / 1000.0
+        return remote.copy(fields = remote.fields + ("quantity" to remaining))
     }
 
     // Mirror ShoppingDuplicates on iOS. A second open line for the same
@@ -287,11 +313,15 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         }
         val foods = store.items().associateBy { it.id }
         val result = mutableMapOf<String, CloudRecord>()
+        val consumed = consumedLots()
         val ids = before.keys + local.keys + remote.keys
         var touchedShopping = false
         for (id in ids) {
             val server = remote[id]
-            val merged = CloudMerge.reconcile(before[id], local[id], server)
+            val merged = CloudMerge.reconcile(before[id], local[id], server, id in consumed)
+            // Keep the marker across rejected deletes and quantity updates.
+            // An acknowledged upload clears it with the rest of the cook.
+            if (id in consumed && merged == server) clearConsumption(id)
             if (merged != null) result[id] = merged
             if (server?.type == CloudType.ShoppingItem && server != before[id]) touchedShopping = true
             if (server == null) delete("cloud_base", "id = ?", arrayOf(id))

@@ -299,6 +299,10 @@ Uninstalling deletes the local kitchen.
   again. Deleting a planned meal keeps any active timers running, but
   prevents the paused cook from deducting stock. Use **Undo** to restore
   the plan, or finish without updating.
+- In the iCloud test kitchen, cooking with the last 100 g of rice removes
+  it from this device. If someone added 250 g to the same lot while you
+  were offline, the next sync keeps the 250 g and its new use-by date.
+  Deleting the pantry entry yourself still removes the entire lot.
 - Tap a time in a recipe step to start a countdown. It appears in the
   step and in the timer strip. If someone moves that step, the timer
   follows it. Removing the step leaves the timer in the strip. Use **+**

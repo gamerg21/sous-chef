@@ -531,6 +531,17 @@ On a shopping update the app combines duplicate open rows using the same
 name, unit, oldest identity, largest quantity and first filled metadata
 rules as iOS. Checked items stay separate.
 
+Cooking records the affected pantry IDs in the same SQLite transaction
+as the meal, shopping changes and dated outcomes. Empty lots disappear
+offline. For a matching ID, creation time, normalized name and unit, the
+next snapshot keeps any increase over the confirmed amount and the
+household’s updated metadata. The upload changes the remaining quantity
+using the latest record tag. Without an increase, an exhausted lot still
+produces a tagged deletion. A replacement or incompatible unit keeps its
+own quantity. A deliberate removal clears the cooking marker. Existing
+queued deletions from older builds retain their previous meaning because
+their origin is unknown. No new CloudKit field or table is required.
+
 When iCloud rejects an atomic batch for a record version conflict, the
 browser returns `WRITE_CONFLICT`. It discards staged uploads, photo URLs
 and the development marker. A single retry starts at the first page of

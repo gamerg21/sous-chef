@@ -160,6 +160,7 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
     }
 
     fun remove(item: Food) {
+        if (household != null && !item.shopping) writableDatabase.clearConsumption(item.id)
         writableDatabase.delete("food", "id = ?", arrayOf(item.id))
     }
 
