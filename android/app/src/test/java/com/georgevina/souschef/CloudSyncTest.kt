@@ -386,6 +386,118 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun twoOfflineCheckoutsAndAServerRaceRequireAnExplicitChoiceForOnlyTheLinkedLot() {
+        val line = Food(name = "Tea", shopping = true, checked = true)
+        val other = Food(name = "Tea", quantity = 9.toBigDecimal())
+        val rival = Food(name = "Tea", quantity = 3.toBigDecimal())
+        remote.set(CloudRecords.food(line))
+        remote.set(CloudRecords.food(other))
+        val first = KitchenStore(app, key)
+        val lot = first.use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.putAway()
+            val local = db.items().single { it.id != other.id }
+            // Simulate a v16 queue from before checkout links had a prefix.
+            db.writableDatabase.execSQL("UPDATE sync_groups SET action=?", arrayOf(newId()))
+            val race = object : CloudGateway by remote {
+                override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                    remote.rows.remove(line.id)
+                    remote.set(CloudRecords.food(rival))
+                    throw CloudWriteConflict()
+                }
+            }
+            assertThrows(CheckoutConflict::class.java) { sync.sync(race) }
+            assertFalse(sync.awaitingReceipt())
+            assertEquals(2, sync.pending())
+            assertEquals(setOf(local.id, other.id), db.items().map { it.id }.toSet())
+            local
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            val firstReview = db.syncOverview(placement)!!.purchases.single()
+            assertEquals(lot, firstReview.lot)
+            assertThrows(CheckoutConflict::class.java) { sync.sync(remote) }
+            assertEquals(0, remote.requests)
+            db.save(lot.copy(note = "Later edit"))
+            assertThrows(android.database.SQLException::class.java) { db.resolveCheckout(firstReview, false) }
+            val current = db.checkoutReviews().single()
+            assertEquals("Later edit", current.lot.note)
+            assertThrows(android.database.SQLException::class.java) { db.resolveCheckout(current.copy(scope = "local"), false) }
+            db.resolveCheckout(current, false)
+            assertThrows(android.database.SQLException::class.java) { db.resolveCheckout(current, true) }
+            assertEquals(0, sync.sync(remote))
+            assertEquals(0, remote.requests)
+            assertEquals(setOf(other.id, rival.id), db.items().map { it.id }.toSet())
+            assertTrue(db.checkoutReviews().isEmpty())
+        }
+    }
+
+    @Test fun priorLostReceiptStaysRecoveredWhenAnUnrelatedCheckoutPausesTheSamePull() {
+        val line = Food(name = "Tea", shopping = true, checked = true)
+        remote.set(CloudRecords.food(line))
+        remote.set(CloudRecords.food(food))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.save(food.copy(quantity = 8.toBigDecimal()))
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            assertTrue(sync.awaitingReceipt())
+            db.putAway()
+            db.save(food.copy(quantity = 7.toBigDecimal()))
+            remote.rows.remove(line.id)
+            remote.interrupted = false
+            assertThrows(CheckoutConflict::class.java) { sync.sync(remote) }
+            assertFalse(sync.awaitingReceipt())
+            assertEquals(1, remote.requests)
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            db.resolveCheckout(db.checkoutReviews().single(), false)
+            // The first phone used two, then one. Another cook used 1.5.
+            // Reapplying the first deduction would leave 3.5 instead of 5.5.
+            remote.set(CloudRecords.food(food.copy(quantity = 6.5.toBigDecimal())))
+            assertEquals(1, sync.sync(remote))
+            assertEquals("5.5 L", db.items().single().amount)
+            assertEquals(5.5, remote.rows.getValue(food.id).number("quantity")!!.toDouble(), 0.00001)
+            assertEquals(0, sync.pending())
+        }
+    }
+
+    @Test fun competingRefillsCanKeepBothQuantitiesWithoutAddingThemToAnEditedHouseholdLot() {
+        val empty = food.copy(quantity = 0.toBigDecimal(), expires = null)
+        val line = Food(name = "Milk", shopping = true, checked = true, unit = "L", quantity = 2.toBigDecimal())
+        remote.set(CloudRecords.food(empty))
+        remote.set(CloudRecords.food(line))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.putAway()
+            db.save(db.items().single().copy(expires = date, note = "Phone"))
+            remote.rows.remove(line.id)
+            remote.set(CloudRecords.food(food.copy(quantity = 5.toBigDecimal(), note = "Household")))
+            assertThrows(CheckoutConflict::class.java) { sync.sync(remote) }
+            val review = db.checkoutReviews().single()
+            assertEquals(food.id, review.lot.id)
+            db.resolveCheckout(review, true)
+            assertEquals(1, sync.pending())
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+        }
+        KitchenStore(app, key).use { db ->
+            remote.interrupted = false
+            val sync = CloudSync(db, placement)
+            assertEquals(0, sync.sync(remote))
+            assertEquals(0, sync.pending())
+            assertEquals(1, remote.requests)
+            assertEquals(2, remote.rows.size)
+            val stock = db.items()
+            assertEquals("Household", stock.single { it.id == food.id && it.amount == "5 L" }.note)
+            assertEquals("Phone", stock.single { it.id != food.id && it.amount == "2 L" && it.expires == date }.note)
+        }
+    }
+
     @Test fun puttingAwayChangesRecordIdentityAndRemoteDeleteStopsQueuedEdits() {
         val purchase = food.asPurchase().copy(checked = true)
         remote.set(CloudRecords.food(purchase))

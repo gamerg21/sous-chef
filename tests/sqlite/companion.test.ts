@@ -71,6 +71,34 @@ test('linked creations, duplicate shopping rows and deletes use normal kitchen m
   expect(await client.query(api.companion.absent, { ...args, records })).toEqual({ ids: [result.results[2].id] });
 });
 
+test('two offline checkouts cannot add a second lot or replay a rejected refill', async () => {
+  const { client, batch, edit, remaining } = await setup();
+  const args = { householdId: batch.householdId };
+  expect((await client.query(api.companion.capabilities, args)).checkout).toBe(true);
+  const row = await client.mutation(api.shoppingList.addItem, { ...args, name: 'Oats' });
+  const remove = { kind: 'ShoppingItem' as const, localId: randomUUID(), fields: {}, deleted: true,
+    checkout: true, remoteId: row.id };
+  const stock = { ...edit, fields: { quantityDelta: 250 } };
+  const commit = api.companion.commit;
+  const first = { ...batch, changes: [stock, remove] };
+  const second = { ...first, device: randomUUID(), changes: [
+    { kind: 'PantryItem' as const, localId: randomUUID(), fields: { name: 'Oats', locationId: 'pantry', quantity: 250, unit: 'g' } },
+    stock, remove,
+  ] };
+  expect((await client.mutation(commit, first)).applied).toBe(true);
+  expect((await client.mutation(commit, { ...first, settle: true })).applied).toBe(true);
+  const rejected = await client.mutation(commit, second);
+  expect(rejected).toMatchObject({ applied: false, results: [] });
+  expect(await client.mutation(commit, { ...second, settle: true })).toEqual(rejected);
+  expect(await client.mutation(commit, second)).toEqual(rejected);
+  expect(await remaining()).toBe(750);
+  expect((await client.query(api.inventory.list, args)).items).toHaveLength(1);
+  const ordinary = { ...remove, checkout: false };
+  expect((await client.mutation(commit, { ...second, sequence: 2, changes: [ordinary] })).applied).toBe(true);
+  await expect(client.mutation(commit, { ...second, sequence: 3, changes: [{ ...stock, checkout: true }] }))
+    .rejects.toThrow(/Invalid purchase/);
+});
+
 async function cookingSetup() {
   const kitchen = await setup();
   const { batch, client } = kitchen;

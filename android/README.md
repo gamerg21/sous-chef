@@ -347,6 +347,14 @@ Uninstalling deletes the local kitchen.
   to list**. The app moves all confirmed items in one SQLite transaction,
   refilling the newest matching empty entry first. Other purchases become
   separate lots. Unchecked rows stay on the list.
+- If a shared grocery disappeared while you were offline, tap **Review
+  purchase** at the top of the screen or go to **Settings → Sync and
+  Storage**. Check the amount remaining on this phone. Choose **Use
+  household stock** if you both put away the same purchase. Confirming
+  discards the local batch and its unsynced edits. Choose **Keep as
+  another purchase** if you bought extra or the other cook only cleared
+  the list. Confirm each choice, then sync again. Cancel leaves the
+  decision for later.
 - The debug build can open a separate test household through Chrome and
   CloudKit JS. Edits persist offline. A manual foreground connection syncs
   the development zone. Production iCloud access remains unavailable.
@@ -488,6 +496,12 @@ and send the remaining edits. For a long plan, Android sends a new recipe
 before or with its meals and groceries. It deletes affected meals before
 or with their recipe. A cook or a purchase stays together with its pantry
 changes. If one such action cannot fit, sync stops before sending anything.
+
+The optional `checkout` capability checks the grocery inside the same
+transaction that updates the pantry. A missing grocery rejects the whole
+batch before any stock or cook is applied. Earlier v1 servers support a
+separate check before upload. Two uploads racing after that check can
+still duplicate stock. Update the server for the atomic check.
 
 A server unit change can block a relative quantity edit. Review the amount and unit before
 retrying. If another member deleted a row you changed, save a new copy
@@ -702,12 +716,14 @@ cook test replaces ingredients and steps on the server, changes servings,
 reopens the offline copy and checks that the meal cannot deduct stock
 after removal. The reconnection test removes and restores a test member’s
 access after a lost reply. It checks the shared and personal kitchens before
-and after manual sync. All four classes require the opt-in argument.
+and after manual sync. The checkout test stocks the same grocery on two
+accounts, loses the second reply and checks both review choices. All five
+classes require the opt-in argument.
 
 ```sh
 adb reverse --no-rebind tcp:18064 tcp:18064
 adb shell am instrument -w -e disposableServer true \
-  -e class com.georgevina.souschef.CompanionServerDeviceTest,com.georgevina.souschef.ServerAutoSyncDeviceTest,com.georgevina.souschef.ServerCookDeviceTest,com.georgevina.souschef.ServerImportDeviceTest \
+  -e class com.georgevina.souschef.CompanionServerDeviceTest,com.georgevina.souschef.ServerAutoSyncDeviceTest,com.georgevina.souschef.ServerCookDeviceTest,com.georgevina.souschef.ServerImportDeviceTest,com.georgevina.souschef.ServerCheckoutDeviceTest \
   com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
 adb reverse --remove tcp:18064
 ```
@@ -899,11 +915,12 @@ adb shell am instrument -w -e class com.georgevina.souschef.PurchaseDeviceTest \
   com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-This test uses a disposable SQLite kitchen and an in-memory CloudKit
-gateway. It edits a checked quantity through a second connection, reviews
-the changes, stocks two items offline and simulates a lost upload response.
-Add `-e captureCart true` before the runner to save the synthetic review to
-`cache/purchase-fixture.png` in the debug app.
+These tests use disposable SQLite kitchens and an in-memory CloudKit
+gateway. They cover editing a checked quantity through a second connection,
+stocking two items offline, a lost upload response and reopening a competing
+checkout. Add `-e captureCart true` before the runner to save the synthetic
+reviews to `cache/purchase-fixture.png` and `cache/conflict-fixture.png` in
+the debug app.
 
 ### On-device model checks
 

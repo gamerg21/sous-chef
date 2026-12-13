@@ -1,0 +1,86 @@
+package com.georgevina.souschef
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.IOException
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ServerCheckoutDeviceTest {
+    @Test fun independentMembersStockOneGroceryAndResolveALostRejection() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val address = "http://127.0.0.1:18064"
+        val owner = CompanionClient.authenticate(address, "owner-${newId()}@example.org", newId(), true, "Owner")
+        val member = CompanionClient.authenticate(address, "member-${newId()}@example.org", newId(), true, "Member")
+        val home = owner.homes().single()
+        fun args() = JSONObject().put("householdId", home.id)
+        fun stock() = owner.rows(home, "inventory:list").getJSONArray("items")
+        val files = mutableSetOf<String>()
+        try {
+            owner.call("households:addMember", args().put("email", member.session.email))
+            val shared = member.homes().single { it.id == home.id }
+            val ownerKey = owner.session.key(home)
+            val memberKey = member.session.key(shared)
+            assertNotEquals(ownerKey, memberKey)
+            for (key in listOf(ownerKey, memberKey)) {
+                check(!app.getDatabasePath(key.database).exists())
+                files.add(key.database)
+            }
+            assertTrue(owner.rows(home, "companion:capabilities").getBoolean("checkout"))
+            val rules = Placement(app.assets)
+            val sync = ServerSync(member, shared)
+            for (keep in listOf(false, true)) {
+                val name = if (keep) "Jasmine rice" else "Brown rice"
+                owner.call("shoppingList:addItem", args().put("name", name).put("quantity", 500).put("unit", "g"))
+                for ((key, session) in listOf(ownerKey to ServerSync(owner, home), memberKey to sync)) {
+                    KitchenStore(app, key).use { db ->
+                        session.run(db, rules, false)
+                        val line = db.items().single { it.shopping }.copy(checked = true)
+                        db.save(line)
+                        val grams = if (key == ownerKey) "500" else "250"
+                        db.putAway(listOf(Purchase(line, db.scopeId).copy(amount = grams)))
+                        assertEquals("$grams g", db.items().single { it.name == name }.amount)
+                    }
+                }
+                KitchenStore(app, ownerKey).use { ServerSync(owner, home).run(it, rules, true) }
+                val lost = object : ServerWriter by member {
+                    override fun commit(batch: JSONObject): JSONObject {
+                        val reply = member.commit(batch)
+                        assertFalse(reply.getBoolean("applied"))
+                        throw IOException("Lost checkout rejection")
+                    }
+                }
+                KitchenStore(app, memberKey).use { db ->
+                    val error = assertThrows(IOException::class.java) { ServerSync(lost, shared).run(db, rules, true) }
+                    assertEquals("Lost checkout rejection", error.message)
+                    assertNotNull(db.readableDatabase.serverPending())
+                }
+                KitchenStore(app, memberKey).use { db ->
+                    assertEquals(CHECKOUT_NOTICE, assertThrows(ServerIssue::class.java) { sync.run(db, rules, true) }.explanation)
+                    assertNull(db.readableDatabase.serverPending())
+                    val review = db.checkoutReviews().single()
+                    assertEquals(name, review.name)
+                    assertEquals("250 g", review.lot.amount)
+                    db.resolveCheckout(review, keep)
+                    sync.run(db, rules, true)
+                    sync.run(db, rules, true)
+                    assertTrue(db.checkoutReviews().isEmpty())
+                    assertTrue(serverChanges(db.serverBase(), db.serverRows()).isEmpty())
+                }
+                val inventory = stock()
+                val lots = (0 until inventory.length()).map { inventory.getJSONObject(it) }.filter { it.getString("name") == name }
+                assertEquals(if (keep) listOf(250, 500) else listOf(500), lots.map { it.getInt("quantity") }.sorted())
+                assertEquals(0, owner.rows(home, "shoppingList:get").getJSONArray("items").length())
+            }
+        } finally {
+            files.forEach { app.deleteDatabase(it) }
+            runCatching { member.signOut() }
+            runCatching { owner.signOut() }
+        }
+    }
+}

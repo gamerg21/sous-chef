@@ -1,6 +1,8 @@
 package com.georgevina.souschef
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -13,7 +15,8 @@ import kotlinx.coroutines.CancellationException
 
 internal data class SyncOverview(
     val additions: Int, val edits: Int, val deletions: Int, val awaitingReply: Boolean,
-    val cook: ServerCookState = ServerCookState.None
+    val cook: ServerCookState = ServerCookState.None,
+    val purchases: List<CheckoutReview> = emptyList()
 ) {
     val total get() = additions + edits + deletions
     val details get() = listOfNotNull(
@@ -31,13 +34,13 @@ internal fun KitchenStore.syncOverview(rules: Placement): SyncOverview? = readab
             val changes = serverChanges(serverBase(), serverRows())
             val deletes = changes.count { it.sent == null }
             val creates = changes.count { it.sent != null && !it.op.has("remoteId") }
-            SyncOverview(creates, changes.size - creates - deletes, deletes, serverPending() != null, serverCookState())
+            SyncOverview(creates, changes.size - creates - deletes, deletes, serverPending() != null, serverCookState(), checkoutReviews())
         }
         is HouseholdKey -> {
             val sync = CloudSync(this@syncOverview, rules)
             val changes = sync.pendingOperations()
             SyncOverview(changes.count { it.kind == "create" }, changes.count { it.kind == "update" },
-                changes.count { it.kind == "delete" }, sync.awaitingReceipt())
+                changes.count { it.kind == "delete" }, sync.awaitingReceipt(), purchases = checkoutReviews())
         }
         else -> null
     }
@@ -50,7 +53,9 @@ internal fun SyncChanges(kitchen: Kitchen, state: KitchenState, server: Boolean)
     key(state.selected, state.offline) {
         var result by remember { mutableStateOf<SyncOverview?>(null) }
         var problem by remember { mutableStateOf<String?>(null) }
-        LaunchedEffect(state, busy) {
+        var decisionMessage by remember { mutableStateOf<String?>(null) }
+        var revision by remember { mutableIntStateOf(0) }
+        LaunchedEffect(state, busy, revision) {
             if (busy) return@LaunchedEffect
             problem = null
             result = null
@@ -68,8 +73,60 @@ internal fun SyncChanges(kitchen: Kitchen, state: KitchenState, server: Boolean)
             Text("Couldn’t verify changes in this kitchen. Check storage and try again.", color = MaterialTheme.colorScheme.error)
         } else {
             problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            result?.let { SyncChangesText(it, server) }
+            decisionMessage?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            result?.let { overview ->
+                SyncChangesText(overview, server)
+                if (!overview.awaitingReply && overview.cook == ServerCookState.None) {
+                    overview.purchases.firstOrNull()?.let { review ->
+                        key(review) {
+                            PurchaseDecision(review, overview.purchases.size) { separate ->
+                                kitchen.decideCheckout(review, separate) { saved ->
+                                    revision++
+                                    decisionMessage = when {
+                                        !saved -> "Purchase changed. Review the current pantry and try again."
+                                        separate -> "Extra batch kept. Sync again to update the pantry."
+                                        else -> "Local batch discarded. Sync again to get the latest pantry."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun PurchaseDecision(review: CheckoutReview, count: Int, confirm: (Boolean) -> Unit) {
+    val lot = review.lot
+    var separate by remember { mutableStateOf<Boolean?>(null) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (count == 1) "Review purchase" else "Review purchases ($count)",
+                style = MaterialTheme.typography.titleMedium)
+            Text("Another device removed ${review.name} from Shopping. It may already be in the pantry. " +
+                "Sync is paused until you decide what to do with this phone’s stock.")
+            Text(listOfNotNull(lot.name, lot.amount, lot.place.name, lot.expires?.expiryLabel()).joinToString(" · "),
+                style = MaterialTheme.typography.titleSmall)
+            if (lot.note.isNotBlank()) Text(lot.note)
+            Button({ separate = false }, Modifier.fillMaxWidth()) { Text("Use household stock") }
+            OutlinedButton({ separate = true }, Modifier.fillMaxWidth()) { Text("Keep as another purchase") }
+        }
+    }
+    separate?.let { keep ->
+        AlertDialog(onDismissRequest = { separate = null },
+            title = { Text(if (keep) "Keep another purchase?" else "Use household stock?") },
+            text = {
+                Text((if (keep) "The household will get an extra ${lot.amount} of ${lot.name} as a separate batch."
+                    else "Discard this phone’s ${lot.amount} of ${lot.name} and any unsynced edits to this batch. " +
+                        "If the other cook only cleared the list, this purchase won’t be added.") +
+                    " Sync again to get the latest pantry.", Modifier.verticalScroll(rememberScrollState()))
+            },
+            confirmButton = {
+                TextButton({ separate = null; confirm(keep) }) { Text(if (keep) "Keep extra batch" else "Discard local batch") }
+            },
+            dismissButton = { TextButton({ separate = null }) { Text("Cancel") } })
     }
 }
 

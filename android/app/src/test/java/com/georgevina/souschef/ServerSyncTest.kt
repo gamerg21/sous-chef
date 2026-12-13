@@ -631,6 +631,61 @@ class ServerSyncTest {
         }
     }
 
+    @Test fun missingGroceryOnOlderServerOrLostRejectionNeedsReviewBeforeAnotherUpload() {
+        for (guarded in listOf(false, true)) {
+            val target = home.copy(id = newId())
+            val writer = Api()
+            var gone = false
+            val api = object : ServerWriter by writer {
+                override fun homes() = listOf(target)
+                override fun absent(home: ServerHome, records: JSONArray): Set<String> {
+                    assertEquals(target, home)
+                    assertEquals("tea", records.getJSONObject(0).getString("id"))
+                    return if (gone) setOf("tea") else emptySet()
+                }
+                override fun rows(home: ServerHome, operation: String, month: String?): JSONObject = when (operation) {
+                    "companion:capabilities" -> JSONObject().put("version", 1).put("checkout", guarded)
+                    "shoppingList:get" -> JSONObject().put("items", JSONArray().apply {
+                        if (!gone) put(JSONObject().put("id", "tea").put("name", "Tea").put("checked", true))
+                    })
+                    else -> writer.rows(home, operation, month)
+                }
+            }
+            val sync = ServerSync(api, target)
+            KitchenStore(app, session.key(target)).use { db ->
+                sync.run(db, rules, false)
+                db.putAway()
+                gone = true
+                if (guarded) {
+                    writer.answer = { batch ->
+                        val ops = batch.getJSONArray("changes")
+                        assertEquals(2, ops.length())
+                        assertTrue(ops.getJSONObject(0).getBoolean("checkout"))
+                        assertEquals("tea", ops.getJSONObject(0).getString("remoteId"))
+                        throw IOException("Lost rejection")
+                    }
+                    assertThrows(IOException::class.java) { sync.run(db, rules, true) }
+                    assertTrue(db.checkoutReviews().isEmpty())
+                }
+            }
+            KitchenStore(app, session.key(target)).use { db ->
+                writer.answer = { batch ->
+                    assertTrue(batch.getBoolean("settle"))
+                    reply(batch, false).put("householdId", target.id)
+                }
+                assertEquals(CHECKOUT_NOTICE, assertThrows(ServerIssue::class.java) { sync.run(db, rules, true) }.explanation)
+                assertNull(db.readableDatabase.serverPending())
+                assertEquals(if (guarded) 2 else 0, writer.batches.size)
+                val decision = db.syncOverview(rules)!!.purchases.single()
+                assertEquals("Tea", decision.name)
+                db.resolveCheckout(decision, false)
+                sync.run(db, rules, true)
+                assertEquals("Oats", db.items().single().name)
+                assertEquals(if (guarded) 2 else 0, writer.batches.size)
+            }
+        }
+    }
+
     @Test fun multiBytePayloadSplitsByBytesAndRacingRestockKeepsItsNewLink() {
         val api = Api()
         KitchenStore(app, key).use { db ->

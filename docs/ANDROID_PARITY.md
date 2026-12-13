@@ -14,7 +14,7 @@ requires a provisioned site and live verification.
 | Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, ingredient links, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook verification, live provider and on-device output, physical folding display review |
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, Stop and Open alerts, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, real shared household changes during cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, accent-insensitive recipe search, drag to add and move, serving steppers, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries with separate addition and top-up counts, `souschef://plan` | Physical folding display review and live household sync |
-| Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts and purchase review after household edits | Independent offline checkouts, live model and physical folding layout checks |
+| Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts and review of competing offline purchases | Live iOS and Android checkouts, live model and physical folding layout checks |
 | Community | Branded recipe links, guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email and Apple sign-in, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Site association for direct taps, unlocked Pixel grid and TalkBack review, Apple Services ID setup and real Chrome return, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and batched uploads, field merges and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
 | Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | HTTP home servers and live HTTPS device verification |
@@ -557,8 +557,28 @@ requires a provisioned site and live verification.
   entry and an open grocery stayed intact. The new 250 g freezer batch kept
   its two-week expiry. After a lost response the app reopened and verified
   the four changes with one total write to the simulated gateway.
-  This protects edits that have reached the device. Two devices independently
-  putting away the same items while offline may still create separate lots.
+- [Competing checkouts](../android/app/src/main/java/com/georgevina/souschef/CheckoutConflict.kt)
+  use the two local IDs linked at checkout. Android pauses when a previously
+  synced grocery has disappeared and its local batch still contains stock.
+  The review survives restart in the existing SQLite sync group. It checks
+  the current kitchen and local lot again at confirmation. Choosing household
+  stock discards that batch’s offline edits. Choosing a second purchase keeps
+  the remaining amount as a separate lot even if both cooks refilled one
+  placeholder. Sync again to download the latest household stock.
+- The Pixel reopened the decision from the header, cancelled one choice,
+  confirmed the other and pulled the household lot from a simulated CloudKit
+  gateway. Tests also cover changes during upload, stale decisions, older
+  version 16 checkout links and a separate lost receipt during a pause.
+  Live iOS and Android races remain unverified. The check runs on Android
+  when it sees the deletion. It cannot control a later independent iOS write
+  or match old queues that lack a grocery-to-pantry link.
+- [Two separate accounts on the Pixel](../android/app/src/androidTest/java/com/georgevina/souschef/ServerCheckoutDeviceTest.kt)
+  put away the same grocery through a disposable companion server. With
+  the new `checkout` capability, the second request was rejected atomically.
+  Both choices survived a lost rejection, reopening SQLite and two more
+  syncs. The server kept one 500 g lot for the shared purchase and separate
+  250 g and 500 g lots for distinct purchases. Older v1 servers have an
+  existence check only. A competing write can still win after that check.
 - Stocking reuses the newest matching empty entry and keeps individual
   purchases separate from existing stock, including same-date lots. The
   pantry uses an overflow menu for quick

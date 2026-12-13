@@ -21,6 +21,7 @@ const change = v.object({
   kind: kindValidator,
   remoteId: v.optional(v.string()),
   deleted: v.optional(v.boolean()),
+  checkout: v.optional(v.boolean()),
   fields: v.any(),
   expectedUnit: v.optional(v.string()),
   recipeLocalId: v.optional(v.string()),
@@ -45,7 +46,7 @@ export const capabilities = query({
   args: { householdId: v.id("households") },
   handler: async (ctx, { householdId }) => {
     await authorize(ctx, householdId);
-    return { version: 1, cooking: true };
+    return { version: 1, cooking: true, checkout: true };
   },
 });
 
@@ -248,15 +249,26 @@ export const commit = mutation({
     if (sequence !== (previous?.sequence ?? 0) + 1) throw new Error("Unexpected sync sequence");
     // After an interrupted upload, settle returns the committed receipt or
     // closes this sequence without writing. A late original cannot run again.
+    // A normal delete is idempotent. A checkout can also create a pantry
+    // lot or refill an empty one. If another device got there first, close
+    // the whole sequence without applying any stock changes or cook.
+    let missingPurchase = false;
+    if (!settle) for (const op of changes) {
+      if (!op.checkout) continue;
+      if (op.kind !== "ShoppingItem" || !op.deleted || !op.remoteId || importRevision)
+        throw new Error("Invalid purchase");
+      if (!await target(ctx, householdId, op.kind, op.remoteId)) missingPurchase = true;
+    }
+    const applied = !settle && !missingPurchase;
     if (importRevision && !settle) await validateImport(ctx, householdId, importRevision, changes);
     const results: Result[] = [];
     const recipes = new Map<string, string>();
-    if (!settle) for (const op of changes) results.push(await apply(ctx, householdId, op, recipes));
-    const cooked = cook && !settle ? await cookInBatch(ctx, householdId, cook, results) : undefined;
-    const receipt = { householdId, device, sequence, applied: !settle, results,
+    if (applied) for (const op of changes) results.push(await apply(ctx, householdId, op, recipes));
+    const cooked = cook && applied ? await cookInBatch(ctx, householdId, cook, results) : undefined;
+    const receipt = { householdId, device, sequence, applied, results,
       ...(cooked ? { shoppingChanges: cooked.shoppingChanges } : {}) };
     if (previous) await ctx.db.patch(previous._id, {
-      digest, sequence, applied: !settle, results, shoppingChanges: cooked?.shoppingChanges,
+      digest, sequence, applied, results, shoppingChanges: cooked?.shoppingChanges,
     });
     else await ctx.db.insert("companionReceipts", { ...receipt, digest, userId });
     return receipt;

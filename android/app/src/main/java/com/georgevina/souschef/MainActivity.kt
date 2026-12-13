@@ -221,7 +221,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     val tabs = rememberSaveableStateHolder()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
-    var openHousehold by rememberSaveable { mutableStateOf(false) }
+    var initialSettingsPage by rememberSaveable { mutableStateOf("") }
     val layout = glanceLayout(page == Page.Pantry)
     var glance by rememberSaveable { mutableStateOf(false) }
     var soon by rememberSaveable { mutableStateOf(false) }
@@ -358,14 +358,14 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             }
         }
         if (showSettings) {
-            KitchenSettings(kitchen, state, settings, openHousehold) {
+            KitchenSettings(kitchen, state, settings, initialSettingsPage) {
                 showSettings = false
-                openHousehold = false
+                initialSettingsPage = ""
             }
             return@MaterialTheme
         }
         InvitationReview(kitchen, state) {
-            openHousehold = true
+            initialSettingsPage = "Household"
             showSettings = true
         }
         if (kitchen.setup.showHighlights && !state.error && state.session == null &&
@@ -375,7 +375,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             WhatsNewScreen(BuildConfig.VERSION_NAME, kitchen.setup::hideHighlights,
                 household = if (!offerHousehold) null else ({
                     kitchen.setup.hideHighlights()
-                    openHousehold = true
+                    initialSettingsPage = "Household"
                     showSettings = true
                 }))
             return@MaterialTheme
@@ -434,14 +434,20 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         Image(painterResource(R.drawable.sous_chef), if (compact) "Sous Chef" else null, Modifier.size(32.dp))
                         if (!compact) Text("Sous Chef", Modifier.padding(start = 9.dp).weight(1f),
                             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(when {
+                        val statusWidth = if (compact) Modifier.weight(1f).padding(start = 8.dp)
+                            else Modifier.widthIn(max = 124.dp * scale)
+                        if (state.checkoutPending && !server.syncing && !state.syncing) {
+                            TextButton({
+                                initialSettingsPage = "Sync and Storage"
+                                showSettings = true
+                            }, statusWidth) { Text("Review purchase", style = MaterialTheme.typography.labelMedium) }
+                        } else Text(when {
                             state.selected == "local" -> "On this device"
                             state.syncing || state.serverName != null && server.syncing -> "Syncing…"
                             state.serverName != null && server.needsAttention -> "Check server sync"
                             state.pending > 0 -> state.kitchenLabel + " · " + state.pending + " pending"
                             else -> state.kitchenLabel
-                        }, modifier = if (compact) Modifier.weight(1f).padding(start = 8.dp)
-                            else Modifier.widthIn(max = 124.dp * scale), maxLines = 2,
+                        }, modifier = statusWidth, maxLines = 2,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             color = colors.primary, style = MaterialTheme.typography.labelMedium)
                         if (canAdd && compact) FilledIconButton(add) { Icon(Icons.Default.Add, addLabel) }

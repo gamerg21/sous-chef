@@ -46,11 +46,11 @@ private fun SQLiteDatabase.legacyStockChanges(): Boolean {
 
 // Called in the same SQLite transaction as the edit. A receipt may arrive
 // after a second offline edit, so clearing a snapshot must leave newer links.
-internal fun KitchenStore.linkEdits(ids: Collection<String>) {
+internal fun KitchenStore.linkEdits(ids: Collection<String>, purchase: Boolean = false) {
     if (source == null || ids.size < 2) return
     val db = writableDatabase
     check(db.inTransaction())
-    val action = newId()
+    val action = if (purchase) "purchase:" + newId() else newId()
     for (id in ids.distinct())
         db.execSQL("INSERT INTO sync_groups(action,record) VALUES (?,?)", arrayOf(action, id))
 }

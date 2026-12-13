@@ -236,9 +236,9 @@ private fun Notifications(settings: PantrySettings, kitchen: Kitchen) {
 }
 
 @Composable
-internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: PantrySettings, openHousehold: Boolean, close: () -> Unit) {
+internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: PantrySettings, initialPage: String, close: () -> Unit) {
     val context = LocalContext.current
-    var detail by rememberSaveable { mutableStateOf(if (openHousehold) "Household" else "") }
+    var detail by rememberSaveable { mutableStateOf(initialPage) }
     var build by rememberSaveable { mutableStateOf(false) }
     var linkError by remember { mutableStateOf(false) }
     fun link(url: String) {

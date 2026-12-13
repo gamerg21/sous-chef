@@ -22,6 +22,78 @@ import org.junit.runner.RunWith
 class PurchaseDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun reviewSurvivesReopenAndOnlyDiscardsTheSecondPurchaseAfterConfirmation() {
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val host = ui.activity
+        val line = Food(name = "Tea", shopping = true, checked = true, unit = "box", quantity = 2.toBigDecimal())
+        val fromOtherDevice = Food(name = "Tea", quantity = 3.toBigDecimal(), unit = "box")
+        val rows = mutableMapOf(line.id to CloudRecords.food(line).copy(tag = newId()))
+        val gateway = object : CloudGateway {
+            override val key = key
+            override fun snapshot() = rows.toMap()
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> =
+                error("Must not upload a duplicate")
+        }
+        FixtureApplication(host.application, key).use { app ->
+            val rules = Placement(app.assets)
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                sync.sync(gateway)
+                db.putAway()
+                rows.clear()
+                rows[fromOtherDevice.id] = CloudRecords.food(fromOtherDevice).copy(tag = newId())
+                assertThrows(CheckoutConflict::class.java) { sync.sync(gateway) }
+                assertEquals(2, sync.pending())
+            }
+            KitchenSelection(app).select(key)
+            val models = ViewModelStore()
+            val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
+            var visible by mutableStateOf(true)
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            fun await(text: String) = ui.waitUntil(10_000) {
+                ui.waitForIdle()
+                ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+            }
+            fun tap(text: String) = ui.onNodeWithText(text).performScrollTo().assertIsDisplayed().performClick()
+            try {
+                ui.setContent {
+                    CompositionLocalProvider(LocalContext provides context) { if (visible) SousChef(kitchen) }
+                }
+                ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy && kitchen.state.value.placement != null }
+                ui.onNodeWithText("Review purchase").assertIsDisplayed().performClick()
+                await("Sync and Storage")
+                await("Review purchase")
+                ui.onNodeWithText("Tea · 2 box · Pantry").performScrollTo().assertIsDisplayed()
+                if (InstrumentationRegistry.getArguments().getString("captureCart") == "true") {
+                    val image = ui.onRoot().captureToImage().asAndroidBitmap()
+                    File(host.cacheDir, "conflict-fixture.png").outputStream().use {
+                        check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                }
+                tap("Keep as another purchase")
+                ui.onNodeWithText("Cancel").performClick()
+                assertEquals(2, kitchen.state.value.pending)
+                tap("Use household stock")
+                ui.onNodeWithText("Discard local batch").performClick()
+                await("No pending changes on this device")
+                assertTrue(kitchen.state.value.items.isEmpty())
+                assertEquals(0, kitchen.state.value.pending)
+                ui.onNodeWithText("Review purchase").assertDoesNotExist()
+            } finally {
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+            KitchenStore(app, key).use { db ->
+                assertEquals(0, CloudSync(db, rules).sync(gateway))
+                assertEquals(fromOtherDevice.id, db.items().single().id)
+                assertEquals("3 box", db.items().single().amount)
+            }
+        }
+        assertFalse(host.getDatabasePath(key.database).exists())
+    }
+
     @Test fun ownerEditDuringCheckoutThenLostReceiptKeepsOneRefillAndOneNewBatch() {
         val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         val host = ui.activity

@@ -140,6 +140,7 @@ internal fun syncMessage(error: Throwable): String = when ((error as? CloudFailu
     "ACCOUNT_CHANGED", "WRONG_HOUSEHOLD" -> "This is a different Apple Account or household. No changes sent."
     "INVALID_INVITATION" -> "Couldn’t verify this invitation. Check the Apple Account or ask for a new link."
     "OWN_HOUSEHOLD" -> "This is your own kitchen. Send the invitation to someone else."
+    "CHECKOUT_CONFLICT" -> CHECKOUT_NOTICE
     "KITCHEN_CHANGED" -> "The kitchen changed. Sync and review it again before removing it."
     "REMOVAL_UNCONFIRMED" -> "Couldn’t verify removal. Your offline copy is safe. Reconnect from your local kitchen to check iCloud."
     "UNSENT_CHANGES" -> "Sync pending changes and verify the last update before leaving."

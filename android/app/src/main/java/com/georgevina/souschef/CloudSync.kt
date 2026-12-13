@@ -114,6 +114,15 @@ internal object CloudMerge {
         }
 }
 
+internal fun android.database.sqlite.SQLiteDatabase.cloudBaseline() = rawQuery("SELECT fields FROM cloud_base", null).use { cursor ->
+    buildMap {
+        while (cursor.moveToNext()) {
+            val record = CloudRecords.fromCache(JSONObject(cursor.getString(0)))
+            put(record.id, record)
+        }
+    }
+}
+
 // The durable queue is the difference between this household's SQLite data
 // and the last fetched projection. A local transaction never needs a second
 // successful write to enqueue its edits. Run under Kitchen's single writer.
@@ -133,14 +142,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         store.outcomes().forEach { include(CloudRecords.outcome(it)) }
     }
 
-    private fun baseline() = database.rawQuery("SELECT fields FROM cloud_base", null).use { cursor ->
-        buildMap {
-            while (cursor.moveToNext()) {
-                val record = CloudRecords.fromCache(JSONObject(cursor.getString(0)))
-                put(record.id, record)
-            }
-        }
-    }
+    private fun baseline() = database.cloudBaseline()
 
     internal fun pendingOperations() = CloudMerge.changes(baseline(), local())
 
@@ -251,7 +253,14 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
                     // we iterate. Clear the durable baseline in this transaction.
                     before.remove(id)
                     database.delete("cloud_base", "id = ?", arrayOf(id))
-                } else before[id] = sent
+                } else {
+                    // A different checkout can pause this pull before the
+                    // normal merge persists the baselines. Remember exactly
+                    // what landed, leaving later remote edits to the merge.
+                    val confirmed = sent.copy(tag = remote.getValue(id).tag)
+                    before[id] = confirmed
+                    saveBase(confirmed)
+                }
             }
         } else {
             // A second independent edit can obscure the acknowledgement of a
@@ -269,6 +278,13 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         val remote = snapshot.mapValuesTo(linkedMapOf()) { (id, row) -> row.keepKnownDay(before[id]) }
         recover(before, remote)
         val local = local()
+        // Resolve a lost response first. Our own confirmed deletion is no
+        // longer in before, so it cannot be mistaken for another checkout.
+        val conflicts = checkouts(before, local).filter { it.reviewing || it.grocery !in remote }
+        if (conflicts.isNotEmpty()) {
+            markCheckoutReview(conflicts)
+            return@transaction null
+        }
         val foods = store.items().associateBy { it.id }
         val result = mutableMapOf<String, CloudRecord>()
         val ids = before.keys + local.keys + remote.keys
@@ -314,7 +330,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
                     it.record.wire().toString().toByteArray().size) + 512
             }
         } catch (_: SyncGroupTooLarge) { throw CloudFailure("BATCH_TOO_LARGE") }
-    }
+    } ?: throw CheckoutConflict()
 
     private fun downloadPhotos(gateway: CloudGateway, remote: Map<String, CloudRecord>) {
         // Validate all missing bytes before merging any records. Images staged

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android pauses for review when another device removed a grocery that was stocked offline. The decision survives reopening, preserves unrelated lots and rechecks the kitchen and batch. CloudKit recovery saves confirmed baselines before pausing. The companion API advertises an optional checkout precondition, checks the deleted grocery inside the stock transaction and records a declined receipt for safe retries. Older v1 servers get a separate existence check. Added SQLite, Android and isolated two-account Pixel coverage.
+
 - Android Shopping rechecks each checked item and kitchen during checkout. Review changes keeps edits on unchanged items. Pantry and Shopping share a grouped unit menu, typed units, expiry shortcuts and a calendar that survives rotation. Added transactional, large-text and isolated Pixel tests, including recovery after a simulated lost CloudKit response.
 
 - Android Cook shows readiness, separate All recipes and Use it up filters, and dates for up to three ingredients per recipe. Swipe or use accessibility actions to start or resume a cook and add shortages. The actions share the recipe detail screen’s session protection and transactional grocery updates. Covered ranking, double text size, planner drag and isolated Pixel workflows.

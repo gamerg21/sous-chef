@@ -185,7 +185,7 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
                         category = placeholder.category.ifBlank { purchase.category })
                     stock[stock.indexOf(placeholder)] = filled
                     save(filled)
-                    linkEdits(listOf(purchase.id, filled.id))
+                    linkEdits(listOf(purchase.id, filled.id), purchase = true)
                     remove(purchase)
                     continue
                 }
@@ -193,7 +193,7 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
                     unit = unit, recipeId = null, unspecified = false, source = "manual",
                     note = MealPlanner.withoutPlanNote(purchase.note), createdAt = System.currentTimeMillis())
                 save(stocked)
-                linkEdits(listOf(purchase.id, stocked.id))
+                linkEdits(listOf(purchase.id, stocked.id), purchase = true)
                 remove(purchase)
             }
         }
@@ -214,6 +214,7 @@ data class KitchenState(
     val offline: Boolean = false,
     val pending: Int = 0,
     val awaitingReceipt: Boolean = false,
+    val checkoutPending: Boolean = false,
     val serverName: String? = null,
     val serverCook: ServerCookState = ServerCookState.None,
     val householdNotice: String? = null,
@@ -399,6 +400,20 @@ class Kitchen internal constructor(
     internal fun undoDelete(notice: DeleteNotice) {
         if (notice != mutable.value.deletion || mutable.value.busy) return
         change({ undo.dismiss() }) { deletions.undo(this, notice) }
+    }
+
+    internal fun decideCheckout(review: CheckoutReview, separate: Boolean, done: (Boolean) -> Unit) {
+        val before = mutable.value
+        if (before.busy || before.selected != review.scope || serverStatus.value.syncing ||
+            before.awaitingReceipt || before.serverCook != ServerCookState.None || before.error) {
+            done(false)
+            return
+        }
+        change({
+            if (!mutable.value.checkoutPending && serverStatus.value.message == CHECKOUT_NOTICE)
+                serverStatus.value = serverStatus.value.copy(message = null, needsAttention = false)
+            done(true)
+        }, onFailure = { done(false) }) { resolveCheckout(review, separate) }
     }
 
     internal fun putAway(review: List<Purchase>, done: () -> Unit) {
@@ -668,6 +683,7 @@ class Kitchen internal constructor(
             selected = db.scopeId, offline = db.source is OfflineKitchen, sharedRecipe = db.nextImport(), copies = db.communityCopies(),
             deletion = db.deletions.latest,
             people = mutable.value.takeIf { it.selected == db.household?.database }?.people,
+            checkoutPending = db.checkoutReviews().isNotEmpty(),
             pending = sync?.pending() ?: 0, awaitingReceipt = sync?.awaitingReceipt() == true)
     }
 
@@ -1085,6 +1101,7 @@ class Kitchen internal constructor(
             try {
                 var offerCopy = false
                 var personalReview: KitchenTransferReview? = null
+                var checkoutPaused = false
                 val result = if (removing) {
                     withContext(Dispatchers.IO) {
                         val key = requireNotNull(owner)
@@ -1142,12 +1159,20 @@ class Kitchen internal constructor(
                     try {
                         if (creating) CloudSync(db, rules).createPersonal(requireNotNull(api))
                         else if (recovery != null) offerCopy = CloudSync(db, rules).restorePersonal(requireNotNull(api))
-                        else if (api != null) CloudSync(db, rules).sync(api)
+                        else if (api != null) try {
+                            CloudSync(db, rules).sync(api)
+                        } catch (_: CheckoutConflict) {
+                            // Allow the verified account to reopen its own
+                            // cache for review even when sync is paused.
+                            offerCopy = false
+                            checkoutPaused = true
+                        }
                         val state = load(db, rules)
                         selection.select(key)
                         store.close()
                         store = db
-                        if (recovery != null && !offerCopy) {
+                        if (checkoutPaused) state.copy(syncStatus = CHECKOUT_NOTICE, householdNotice = CHECKOUT_NOTICE)
+                        else if (recovery != null && !offerCopy) {
                             val message = "Sync outstanding changes, then open Household to review your offline copy."
                             state.copy(syncStatus = message, householdNotice = message)
                         } else state.copy(people = api?.people, syncStatus = when (key?.environment) {
@@ -1160,7 +1185,7 @@ class Kitchen internal constructor(
                         throw e
                     }
                 }
-                if (leaving == null) withContext(Dispatchers.IO) { runCatching { channel?.finish(true) } }
+                if (leaving == null) withContext(Dispatchers.IO) { runCatching { channel?.finish(!checkoutPaused) } }
                 if (personalReview != null) {
                     joiningWithLocal = false
                     transferReview.value = personalReview
