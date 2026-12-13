@@ -11,7 +11,7 @@ requires a provisioned site and live verification.
 | --- | --- | --- |
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with pending changes, kitchen switching and recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Live model verification, large text in secondary screens, physical TalkBack and visual review |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, live label inference and physical folding display review |
-| Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, ingredient links, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook verification, live provider and on-device output, physical folding display review |
+| Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, searchable ingredient links, draft recovery after conflicting edits, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook verification, live provider and on-device output, physical folding display review |
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, Stop and Open alerts, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, real shared household changes during cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, accent-insensitive recipe search, drag to add and move, serving steppers, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries with separate addition and top-up counts, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts and review of competing offline purchases | Live iOS and Android checkouts, live model and physical folding layout checks |
@@ -1044,7 +1044,19 @@ requires a provisioned site and live verification.
   meal and remaining checked ingredient, and dropped the removed ingredient.
   Stale saves failed after an edit and after deletion. The edited recipe
   survived local CloudKit record encoding and decoding. This check used
-  no Apple service. Touch gestures on the physical display remain open.
+  no Apple service.
+- A [Pixel editor test](../android/app/src/androidTest/java/com/georgevina/souschef/RecipeEditorDeviceTest.kt)
+  injected touch drags on the ingredient and instruction handles, searched
+  pantry stock and cleared a unit. A second SQLite connection changed the
+  recipe while the editor was open. After cancelling and retrying the
+  copy prompt, reopening showed both recipes, independent row IDs and
+  the original meal and paused timer. The copy survived a CloudKit
+  record round trip in memory. Live cross-device changes remain open.
+  [Activity tests](../android/app/src/testDebug/java/com/georgevina/souschef/KitchenFlowTest.kt)
+  covered deletion during editing and keeping a draft across recreation.
+  Android extends the [iOS deletion guard](../ios/SousChef/UI/DeletedElsewhereGuard.swift)
+  with an explicit choice to save a separate recipe. New serving and time
+  entries follow iOS stepper limits. Existing larger values can be kept.
 - [Recipe detail](../android/app/src/main/java/com/georgevina/souschef/RecipeDetail.kt)
   follows [the iOS detail screen](../ios/SousChef/Features/Recipes/RecipeDetailView.swift)
   with a pinned cooking action, pantry coverage, portion changes, ingredient
@@ -1064,7 +1076,15 @@ requires a provisioned site and live verification.
   50 g shortage and 2.5 tbsp of oil. After reopening, the saved session
   kept the gathered ingredient, step and scale. Cooking used the 450 g on
   hand once. Repeating the stale request failed. This test ran without a
-  visible activity. Physical display and TalkBack checks remain open.
+  visible activity.
+- A separate [Pixel walkthrough](../android/app/src/androidTest/java/com/georgevina/souschef/RecipeReadingDeviceTest.kt)
+  used the recipe screen at double text size. It increased portions from
+  four to five, added the shortages twice, started cooking from the bottom
+  of the recipe and checked off the beans. Reopening the isolated kitchen
+  preserved the two shopping rows, unchanged pantry quantities, five
+  portions, gathered ingredient and first step. Only the ingredient section
+  shows servings, matching iOS and avoiding a conflicting original count.
+  TalkBack remains unverified.
 - Pantry, Recipes and Shopping use a shared layout for phone, side-by-side
   and stacked views. On a phone the chart button opens a full-screen panel
   for Pantry and Recipes. Shopping uses its existing actions menu. On a

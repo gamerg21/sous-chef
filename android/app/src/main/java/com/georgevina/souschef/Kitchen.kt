@@ -428,8 +428,20 @@ class Kitchen internal constructor(
             }
         }
     }
-    internal fun commitRecipe(before: Recipe?, recipe: Recipe, done: () -> Unit) = change(done) {
-        saveRecipeEdit(before, recipe.copy(updatedAt = System.currentTimeMillis()))
+    internal fun commitRecipe(scope: String, before: Recipe?, recipe: Recipe, done: () -> Unit) {
+        if (scope != mutable.value.selected || scope != store.scopeId) return
+        var saved = false
+        change({ if (saved) done() }) {
+            try {
+                saveRecipeEdit(before, recipe.copy(updatedAt = System.currentTimeMillis()))
+                saved = true
+            } catch (stale: StalePlan) {
+                if (before == null || before.id != recipe.id) throw stale
+                // Reload the household after rollback. The editor keeps its
+                // original snapshot and can offer to save a separate copy.
+                photos.retainDraft(recipe.photo)
+            }
+        }
     }
 
     fun saveRecipe(recipe: Recipe, onSuccess: () -> Unit = {}) = change(onSuccess) {

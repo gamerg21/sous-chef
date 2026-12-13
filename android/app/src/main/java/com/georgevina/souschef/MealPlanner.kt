@@ -209,11 +209,11 @@ internal sealed interface PlanSource {
 }
 
 private val marks = Regex("\\p{M}+")
-private fun plannerTitle(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD).replace(marks, "")
+internal fun foldDiacritics(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD).replace(marks, "")
 
 internal fun List<Recipe>.plannerChoices(search: String): List<Recipe> {
-    val query = plannerTitle(search.trim())
-    return filter { query.isEmpty() || plannerTitle(it.title).contains(query, ignoreCase = true) }
+    val query = foldDiacritics(search.trim())
+    return filter { query.isEmpty() || foldDiacritics(it.title).contains(query, ignoreCase = true) }
         .sortedWith(compareByDescending<Recipe> { it.favorited }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title })
 }
 

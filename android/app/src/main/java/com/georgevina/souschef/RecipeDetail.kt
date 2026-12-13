@@ -186,7 +186,6 @@ private fun RecipeHeader(recipe: Recipe, state: KitchenState, kitchen: Kitchen, 
     if (state.error) Text("Couldn’t update recipe. Try again.", color = colors.error)
     val labels = buildList {
         recipe.totalTimeMinutes?.let { add("$it min") }
-        recipe.servings?.let { add("Serves $it") }
         recipe.caloriesKcal?.let { add("${it.toInt()} kcal") }
         recipe.lastCookedAt?.let { add("Cooked " + Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate().label()) }
         addAll(recipe.tags)

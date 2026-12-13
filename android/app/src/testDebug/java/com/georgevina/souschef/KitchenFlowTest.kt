@@ -1277,6 +1277,40 @@ class KitchenFlowTest {
         assertEquals(before, cache.list().orEmpty().toSet())
     }
 
+    @Test fun recipeDraftSurvivesDeletionAndRecreationWithoutRestoringTheOriginal() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val original = Recipe(title = "Cornbread")
+        ui.runOnIdle { kitchen.saveRecipe(original) }
+        ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        tap("Recipes")
+        tap(original.title)
+        tap("Edit")
+        ui.onNodeWithText("Recipe title").performTextReplacement("Skillet bread")
+        KitchenStore(ui.activity.application).use { it.removeRecipe(original.id) }
+        tap("Save")
+        await("Deleted on another device")
+        assertEquals(false, kitchen.state.value.error)
+        await("Skillet bread")
+        tap("Save a copy")
+        await("Save a separate recipe?")
+        ui.activityRule.scenario.recreate()
+        await("Save a separate recipe?")
+        await("Skillet bread (copy)")
+        ui.onNodeWithText("Copy title").performTextClearance()
+        ui.onNodeWithText("Save copy").assertIsNotEnabled()
+        tap("Keep editing")
+        await("Deleted on another device")
+        tap("Save a copy")
+        ui.onNodeWithText("Copy title").performTextReplacement("Skillet cornbread")
+        tap("Save copy")
+        ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        assertTrue(original.id != kitchen.state.value.recipes.single().id)
+        assertEquals("Skillet cornbread", kitchen.state.value.recipes.single().title)
+        ui.onNodeWithContentDescription("Back to recipes").performClick()
+        tap("Shopping")
+    }
+
     @Test fun writeScaleFavoriteEditAndRemoveRecipe() {
         tap("Recipes")
         await("Your recipe book")

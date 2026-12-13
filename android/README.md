@@ -213,6 +213,13 @@ Uninstalling deletes the local kitchen.
   ingredient to edit its amount, choose a unit or link a pantry item.
   Edit a step in place. Choose **Reorder**, drag a handle or use the
   arrows, then tap **Done**. Save includes lines still in the entry boxes.
+  For more than six pantry names, use **Choose pantry item** to search
+  the list. Leave **Automatic** selected to match by ingredient name.
+- If another cook changed or deleted the recipe during editing,
+  **Save a copy** lets you give your draft a new title. The household
+  version stays as it is. Meals, timers and cooking history stay with
+  the original. Cancel and discard the draft to keep just the household
+  changes.
 - Use the plus and minus buttons for servings and minutes or enter a
   number directly. Add tags with the keyboard or plus button. Commas
   separate new tags. Tap a saved tag in the editor to remove it.

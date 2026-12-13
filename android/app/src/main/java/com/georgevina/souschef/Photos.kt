@@ -39,6 +39,13 @@ internal class Photos(private val db: SQLiteDatabase) {
         return key
     }
 
+    // A stale edit can outlive the last committed reference to this
+    // picture. Give it the same lifetime as a new, uncommitted photo.
+    fun retainDraft(key: String?) {
+        if (key != null) db.execSQL("UPDATE photos SET staged=? WHERE digest=?",
+            arrayOf<Any>(System.currentTimeMillis(), key))
+    }
+
     fun attach(key: String?) {
         if (key == null) return
         val found = db.update("photos", ContentValues().apply { putNull("staged") }, "digest=?", arrayOf(key))

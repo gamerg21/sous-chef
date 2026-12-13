@@ -51,6 +51,16 @@ data class Recipe(
         .any { it.contains(query.trim(), ignoreCase = true) }
 }
 
+// A rescued draft is a new recipe. Leave the other cook’s version, links,
+// timers and meal history alone. Attribution and source stay with the text.
+internal fun Recipe.independentCopy(newTitle: String): Recipe {
+    val now = System.currentTimeMillis()
+    return copy(id = newId(), title = newTitle.trim(), createdAt = now, updatedAt = now,
+        lastCookedAt = null, favorited = false,
+        ingredients = ingredients.map { it.copy(id = newId()) },
+        steps = steps.map { it.copy(id = newId()) })
+}
+
 // Keep the same ingredient and step identities through edits, reordering and sync.
 internal object RecipeCodec {
     private fun JSONObject.optionalDouble(key: String) = if (isNull(key)) null else getDouble(key)

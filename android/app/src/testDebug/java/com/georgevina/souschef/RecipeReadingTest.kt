@@ -102,6 +102,7 @@ class RecipeReadingTest {
         ui.onNodeWithText("You have 2 of 3 ingredients.").performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription("Increase portions").performScrollTo().performClick()
         fits("5 servings")
+        ui.onNodeWithText("Serves 4").assertDoesNotExist()
         fits("+")
         fits("−")
         ui.onNodeWithText("Need · 50 g").performScrollTo().assertIsDisplayed()

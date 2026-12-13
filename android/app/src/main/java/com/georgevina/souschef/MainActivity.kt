@@ -248,9 +248,18 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     MaterialTheme(colorScheme = colors) {
         server.importReview?.let { ServerImportDialog(it, ready && !server.syncing, kitchen::server) }
         val recipe = state.recipes.firstOrNull { it.id == recipeId }
-        if (writing && (recipeId == null || recipe != null)) {
-            RecipeEditor(recipe, state, { writing = false }) { result ->
-                kitchen.commitRecipe(recipe, result) { writing = false; recipeId = result.id }
+        if (writing) {
+            fun commit(before: Recipe?, result: Recipe) {
+                kitchen.commitRecipe(state.selected, before, result) {
+                    writing = false
+                    recipeId = result.id
+                }
+            }
+            RecipeEditor(recipe, state, {
+                writing = false
+                if (recipe == null) recipeId = null
+            }, editingId = recipeId, saveCopy = { commit(null, it) }) { result ->
+                if (recipeId == null || recipe != null) commit(recipe, result)
             }
             return@MaterialTheme
         }

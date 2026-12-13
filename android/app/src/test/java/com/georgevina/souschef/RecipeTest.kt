@@ -14,6 +14,33 @@ import org.robolectric.annotation.Config
 class RecipeTest {
     private val context: Application get() = RuntimeEnvironment.getApplication()
 
+    @Test fun independentDraftRetainsAttributionAndPhotoButHasItsOwnHistoryAndIds() {
+        KitchenStore(context).use { db ->
+            val bytes = byteArrayOf(7, 8, 9)
+            val original = Recipe(title = "Scones", ingredients = listOf(Ingredient("Cream")),
+                steps = listOf(RecipeStep("Knead")), photo = db.photos.stage(bytes), lastCookedAt = 42,
+                communityAuthor = "Fixture", sourceURL = "https://example.org/scones", favorited = true)
+            db.saveRecipeEdit(null, original)
+            db.removeRecipe(original.id)
+            assertThrows(StalePlan::class.java) { db.saveRecipeEdit(original, original.copy(title = "Tea")) }
+            db.photos.retainDraft(original.photo)
+            db.photos.prune(db.items(), db.recipes())
+            val copy = original.independentCopy("  Sweet scones ")
+            assertNotEquals(original.id, copy.id)
+            assertNotEquals(original.ingredients.single().id, copy.ingredients.single().id)
+            assertNotEquals(original.steps.single().id, copy.steps.single().id)
+            assertEquals(original.communityAuthor, copy.communityAuthor)
+            assertEquals(original.sourceURL, copy.sourceURL)
+            assertNull(copy.lastCookedAt)
+            assertFalse(copy.favorited)
+            assertEquals("Sweet scones", copy.title)
+            db.saveRecipeEdit(null, copy)
+            db.photos.prune(db.items(), db.recipes(), now = System.currentTimeMillis() + 90_000_000)
+            assertArrayEquals(bytes, db.photos.read(requireNotNull(copy.photo)))
+            assertEquals(copy, db.recipes().single())
+        }
+    }
+
     @Test fun upgradingOriginalKitchenPreservesBothListsAndRecipeIdentityAcrossEdits() {
         context.openOrCreateDatabase("kitchen.db", 0, null).use { old ->
             old.execSQL("""CREATE TABLE food (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, quantity TEXT NOT NULL,

@@ -30,11 +30,11 @@ class RecipeEditorFlowTest {
     private val stock = listOf(Food(name = "Brown rice"), Food(name = "BROWN RICE"),
         Food(name = "Milk", shopping = true))
 
-    private fun start(scale: Float = 1f) {
+    private fun start(scale: Float = 1f, source: Recipe = recipe, items: List<Food> = stock) {
         ui.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
                 MaterialTheme(colorScheme = kitchenColors()) {
-                    RecipeEditor(recipe, KitchenState(items = stock), { closed = true }) { saved = it }
+                    RecipeEditor(source, KitchenState(items = items), { closed = true }) { saved = it }
                 }
             }
         }
@@ -87,6 +87,40 @@ class RecipeEditorFlowTest {
         val result = requireNotNull(saved)
         assertEquals(recipe.ingredients.reversed(), result.ingredients)
         assertEquals(recipe.steps.drop(1) + recipe.steps.first().copy(text = "Add lemon zest"), result.steps)
+    }
+
+    @Test fun searchLinksExistingStockOnlyAndPreservesCustomUnits() {
+        start(items = stock + List(150) { Food(name = "Jar $it") } + Food(name = "Café molido"))
+        ui.onNodeWithText("Pantry · Meyer lemon", substring = true).performScrollTo().performClick()
+        action("Choose unit")
+        ui.onNodeWithText("Weight").assertExists()
+        ui.onNodeWithText("°F").assertDoesNotExist()
+        ui.onNodeWithText("min").assertDoesNotExist()
+        ui.onNodeWithText("No unit").performClick()
+        field("Unit").performTextReplacement("small hand packed scoops")
+        field("Choose pantry item").performClick()
+        ui.onNodeWithText("Search pantry").performTextReplacement("Milk")
+        ui.onNodeWithText("No matching items").assertExists()
+        ui.onNodeWithText("Search pantry").performTextReplacement("caFE")
+        ui.onNodeWithText("Café molido").performClick()
+        ui.onNodeWithText("Done").performClick()
+        save()
+        assertEquals(ingredient.copy(mappingLabel = "Café molido", unit = "small hand packed scoops"),
+            requireNotNull(saved).ingredients.first())
+    }
+
+    @Test fun typedCountsRespectStepperLimitsAndPreserveExistingLargeRecipes() {
+        start(source = recipe.copy(servings = 60, totalTimeMinutes = 1600))
+        ui.onNodeWithText("Save").assertIsEnabled()
+        field("Servings").performTextReplacement("49")
+        ui.onNodeWithText("Save").assertIsNotEnabled()
+        field("Servings").performTextReplacement("48")
+        field("Minutes").performTextReplacement("1441")
+        ui.onNodeWithText("Save").assertIsNotEnabled()
+        field("Minutes").performTextReplacement("1600")
+        save()
+        assertEquals(48, requireNotNull(saved).servings)
+        assertEquals(1600, requireNotNull(saved).totalTimeMinutes)
     }
 
     @Test fun editingTheIngredientPreservesIDAndAllowsNoUnit() {

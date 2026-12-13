@@ -162,20 +162,23 @@ internal fun AmountAndUnit(
     }
     if (largeText()) {
         quantityField(Modifier.fillMaxWidth())
-        FoodUnit(unit, Modifier.fillMaxWidth(), name, allowNone, onUnit)
+        FoodUnit(unit, Modifier.fillMaxWidth(), name, allowNone, update = onUnit)
     } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         quantityField(Modifier.weight(1f))
-        FoodUnit(unit, Modifier.weight(1.2f), name, allowNone, onUnit)
+        FoodUnit(unit, Modifier.weight(1.2f), name, allowNone, update = onUnit)
     }
 }
 
 @Composable
-private fun FoodUnit(unit: String, modifier: Modifier, name: String, allowNone: Boolean, update: (String) -> Unit) {
+internal fun FoodUnit(unit: String, modifier: Modifier, name: String, allowNone: Boolean,
+                      maxLength: Int = 20, update: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
-    val selected = Units.find(unit)?.label ?: unit
+    val measure = Units.find(unit)
+    val standard = measure != null && Units.pickerGroups.any { measure in it.second }
+    val selected = if (standard) requireNotNull(measure).label else unit
     Box(modifier) {
-        OutlinedTextField(unit, { update(it.take(20)) }, Modifier.fillMaxWidth(),
+        OutlinedTextField(unit, { update(it.take(maxLength)) }, Modifier.fillMaxWidth(),
             label = { Text("Unit") }, singleLine = true, isError = !allowNone && unit.isBlank(),
             trailingIcon = {
                 IconButton({ focus.clearFocus(); menu = true }) {
@@ -188,7 +191,7 @@ private fun FoodUnit(unit: String, modifier: Modifier, name: String, allowNone: 
                     trailingIcon = { if (label == selected) Text("✓") })
             }
             if (allowNone) option("")
-            if (unit.isNotBlank() && Units.find(unit) == null) option(unit)
+            if (unit.isNotBlank() && !standard) option(unit)
             Units.pickerGroups.forEach { (title, measures) ->
                 Text(title, Modifier.padding(horizontal = 12.dp, vertical = 6.dp).semantics { heading() },
                     color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
