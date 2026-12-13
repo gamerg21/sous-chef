@@ -54,6 +54,35 @@ class ShoppingTest {
         assertEquals("Shopping list\n☐ 3 Lemons", ShoppingList(listOf(lemons)).share())
     }
 
+    @Test fun shoppingProjectionUsesTheCartOnceAndTreatsMissingQuantitiesAsOne() {
+        val planner = CookingPlanner(IngredientMatch(app.assets))
+        val milk = Food(name = "Milk", quantity = 100.toBigDecimal(), unit = "ml")
+        val cart = milk.copy(id = newId(), shopping = true, checked = true, unit = "l", quantity = "0.4".toBigDecimal())
+        val lemon = Food(name = "Lemon", shopping = true, unit = "", unspecified = true,
+            quantity = 7.toBigDecimal(), expires = java.time.LocalDate.now())
+        val items = listOf(milk, cart, lemon)
+        val one = Recipe(title = "Lemon wedges", ingredients = listOf(Ingredient("Lemon", 1.0, "each")))
+        val two = Recipe(title = "Lemonade", ingredients = listOf(Ingredient("Lemon", 2.0, "each")))
+        val check = Recipe(title = "Pie", ingredients = listOf(Ingredient("Lemon", 100.0, "g")))
+        val five = Recipe(title = "Cold milk", ingredients = listOf(Ingredient("Milk", 500.0, "ml")))
+        val six = Recipe(title = "More milk", ingredients = listOf(Ingredient("Milk", 600.0, "ml")))
+        val ready = Recipe(title = "Already ready", ingredients = listOf(Ingredient("Milk", 10.0, "ml")))
+        val recipes = listOf(one, two, five, six, ready, check, Recipe(title = "No ingredients"))
+        val state = KitchenState(items = items, recipes = recipes,
+            plans = recipes.associate { it.id to planner.plan(it.ingredients, items) })
+        val matches = state.unlockedByShopping { recipe, projected ->
+            assertEquals(3, projected.size)
+            assertTrue(projected.none { it.shopping || it.checked })
+            assertEquals(milk, projected.first())
+            assertNull(projected.last().expires)
+            planner.plan(recipe.ingredients, projected)
+        }
+        assertEquals(listOf(ShoppingUnlock(five, false), ShoppingUnlock(one, false), ShoppingUnlock(check, true)), matches)
+        assertTrue(state.items.last().unspecified)
+        assertEquals(7, state.items.last().quantity.toInt())
+        assertTrue(state.items[1].checked)
+    }
+
     @Test fun batchDeletionAndUndoRejectStaleChangesAtomically() {
         KitchenStore(app).use { db ->
             val pantry = Food(name = "Keep")

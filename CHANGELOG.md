@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Shopping now shares weekly meal calculations with Cook, counts unavailable planned recipes and flags quantities that need review. The trip panel adds full-width aisle controls and clears the filter when the layout narrows. Recipe projections include the cart and mark unresolved measurements. Added unit, Compose and offline Pixel tests for filtering, large text, grocery top-ups and SQLite persistence.
+
 - Two Android recipe backup tests now wait for the Files request after export preparation, covering the gap between finishing the write and opening the picker.
 
 - Android Shopping, Cook and Meal Plan now share Pantry’s partial and full swipe behavior. A short swipe reveals an action alongside the grocery quantity, recipe shortage or planned servings. Changing rows, scrolling or pressing Back dismisses it. Added Compose and isolated Pixel checks for canceled gestures, right-to-left layouts, selection, Undo, meal notes and repeat grocery additions.

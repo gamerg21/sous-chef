@@ -42,6 +42,24 @@ internal class PlanWeek(val start: LocalDate, val needs: WeekNeeds, val gap: Lis
 }
 
 @Composable
+internal fun rememberPlanWeek(start: LocalDate, state: KitchenState, kitchen: Kitchen): PlanWeek =
+    remember(start, state.selected, state.recipes, state.items, state.meals, state.placement) {
+        val needs = kitchen.week(start, state)
+        PlanWeek(start, needs, MealPlanner.gap(needs.missing, state.items, requireNotNull(state.placement)), state)
+    }
+
+@Composable
+internal fun WeekChecks(week: PlanWeek) {
+    val checks = week.needs.checks
+    if (checks.isEmpty()) return
+    var expanded by rememberSaveable(week.start.toString()) { mutableStateOf(false) }
+    TextButton({ expanded = !expanded }) {
+        Text(if (expanded) "Hide checks" else "Review amounts (${checks.size})")
+    }
+    if (expanded) checks.distinct().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+}
+
+@Composable
 internal fun PlanNavigation(week: PlanWeek, today: LocalDate, move: (LocalDate) -> Unit) {
     val current = MealPlanner.start(today)
     val title = when (week.start) {
@@ -118,13 +136,7 @@ internal fun WeekSummary(week: PlanWeek, grid: Boolean, busy: Boolean, shop: () 
             Text(summary, style = MaterialTheme.typography.bodyMedium)
             if (count > 0 && !grid) Text(needs.missing.take(4).joinToString(" · ") { it.copy(note = "").line() } +
                 if (count > 4) " …" else "")
-            if (needs.checks.isNotEmpty()) {
-                var expanded by rememberSaveable(week.start.toString()) { mutableStateOf(false) }
-                TextButton({ expanded = !expanded }) {
-                    Text(if (expanded) "Hide checks" else "Review amounts (${needs.checks.size})")
-                }
-                if (expanded) needs.checks.distinct().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-            }
+            WeekChecks(week)
             if (gap.remaining > 0) {
                 if (gap.covered > 0) Text("${gap.covered} already on your list")
                 Button(shop, enabled = !busy, modifier = if (grid) Modifier else Modifier.fillMaxWidth()) {

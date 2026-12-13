@@ -959,6 +959,23 @@ requires a provisioned site and live verification.
   a trip count and a shortcut above the list while there are purchases.
   Android formats fractions and counts in the list and shared text
   without changing stored quantities or units.
+- [Shopping insights on iOS](../ios/SousChef/Features/Shopping/ShoppingInsightsPane.swift)
+  and [Android](../android/app/src/main/java/com/georgevina/souschef/ShoppingInsights.kt)
+  show trip progress, filter open groceries by aisle and clear the filter
+  when two panes collapse to one. Both count uncooked meals and calculate
+  shortages from available recipes. Android flags missing recipes and
+  lets shoppers review units before relying on the weekly totals.
+  The recipe projection includes checked purchases and shows up to four
+  titles. Android marks recipes that still need a quantity check.
+- [Compose tests](../android/app/src/testDebug/java/com/georgevina/souschef/WeekPlannerLayoutTest.kt)
+  cover missing recipes, incompatible units and a 320 dp layout at double
+  text size. The [offline Pixel check](../android/app/src/androidTest/java/com/georgevina/souschef/ShoppingTripDeviceTest.kt)
+  kept checked milk visible under the Produce filter. Adding the week’s
+  groceries raised flour from 150 g to 250 g, kept its note, added two
+  eggs and raised the projected recipe count from one to two. Reopening
+  SQLite verified the edits. The Pixel test measured stacked totals at
+  double text size and simulated 820 dp width inside the app. Physical
+  folding, spoken TalkBack feedback and live shared edits remain unverified.
 - The [Pixel shopping trip](../android/app/src/androidTest/java/com/georgevina/souschef/ShoppingTripDeviceTest.kt)
   used a disposable offline kitchen. An eighth grocery invalidated the
   open **Clear list** prompt. A changed note and quantity invalidated

@@ -49,9 +49,16 @@ internal fun GlancePanes(layout: CookLayout, show: Boolean, close: () -> Unit,
         }
         CookLayout.Single -> {
             main()
-            if (show) Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Box(Modifier.safeDrawingPadding().padding(horizontal = 20.dp)) { insights() }
+            if (show) {
+                // A dialog has a separate Compose root. Keep the same text
+                // scale that selected this layout in the kitchen.
+                val density = LocalDensity.current
+                Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                    CompositionLocalProvider(LocalDensity provides density) {
+                        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                            Box(Modifier.safeDrawingPadding().padding(horizontal = 20.dp)) { insights() }
+                        }
+                    }
                 }
             }
         }

@@ -173,10 +173,7 @@ internal fun CookPlanner(state: KitchenState, now: java.time.LocalDateTime, days
     var managing by rememberSaveable { mutableStateOf<String?>(null) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
-    val week = remember(start, state.recipes, state.items, state.meals, state.placement) {
-        val needs = kitchen.week(start, state)
-        PlanWeek(start, needs, MealPlanner.gap(needs.missing, state.items, requireNotNull(state.placement)), state)
-    }
+    val week = rememberPlanWeek(start, state, kitchen)
     val recipes = week.recipes
     fun cancel() { adding = null; chosen = null; editing = null; managing = null }
     fun saved(day: LocalDate) { first = MealPlanner.start(day).toEpochDay(); cancel() }

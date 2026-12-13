@@ -7,6 +7,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import java.time.LocalDate
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
@@ -22,6 +24,148 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ShoppingTripDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun aisleFilteringAndWeekShoppingUpdateAllCardsAndRestoreFromDisk() {
+        val host = ui.activity
+        val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val models = ViewModelStore()
+        val milk = Food(name = "Milk", unit = "ml", quantity = 100.toBigDecimal())
+        val cart = milk.copy(id = newId(), quantity = 200.toBigDecimal(), shopping = true, checked = true)
+        val flour = Food(name = "Flour", quantity = 150.toBigDecimal(), unit = "g", shopping = true,
+            category = "Grains & Rice", note = "Whole grain")
+        val lemons = Food(name = "Lemons", shopping = true, category = "Produce", quantity = 2.toBigDecimal())
+        val pears = Food(name = "Pears", shopping = true, category = "Produce")
+        val pancakes = Recipe(title = "Lemon pancakes", ingredients = listOf(Ingredient("Milk", 300.0, "ml"),
+            Ingredient("Flour", 250.0, "g"), Ingredient("Eggs", 2.0, "each"), Ingredient("Lemons", 1.0, "each")))
+        val fruit = Recipe(title = "Fresh pear salad", ingredients = listOf(Ingredient("Pears", 120.0, "g")))
+        val meal = PlannedMeal(pancakes.id, LocalDate.now())
+        FixtureApplication(host.application, source).use { app ->
+            KitchenStore(app, source).use { db ->
+                listOf(milk, cart, flour, lemons, pears).forEach(db::save)
+                db.saveRecipe(pancakes)
+                db.saveRecipe(fruit)
+                db.saveMeal(meal)
+            }
+            val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            var visible by mutableStateOf(true)
+            var wide by mutableStateOf(false)
+            var large by mutableStateOf(false)
+            fun ready() = ui.waitUntil(10_000) {
+                ui.waitForIdle()
+                val current = kitchen.state.value
+                !current.busy && !current.error && current.selected == source.database && current.placement != null
+            }
+            fun sheet() {
+                ui.onNodeWithContentDescription("Shopping actions").performClick()
+                ui.onNodeWithText("At a glance").performScrollTo().performClick()
+                ui.onNode(isDialog()).assertIsDisplayed()
+            }
+            fun capture(name: String) {
+                if (InstrumentationRegistry.getArguments().getString("captureShopping") != "true") return
+                val root = if (wide) ui.onRoot() else ui.onNode(isDialog())
+                val image = root.captureToImage().asAndroidBitmap()
+                File(host.cacheDir, "shopping-fixture-$name.png").outputStream().use {
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            }
+            fun waitForTitle(title: String) = ui.waitUntil(10_000) {
+                ui.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty()
+            }
+            val produce = ui.onNodeWithContentDescription("Produce, 2 items")
+            try {
+                ui.setContent {
+                    val base = LocalDensity.current
+                    val density = when {
+                        wide -> Density(LocalWindowInfo.current.containerSize.width / 820f)
+                        large -> Density(base.density, 2f)
+                        else -> base
+                    }
+                    CompositionLocalProvider(LocalContext provides context, LocalDensity provides density) {
+                        if (visible) SousChef(kitchen)
+                    }
+                }
+                ready()
+                ui.runOnIdle { kitchen.navigate(KitchenRequest(KitchenLink.Shopping, kitchen = source.database)) }
+                waitForTitle(lemons.name)
+                sheet()
+                waitForTitle(fruit.title)
+                ui.onNodeWithText("of 4 in the cart").assertTextContains("1")
+                ui.onNodeWithText("more recipe to cook").assertTextContains("1")
+                ui.onNodeWithText(fruit.title).assertTextContains("Check amounts")
+                ui.onNodeWithText(pancakes.title).assertDoesNotExist()
+                capture("trip")
+                produce.assertIsNotSelected().performTouchInput { click() }
+                ui.onNodeWithText("Showing Produce").assertIsDisplayed()
+                ui.onNodeWithText(flour.name).assertDoesNotExist()
+                ui.onNodeWithContentDescription("Bought Milk").assertIsOn()
+                sheet()
+                produce.assertIsSelected()
+                ui.onNodeWithTag("aislesShowAll").performClick()
+                ui.onNodeWithText(flour.name).assertIsDisplayed()
+                ui.runOnIdle { wide = true }
+                produce.performScrollTo().performClick()
+                ui.onNodeWithText("Showing Produce").assertIsDisplayed()
+                capture("aisle")
+                ui.runOnIdle { wide = false }
+                waitForTitle(flour.name)
+                ui.onNodeWithText("Showing Produce").assertDoesNotExist()
+                sheet()
+                ui.onNodeWithText("Add 2 missing for the week").performScrollTo().performClick()
+                ready()
+                waitForTitle(pancakes.title)
+                ui.onNodeWithText("more recipes to cook").assertTextContains("2")
+                ui.onNodeWithText("of 5 in the cart").assertTextContains("1")
+                ui.onNodeWithText("item for them").assertTextContains("1")
+                ui.onNodeWithText("Everything for the week is on your list.").assertExists()
+                ui.onNodeWithText(pancakes.title).performScrollTo().assertIsDisplayed()
+                capture("unlocked")
+                val cartLabel = ui.onNodeWithText("of 5 in the cart")
+                val ring = ui.onNodeWithTag("tripRing", useUnmergedTree = true)
+                val before = cartLabel.getUnclippedBoundsInRoot()
+                assertTrue(before.left >= ring.getUnclippedBoundsInRoot().right)
+                ui.runOnIdle { large = true }
+                ring.performScrollTo().assertIsDisplayed()
+                val after = cartLabel.assertIsDisplayed().getUnclippedBoundsInRoot()
+                assertTrue("The tally should move below the cart", after.top >= ring.getUnclippedBoundsInRoot().bottom)
+                assertTrue("The dialog must honor the new text size", after.bottom - after.top > before.bottom - before.top)
+                capture("trip-large")
+                val planItems = ui.onNodeWithText("item for them").performScrollTo().assertIsDisplayed()
+                val toCook = ui.onNodeWithText("meal to cook").assertIsDisplayed()
+                assertTrue(planItems.getUnclippedBoundsInRoot().top >= toCook.getUnclippedBoundsInRoot().bottom)
+                ui.onNodeWithText(pancakes.title).performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText(fruit.title).assertIsDisplayed().assertTextContains("Check amounts")
+                capture("week-large")
+                val grains = ui.onNodeWithContentDescription("Grains & Rice, 1 item")
+                grains.performScrollTo().performTouchInput { click() }
+                ui.onNodeWithText("Showing Grains & Rice").assertIsDisplayed()
+                ui.onNodeWithContentDescription("Bought Flour").performScrollTo().assertIsDisplayed()
+                ui.onNodeWithTag("listShowAll").assertIsDisplayed().performClick()
+                ui.onNodeWithText("Showing Grains & Rice").assertDoesNotExist()
+            } finally {
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+            KitchenStore(app, source).use { db ->
+                val items = db.items()
+                assertEquals(6, items.size)
+                assertEquals(milk, items.single { !it.shopping })
+                assertEquals(cart, items.single { it.checked })
+                assertTrue(lemons in items && pears in items)
+                val updated = items.single { it.id == flour.id }
+                assertEquals("250 g", updated.amount)
+                assertEquals(flour.note, updated.note)
+                val eggs = items.single { it.source == "meal-plan" }
+                assertEquals("Eggs", eggs.name)
+                assertEquals(2, eggs.quantity.toInt())
+                assertEquals(meal, db.meals().single())
+                assertTrue(CloudSync(db, Placement(app.assets)).pending() > 0)
+            }
+        }
+        assertFalse(host.getDatabasePath(source.database).exists())
+    }
 
     @Test fun reviewUsesTheOriginalListAndPutAwayMovesOnlyTheCart() {
         val host = ui.activity

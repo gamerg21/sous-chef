@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import java.time.LocalDate
 import org.junit.Assert.*
@@ -64,6 +65,72 @@ class WeekPlannerLayoutTest {
         choose(dish.title)
         ready()
         assertEquals(MealSlot.Lunch, kitchen.state.value.meals.single().slot)
+    }
+
+    @Test fun shoppingReviewsIncompatibleUnitsBeforeClaimingCoverage() {
+        val app = ui.activity.application
+        KitchenStore(app).use {
+            it.saveRecipe(dish)
+            it.saveMeal(PlannedMeal(dish.id, day))
+            it.save(Food(name = "Milk", quantity = 1.toBigDecimal(), unit = "each"))
+        }
+        kitchen = ui.runOnIdle {
+            ViewModelProvider(ui.activity, ViewModelProvider.AndroidViewModelFactory(app))[Kitchen::class.java]
+        }
+        ready()
+        ui.setContent {
+            val state by kitchen.state.collectAsState()
+            MaterialTheme(colorScheme = kitchenColors()) {
+                ShoppingInsights(ShoppingList(state.items), state, kitchen, day, null, CookLayout.Single, false, {}, {})
+            }
+        }
+        ui.onNodeWithText("Review amounts (1)").performScrollTo().performClick()
+        ui.onNodeWithText("Milk · Check 300 ml against the pantry units manually.").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Add 1 missing for the week").performScrollTo().performClick()
+        ready()
+        ui.onNodeWithText("Everything for the week is on your list.").assertDoesNotExist()
+        ui.onNodeWithText("Your list covers the week.").assertDoesNotExist()
+        ui.onNodeWithText("Hide checks").performScrollTo().performClick()
+        assertEquals("Flour", kitchen.state.value.items.single { it.shopping }.name)
+    }
+
+    @Test fun shoppingCountsUnresolvedMealsAndStacksTripAndWeekAtDoubleText() {
+        val app = ui.activity.application
+        KitchenStore(app).use {
+            it.saveRecipe(dish)
+            it.saveMeal(PlannedMeal(dish.id, day))
+            it.saveMeal(PlannedMeal(newId(), day.plusDays(6)))
+            it.saveMeal(PlannedMeal(dish.id, day, cookedAt = 1L))
+            it.saveMeal(PlannedMeal(dish.id, day.plusWeeks(1)))
+            it.save(Food(name = "Milk", unit = "ml", quantity = 300.toBigDecimal(), shopping = true, checked = true))
+            it.save(Food(name = "Flour", unit = "g", quantity = 100.toBigDecimal(), shopping = true,
+                source = "meal-plan", category = "Grains & Rice"))
+        }
+        kitchen = ui.runOnIdle {
+            ViewModelProvider(ui.activity, ViewModelProvider.AndroidViewModelFactory(app))[Kitchen::class.java]
+        }
+        ready()
+        ui.setContent {
+            val state by kitchen.state.collectAsState()
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                MaterialTheme(colorScheme = kitchenColors()) {
+                    ShoppingInsights(ShoppingList(state.items), state, kitchen, day, null, CookLayout.Single, false, {}, {})
+                }
+            }
+        }
+        val warning = "Some planned recipes are unavailable. Check the plan before shopping."
+        ui.onNodeWithText(warning).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Everything for the week is on your list.").assertDoesNotExist()
+        val meals = ui.onNodeWithText("meals to cook").assertTextContains("2")
+        val needed = ui.onNodeWithText("item for them").assertTextContains("1")
+        assertTrue(needed.getUnclippedBoundsInRoot().top >= meals.getUnclippedBoundsInRoot().bottom)
+        val trip = ui.onNodeWithText("of 2 in the cart").assertTextContains("1")
+        trip.performScrollTo().assertIsDisplayed()
+        val ring = ui.onNodeWithTag("tripRing", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(trip.getUnclippedBoundsInRoot().top >= ring.bottom)
+        ui.onNodeWithContentDescription("Grains & Rice, 1 item").performScrollTo().assertHeightIsAtLeast(48.dp)
+        ui.waitUntil(10_000) { ui.onAllNodesWithText(dish.title).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText(dish.title).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun doubleTextEditorKeepsAllFourMealSlotsAndNotesReachable() {

@@ -31,6 +31,26 @@ internal class ShoppingList(items: List<Food>) {
     fun share() = (listOf("Shopping list") + open.map { "☐ " + (it.shoppingAmount + " " + it.name).trim() }).joinToString("\n")
 }
 
+internal data class ShoppingUnlock(val recipe: Recipe, val checkAmounts: Boolean)
+
+// Project all groceries, including the cart, into stock without changing
+// the real kitchen. As on iOS, an absent quantity stands for one unit.
+internal fun KitchenState.unlockedByShopping(preview: (Recipe, List<Food>) -> CookingPlan): List<ShoppingUnlock> {
+    if (items.none { it.shopping }) return emptyList()
+    val bought = items.map { food ->
+        if (!food.shopping) food else food.copy(shopping = false, checked = false, expires = null,
+            quantity = if (food.unspecified) BigDecimal.ONE else food.quantity,
+            unit = food.unit.ifBlank { "each" }, unspecified = false)
+    }
+    return recipes.mapNotNull { recipe ->
+        if (recipe.ingredients.isEmpty() || plans[recipe.id]?.missing.isNullOrEmpty()) return@mapNotNull null
+        // iOS includes a recipe once all foods are present. An incompatible
+        // unit may still need a manual check before cooking.
+        val result = preview(recipe, bought)
+        if (result.missing.isEmpty()) ShoppingUnlock(recipe, result.checks.isNotEmpty()) else null
+    }.sortedBy { it.recipe.title }
+}
+
 // Compare the confirmed rows again inside the write. Never clear a purchase
 // that another edit changed, or overwrite a record on undo.
 internal fun KitchenStore.changeGroceries(rows: List<Food>, restore: Boolean) {

@@ -458,6 +458,14 @@ Uninstalling deletes the local kitchen.
 - **At a glance** shows trip progress, aisle filters, missing purchases
   for this week and recipes the list helps you cook. Open it from the
   Shopping menu on a phone. Wide screens show it alongside the list.
+  Tap a row under **By aisle** to filter the unchecked groceries.
+  Your cart stays visible. Tap the aisle again or choose **Show all**
+  to clear the filter. Returning from two panes to one also clears it.
+- **This week’s meals** includes uncooked meals even if a recipe is
+  unavailable. You can still add missing groceries for the other meals.
+  Open **Review amounts** to see which quantities need checking.
+  Under **This list unlocks**, **Check amounts** means a recipe may
+  still need a measurement, such as the weight of fruit bought by count.
 - Add purchases with quantities and storage locations. Check off the ones
   you bought, then tap **Put away** above the list, use the action at the
   bottom of the cart or choose **Shopping actions → Put purchases away**.
@@ -1479,7 +1487,14 @@ adb shell am instrument -w -e class com.georgevina.souschef.ShoppingTripDeviceTe
   com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-The test uses seven sample groceries in a disposable offline kitchen.
+Both tests use disposable offline kitchens. The first filters by aisle,
+switches to a simulated 820 dp layout and back, adds missing groceries
+for a planned meal and checks the trip and recipe totals. It measures
+the layout at double text size and reopens SQLite to verify the grocery
+edits and pending changes. Its capture names are `trip`, `aisle`,
+`unlocked`, `trip-large` and `week-large`.
+
+The second test uses seven sample groceries.
 It cancels a drag, dismisses **Delete** with Back, deletes and restores
 one row and checks that a swipe during selection leaves the row alone.
 It simulates a second shopper adding an item and editing a checked item

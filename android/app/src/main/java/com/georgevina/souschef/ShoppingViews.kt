@@ -124,6 +124,13 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
     }
     val layout = glanceLayout()
     val split = layout != CookLayout.Single
+    // Folding away the companion pane must not hide groceries. A filter
+    // chosen in the phone sheet still survives a phone-only rotation.
+    var wasSplit by rememberSaveable { mutableStateOf(split) }
+    LaunchedEffect(split) {
+        if (wasSplit && !split) aisle = null
+        wasSplit = split
+    }
     GlancePanes(layout, insights, { insights = false }, insights = {
         ShoppingInsights(list, state, kitchen, today, aisle, layout, selecting, { insights = false }) {
             aisle = if (it == aisle) null else it
@@ -202,9 +209,15 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
                     }
                 }
             }
-            if (aisle != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Showing $aisle", Modifier.weight(1f))
-                TextButton({ aisle = null }) { Text("Show all") }
+            aisle?.let { name ->
+                TrailingDetailRow(minimumLeadingWidth = 144.dp, leading = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(painterResource(remember(name) { categorySymbol(name) }), null, Modifier.size(20.dp), tint = colors.primary)
+                        Text("Showing $name", style = MaterialTheme.typography.titleSmall)
+                    }
+                }, trailing = {
+                    TextButton({ aisle = null }, Modifier.testTag("listShowAll")) { Text("Show all") }
+                })
             }
             val titles = remember(state.recipes) { state.recipes.associate { it.id to it.title } }
             LazyColumn(Modifier.weight(1f).testTag("shoppingList"), state = scroll, contentPadding = PaddingValues(bottom = 10.dp)) {
