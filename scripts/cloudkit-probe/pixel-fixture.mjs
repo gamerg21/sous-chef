@@ -80,6 +80,11 @@ export async function pixelSessions(port, transfer) {
       "checkout-review",
       "checkout-race",
       "checkout-keep",
+      "amount-switch",
+      "amount-review",
+      "amount-recheck",
+      "amount-confirm",
+      "amount-readback",
     ]) {
       const {
         value: [socket],
@@ -95,7 +100,16 @@ export async function pixelSessions(port, transfer) {
       }
       const checkout = phase.startsWith("checkout-");
       const race = phase === "checkout-race";
-      const reviewing = race || phase === "checkout-review";
+      const amountReview = phase === "amount-review" || phase === "amount-recheck";
+      const reviewing = race || phase === "checkout-review" || amountReview;
+      if (amountReview) {
+        const stock = rows.get(rice.recordName);
+        assert.equal(stock.fields.quantity.value, phase === "amount-review" ? 275 : 225);
+        stock.recordChangeTag = phase;
+        stock.fields.quantity = quantity(phase === "amount-review" ? 225 : 175);
+        stock.fields.notes = text("Owner restocked");
+      }
+      if (phase === "amount-readback") assert.equal(rows.get(rice.recordName).fields.quantity.value, 250);
       if (phase === "checkout-review") {
         const request = rows.get(oats.recordName);
         request.recordChangeTag = "three";
@@ -103,7 +117,8 @@ export async function pixelSessions(port, transfer) {
         request.fields.unit = text("box");
         request.fields.checked.value = 0;
       }
-      const stockOnly = phase === "receipt-switch" || phase === "confirm";
+      const stockWrites = { "receipt-switch": 325, confirm: 300, "amount-switch": 275, "amount-confirm": 250 };
+      const stockOnly = Object.hasOwn(stockWrites, phase);
       const writing = interrupted || phase === "recover" || stockOnly || race || phase === "checkout-keep";
       let pages = 0,
         writes = 0,
@@ -116,7 +131,7 @@ export async function pixelSessions(port, transfer) {
             relay(page, origin, socket, phase === "join", interrupted || changed || reviewing),
           switched: () =>
             (phase === "page-switch" && pages > 0) ||
-            (phase === "receipt-switch" && writes > 0) ||
+            (stockOnly && changed && writes > 0) ||
             (phase === "photo-switch" && downloads > 0),
           photo: () => {
             downloads++;
@@ -184,15 +199,17 @@ export async function pixelSessions(port, transfer) {
               return { records: [saved] };
             }
             if (stockOnly) {
-              // The first write succeeds immediately before the caller changes.
-              // Only the next 25 g deduction belongs in the subsequent update.
+              // Both account switches follow a successful write. The first
+              // sequence recovers automatically. The second needs review.
               assert.equal(body.operations.length, 1);
               const [{ operationType, record }] = body.operations;
               const before = rows.get(rice.recordName);
               assert.equal(operationType, "update");
               assert.equal(record.recordName, rice.recordName);
               assert.equal(record.recordChangeTag, before.recordChangeTag);
-              assert.equal(record.fields.quantity.value, phase === "receipt-switch" ? 325 : 300);
+              assert.equal(record.fields.quantity.value, stockWrites[phase]);
+              assert.equal(record.attemptedAmount, undefined);
+              assert.equal(record.fields.attemptedAmount, undefined);
               assert.equal(record.fields.notes, undefined);
               const saved = {
                 ...record,

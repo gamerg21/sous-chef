@@ -123,11 +123,6 @@ internal fun SyncChanges(kitchen: Kitchen, state: KitchenState, server: Boolean)
 @Composable
 private fun AmountDecision(review: AmountReview, count: Int, confirm: (Boolean) -> Unit) {
     val row = review.mine
-    fun amount(food: Food) = when {
-        !food.unspecified -> food.amount
-        food.unit.isBlank() -> "No amount"
-        else -> "No quantity (${food.unit})"
-    }
     val theirs = review.theirs
     var choice by remember { mutableStateOf<Boolean?>(null) }
     Card(Modifier.fillMaxWidth()) {
@@ -135,9 +130,12 @@ private fun AmountDecision(review: AmountReview, count: Int, confirm: (Boolean) 
             Text(if (count == 1) "Review amount" else "Review amounts ($count)", style = MaterialTheme.typography.titleMedium)
             Text(if (row.shopping) "Shopping · ${row.name}" else "${row.place.name} · ${row.name}",
                 style = MaterialTheme.typography.titleSmall)
-            Text("Two devices edited this amount. Choose one amount to keep. Other edits stay in place.")
-            Text("This device · ${amount(row)}")
-            Text("Household · ${amount(theirs)}")
+            if (review.attempted != null) {
+                Text("The last upload wasn’t confirmed. Check the amount you have before choosing. Other edits stay in place.")
+                Text("Last upload · ${review.attempted}")
+            } else Text("Two devices edited this amount. Choose one amount to keep. Other edits stay in place.")
+            Text("This device · ${row.reviewAmount()}")
+            Text("Household · ${theirs.reviewAmount()}")
             Button({ choice = false }, Modifier.fillMaxWidth()) { Text("Use household amount") }
             OutlinedButton({ choice = true }, Modifier.fillMaxWidth()) { Text("Use my amount") }
         }
@@ -146,8 +144,8 @@ private fun AmountDecision(review: AmountReview, count: Int, confirm: (Boolean) 
         AlertDialog(onDismissRequest = { choice = null },
             title = { Text(if (mine) "Use your amount?" else "Use household amount?") },
             text = {
-                Text(if (mine) "The next sync will send ${amount(row)} for ${row.name} to the household."
-                    else "Replace this device’s amount for ${row.name} with ${amount(theirs)}.",
+                Text(if (mine) "The next sync will send ${row.reviewAmount()} for ${row.name} to the household."
+                    else "Replace this device’s amount for ${row.name} with ${theirs.reviewAmount()}.",
                     Modifier.verticalScroll(rememberScrollState()))
             },
             confirmButton = {

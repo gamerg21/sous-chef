@@ -573,6 +573,189 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun interruptedAmountsReopenForReviewAndDoNotCombineUncertainDeductions() {
+        remote.set(CloudRecords.food(food))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.writableDatabase.execSQL("UPDATE cloud_status SET confirmed=45")
+            db.save(food.copy(quantity = 8.toBigDecimal()))
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            db.save(food.copy(quantity = 6.toBigDecimal(), note = "Opened"))
+        }
+        remote.interrupted = false
+        remote.set(CloudRecords.food(food.copy(quantity = 7.toBigDecimal(), brand = "Farmhouse")))
+        val first = KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertThrows(AmountConflict::class.java) { sync.sync(remote) }
+            assertFalse(sync.awaitingReceipt())
+            assertEquals(45L, sync.lastConfirmed())
+            assertEquals(1, remote.requests)
+            db.amountReviews().single().also {
+                assertEquals("6 L", it.mine.amount)
+                assertEquals("8 L", it.attempted)
+                assertEquals("7 L", it.theirs.amount)
+                assertEquals("Opened", it.mine.note)
+                assertEquals("Farmhouse", it.mine.brand)
+            }
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(first, db.syncOverview(placement)!!.amounts.single())
+            db.resolveAmount(first, true)
+            remote.set(CloudRecords.food(food.copy(quantity = 5.toBigDecimal(), place = Place.Freezer)))
+            assertThrows(AmountConflict::class.java) { sync.sync(remote) }
+            assertEquals(1, remote.requests)
+            val current = db.amountReviews().single()
+            assertEquals("5 L", current.theirs.amount)
+            assertEquals("6 L", current.mine.amount)
+            assertThrows(android.database.SQLException::class.java) { db.resolveAmount(first, true) }
+            db.resolveAmount(current, false)
+            assertEquals(1, sync.sync(remote))
+            assertEquals(0, sync.sync(remote))
+            assertEquals(2, remote.requests)
+            assertEquals(food.copy(quantity = 5.toBigDecimal(), place = Place.Freezer, note = "Opened"),
+                CloudRecords.toFood(remote.rows.getValue(food.id)))
+        }
+    }
+
+    @Test fun interruptedAmountChoiceAfterLocalRevertAndNewRemoteTagIsAbsolute() {
+        remote.set(CloudRecords.food(food))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.save(food.copy(quantity = 8.toBigDecimal()))
+            val offline = object : CloudGateway by remote {
+                override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> =
+                    throw IOException("Lost connection")
+            }
+            assertThrows(IOException::class.java) { sync.sync(offline) }
+            db.save(food)
+            assertEquals(0, sync.pending())
+            remote.set(CloudRecords.food(food.copy(quantity = 7.toBigDecimal())))
+            assertThrows(AmountConflict::class.java) { sync.sync(remote) }
+            val review = db.amountReviews().single()
+            assertEquals("10 L", review.mine.amount)
+            assertEquals("7 L", review.theirs.amount)
+            db.resolveAmount(review, true)
+            assertEquals(1, sync.sync(remote))
+            assertEquals(0, sync.sync(remote))
+            assertEquals(1, remote.requests)
+            assertEquals("10 L", CloudRecords.toFood(remote.rows.getValue(food.id)).amount)
+        }
+    }
+
+    @Test fun interruptedGroceryResumesDuplicateCleanupAfterChoosingTheReopenedHouseholdRequest() {
+        val earlier = Food(name = "Tea", shopping = true, unit = "box", createdAt = 1)
+        val later = earlier.copy(id = newId(), checked = true, createdAt = 2)
+        remote.set(CloudRecords.food(earlier))
+        remote.set(CloudRecords.food(later))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.save(later.copy(quantity = 2.toBigDecimal()))
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            remote.interrupted = false
+            remote.set(CloudRecords.food(later.copy(checked = false, quantity = 3.toBigDecimal())))
+            assertThrows(AmountConflict::class.java) { sync.sync(remote) }
+            assertEquals(2, db.items().size)
+            db.resolveAmount(db.amountReviews().single(), false)
+            sync.sync(remote)
+            assertEquals(earlier.copy(quantity = 3.toBigDecimal()), db.items().single())
+            assertEquals(setOf(earlier.id), remote.rows.keys)
+            assertEquals(0, sync.sync(remote))
+        }
+    }
+
+    @Test fun interruptedMixedPageKeepsItsWholeJournalAndNeverCreatesPartialReviews() {
+        val tea = Food(name = "Tea", shopping = true, unit = "box")
+        remote.set(CloudRecords.food(food))
+        remote.set(CloudRecords.food(tea))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            val base = db.readableDatabase.cloudBaseline()
+            db.save(food.copy(quantity = 8.toBigDecimal()))
+            db.save(tea.copy(note = "Decaf"))
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            remote.set(CloudRecords.food(food.copy(quantity = 7.toBigDecimal())))
+            remote.set(CloudRecords.food(tea.copy(note = "Green")))
+            assertEquals("UNCONFIRMED_WRITE", assertThrows(CloudFailure::class.java) { sync.sync(remote) }.code)
+            assertTrue(sync.awaitingReceipt())
+            assertEquals(2, db.readableDatabase.rawQuery("SELECT * FROM cloud_attempt", null).use { it.count })
+            assertEquals(base, db.readableDatabase.cloudBaseline())
+            assertTrue(db.readableDatabase.amountMarkers().isEmpty())
+            assertEquals("8 L", db.items().single { !it.shopping }.amount)
+            assertEquals(1, remote.requests)
+        }
+    }
+
+    @Test fun interruptedGroceryAndPantryAmountsSurviveRefreshAndResolveIndependently() {
+        val tea = Food(name = "Tea", shopping = true, unit = "box")
+        remote.set(CloudRecords.food(food))
+        remote.set(CloudRecords.food(tea))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.save(food.copy(quantity = 8.toBigDecimal()))
+            db.save(tea.copy(unspecified = true))
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            remote.interrupted = false
+            remote.set(CloudRecords.food(food.copy(quantity = 7.toBigDecimal())))
+            remote.set(CloudRecords.food(tea.copy(quantity = 3.toBigDecimal(), checked = true)))
+            assertThrows(AmountConflict::class.java) { sync.sync(remote) }
+            val reviews = db.amountReviews()
+            assertEquals(2, reviews.size)
+            val first = reviews.single { it.mine.shopping }
+            assertEquals("No quantity (box)", first.attempted)
+            assertTrue(first.mine.checked)
+            db.resolveAmount(reviews.single { !it.mine.shopping }, false)
+            assertNull(db.readableDatabase.attemptedAmount(food.id))
+            remote.set(CloudRecords.food(tea.copy(quantity = 4.toBigDecimal(), note = "New", checked = true)))
+            assertThrows(AmountConflict::class.java) { sync.sync(remote) }
+            assertThrows(android.database.SQLException::class.java) { db.resolveAmount(first, false) }
+            assertEquals(1, remote.requests)
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            val latest = db.amountReviews().single()
+            assertEquals("No quantity (box)", latest.attempted)
+            assertEquals("4 box", latest.theirs.amount)
+            db.resolveAmount(latest, true)
+            assertEquals(1, sync.sync(remote))
+            assertEquals(0, sync.sync(remote))
+            assertNull(db.readableDatabase.attemptedAmount(tea.id))
+            assertTrue(db.readableDatabase.chosenAmounts().isEmpty())
+            assertEquals(2, remote.requests)
+            assertEquals(tea.copy(unspecified = true, checked = true, note = "New"), CloudRecords.toFood(remote.rows.getValue(tea.id)))
+            assertEquals("7 L", db.items().single { !it.shopping }.amount)
+        }
+    }
+
+    @Test fun changedIdentityOrMissingItemCannotTurnALostReplyIntoAnAmountChoice() {
+        remote.set(CloudRecords.food(food))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.save(food.copy(quantity = 8.toBigDecimal()))
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            val updated = food.copy(quantity = 7.toBigDecimal())
+            for (other in listOf(updated.copy(name = "Other"), updated.copy(createdAt = food.createdAt + 1), null)) {
+                if (other == null) remote.rows.clear() else remote.set(CloudRecords.food(other))
+                assertEquals("UNCONFIRMED_WRITE", assertThrows(CloudFailure::class.java) { sync.sync(remote) }.code)
+                assertTrue(sync.awaitingReceipt())
+                assertTrue(db.amountReviews().isEmpty())
+                assertEquals("8 L", db.items().single().amount)
+            }
+            assertEquals(1, remote.requests)
+        }
+    }
+
     @Test fun mergeOfflineStockDeltaOnceOverAnIndependentEditAndLostReply() {
         remote.set(CloudRecords.food(food))
         KitchenStore(app, key).use { db ->

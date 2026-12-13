@@ -574,7 +574,23 @@ depends on [atomic zone writes](https://developer.apple.com/library/archive/docu
 and [record change tags](https://developer.apple.com/documentation/cloudkit/ckrecord/recordchangetag).
 When another row changed, a missing creation, an unchanged guard or
 matching content under a newer tag cannot establish rejection. If the
-result is still uncertain, keep the journal and pause the upload.
+result is still uncertain, keep the journal and pause the upload unless
+the entire page qualifies for amount review.
+
+For that exception, every operation must change only quantity or unit on
+an existing food with a new household tag. The original tag must match
+the submitted tag. Check the ID, type, creation time and name against
+the saved, sent, local and household versions. A missing row, mixed edit
+or duplicate cleanup leaves the entire journal intact.
+
+For an eligible page, merge independent fields and preserve both current
+measurements. Save the formatted last upload as local `attemptedAmount`
+metadata in the baseline for each difference. Replace the page journal
+with those reviews in one SQLite transaction. Once decided, clear that
+metadata. A `chosen:` entry protects a local choice until sync. If the
+household measurement changes again, compare the two amounts again
+before sending anything, even when the units match. This avoids applying
+a deduction twice.
 
 On a shopping update the app combines duplicate open rows using the same
 name, unit, oldest identity, largest quantity and first filled metadata
@@ -915,7 +931,7 @@ attached to the browser host, run this from the repository root in Bash.
 )
 ```
 
-Check both the Android result and all twelve browser phases.
+Check both the Android result and all 17 browser phases.
 
 1. **Join** reads two pages. Offline, the Pixel uses 100 g of 500 g of
    rice, checks off oats and saves a recipe with a generated JPEG.
@@ -945,6 +961,16 @@ Check both the Android result and all twelve browser phases.
     both pages again and pauses for a second decision.
 12. **Checkout keep** retains the four-box request and uploads only the
     single pantry item. These three sessions reuse the cached JPEG.
+13. **Amount switch** changes accounts after accepting 275 g of rice.
+    Offline, the Pixel reduces the amount to 250 g.
+14. **Amount review** restores the original account. The owner now has
+    225 g and a new note. The Pixel shows all three values and keeps
+    250 g pending without sending a write.
+15. **Amount recheck** changes the household stock to 175 g. The Pixel
+    requests a second decision before it can send 250 g.
+16. **Amount confirm** sends exactly 250 g with the owner’s note. Local
+    review metadata stays on the phone.
+17. **Amount readback** confirms 250 g without another upload.
 
 The iOS reference points are [invitation links](../ios/SousChef/Cloud/HouseholdInvites.swift),
 [zone sharing](../ios/SousChef/Cloud/HouseholdSharing.swift) and

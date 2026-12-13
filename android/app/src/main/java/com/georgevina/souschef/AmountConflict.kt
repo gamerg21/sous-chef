@@ -3,9 +3,10 @@ package com.georgevina.souschef
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import androidx.core.database.sqlite.transaction
+import org.json.JSONObject
 
 internal const val AMOUNT_NOTICE =
-    "Two devices changed the same amount. Review amounts in Sync and Storage before syncing again."
+    "Review amounts in Sync and Storage before syncing again."
 
 internal class AmountConflict : CloudFailure("AMOUNT_CONFLICT")
 
@@ -26,7 +27,26 @@ internal fun SQLiteDatabase.markAmount(id: String) {
     execSQL("INSERT INTO sync_groups(action,record) VALUES (?,?)", arrayOf("amount:$id", id))
 }
 
-internal data class AmountReview(val scope: String, val mine: Food, val household: CloudRecord) {
+// A confirmed choice is absolute. Recheck it against the next snapshot
+// before sending, even if the household kept the same unit.
+internal fun SQLiteDatabase.chosenAmounts(): Set<String> =
+    rawQuery("SELECT record FROM sync_groups WHERE action LIKE 'chosen:%'", null).use { rows ->
+        buildSet { while (rows.moveToNext()) add(rows.getString(0)) }
+    }
+
+internal fun SQLiteDatabase.attemptedAmount(id: String): String? =
+    rawQuery("SELECT fields FROM cloud_base WHERE id=?", arrayOf(id)).use { rows ->
+        if (rows.moveToFirst()) JSONObject(rows.getString(0)).opt("attemptedAmount") as? String else null
+    }
+
+internal fun Food.reviewAmount() = when {
+    !unspecified -> amount
+    unit.isBlank() -> "No amount"
+    else -> "No quantity ($unit)"
+}
+
+internal data class AmountReview(val scope: String, val mine: Food, val household: CloudRecord,
+                                 val attempted: String? = null) {
     val theirs get() = CloudRecords.toFood(household)
 }
 
@@ -39,8 +59,8 @@ internal fun KitchenStore.amountReviews(): List<AmountReview> {
     return items().filter { it.id in ids }.mapNotNull { food ->
         val original = baseline[food.id] ?: return@mapNotNull null
         val local = CloudRecords.food(food)
-        if (original.type == local.type && !local.sameAmount(original)) AmountReview(scopeId, food, original)
-        else null
+        if (original.type != local.type || local.sameAmount(original)) return@mapNotNull null
+        AmountReview(scopeId, food, original, if (household == null) null else readableDatabase.attemptedAmount(food.id))
     }
 }
 
@@ -54,6 +74,16 @@ internal fun KitchenStore.resolveAmount(review: AmountReview, keepMine: Boolean)
             val theirs = review.theirs
             save(mine.copy(quantity = theirs.quantity, unit = theirs.unit, unspecified = theirs.unspecified))
             clearConsumption(mine.id)
+        } else if (household != null) {
+            execSQL("INSERT INTO sync_groups(action,record) VALUES (?,?)", arrayOf("chosen:${mine.id}", mine.id))
+        }
+        if (review.attempted != null) {
+            val cache = rawQuery("SELECT fields FROM cloud_base WHERE id=?", arrayOf(mine.id)).use {
+                check(it.moveToFirst())
+                JSONObject(it.getString(0))
+            }
+            cache.remove("attemptedAmount")
+            execSQL("UPDATE cloud_base SET fields=? WHERE id=?", arrayOf(cache.toString(), mine.id))
         }
         if (delete("sync_groups", "action=?", arrayOf("amount:${mine.id}")) != 1)
             throw SQLException("Amount changed")

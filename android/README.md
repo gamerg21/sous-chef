@@ -1456,8 +1456,10 @@ adb shell am instrument -w -e class com.georgevina.souschef.HouseholdRefreshDevi
 
 The tests use a disposable kitchen and simulated CloudKit gateway. They
 check explicit sync, interrupted uploads, and an offline stock adjustment
-while the household changes units. Add `-e captureAmount true` before the
-runner to save the synthetic review screen in `cache/amount-fixture.png`.
+while the household changes units. They also cover a lost reply followed
+by new deductions on both devices. Add `-e captureAmount true` before the
+runner to save both synthetic reviews in `cache/amount-fixture.png` and
+`cache/lost-amount-fixture.png`.
 
 ### Isolated checkout check
 
@@ -1717,6 +1719,13 @@ choose **Use household amount** or **Use my amount**, then confirm.
 Cancel leaves the choice open. Review any other items, then sync again.
 Choosing an amount keeps independent edits such as a new note. It does
 not convert units or send anything on its own.
+
+If an upload changed only amounts and the connection dropped, another
+cook may have changed the same items since then. **Last upload** shows
+what this phone tried to send. Check the actual quantity and choose the
+current device or household amount. If the household changes it again
+before your choice uploads, you may need to review it again. Sync stays
+paused when Android cannot verify other changes in the same upload.
 
 For iCloud pantry items Android remembers the expiry day it first read
 and keeps it while the Apple timestamp is unchanged. On a first download

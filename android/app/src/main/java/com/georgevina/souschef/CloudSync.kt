@@ -129,8 +129,8 @@ internal object CloudMerge {
         val unitChanged = local.fields["unit"] != base.fields["unit"] ||
             remote.fields["unit"] != base.fields["unit"]
         val holdAmount = (base.type == CloudType.PantryItem || base.type == CloudType.ShoppingItem) &&
-            !local.sameAmount(base) && !local.sameAmount(remote) &&
-            (reviewingAmount || (!replacedCook && unitChanged && !remote.sameAmount(base)))
+            !local.sameAmount(remote) &&
+            (reviewingAmount || (!local.sameAmount(base) && !replacedCook && unitChanged && !remote.sameAmount(base)))
         val fields = remote.fields.toMutableMap()
         if (holdAmount) {
             val quantity = remote.number("quantity")?.toDouble()
@@ -321,13 +321,14 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         gateway.leave()
     }
 
-    private fun saveBase(record: CloudRecord, observed: CloudRecord = record) {
+    private fun saveBase(record: CloudRecord, observed: CloudRecord = record, attempted: String? = null) {
         cloudCheck(!record.tag.isNullOrEmpty(), "MISSING_CHANGE_TAG")
         database.replaceOrThrow("cloud_base", null, ContentValues().apply {
             put("id", record.id)
             put("type", record.type.name)
             put("tag", record.tag)
             put("fields", record.cached().apply {
+                if (attempted != null) put("attemptedAmount", attempted)
                 val photo = record.fields["photo"] as? String
                 if (photo != null && observed.fields["photo"] == photo) put("verifiedPhoto", photo)
             }.toString())
@@ -393,7 +394,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
 
     // If the process died during a write, use the complete atomic batch to
     // establish whether it landed before merging further offline changes.
-    private fun recover(before: MutableMap<String, CloudRecord>, remote: MutableMap<String, CloudRecord>) {
+    private fun recover(before: MutableMap<String, CloudRecord>, remote: MutableMap<String, CloudRecord>): Boolean {
         val groceries = mutableMapOf<String, GroceryMerge>()
         val attempt = database.rawQuery("SELECT id,operation FROM cloud_attempt", null).use { cursor ->
             buildMap {
@@ -406,7 +407,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
                 }
             }
         }
-        if (attempt.isEmpty()) return
+        if (attempt.isEmpty()) return false
         for ((id, sent) in attempt) remote[id]?.let { remote[id] = it.keepKnownDay(sent) }
         val landed = attempt.all { (id, sent) ->
             val server = remote[id]
@@ -448,9 +449,62 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
                 !old.tag.isNullOrBlank() && old == remote[id] &&
                     (sent == null || sent.fields != old.fields)
             }
-            cloudCheck(missed || attempt.keys.all { before[it]?.tag == remote[it]?.tag }, "UNCONFIRMED_WRITE")
+            if (!missed && attempt.keys.any { before[it]?.tag != remote[it]?.tag }) {
+                cloudCheck(groceries.isEmpty(), "UNCONFIRMED_WRITE")
+                val paused = reviewInterruptedAmounts(attempt, before, remote)
+                database.delete("cloud_attempt", null, null)
+                return paused
+            }
         }
         database.delete("cloud_attempt", null, null)
+        return false
+    }
+
+    // A later write may have replaced the uploaded amount. Never guess
+    // whether to subtract it again. Only an entire page of measurement
+    // updates to surviving items can be converted to absolute choices.
+    // Any other operation rolls back the whole transaction and keeps the
+    // original journal, including a create or deletion in the same page.
+    private fun reviewInterruptedAmounts(
+        attempt: Map<String, CloudRecord?>, before: MutableMap<String, CloudRecord>,
+        remote: Map<String, CloudRecord>,
+    ): Boolean {
+        val foods = store.items().associateBy { it.id }
+        var paused = false
+        for ((id, candidate) in attempt) {
+            val old = before[id] ?: throw CloudFailure("UNCONFIRMED_WRITE")
+            val sent = candidate ?: throw CloudFailure("UNCONFIRMED_WRITE")
+            val observed = remote[id] ?: throw CloudFailure("UNCONFIRMED_WRITE")
+            val food = foods[id] ?: throw CloudFailure("UNCONFIRMED_WRITE")
+            val mine = CloudRecords.food(food)
+            cloudCheck(!old.tag.isNullOrBlank() && old.tag == sent.tag && !observed.tag.isNullOrBlank() &&
+                old.tag != observed.tag && !sent.sameAmount(old) &&
+                (old.fields.keys + sent.fields.keys).all {
+                    it == "quantity" || it == "unit" || old.fields[it] == sent.fields[it]
+                } && listOf(mine, sent, observed).all {
+                    it.type == old.type && it.fields["createdAt"] == old.fields["createdAt"] &&
+                        it.string("name") == old.string("name")
+                }, "UNCONFIRMED_WRITE")
+            var hold = false
+            val merged = requireNotNull(CloudMerge.reconcile(old, mine, observed, reviewingAmount = true) { hold = true })
+            if (merged.fields != mine.fields) apply(merged, food)
+            if (hold) {
+                database.markAmount(id)
+                paused = true
+            }
+            database.delete("sync_groups", "action=?", arrayOf("chosen:$id"))
+            saveBase(observed, attempted = if (hold) CloudRecords.toFood(sent).reviewAmount() else null)
+            before[id] = observed
+        }
+        // We already advanced the tags above. Remember to check for newly
+        // reopened or matching shopping lines after all choices are made.
+        attempt.keys.firstOrNull { before[it]?.type == CloudType.ShoppingItem }?.let(::deferGroceries)
+        return paused
+    }
+
+    private fun deferGroceries(id: String) {
+        database.delete("sync_groups", "action='groceries:deferred'", null)
+        database.execSQL("INSERT INTO sync_groups(action,record) VALUES ('groceries:deferred',?)", arrayOf(id))
     }
 
     private fun reconcile(
@@ -460,7 +514,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
     ): Plan = database.transaction {
         val before = baseline().toMutableMap()
         val remote = snapshot.mapValuesTo(linkedMapOf()) { (id, row) -> row.keepKnownDay(before[id]) }
-        recover(before, remote)
+        if (recover(before, remote)) return@transaction Result.failure(AmountConflict())
         val local = local()
         // Resolve a lost response first. Our own confirmed deletion is no
         // longer in before, so it cannot be mistaken for another checkout.
@@ -491,6 +545,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         val result = mutableMapOf<String, CloudRecord>()
         val consumed = consumedLots()
         val reviewing = amountMarkers()
+        val chosen = chosenAmounts()
         val held = mutableSetOf<String>()
         val ids = before.keys + local.keys + remote.keys
         var touchedShopping = false
@@ -500,7 +555,8 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             val merged = if (id in spent) {
                 cloudCheck(server == null || server.type == CloudType.ShoppingItem, "RECORD_TYPE_CHANGED")
                 server
-            } else CloudMerge.reconcile(before[id], local[id], server, id in consumed, id in reviewing) {
+            } else CloudMerge.reconcile(before[id], local[id], server, id in consumed,
+                id in reviewing || id in chosen && server != null && before[id]?.sameAmount(server) == false) {
                 held.add(id)
             }
             // Keep the marker across rejected deletes and quantity updates.
@@ -509,7 +565,12 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             if (merged != null) result[id] = merged
             if (server?.type == CloudType.ShoppingItem && server != before[id]) touchedShopping = true
             if (server == null) delete("cloud_base", "id = ?", arrayOf(id))
-            else if (server != before[id] || photos.needsConfirmation(id)) saveBase(server)
+            else if (server != before[id] || photos.needsConfirmation(id)) {
+                val attempted = if (id in held && id in reviewing) attemptedAmount(id) else null
+                saveBase(server, attempted = attempted)
+            }
+            if (id in chosen && (id in held || merged == null || server == null || merged.sameAmount(server)))
+                delete("sync_groups", "action=?", arrayOf("chosen:$id"))
         }
         // Commit the normal field merge now. Duplicate cleanup below stays
         // provisional until its own page succeeds.
@@ -527,10 +588,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         if (held.isNotEmpty()) {
             // Resume duplicate cleanup on the next pull even if its tags
             // have already been seen. No upload or collapse until review.
-            if (touchedShopping) {
-                delete("sync_groups", "action='groceries:deferred'", null)
-                execSQL("INSERT INTO sync_groups(action,record) VALUES ('groceries:deferred',?)", arrayOf(held.first()))
-            }
+            if (touchedShopping) deferGroceries(held.first())
             return@transaction Result.failure(AmountConflict())
         }
         // A first read and a personal restore must leave existing duplicate

@@ -218,6 +218,49 @@ class CloudBridgeDeviceTest {
                     assertTrue(db.checkoutReviews().isEmpty())
                     assertEquals(0, sync.pending())
                     assertArrayEquals(bytes, db.photos.read(requireNotNull(recipe.photo)))
+                    db.save(db.items().single { it.name == "Rice" }.copy(quantity = 275.toBigDecimal()))
+                }
+            }
+            // This caller switch also loses a successful receipt. Both
+            // cooks now change the same amount before the next session.
+            exchange(endpoint, interrupted = true) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals("ACCOUNT_CHANGED", assertThrows(CloudFailure::class.java) { sync.sync(api) }.code)
+                    assertTrue(sync.awaitingReceipt())
+                }
+            }
+            KitchenStore(fixture, key).use { db ->
+                db.save(db.items().single { it.name == "Rice" }.copy(quantity = 250.toBigDecimal()))
+            }
+            for (owner in listOf(225, 175)) {
+                exchange(endpoint, interrupted = true) { api ->
+                    KitchenStore(fixture, key).use { db ->
+                        val sync = CloudSync(db, rules)
+                        assertThrows(AmountConflict::class.java) { sync.sync(api) }
+                        assertFalse(sync.awaitingReceipt())
+                    }
+                }
+                KitchenStore(fixture, key).use { db ->
+                    val decision = db.syncOverview(rules)!!.amounts.single()
+                    if (owner == 225) assertEquals("275 g", decision.attempted)
+                    assertEquals("250 g", decision.mine.amount)
+                    assertEquals("Owner restocked", decision.mine.note)
+                    assertEquals("$owner g", decision.theirs.amount)
+                    db.resolveAmount(decision, true)
+                }
+            }
+            for (writes in listOf(1, 0)) exchange(endpoint) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals(writes, sync.sync(api))
+                    val rice = db.items().single { it.name == "Rice" }
+                    assertEquals("250 g", rice.amount)
+                    assertEquals("Owner restocked", rice.note)
+                    assertTrue(db.amountReviews().isEmpty())
+                    assertFalse(sync.awaitingReceipt())
+                    assertEquals(0, sync.pending())
+                    assertArrayEquals(bytes, db.photos.read(requireNotNull(recipe.photo)))
                 }
             }
         }

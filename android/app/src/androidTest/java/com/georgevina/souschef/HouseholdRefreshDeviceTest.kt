@@ -21,7 +21,12 @@ import org.junit.runner.RunWith
 class HouseholdRefreshDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun offlineSwipeAndRemoteUnitChangeRequireExplicitReviewBeforeUpload() {
+    @Test fun offlineSwipeAndRemoteUnitChangeRequireExplicitReviewBeforeUpload() = reviewMilk(interrupted = false)
+
+    @Test fun lostReplyAndNewDeductionsShowAllThreeAmountsBeforeKeepingTheHouseholdValue() =
+        reviewMilk(interrupted = true)
+
+    private fun reviewMilk(interrupted: Boolean) {
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         val milk = Food(name = "Whole milk", quantity = 10.toBigDecimal(), unit = "L", place = Place.Fridge)
         var server = CloudRecords.food(milk).copy(tag = newId())
@@ -34,9 +39,10 @@ class HouseholdRefreshDeviceTest {
                 val change = operations.single()
                 assertEquals(1, ++writes)
                 assertEquals(server.tag, change.record.tag)
-                assertEquals(setOf("quantity", "unit"), change.keys)
+                assertEquals(if (interrupted) setOf("quantity") else setOf("quantity", "unit"), change.keys)
                 assertEquals("9 L", CloudRecords.toFood(change.record).amount)
                 server = change.record.copy(tag = newId())
+                if (interrupted) throw IOException("Lost receipt")
                 return snapshot()
             }
         }
@@ -70,40 +76,53 @@ class HouseholdRefreshDeviceTest {
                 await("10 L")
                 ui.onNodeWithTag("stock-${milk.id}").performTouchInput { swipeRight() }
                 await("9 L")
-                server = CloudRecords.food(milk.copy(quantity = 10000.toBigDecimal(), unit = "ml",
-                    note = "Opened today")).copy(tag = newId())
+                if (interrupted) {
+                    ui.onNodeWithContentDescription("Household sync").performClick()
+                    tap("Sync with iCloud")
+                    await("iCloud may have received the last update. Sync again to verify it.")
+                    ui.onNodeWithText("Close").performClick()
+                    await("Verify sync")
+                    ui.onNodeWithTag("stock-${milk.id}").performTouchInput { swipeRight() }
+                    await("8 L")
+                }
+                val owner = if (interrupted) milk.copy(quantity = 7.toBigDecimal())
+                    else milk.copy(quantity = 10000.toBigDecimal(), unit = "ml")
+                server = CloudRecords.food(owner.copy(note = "Opened today")).copy(tag = newId())
                 ui.onNodeWithContentDescription("Household sync").performClick()
                 tap("Sync with iCloud")
                 await("Household update")
                 ui.onNodeWithText("OK").performClick()
                 await("Review amount")
-                assertEquals(listOf(false), results)
-                assertEquals(0, writes)
+                val failed = if (interrupted) listOf(false, false) else listOf(false)
+                assertEquals(failed, results)
+                assertEquals(if (interrupted) 1 else 0, writes)
                 assertTrue(kitchen.state.value.amountPending)
                 ui.onNodeWithText("Review amount").assertIsDisplayed().performClick()
                 await("Use household amount")
                 ui.onNodeWithText("Sync with iCloud").assertIsNotEnabled()
                 ui.onNodeWithText(AMOUNT_NOTICE).assertDoesNotExist()
-                ui.onNodeWithText("This device · 9 L").performScrollTo().assertIsDisplayed()
-                ui.onNodeWithText("Household · 10000 ml").performScrollTo().assertIsDisplayed()
+                if (interrupted) ui.onNodeWithText("Last upload · 9 L").performScrollTo().assertIsDisplayed()
+                else ui.onNodeWithText("Last upload", substring = true).assertDoesNotExist()
+                ui.onNodeWithText(if (interrupted) "This device · 8 L" else "This device · 9 L").performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("Household · ${owner.amount}").performScrollTo().assertIsDisplayed()
                 if (InstrumentationRegistry.getArguments().getString("captureAmount") == "true") {
                     val image = ui.onRoot().captureToImage().asAndroidBitmap()
-                    java.io.File(host.cacheDir, "amount-fixture.png").outputStream().use {
+                    java.io.File(host.cacheDir, if (interrupted) "lost-amount-fixture.png" else "amount-fixture.png").outputStream().use {
                         check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
                     }
                 }
                 tap("Use household amount")
                 ui.onNodeWithText("Cancel").performClick()
                 assertTrue(kitchen.state.value.amountPending)
-                tap("Use my amount")
+                tap(if (interrupted) "Use household amount" else "Use my amount")
                 ui.onNodeWithText("Confirm amount").performClick()
                 await("Amount saved on this device. Sync again to update the kitchen.")
                 assertFalse(kitchen.state.value.amountPending)
-                assertEquals(0, writes)
+                assertEquals(if (interrupted) 1 else 0, writes)
                 tap("Sync with iCloud")
                 await("Test kitchen synced.")
                 await("No pending changes on this device")
-                assertEquals(listOf(false, true), results)
+                assertEquals(failed + true, results)
                 assertEquals(1, writes)
                 assertEquals("Opened today", server.string("notes"))
             } finally {
@@ -112,7 +131,8 @@ class HouseholdRefreshDeviceTest {
             }
             KitchenStore(app, key).use { db ->
                 assertEquals(0, CloudSync(db, rules).sync(gateway))
-                assertEquals(milk.copy(quantity = 9.toBigDecimal(), note = "Opened today"), db.items().single())
+                val amount = if (interrupted) 7 else 9
+                assertEquals(milk.copy(quantity = amount.toBigDecimal(), note = "Opened today"), db.items().single())
                 assertTrue(db.amountReviews().isEmpty())
             }
         }

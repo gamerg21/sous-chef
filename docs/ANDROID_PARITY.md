@@ -205,8 +205,15 @@ requires a provisioned site and live verification.
   one tagged update with both fields, retained the note and left the
   reopened kitchen with zero pending changes. Automated tests also cover
   accepting a newer household amount, stale decisions, blank shopping
-  amounts, rejected writes and lost replies. Live Apple delivery and
-  iOS handling of the reverse conflict still need verification.
+  amounts, rejected writes and lost replies.
+- A second Pixel check interrupted a 9 L upload, then reduced the phone’s
+  stock to 8 L and the simulated household’s to 7 L. Cancel kept the
+  review open. Choosing 7 L preserved the household note and required no
+  further write. The [paired browser test](ANDROID_CLOUDKIT_PROBE.md#paired-pixel-and-browser-check)
+  covered a change of account after a write and another household change
+  after the first decision. The Pixel requested a second review and sent
+  the chosen 250 g exactly once. Live Apple delivery and iOS handling of
+  the reverse conflict still need verification.
 - [Cooking progress](../android/app/src/main/java/com/georgevina/souschef/CookSession.kt)
   follows the page, checkmarks, timer and resume rules in the
   [iOS session](../ios/SousChef/Features/Cook/CookSession.swift).
