@@ -34,7 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
 
 class MainActivity : ComponentActivity() {
     // Keep the kitchen and setup preferences on this application's storage.
@@ -192,6 +193,30 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
     }
 }
 
+// Keep the meal, expiry window and date labels on one clock. A foreground
+// tick updates Compose only when the local hour changes, including midnight.
+@Composable
+private fun kitchenHour(): LocalDateTime {
+    fun read() = LocalDateTime.now().truncatedTo(ChronoUnit.HOURS)
+    var hour by remember { mutableStateOf(read()) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LifecycleResumeEffect(context) {
+        hour = read()
+        val clock = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context, intent: Intent) { hour = read() }
+        }
+        val filter = android.content.IntentFilter(Intent.ACTION_TIME_TICK).apply {
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_DATE_CHANGED)
+        }
+        androidx.core.content.ContextCompat.registerReceiver(context, clock, filter,
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        onPauseOrDispose { context.unregisterReceiver(clock) }
+    }
+    return hour
+}
+
 @Composable
 private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorScheme,
                            settings: PantrySettings) {
@@ -228,11 +253,8 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         soon = useSoon
         pantryScroll.requestScrollToItem(0)
     }
-    var today by remember { mutableStateOf(LocalDate.now()) }
-    LifecycleResumeEffect(Unit) {
-        today = LocalDate.now()
-        onPauseOrDispose {}
-    }
+    val now = kitchenHour()
+    val today = now.toLocalDate()
     val server by kitchen.serverStatus
     if (state.serverName != null) {
         LaunchedEffect(state.selected, state.busy, server.loaded) {
@@ -360,7 +382,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         }
         if (planning && state.placement != null) {
             tabs.SaveableStateProvider("planner") {
-                CookPlanner(state, today, settings.days, kitchen, layout, useItUp, { useItUp = it }, full = true, plan = {},
+                CookPlanner(state, now, settings.days, kitchen, layout, useItUp, { useItUp = it }, full = true, plan = {},
                     close = { planning = false }, selected = null, back = {}, editRecipe = {}) { recipeId = it.id }
             }
             return@MaterialTheme
@@ -557,7 +579,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         }
                     } else if (page == Page.Cook) {
                         tabs.SaveableStateProvider("cook") {
-                            CookPlanner(state, today, settings.days, kitchen, layout, useItUp, { useItUp = it }, full = false,
+                            CookPlanner(state, now, settings.days, kitchen, layout, useItUp, { useItUp = it }, full = false,
                                 plan = { planning = true }, close = {}, selected = recipe, back = { recipeId = null },
                                 editRecipe = { writing = true }) { recipeId = it.id }
                         }

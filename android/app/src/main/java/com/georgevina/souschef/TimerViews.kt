@@ -144,12 +144,12 @@ internal fun StepTimers(session: CookSession, step: Int, text: String, kitchen: 
 internal fun ResumeBar(state: KitchenState, kitchen: Kitchen) {
     val session = state.session?.takeIf { !it.showing } ?: return
     val recipe = state.recipes.firstOrNull { it.id == session.recipeId } ?: return
-    var end by rememberSaveable(session.recipeId) { mutableStateOf(false) }
+    val canStop = state.serverCook == ServerCookState.None
+    var end by remember(state.selected, session, canStop) { mutableStateOf(false) }
     val now by timerClock(session.timers, kitchen)
     val next = session.timers.ordered(now).firstOrNull()
     val done = session.timers.count { it.ends <= now }
-    if (end) ConfirmRemoval("Stop cooking ${recipe.title}? Your place will be cleared and all timers will stop.",
-        "Stop cooking", { end = false }) {
+    if (end) ConfirmCookExit(session, recipe.title, null, null, !state.busy && canStop, { end = false }) {
         end = false
         kitchen.session(null, state)
     }
@@ -159,13 +159,17 @@ internal fun ResumeBar(state: KitchenState, kitchen: Kitchen) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(recipe.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("Resume · " + session.place(recipe.steps.size), style = MaterialTheme.typography.bodySmall)
+                Text(when (state.serverCook) {
+                    ServerCookState.Unconfirmed -> "Resume to check the server result"
+                    ServerCookState.Refreshing -> "Resume to refresh the pantry"
+                    ServerCookState.None -> "Resume · " + session.place(recipe.steps.size)
+                }, style = MaterialTheme.typography.bodySmall)
             }
             if (next != null) Column(horizontalAlignment = Alignment.End) {
                 if (next.ends > now) Text(CookTimer.clock(next.remaining(now)), fontWeight = FontWeight.Bold)
                 if (done > 0) Text("$done done", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
-            IconButton({ end = true }, enabled = !state.busy) { Icon(Icons.Default.Close, "Stop cooking") }
+            if (canStop) IconButton({ end = true }, enabled = !state.busy) { Icon(Icons.Default.Close, "Stop cooking") }
         }
     }
 }

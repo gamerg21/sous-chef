@@ -487,6 +487,39 @@ class ServerSyncTest {
         }
     }
 
+    @Test fun pendingCookCanResumeButCannotBeReplacedStoppedOrAssignedToDinner() {
+        val api = Api()
+        KitchenStore(app, key).use { db ->
+            val plan = startCook(db, api)
+            api.answer = { throw IOException("Lost request") }
+            assertThrows(IOException::class.java) {
+                kotlinx.coroutines.runBlocking { ServerSync(api, home).cook(db, rules, porridge, serving, plan) }
+            }
+            val dinner = PlannedMeal(porridge.id, LocalDate.now())
+            val other = Recipe(title = "Soup")
+            db.saveMeal(dinner)
+            db.saveRecipe(other)
+            val queued = requireNotNull(db.cookSession())
+            val state = KitchenState(selected = key.database, recipes = db.recipes(), meals = db.meals(),
+                session = queued, serverCook = db.serverCookState())
+            db.saveCookProgress(state, queued.copy(showing = false))
+            val paused = requireNotNull(db.cookSession())
+            val review = state.copy(session = paused)
+            val pending = db.readableDatabase.serverPending()
+            assertNotNull(pending)
+            for (request in listOf(paused.copy(showing = true, mealId = dinner.id),
+                paused.copy(scale = 2.0), CookSession(other.id, 1.0), null)) {
+                assertThrows(StalePlan::class.java) { db.saveCookProgress(review, request) }
+                assertEquals(paused, db.cookSession())
+                assertEquals(pending, db.readableDatabase.serverPending())
+            }
+            db.saveCookProgress(review, paused.copy(showing = true))
+            val resumed = requireNotNull(db.cookSession())
+            assertEquals(queued.copy(touchedAt = resumed.touchedAt), resumed)
+            assertEquals(1, api.batches.size)
+        }
+    }
+
     @Test fun cancelledCookAllowsAnOfflineUpdateOnlyAfterSettlement() {
         val api = Api()
         val sync = ServerSync(api, home)

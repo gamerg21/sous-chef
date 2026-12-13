@@ -194,8 +194,11 @@ class ExpiryDeviceTest {
                 assertEquals(updated, state().items.toSet())
                 assertEquals(paused, state().session)
                 row(other).performTouchInput { swipeRight() }
-                ui.onNodeWithText("Start over").assertIsDisplayed()
-                ui.onNodeWithText("Cancel").performClick()
+                ui.onNodeWithText("You’re still cooking Berry oats.").assertIsDisplayed()
+                ui.onNodeWithText("Start Warm milk instead?").assertIsDisplayed()
+                ui.onNodeWithText("1 running timer will stop", substring = true).assertIsDisplayed()
+                ui.onNodeWithText("Stop and switch").assertIsEnabled()
+                ui.onNodeWithText("Keep cooking").performClick()
                 assertEquals(paused, state().session)
                 row(recipe).performTouchInput { swipeRight() }
                 ui.waitUntil(10_000) { ui.waitForIdle(); state().session?.showing == true }

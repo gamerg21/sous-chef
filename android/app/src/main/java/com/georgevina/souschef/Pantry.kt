@@ -53,6 +53,12 @@ internal fun KitchenStore.saveEdit(item: Food, wasted: Boolean? = null, today: L
     }
 }
 
+// Match localizedStandardCompare, including "Batch 2" before "Batch 10".
+internal fun kitchenNameOrder() = android.icu.text.Collator.getInstance().apply {
+    strength = android.icu.text.Collator.SECONDARY
+    if (this is android.icu.text.RuleBasedCollator) setNumericCollation(true)
+}
+
 internal fun pantryRows(items: List<Food>, query: String, place: Place?, soon: Boolean,
                         sort: PantrySort, today: LocalDate, days: Int): List<Food> {
     val search = foldDiacritics(query.trim())
@@ -62,11 +68,7 @@ internal fun pantryRows(items: List<Food>, query: String, place: Place?, soon: B
                 foldDiacritics(it).contains(search, ignoreCase = true)
             })
     }
-    // Match localizedStandardCompare, including "Batch 2" before "Batch 10".
-    val names = android.icu.text.Collator.getInstance().apply {
-        strength = android.icu.text.Collator.SECONDARY
-        if (this is android.icu.text.RuleBasedCollator) setNumericCollation(true)
-    }
+    val names = kitchenNameOrder()
     return matches.sortedWith(compareBy<Food> { it.out }
         .thenBy { if (soon || it.out) 0 else it.place.ordinal }
         .thenBy { if (!it.out && (soon || sort == PantrySort.Expiry)) it.expires ?: LocalDate.MAX else LocalDate.MAX }

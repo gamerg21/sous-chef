@@ -66,7 +66,7 @@ class MealEditDeviceTest {
                     val state by kitchen.state.collectAsState()
                     MaterialTheme(colorScheme = kitchenColors()) {
                         if (visible && state.placement != null)
-                            CookPlanner(state, today, 3, kitchen, CookLayout.Single, false, {},
+                            CookPlanner(state, today.atTime(18, 0), 3, kitchen, CookLayout.Single, false, {},
                                 true, {}, {}, null, {}, {}, {})
                     }
                 }

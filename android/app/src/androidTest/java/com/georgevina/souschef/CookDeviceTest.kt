@@ -32,6 +32,93 @@ class CookDeviceTest {
     @Test fun plannedCookPausesReopensOfflineAndUpdatesStockOnce() = cook(ownerFinished = false)
     @Test fun ownerFinishedDuringPauseMovesTimersAndBlocksSecondDeduction() = cook(ownerFinished = true)
 
+    @Test fun mealChangesDuringSwitchRequireNewReviewAndNeverClearTheWrongTimers() {
+        val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val app = ui.activity.application
+        val day = LocalDate.now()
+        val breakfast = Recipe(title = "Berry oatmeal", servings = 2,
+            ingredients = listOf(Ingredient("Oats", 60.0, "g")), steps = listOf(RecipeStep("Simmer.")))
+        val lunch = Recipe(title = "Lemon rice", servings = 2,
+            ingredients = listOf(Ingredient("Rice", 50.0, "g")), steps = listOf(RecipeStep("Steam.")))
+        val previous = Recipe(title = "Roast vegetables", ingredients = listOf(Ingredient("Carrots")),
+            steps = listOf(RecipeStep("Roast.")))
+        val timer = CookTimer("Roast", 1200)
+        val paused = CookSession(previous.id, 1.0, page = 1, showing = false,
+            timers = listOf(timer, CookTimer("Rest", 1500), CookTimer("Done", 60, timer.started - 120000)))
+        val planned = PlannedMeal(lunch.id, day, MealSlot.Lunch, servings = 4)
+        val stock = Food(name = "Rice", quantity = 350.toBigDecimal(), unit = "g")
+        val models = ViewModelStore()
+        FixtureApplication(app, source).use { fixture ->
+            KitchenStore(fixture, source).use { db ->
+                db.save(stock)
+                listOf(previous, breakfast, lunch).forEach { db.saveRecipe(it) }
+                db.saveMeal(PlannedMeal(breakfast.id, day, MealSlot.Breakfast))
+                db.saveMeal(planned)
+                db.updateSession(paused)
+            }
+            val kitchen = ui.runOnIdle { fixture.open(models) }
+            var visible by mutableStateOf(true)
+            var now by mutableStateOf(day.atTime(10, 0))
+            fun state() = kitchen.state.value
+            fun ready() {
+                ui.waitUntil(10000) { ui.waitForIdle(); !state().busy && state().placement != null }
+                assertFalse(state().error)
+            }
+            fun tap(label: String) = ui.onNodeWithText(label).assertIsEnabled().performClick()
+            try {
+                ui.setContent {
+                    if (visible) MaterialTheme(colorScheme = kitchenColors()) {
+                        val state by kitchen.state.collectAsState()
+                        Column(Modifier.safeDrawingPadding()) {
+                            ResumeBar(state, kitchen)
+                            if (state.placement != null) CookPlanner(state, now, 3, kitchen,
+                                CookLayout.Single, false, {}, false, {}, {}, null, {}, {}, {})
+                        }
+                    }
+                }
+                ready()
+                ui.onNodeWithText("This morning").assertIsDisplayed()
+                ui.onNodeWithText("Planned · Breakfast").assertIsDisplayed()
+                ui.onNodeWithContentDescription("Stop cooking").performClick()
+                ui.onNodeWithText("2 running timers will stop", substring = true).assertIsDisplayed()
+                tap("Keep cooking")
+                ui.runOnIdle { now = day.atTime(11, 0) }
+                ui.onNodeWithText("This afternoon").assertIsDisplayed()
+                ui.onNodeWithText("Planned · Lunch").assertIsDisplayed()
+                tap("Cook meal")
+                ui.onNodeWithText("Start Lemon rice instead?").assertIsDisplayed()
+                ui.onNodeWithText("Serves 4", substring = true).assertIsDisplayed()
+                ui.runOnIdle {
+                    val meal = state().meals.single { it.id == planned.id }
+                    kitchen.commitMeal(source.database, meal, meal.copy(servings = 6))
+                }
+                ready()
+                ui.onNodeWithText("Stop and switch").assertDoesNotExist()
+                tap("OK")
+                assertEquals(paused, state().session)
+                ui.runOnIdle { now = day.plusDays(1).atStartOfDay() }
+                ui.onNodeWithText("Cook meal").assertDoesNotExist()
+                ui.runOnIdle { now = day.atTime(11, 0) }
+                tap("Cook meal")
+                ui.onNodeWithText("Serves 6", substring = true).assertIsDisplayed()
+                ui.onNodeWithText("2 running timers will stop", substring = true).assertIsDisplayed()
+                tap("Stop and switch")
+                ready()
+                val active = requireNotNull(state().session)
+                assertEquals(CookSession(lunch.id, 3.0, mealId = planned.id, touchedAt = active.touchedAt), active)
+            } finally {
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+            KitchenStore(fixture, source).use { db ->
+                assertEquals(planned.id, db.cookSession()?.mealId)
+                assertTrue(requireNotNull(db.cookSession()).timers.isEmpty())
+                assertEquals(listOf(stock), db.items())
+                assertTrue(db.meals().none { it.cookedAt != null })
+            }
+        }
+    }
+
     private fun cook(ownerFinished: Boolean) {
         val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         val base = ui.activity.application
@@ -94,7 +181,7 @@ class CookDeviceTest {
                                     CookMode(session, state.recipes.single(), state, kitchen)
                                 } else if (state.placement != null) Column(Modifier.safeDrawingPadding()) {
                                     ResumeBar(state, kitchen)
-                                    CookPlanner(state, meal.day, 3, kitchen, CookLayout.Single, false, {},
+                                    CookPlanner(state, meal.day.atTime(18, 0), 3, kitchen, CookLayout.Single, false, {},
                                         false, {}, {}, null, {}, {}, {})
                                 }
                             }

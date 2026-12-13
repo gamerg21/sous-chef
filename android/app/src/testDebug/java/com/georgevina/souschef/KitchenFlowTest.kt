@@ -952,7 +952,7 @@ class KitchenFlowTest {
         ui.runOnIdle { kitchen.commitMeal("local", null, meal) }
         ready()
         tap("Cook")
-        tap("Meal plan")
+        tap("This week’s plan")
         tap("Edit meal")
         await("Meal notes")
         return kitchen to kitchen.state.value.meals.single()
@@ -1110,7 +1110,7 @@ class KitchenFlowTest {
         ui.runOnIdle { kitchen.commitMeal("local", null, meal) }
         ready()
         tap("Cook")
-        tap("Meal plan")
+        tap("This week’s plan")
         await(recipe.title)
         ui.onNodeWithText(recipe.title).performTouchInput { longClick() }
         tap("Move to Lunch")

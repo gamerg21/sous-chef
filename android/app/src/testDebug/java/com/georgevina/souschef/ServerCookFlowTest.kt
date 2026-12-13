@@ -140,6 +140,22 @@ class ServerCookFlowTest {
         assertEquals(0, requests)
         tap("Update my pantry")
         tap("Cook on server")
+        ui.waitUntil(8_000) {
+            ui.waitForIdle()
+            kitchen.state.value.serverCook == ServerCookState.Unconfirmed && !kitchen.state.value.busy
+        }
+        val token = requireNotNull(kitchen.state.value.session?.serverToken)
+        ui.onNodeWithContentDescription("Close").performClick()
+        ui.waitUntil(8_000) { ui.waitForIdle(); kitchen.state.value.session?.showing == false }
+        val paused = kitchen.state.value
+        val dish = paused.recipes.single()
+        assertTrue(paused.canStartCook(dish))
+        assertFalse(paused.canStartCook(Recipe(title = "Another dish")))
+        assertFalse(paused.canStartCook(dish, PlannedMeal(dish.id, java.time.LocalDate.now())))
+        ui.onNodeWithContentDescription("Stop cooking").assertDoesNotExist()
+        tap("Resume to check the server result")
+        ui.waitUntil(8_000) { ui.waitForIdle(); kitchen.state.value.session?.showing == true }
+        assertEquals(token, kitchen.state.value.session?.serverToken)
         tap("Check result")
         tap("Finish")
         ui.waitUntil(8_000) { ui.waitForIdle(); kitchen.state.value.session == null }

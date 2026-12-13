@@ -136,6 +136,13 @@ internal fun KitchenStore.saveCookProgress(reviewed: KitchenState, next: CookSes
         val current = cookSession(now)
         if (reviewed.selected != scopeId || current != previous?.takeIf { it.active(now) } ||
             previous != null && current == null && next != null) throw StalePlan()
+        // A server receipt belongs to the exact dish, meal and scale sent.
+        // Resuming, paging and managing timers must keep that link intact.
+        if (serverCookState() != ServerCookState.None &&
+            (current?.serverToken == null || next == null || next.serverToken != current.serverToken ||
+                next.recipeId != current.recipeId || next.mealId != current.mealId ||
+                next.scale != current.scale || next.added != current.added ||
+                next.addMissing != current.addMissing)) throw StalePlan()
         if (next != null) {
             // Even if the session stayed on the same page, a step or its
             // ingredients may have changed underneath the next timer tap.

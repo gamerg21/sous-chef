@@ -44,7 +44,7 @@ class WeekPlannerLayoutTest {
             val state by kitchen.state.collectAsState()
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
                 MaterialTheme(colorScheme = kitchenColors()) {
-                    CookPlanner(state, day, 3, kitchen, CookLayout.Single, false, {}, true, {}, {}, null, {}, {}, {})
+                    CookPlanner(state, day.atTime(18, 0), 3, kitchen, CookLayout.Single, false, {}, true, {}, {}, null, {}, {}, {})
                 }
             }
         }

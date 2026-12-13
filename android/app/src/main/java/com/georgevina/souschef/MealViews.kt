@@ -157,12 +157,13 @@ internal fun MealEditor(recipe: Recipe?, day: LocalDate, meal: PlannedMeal?, sta
 }
 
 @Composable
-internal fun CookPlanner(state: KitchenState, today: LocalDate, days: Int, kitchen: Kitchen,
+internal fun CookPlanner(state: KitchenState, now: java.time.LocalDateTime, days: Int, kitchen: Kitchen,
                          layout: CookLayout, useItUp: Boolean, setUseItUp: (Boolean) -> Unit,
                          full: Boolean, plan: () -> Unit, close: () -> Unit,
                          selected: Recipe?, back: () -> Unit, editRecipe: () -> Unit, open: (Recipe) -> Unit) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val today = now.toLocalDate()
     var first by rememberSaveable { mutableLongStateOf(MealPlanner.start(today).toEpochDay()) }
     val start = LocalDate.ofEpochDay(first)
     var grid by rememberSaveable { mutableStateOf(false) }
@@ -171,7 +172,6 @@ internal fun CookPlanner(state: KitchenState, today: LocalDate, days: Int, kitch
     var managing by rememberSaveable { mutableStateOf<String?>(null) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
-    var replacing by rememberSaveable { mutableStateOf<String?>(null) }
     val week = remember(start, state.recipes, state.items, state.meals, state.placement) {
         val needs = kitchen.week(start, state)
         PlanWeek(start, needs, MealPlanner.gap(needs.missing, state.items, requireNotNull(state.placement)), state)
@@ -202,16 +202,10 @@ internal fun CookPlanner(state: KitchenState, today: LocalDate, days: Int, kitch
         }
     }
     val shop = weekShoppingAction(kitchen, state.selected, start)
+    val startCook = cookStarter(state, kitchen)
     fun cook(meal: PlannedMeal) {
         val recipe = recipes[meal.recipeId] ?: return
-        val current = state.session
-        val scale = meal.scale(recipe)
-        when {
-            current != null && current.recipeId == recipe.id && (current.mealId == null || current.mealId == meal.id) ->
-                kitchen.session(current.copy(showing = true, mealId = meal.id, scale = scale), state)
-            current?.keep == true && replacing == null -> replacing = meal.id
-            else -> kitchen.session(CookSession(recipe.id, scale, mealId = meal.id), state)
-        }
+        startCook(recipe, meal.scale(recipe), meal)
     }
     val drag = remember(first, layout, grid, state.selected) { PlanDrag() }
     val scroll = key(first) { rememberScrollState() }
@@ -281,21 +275,15 @@ internal fun CookPlanner(state: KitchenState, today: LocalDate, days: Int, kitch
             }
         }
     } else if (layout == CookLayout.Single) {
-        CookList(state, kitchen, today, days, useItUp, setUseItUp, plan, null, ::cook, open)
+        CookList(state, kitchen, now, days, useItUp, setUseItUp, plan, null, ::cook, open)
     } else {
         PlanDragArea(drag, scroll, state, ::hold, ::drop) {
             GlancePanes(layout, false, {}, insights = {
                 Column { navigation(); timeline() }
             }, main = {
-                if (selected == null) CookList(state, kitchen, today, days, useItUp, setUseItUp, null, drag, ::cook, open)
+                if (selected == null) CookList(state, kitchen, now, days, useItUp, setUseItUp, null, drag, ::cook, open)
                 else key(selected.id) { RecipeDetail(selected, state, kitchen, back, editRecipe, embedded = true) }
             })
-        }
-    }
-    state.meals.find { it.id == replacing }?.let { row ->
-        ConfirmRemoval("End your current cook and start this meal?", "Start over", { replacing = null }) {
-            cook(row)
-            replacing = null
         }
     }
     val edited = state.meals.find { it.id == editing }
@@ -406,7 +394,8 @@ private fun PlannedMealRow(meal: PlannedMeal, recipe: Recipe?, state: KitchenSta
         menu = false
         kitchen.commitMeal(state.selected, meal, next, recipeWasMissing = recipe == null)
     }
-    SwipeActions(!state.busy, ::remove, if (canCook) "Cook" else null, cook) {
+    val enabled = recipe != null && state.canStartCook(recipe, meal)
+    SwipeActions(!state.busy, ::remove, if (enabled) "Cook" else null, cook) {
         Surface(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.combinedClickable(enabled = !state.busy, onLongClickLabel = "Meal actions",
                 onLongClick = { menu = true }, onClick = { if (recipe != null) open(recipe) else edit() })
@@ -428,13 +417,13 @@ private fun PlannedMealRow(meal: PlannedMeal, recipe: Recipe?, state: KitchenSta
                 }
                 if (meal.note.isNotEmpty()) Text(meal.note)
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    if (canCook) Button(cook, enabled = !state.busy) { Text("Cook meal") }
+                    if (canCook) Button(cook, enabled = enabled) { Text("Cook meal") }
                     if (recipe != null) TextButton({ open(recipe) }) { Text("View recipe") }
                     TextButton(edit) { Text("Edit meal") }
                 }
             }
             DropdownMenu(menu, { menu = false }) {
-                if (canCook) DropdownMenuItem({ Text("Cook") }, { menu = false; cook() })
+                if (canCook) DropdownMenuItem({ Text("Cook") }, { menu = false; cook() }, enabled = enabled)
                 DropdownMenuItem({ Text(if (meal.cookedAt == null) "Mark cooked" else "Mark uncooked") }, {
                     update(meal.copy(cookedAt = if (meal.cookedAt == null) System.currentTimeMillis() else null))
                 })

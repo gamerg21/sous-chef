@@ -329,22 +329,9 @@ internal fun recipeShoppingAction(recipe: Recipe, scale: Double, plan: CookingPl
 
 @Composable
 internal fun recipeCookingAction(recipe: Recipe, scale: Double, state: KitchenState, kitchen: Kitchen): (() -> Unit)? {
-    val session = state.session
-    val resume = session?.recipeId == recipe.id
-    var replace by rememberSaveable(recipe.id, session?.recipeId) { mutableStateOf(false) }
-    fun start() = kitchen.session(CookSession(recipe.id, scale), state)
-    if (state.busy || (!resume && state.serverCook != ServerCookState.None)) return null
-    if (replace) ConfirmRemoval("End the current cook and start ${recipe.title}?", "Start over", { replace = false }) {
-        replace = false
-        start()
-    }
-    return {
-        when {
-            resume -> kitchen.session(requireNotNull(session).copy(showing = true), state)
-            session?.keep == true -> replace = true
-            else -> start()
-        }
-    }
+    val start = cookStarter(state, kitchen)
+    if (!state.canStartCook(recipe)) return null
+    return { start(recipe, scale, null) }
 }
 
 @Composable

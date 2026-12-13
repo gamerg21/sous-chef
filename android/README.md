@@ -315,7 +315,15 @@ Uninstalling deletes the local kitchen.
   resume cooking. Swipe left on a recipe with shortages to add them to
   Shopping. The app tops up open groceries linked to that recipe and leaves
   manual entries and checked purchases alone. You can also choose these
-  actions from your screen reader’s actions menu.
+  actions from your screen reader’s actions menu. The time of day and
+  planned meal can change while Cook stays open. A planned dinner has
+  priority, followed by the next uncooked meal today.
+- When a different recipe or planned meal would replace a paused cook,
+  check which dish and how many running timers you’ll stop. Choose
+  **Keep cooking** to save your place or **Stop and switch** to start
+  the new dish. If the meal changes while you decide, check the revised
+  portions before starting. A pending server cook must be checked before
+  you can switch dishes or attach it to another meal.
 - Check off ingredients, close and resume a recipe, then review stock
   changes before marking it cooked. A session with progress
   stays available for 12 hours after the last change or timer deadline,
@@ -363,7 +371,7 @@ Uninstalling deletes the local kitchen.
   may silence it when you open notifications. Alerts delivered more than
   a minute late use the regular sound. Notification and Do Not Disturb
   settings still apply. See [Android’s sound behavior](https://developer.android.com/reference/android/app/Notification#FLAG_INSISTENT).
-- Open **Cook → Meal plan**, follow `souschef://plan` or tap
+- Open **Cook → This week’s plan**, follow `souschef://plan` or tap
   **Add to meal plan** on a recipe. Choose a day,
   meal slot and portions. In the list, use **Plan a meal** or **Add another
   meal** under a date. Find a recipe with or without accents. **Edit meal**
@@ -1176,10 +1184,13 @@ behavior separately on a dedicated test device.
 
 ### Isolated cooking checks
 
-On an unlocked test phone with both debug APKs installed, run the two
-planned-meal workflows from the launcher. They open the app’s Cook screens
-with a disposable database and simulated household records. Device alerts,
-shortcuts, widgets and the active kitchen stay separate.
+On an unlocked test phone with both debug APKs installed, run the three
+planned-meal workflows from the launcher. They open Cook with a disposable
+database and simulated household records. Two exercise scaled portions,
+timer resumption and pantry updates. The third changes the displayed meal
+time and serving count while a switch is under review, then checks the
+saved session and unchanged pantry. The device clock, alerts, shortcuts,
+widgets and active kitchen stay separate.
 
 ```sh
 adb shell am instrument -w -e class com.georgevina.souschef.CookDeviceTest \

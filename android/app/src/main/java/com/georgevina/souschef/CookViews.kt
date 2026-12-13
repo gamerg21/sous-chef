@@ -5,9 +5,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
@@ -22,9 +27,10 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
 @Composable
-internal fun CookList(state: KitchenState, kitchen: Kitchen, today: LocalDate, days: Int, soonOnly: Boolean, setSoon: (Boolean) -> Unit,
+internal fun CookList(state: KitchenState, kitchen: Kitchen, now: java.time.LocalDateTime, days: Int, soonOnly: Boolean, setSoon: (Boolean) -> Unit,
                       plan: (() -> Unit)?,
                       drag: PlanDrag?, cook: (PlannedMeal) -> Unit, open: (Recipe) -> Unit) {
+    val today = now.toLocalDate()
     val ranked = remember(state.recipes, state.items, today, days) {
         state.rankedRecipes(today, days)
     }
@@ -33,33 +39,65 @@ internal fun CookList(state: KitchenState, kitchen: Kitchen, today: LocalDate, d
         "Ready now" to ranked.filter { it.plan.missing.isEmpty() },
         "Almost there" to ranked.filter { it.plan.missing.size in 1..2 },
         "Needs a shop" to ranked.filter { it.plan.missing.size > 2 })
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item {
-            val tonight = MealPlanner.tonight(state.meals, java.time.LocalDateTime.now())
-            val next = state.recipes.find { it.id == tonight?.recipeId }
-            if (plan != null) OutlinedButton(plan, Modifier.fillMaxWidth()) { Text("Meal plan") }
-            if (next != null && tonight != null) {
-                Surface(onClick = { open(next) }, shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer) {
-                    TrailingDetailRow(Modifier.padding(12.dp), minimumLeadingWidth = 162.dp, leading = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            RecipeThumbnail(next)
-                            Column {
-                                Text("Today · ${tonight.slot.name}", style = MaterialTheme.typography.labelMedium)
-                                Text(next.title, fontWeight = FontWeight.Bold)
+    val tonight = remember(state.meals, now) { MealPlanner.tonight(state.meals, now) }
+    val next = state.recipes.find { it.id == tonight?.recipeId }
+    val planned = tonight != null && next != null
+    val planFirst = planned && largeText()
+    LazyColumn(Modifier.testTag("cookList"), verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = 24.dp)) {
+        fun summary() {
+            if (ranked.isNotEmpty()) item("summary") {
+                CookSummary(now.hour, ranked.count { it.plan.missing.isEmpty() }, usingUp.size, soonOnly, setSoon)
+            }
+        }
+        // Keep the planned meal reachable without scrolling past an enlarged hero.
+        if (!planFirst) summary()
+        if (plan != null || planned) item("plan") {
+            Surface(shape = RoundedCornerShape(20.dp)) {
+                Column {
+                    if (next != null && tonight != null) {
+                        Surface(onClick = { open(next) }) {
+                            TrailingDetailRow(Modifier.padding(12.dp), minimumLeadingWidth = 162.dp, leading = {
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    RecipeImage(next, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)), 200)
+                                    Column {
+                                        Text("Planned · ${tonight.slot.name}", style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary)
+                                        Text(next.title, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }, trailing = {
+                                Button({ cook(tonight) }, enabled = state.canStartCook(next, tonight),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+                                    Icon(painterResource(R.drawable.cook), null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Cook meal")
+                                }
+                            })
+                        }
+                    }
+                    if (plan != null) {
+                        if (planned) HorizontalDivider(Modifier.padding(start = 16.dp))
+                        Surface(onClick = plan) {
+                            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.DateRange, null, tint = MaterialTheme.colorScheme.primary)
+                                Text("This week’s plan", Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                    }, trailing = {
-                        Button({ cook(tonight) }, enabled = !state.busy) { Text("Cook meal") }
-                    })
+                    }
                 }
             }
         }
+        if (planFirst) summary()
         if (ranked.isEmpty()) item {
             InfoPanel("Nothing to cook yet", "Add ingredients to a recipe and stock your pantry to see what you can make.")
-        } else item {
-            CookSummary(ranked.count { it.plan.missing.isEmpty() }, usingUp.size, soonOnly, setSoon)
-            if (soonOnly && usingUp.isEmpty()) InfoPanel("Nothing to use up",
+        } else if (soonOnly && usingUp.isEmpty()) item {
+            InfoPanel("Nothing to use up",
                 "None of your recipes use food that expires in the next $days ${if (days == 1) "day" else "days"}.")
         }
         for ((title, rows) in sections) {
@@ -72,16 +110,19 @@ internal fun CookList(state: KitchenState, kitchen: Kitchen, today: LocalDate, d
 }
 
 @Composable
-private fun CookSummary(ready: Int, usingUp: Int, soonOnly: Boolean, setSoon: (Boolean) -> Unit) {
+private fun CookSummary(hour: Int, ready: Int, usingUp: Int, soonOnly: Boolean, setSoon: (Boolean) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val meal = when (java.time.LocalTime.now().hour) {
+    val meal = when (hour) {
         in 5..10 -> "This morning"
         in 11..15 -> "This afternoon"
         else -> "Tonight"
     }
     Surface(shape = RoundedCornerShape(22.dp), color = colors.primaryContainer) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(meal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(painterResource(R.drawable.suggest), null, Modifier.size(17.dp))
+                Text(meal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            }
             Text(if (ready == 0) "Nothing’s fully stocked yet"
                 else "You can cook $ready ${if (ready == 1) "recipe" else "recipes"} right now",
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -129,21 +170,35 @@ private fun CookSuggestion(row: Suggestion, state: KitchenState, kitchen: Kitche
                     if (shop != null) add(CustomAccessibilityAction("Add missing to shopping") { shop(); true })
                 }
             }) {
-            Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                RecipeImage(recipe, Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)), 200)
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                RecipeImage(recipe, Modifier.size(58.dp).clip(RoundedCornerShape(14.dp)), 200)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(recipe.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(listOfNotNull(row.plan.label, recipe.totalTimeMinutes?.let { "$it min" }).joinToString(" · "),
-                        color = MaterialTheme.colorScheme.primary)
-                    if (row.plan.missing.isNotEmpty()) Text("Need · " +
-                        row.plan.missing.joinToString(limit = 3, truncated = "…") { it.name },
-                        color = insightOrange(), style = MaterialTheme.typography.bodySmall)
-                    if (row.soon.isNotEmpty()) Text(row.expirySummary(today),
-                        color = if (requireNotNull(row.soon.first().expires) <= today) MaterialTheme.colorScheme.error
-                            else insightOrange(), style = MaterialTheme.typography.bodySmall)
+                    Text(recipe.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                        maxLines = if (largeText()) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                    val missing = row.plan.missing
+                    if (missing.isNotEmpty()) {
+                        Text(missing.take(3).joinToString(prefix = "Need ", postfix = if (missing.size > 3) "…" else "") { it.name },
+                            color = insightOrange(), style = MaterialTheme.typography.bodySmall)
+                    } else recipe.totalTimeMinutes?.let { minutes ->
+                        CookCaption(R.drawable.timer, "$minutes min", MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (row.soon.isNotEmpty()) CookCaption(R.drawable.food_clock, row.expirySummary(today),
+                        if (requireNotNull(row.soon.first().expires) <= today) MaterialTheme.colorScheme.error
+                            else insightOrange())
                 }
+                if (!largeText()) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+}
+
+@Composable
+private fun CookCaption(icon: Int, text: String, tint: androidx.compose.ui.graphics.Color) {
+    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Icon(painterResource(icon), null, Modifier.size(15.dp), tint = tint)
+        Text(text, color = tint, style = MaterialTheme.typography.bodySmall)
     }
 }
 

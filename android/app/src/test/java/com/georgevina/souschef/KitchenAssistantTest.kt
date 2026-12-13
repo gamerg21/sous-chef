@@ -22,6 +22,19 @@ class KitchenAssistantTest {
             .reviewAction(action, input, today))
     private fun key() = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
 
+    @Test fun cookAndAssistantRankNumberedTitlesNaturallyAfterReadinessAndFavorites() {
+        fun dish(title: String) = Recipe(title = title, ingredients = listOf(Ingredient("Rice")))
+        val favorite = dish("Rice 11").copy(favorited = true)
+        val two = dish("Rice 2")
+        val ten = dish("Rice 10")
+        val plan = CookingPlan(emptyList(), emptyList(), emptyList(), 1)
+        val recipes = listOf(ten, two, favorite)
+        val state = KitchenState(recipes = recipes, plans = recipes.associate { it.id to plan })
+        val expected = listOf(favorite, two, ten)
+        assertEquals(expected, state.rankedRecipes(today, 3).map { it.recipe })
+        assertEquals(expected, state.recipeIdeas(today).map { it.recipe })
+    }
+
     @Test fun splitsListsAndSpeaksShortAnswersLikeIos() {
         assertEquals(listOf("milk", "eggs", "bread"), splitSpokenList("milk, eggs and bread"))
         assertEquals(listOf("mac and cheese", "salt and pepper"),

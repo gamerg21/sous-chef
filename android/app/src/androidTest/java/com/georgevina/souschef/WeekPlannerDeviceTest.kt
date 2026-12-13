@@ -174,7 +174,7 @@ class WeekPlannerDeviceTest {
                         current.value?.let { kitchen ->
                             val state by kitchen.state.collectAsState()
                             if (state.placement != null)
-                                CookPlanner(state, LocalDate.now(), 3, kitchen, CookLayout.Single, false, {},
+                                CookPlanner(state, LocalDate.now().atTime(18, 0), 3, kitchen, CookLayout.Single, false, {},
                                     true, {}, {}, null, {}, {}, {})
                         }
                     }

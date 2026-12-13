@@ -57,7 +57,11 @@ requires a provisioned site and live verification.
 - [Cook suggestions](../android/app/src/main/java/com/georgevina/souschef/CookViews.kt)
   follow [CookView](../ios/SousChef/Features/Cook/CookView.swift). The summary
   shows readiness and the number of recipes that use expiring food. The
-  filters stack at larger text sizes. The
+  filters stack at larger text sizes. The upcoming meal and weekly plan
+  appear below the summary. At larger text sizes an upcoming meal moves
+  above it. A shared foreground clock updates the greeting, meal and expiry
+  dates. Cook and the kitchen assistant use the same localized number
+  ordering for otherwise tied titles. The
   [ranking tests](../android/app/src/test/java/com/georgevina/souschef/InsightsTest.kt)
   match the one-day and three-day [iOS examples](../ios/SousChefTests/ExpiryRemindersTests.swift)
   and distinguish batches from repeated references to one ingredient.
@@ -73,6 +77,22 @@ requires a provisioned site and live verification.
   Canceling and swiping the original recipe resumed step two at double
   portions with the same checkmark and timer. Physical TalkBack remains
   unverified.
+- [Starting or switching a cook](../android/app/src/main/java/com/georgevina/souschef/CookStart.kt)
+  follows [the iOS resume prompt](../ios/SousChef/Features/Cook/CookResume.swift).
+  Switching recipes identifies both dishes and counts only running timers.
+  Android also asks before replacing one planned meal with a different
+  meal of the same recipe, since each has its own portions and cooked flag.
+  The recipe, current cook and pending meal are checked again before a
+  switch. An unresolved companion cook can resume with its receipt token.
+  SQLite rejects a replacement, changed portions, a new meal or a stop
+  while that write is pending.
+- On the Pixel a [planned switch](../android/app/src/androidTest/java/com/georgevina/souschef/CookDeviceTest.kt)
+  showed breakfast before 11 and lunch at 11, then hid the planned meal
+  the following day using an injected clock. Two active timers and one
+  finished timer produced a warning about two timers. Changing lunch from
+  four to six servings invalidated the first confirmation. After review,
+  restarting the database showed the new meal at triple scale, no timers,
+  unchanged stock and no meal marked cooked.
 - [Cook mode](../android/app/src/main/java/com/georgevina/souschef/CookMode.kt)
   follows the [iOS step and finish screens](../ios/SousChef/Features/Cook/CookModeView.swift).
   The timer strip and step countdowns share one foreground clock. Both split

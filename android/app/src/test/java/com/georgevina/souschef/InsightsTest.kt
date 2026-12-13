@@ -4,6 +4,8 @@ import java.time.ZonedDateTime
 import org.junit.Assert.*
 import org.junit.Test
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [34])
 class InsightsTest {
     private val now = ZonedDateTime.parse("2026-10-21T12:00:00-04:00[America/New_York]")
     private val today = now.toLocalDate()

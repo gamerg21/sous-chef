@@ -56,10 +56,12 @@ internal fun KitchenState.onHand(place: Place? = null) = items.filter {
     !it.shopping && !it.out && (place == null || it.place == place)
 }.sortedWith(compareBy<Food> { it.expires ?: LocalDate.MAX }.thenBy { normalizeName(it.name) })
 
-internal fun KitchenState.rankedRecipes(today: LocalDate, days: Int) =
-    suggestions(today, days).sortedWith(compareBy<Suggestion> { it.plan.missing.size }
+internal fun KitchenState.rankedRecipes(today: LocalDate, days: Int): List<Suggestion> {
+    val names = kitchenNameOrder()
+    return suggestions(today, days).sortedWith(compareBy<Suggestion> { it.plan.missing.size }
         .thenByDescending { it.uses }.thenByDescending { it.recipe.favorited }
-        .thenBy { it.recipe.lastCookedAt }.thenBy { it.recipe.title.lowercase() })
+        .thenBy { it.recipe.lastCookedAt }.thenComparator { a, b -> names.compare(a.recipe.title, b.recipe.title) })
+}
 
 internal fun KitchenState.recipeIdeas(today: LocalDate) =
     rankedRecipes(today, 3).filter { it.plan.availableCount > 0 }.take(3)
