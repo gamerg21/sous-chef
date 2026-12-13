@@ -94,7 +94,7 @@ internal object GeminiNano : DeviceModel {
 
     private suspend fun runPrompt(
         prompt: String, tokens: Int, onText: ((String) -> Unit)?,
-        creativity: Float = if (onText == null) 0.1f else 0.85f
+        creativity: Float = if (onText == null) 0.1f else 0.4f
     ): String = inference.withLock {
         withTimeoutOrNull(if (onText == null) 45_000L else 120_000L) {
             useModel { model ->

@@ -19,9 +19,10 @@ internal data class PackageReading(
 
 internal val JSONObject?.packageScan get() = this?.optString("source") == "package-scan"
 
-private val labelInstructions = """Identify a food package from the printed lines. Use this JSON shape:
-{"name":"Rolled oats","brand":"Farm Mill","category":"Grains & Rice","net":3,"storage":4,"serving":6,"nutrition":[7,8,9]}
-Copy the short product name and brand from the text. Use an empty brand if absent.
+private val labelInstructions = """Identify a food package from the printed lines.
+Example input: {"1":"Mountain Valley Dairy","2":"Whole milk","3":"Net volume 1 L","4":"Keep refrigerated","5":"Serving size 200 ml","6":"Protein 7 g"}
+Example output: {"name":2,"brand":1,"category":"Dairy","net":3,"storage":4,"serving":5,"nutrition":[6]}
+Return line numbers for the generic product name and the brand printed above it. If both are on one line, copy only the separate words exactly. If no brand is printed use 0.
 Choose category from ${categories.joinToString(", ")}.
 Return line numbers only for net contents, storage instructions BEFORE opening, serving size or per 100 g/ml, and nutrient rows. Use 0 for absent lines or [] for missing nutrition. Do not calculate or copy any amounts."""
 
@@ -107,16 +108,25 @@ internal suspend fun readPackage(text: String, model: DeviceModel?): PackageRead
             var conditions = 0
             var size = 0
             var nutrients = emptyList<Int>()
+            fun identity(): String {
+                val value = if (input.peek() == JsonToken.NUMBER) input.index().takeIf { it > 0 }?.let(::line).orEmpty()
+                    else {
+                        require(input.peek() == JsonToken.STRING)
+                        input.nextString().trim()
+                    }
+                if (value.isEmpty()) return ""
+                require(!net.containsMatchIn(value) && !serving.containsMatchIn(value) &&
+                    !printedRow.matches(value) && ProductParser.storage(value, emptyList()) == null)
+                return value.printedName(lines)
+            }
             input.fields { field ->
                 when (field) {
-                    "name", "brand", "category" -> {
+                    "name" -> name = identity()
+                    "brand" -> brand = identity()
+                    "category" -> {
                         require(input.peek() == JsonToken.STRING)
                         val value = input.nextString().trim()
-                        when (field) {
-                            "name" -> name = value.printedName(lines)
-                            "brand" -> if (value.isNotEmpty()) brand = value.printedName(lines)
-                            else -> aisle = categories.single { it.equals(value, ignoreCase = true) }
-                        }
+                        aisle = categories.single { it.equals(value, ignoreCase = true) }
                     }
                     "net" -> contents = input.index()
                     "storage" -> conditions = input.index()
@@ -125,7 +135,7 @@ internal suspend fun readPackage(text: String, model: DeviceModel?): PackageRead
                     else -> error("Unexpected label field")
                 }
             }
-            require(name.isNotBlank() && aisle != null)
+            require(name.isNotBlank() && !name.equals(brand, ignoreCase = true) && aisle != null)
             val pack = if (contents > 0) packageSize(line(contents)) else null
             val location = if (conditions > 0) ProductParser.storage(line(conditions), emptyList()) else null
             // Reconnect adjacent OCR fragments such as "Protein" and "5 g".

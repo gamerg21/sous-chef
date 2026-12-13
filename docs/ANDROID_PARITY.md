@@ -9,12 +9,12 @@ requires a provisioned site and live verification.
 
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
-| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with pending changes, kitchen switching and recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Live model verification, large text in secondary screens, physical TalkBack and visual review |
-| Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, natural name sorting, location counts, accent-insensitive search with location filters, Use soon preview, relative expiry labels and adaptive two-column sections, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, live label inference and physical folding display review |
-| Recipes | Adaptive grid, grouped add menu, accent-insensitive search with position recovery, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, searchable ingredient links, draft recovery after conflicting edits, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares with offline lookup of saved pages, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook camera capture, live provider and on-device output, physical folding display review |
+| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with pending changes, kitchen switching and recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Large text in secondary screens, physical TalkBack and visual review |
+| Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, natural name sorting, location counts, accent-insensitive search with location filters, Use soon preview, relative expiry labels and adaptive two-column sections, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode and package camera capture, physical folding display review |
+| Recipes | Adaptive grid, grouped add menu, accent-insensitive search with position recovery, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, searchable ingredient links, draft recovery after conflicting edits, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares with offline lookup of saved pages, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook camera capture, live companion provider output and physical folding display review |
 | Cook | Today’s planned meal with scaled cooking and a refreshed review after household edits, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, Stop and Open alerts, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold, audible alerts and exact alarm timing, real shared household changes during cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, accent-insensitive recipe search, drag to add and move, serving steppers, notes, snacks, review of concurrent changes, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries with separate addition and top-up counts, `souschef://plan` | Physical folding display review and live household sync |
-| Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, removal review across household edits, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts and review of competing offline purchases | Live iOS and Android checkouts, live model and physical folding layout checks |
+| Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, removal review across household edits, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts and review of competing offline purchases | Live iOS and Android checkouts and physical folding layout checks |
 | Community | Branded recipe links, guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email and Apple sign-in, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Site association for direct taps, TalkBack review, Apple Services ID setup and real Chrome return, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with a header shortcut, pull-down review, per-kitchen confirmation times, isolated offline caches and batched uploads, field merges, amount and unit review, and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
 | Companion server | [HTTPS and confirmed local HTTP](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, separate opt-in HTTPS background sync, pull-to-refresh, offline edits, field merge, amount and unit review, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Overnight delivery, reboot recovery, home Wi-Fi connections and public certificate chains. Public HTTP stays blocked. |
@@ -472,7 +472,7 @@ requires a provisioned site and live verification.
   used a real standalone server with a local provider fixture. The selected
   kitchen differed from the web account default. A stale request stopped
   before the provider call. The reviewed recipe synced to the selected
-  kitchen and reopened offline. Live AI output and physical speech input
+  kitchen and reopened offline. Live server provider output and physical speech input
   remain unverified.
 - [Ask Sous Chef](../android/README.md#ask-sous-chef) mirrors the
   [iOS recipe chat](../ios/SousChef/Features/Recipes/RecipeImportView.swift)
@@ -487,8 +487,9 @@ requires a provisioned site and live verification.
   an ellipsis. Partial and completed replies now use the same row. Ten
   consecutive runs with controlled replies passed, including retry,
   follow-up and cancellation on a kitchen switch. A further run checked
-  that the final answer replaced a distinct last chunk. Live generation
-  remains unverified because the Pixel reported `Downloadable`.
+  that the final answer replaced a distinct last chunk. The live Pixel
+  test used six slices of bread for two people. Gemini Nano returned 12
+  for four, then 18 for six with the first exchange in context.
 - [On-device drafts](../android/app/src/main/java/com/georgevina/souschef/DeviceIdeas.kt)
   follow the [iOS form](../ios/SousChef/Features/Recipes/RecipeImportView.swift)
   and [generation limits](../ios/SousChef/AI/KitchenAI.swift). Gemini Nano
@@ -500,9 +501,14 @@ requires a provisioned site and live verification.
   check switching and late replies. The [Pixel test](../android/app/src/androidTest/java/com/georgevina/souschef/DeviceIdeaUiTest.kt)
   used controlled output to verify preview, cancelling a draft, omitting
   the pantry, editing the title, saving, pending sync and offline reopen.
-  With the real model unavailable, the Pixel preserved pasted text across
-  the Ideas tab and opened the manual recipe review. A separate live
-  generation check skipped because Android reported `Downloadable`.
+  A [live Pixel test](../android/app/src/androidTest/java/com/georgevina/souschef/LiveIdeaDeviceTest.kt)
+  generated a recipe with Gemini Nano from rice and carrots. The kitchen
+  stayed unchanged until Save. The test edited the title, saved the recipe
+  and reopened SQLite with both pantry rows intact and three pending records.
+  A separate streaming test checked the preview and recipe codec. Malformed
+  output in earlier runs led to a structured prompt and a
+  single retry after discarding an invalid draft. Neither API failure nor
+  cancellation triggers another request. Model output can still vary.
   Private Cloud Compute is Apple-specific.
 - [On-device grocery suggestions](../android/README.md#on-device-grocery-suggestions)
   use ML Kit’s prompt API. Like [iOS](../ios/SousChef/AI/KitchenAI.swift),
@@ -520,9 +526,13 @@ requires a provisioned site and live verification.
   pending sync and database reopen. The [Pixel review dialog test](../android/app/src/androidTest/java/com/georgevina/souschef/AisleReviewDeviceTest.kt)
   used the offline rules, cancelled once, excluded rice and saved only
   the milk aisle. Reopening the database confirmed the selection and
-  preserved the note and checked bread. A preparation request on unmetered
-  Wi-Fi timed out after eight minutes. A fresh check still returned
-  `Downloadable`, so live aisle and storage classification were skipped.
+  preserved the note and checked bread. After a headless preparation
+  request timed out, the [foreground device check](../android/README.md#on-device-model-checks)
+  on unmetered Wi-Fi reached Available. The live model categorized carrots,
+  cheddar, ice cream and spaghetti as Produce, Dairy, Frozen and Pasta &
+  Noodles. It suggested Fridge for milk. This evidence covers one Pixel
+  model and one AICore version. The [ML Kit guidance](https://developers.google.com/ml-kit/genai#background_usage)
+  calls for foreground use with interactive requests.
   The [widget host test](../android/app/src/androidTest/java/com/georgevina/souschef/WidgetHostTest.kt)
   verified the framework icon tints with the new dependencies installed.
 - The iOS [assistant](../ios/SousChef/Domain/KitchenAssistant.swift) and
@@ -1003,7 +1013,9 @@ requires a provisioned site and live verification.
   follows the [iOS merge rules](../ios/SousChef/Domain/RecipeParsing.swift)
   for paste, scanned text and unstructured web imports. Android gives
   Gemini Nano numbered lines and accepts groups of consecutive line
-  numbers. Quantities, instructions and metadata come from the source.
+  numbers. A quoted line must match exactly one source line. Both paths
+  remove recognized section headings from the model’s ingredient and
+  method groups. Quantities, instructions and metadata come from the source.
   Structured data bypasses inference. Beyond 6,000 characters or 400
   nonempty lines Android uses the full plain reader. It preserves longer
   ingredient and step lists from a clearly divided recipe. An introductory
@@ -1026,7 +1038,13 @@ requires a provisioned site and live verification.
   90 kcal per 200 ml updated the preview to 45 kcal per 100 ml. Opting out
   of nutrition preserved the entered name and quantity and saved the
   corrected note without nutrients. Temporary pages were removed.
-  Live extraction remains unverified because the Pixel reported `Downloadable`.
+  The live Pixel rerun used the same debug images and real Gemini Nano
+  output. It kept the three ingredients and three steps without importing
+  their headings. The oats scan preserved the printed brand, name, amount,
+  manual location, note and nutrition after reopening. A separate live
+  text check preserved the berry salad amounts and directions and converted
+  18 g of protein per 200 g of yogurt to 9 g per 100 g. Neither test
+  opened the camera or personal photo library.
 - The parser tests use the iOS app’s pancake HTML, fenced recipe JSON,
   omelette and cookbook fixtures. The Android link reader uses HTTPS,
   checks redirect destinations and caps a page at 4 MB and a photo at

@@ -22,11 +22,19 @@ internal class PrintedLines(text: String) {
     fun line(number: Int) = lines[number - 1]
 
     fun JsonReader.index() = integer(0..lines.size)
-    fun JsonReader.indices(limit: Int): List<Int> {
+    // Nano sometimes quotes the printed line instead of its index. Only
+    // resolve an exact, unique match. Never import the generated text.
+    fun JsonReader.recipeIndex(allowMissing: Boolean = false): Int {
+        if (peek() != JsonToken.STRING) return integer((if (allowMissing) 0 else 1)..lines.size)
+        val printed = nextString().trim()
+        return lines.indices.single { lines[it] == printed } + 1
+    }
+
+    fun JsonReader.indices(limit: Int, recipe: Boolean = false): List<Int> {
         val numbers = mutableListOf<Int>()
         beginArray()
         while (hasNext()) {
-            val index = integer(1..lines.size)
+            val index = if (recipe) recipeIndex() else integer(1..lines.size)
             require(numbers.size < limit && index > (numbers.lastOrNull() ?: 0))
             numbers.add(index)
         }
@@ -62,7 +70,8 @@ Printed lines: ${printed.numbered}""", tokens)
 }
 
 private const val RECIPE_LINES = """Identify the recipe title, description, ingredients and method in the numbered text.
-Return this shape: {"title":1,"summary":[2],"ingredients":[[4,5],[6]],"steps":[[8],[9,10]]}
+Select line numbers only. Example input: {"1":"Toast","2":"Ingredients","3":"1 slice bread","4":"1 tsp butter","5":"Method","6":"Toast bread.","7":"Spread butter."}
+Example output: {"title":1,"summary":[],"ingredients":[[3],[4]],"steps":[[6],[7]]}
 Use 0 for a missing title and [] for a missing description. Use an array of consecutive line numbers per ingredient and per instruction. Join a wrapped line to its preceding line. Keep the original order. Do not include headings, numbers on their own, comments or ads. Never invent lines."""
 
 internal suspend fun ImportedRecipe.withDeviceReading(model: DeviceModel?): ImportedRecipe {
@@ -81,10 +90,13 @@ internal suspend fun ImportedRecipe.withDeviceReading(model: DeviceModel?): Impo
                 var last = 0
                 input.beginArray()
                 while (input.hasNext()) {
-                    val group = input.indices(20)
+                    val group = if (input.peek() == JsonToken.BEGIN_ARRAY) input.indices(20, recipe = true)
+                        else listOf(input.recipeIndex())
                     require(rows.size < 60 && group.first() > last && group.last() - group.first() + 1 == group.size)
                     last = group.last()
-                    val text = group.joinToString(" ", transform = ::consume)
+                    val content = group.map(::consume).filterNot(RecipeText::isHeading)
+                    if (content.isEmpty()) continue
+                    val text = content.joinToString(" ")
                     require(text.length <= 2000 && text.any(Char::isLetter))
                     rows.add(text)
                 }
@@ -97,8 +109,8 @@ internal suspend fun ImportedRecipe.withDeviceReading(model: DeviceModel?): Impo
             var steps = emptyList<RecipeStep>()
             input.fields { field ->
                 when (field) {
-                    "title" -> input.index().takeIf { it > 0 }?.let { title = consume(it).take(500) }
-                    "summary" -> summary = input.indices(20).joinToString(" ", transform = ::consume).take(2000)
+                    "title" -> input.recipeIndex(allowMissing = true).takeIf { it > 0 }?.let { title = consume(it).take(500) }
+                    "summary" -> summary = input.indices(20, recipe = true).joinToString(" ", transform = ::consume).take(2000)
                     "ingredients" -> ingredients = groups().map { row ->
                         RecipeText.parseIngredient(row.trimStart('•', '-', '*', ' ')).also { require(it.name.isNotBlank()) }
                     }

@@ -50,7 +50,7 @@ class DeviceIdeaUiTest {
         ui.onNodeWithText("Paste text").performScrollTo().performClick()
         ui.onNodeWithText(input).assertExists()
         ui.onNodeWithText("Review recipe").performClick()
-        ui.waitUntil(8_000) { ui.onAllNodesWithText("Tea bread").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(if (ready) 50_000 else 8_000) { ui.onAllNodesWithText("Tea bread").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("2 cups flour").assertExists()
     }
 

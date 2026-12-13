@@ -68,6 +68,37 @@ class DeviceIdeasTest {
         }
     }
 
+    @Test fun retriesMalformedOutputOnceWithoutReplayingItOrRetryingApiErrors() {
+        val prompts = mutableListOf<String>()
+        val previews = mutableListOf<IdeaProgress>()
+        var failure: Exception? = null
+        val model = object : DeviceModel {
+            override suspend fun status() = ModelStatus.Available
+            override suspend fun download(progress: (Long) -> Unit) = error("No download")
+            override suspend fun generate(prompt: String, tokens: Int) = error("Expected stream")
+            override suspend fun streamRecipe(prompt: String, onText: (String) -> Unit): String {
+                prompts.add(prompt)
+                failure?.let { throw it }
+                val result = if (prompts.size == 1) """{"title":"Discarded","steps":""" else valid
+                onText(result)
+                return result
+            }
+        }
+        fun draft() = runBlocking { model.draftIdea(null, "Supper", emptyList()) { previews.add(it) } }
+        assertEquals("Rice bowl", draft().title)
+        assertEquals(2, prompts.size)
+        assertEquals(data(prompts.first()).toString(), data(prompts.last()).toString())
+        assertFalse("Discarded" in prompts.last())
+        assertTrue(previews.any { it.retrying && it.title.isEmpty() })
+        assertEquals("Rice bowl", previews.last().title)
+        for (error in listOf(ModelIssue("Busy"), kotlinx.coroutines.CancellationException())) {
+            failure = error
+            prompts.clear()
+            assertSame(error, assertThrows(error.javaClass) { draft() })
+            assertEquals(1, prompts.size)
+        }
+    }
+
     @Test fun streamingUsesOnlyCompletedFieldsAndRequiresAnIndependentFinalAnswer() {
         val previews = mutableListOf<IdeaProgress>()
         val model = object : DeviceModel {

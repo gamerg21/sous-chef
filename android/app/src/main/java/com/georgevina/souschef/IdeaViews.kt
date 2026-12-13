@@ -136,7 +136,8 @@ internal fun DeviceIdeaPanel(status: ModelStatus?, enabled: Boolean, pantry: Boo
 internal fun IdeaPreviewCard(progress: IdeaProgress) {
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Drafting your recipe", style = MaterialTheme.typography.labelLarge)
+            Text(if (progress.retrying) "Trying a shorter recipe" else "Drafting your recipe",
+                style = MaterialTheme.typography.labelLarge)
             if (progress.title.isNotEmpty()) Text(progress.title, style = MaterialTheme.typography.titleLarge)
             if (progress.summary.isNotEmpty()) Text(progress.summary)
             for (line in progress.lines) Text("•  $line", style = MaterialTheme.typography.bodyMedium)

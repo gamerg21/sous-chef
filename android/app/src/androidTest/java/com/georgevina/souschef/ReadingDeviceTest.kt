@@ -31,7 +31,8 @@ class ReadingDeviceTest {
     // Resume effects on the Compose test clock after background reads.
     // An unconfined continuation can race dialog changes and activity disposal.
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>(effectContext = StandardTestDispatcher())
-    private val model = object : DeviceModel {
+    private val live = InstrumentationRegistry.getArguments().getString("liveReading") == "true"
+    private val model = if (live) GeminiNano else object : DeviceModel {
         override suspend fun status() = ModelStatus.Available
         override suspend fun download(progress: (Long) -> Unit) = error("Unexpected download")
         override suspend fun generate(prompt: String, tokens: Int): String {
@@ -52,7 +53,7 @@ class ReadingDeviceTest {
     }
 
     private fun node(text: String, partial: Boolean = false): SemanticsNodeInteraction {
-        ui.waitUntil(20_000) { ui.onAllNodesWithText(text, substring = partial).fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(if (live) 60_000 else 20_000) { ui.onAllNodesWithText(text, substring = partial).fetchSemanticsNodes().isNotEmpty() }
         return ui.onNodeWithText(text, substring = partial)
     }
 
@@ -130,7 +131,11 @@ class ReadingDeviceTest {
         tap("Use test label")
         node("Page 1").assertExists()
         tap("Read label")
-        node("Read with Gemini Nano").assertExists()
+        ui.waitUntil(if (live) 60_000 else 20_000) {
+            ui.onAllNodesWithText("Read with Gemini Nano").fetchSemanticsNodes().isNotEmpty() ||
+                ui.onAllNodesWithText("Read from label text").fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithText("Read with Gemini Nano").assertExists()
         node("Use nutrition per 100 g").assertIsOn().performClick()
         node("Use nutrition per 100 g").assertIsOff().performClick()
         node("Calories 375 kcal", true).assertExists()
@@ -213,7 +218,7 @@ class ReadingDeviceTest {
             val recipe = reopened.recipes().single()
             assertEquals("Pixel Lemon Toast", recipe.title)
             assertEquals(2, recipe.servings)
-            assertEquals(3, recipe.ingredients.size)
+            assertEquals(recipe.ingredients.map { it.name }.toString(), 3, recipe.ingredients.size)
             assertEquals(2.0, recipe.ingredients.first().quantity)
             assertEquals(3, recipe.steps.size)
             assertTrue(recipe.steps.first().text.contains("3 minutes"))

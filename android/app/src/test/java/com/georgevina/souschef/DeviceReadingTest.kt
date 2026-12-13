@@ -72,6 +72,37 @@ Slice thinly."""
         assertTrue(result.draft.ingredients.all { it.quantity == null })
     }
 
+    @Test fun recipeReferencesCanQuoteExactSourceRowsWithoutChangingAmounts() {
+        val input = "Berry salad\nIngredients\n1 cup berries\n2 apples\nMethod\nChop apples.\nMix fruit."
+        val answer = """{"title":"Berry salad","summary":[],"ingredients":[["1 cup berries","2 apples"]],"steps":[["Chop apples."],["Mix fruit."]]}"""
+        val mixed = """{"title":1,"summary":[],"ingredients":["1 cup berries",4],"steps":[6,"Mix fruit."]}"""
+        for (response in listOf(answer, mixed)) {
+            val result = read(input, response)
+            assertTrue(result.assisted)
+            assertEquals("Berry salad", result.draft.title)
+            assertEquals(listOf(1.0, 2.0), result.draft.ingredients.map { it.quantity })
+            assertEquals(listOf("berries", "apples"), result.draft.ingredients.map { it.name })
+            assertEquals(listOf("Chop apples.", "Mix fruit."), result.draft.steps.map { it.text })
+        }
+        for (bad in listOf(answer.replace("2 apples", "3 apples"), answer.replace("Chop apples.", "Chop"),
+            answer.replace("Berry salad", "berry salad"), mixed.replace(",4]", ",3]"),
+            mixed.replace("6,", "7,"), mixed.replace("Mix fruit.", "Mix fruit. Serve."))) {
+            assertFalse(read(input, bad).assisted)
+        }
+        assertFalse(read(input + "\nMix fruit.", answer).assisted)
+    }
+
+    @Test fun omitsModelSelectedHeadingsIncludingWrappedHeadings() {
+        val input = "Lemon Toast\nServes 2\nIngredients\n2 slices bread\n1 tbsp butter\n1 lemon\nInstructions:\n1. Toast.\n2. Spread.\n3. Sprinkle."
+        val response = """{"title":1,"summary":[],"ingredients":[[3],[4],[5],[6]],"steps":[[7],[8],[9],[10]]}"""
+        for (answer in listOf(response, response.replace("[3],[4]", "[3,4]").replace("[7],[8]", "[7,8]"))) {
+            val result = read(input, answer)
+            assertTrue(result.assisted)
+            assertEquals(listOf("bread", "butter", "lemon"), result.draft.ingredients.map { it.name })
+            assertEquals(listOf("Toast.", "Spread.", "Sprinkle."), result.draft.steps.map { it.text })
+        }
+    }
+
     @Test fun invalidOrInventedFieldsAndAmbiguousGroupsFallBackToOriginal() {
         for (answer in listOf(complete.dropLast(1), complete + "trailing", complete.replace("[8]", "[7]"),
             complete.replace("[8]", "[100]"), complete.replace("[8]", "[8,10]"),
@@ -148,6 +179,22 @@ Sodium 80 mg"""
         val split = label.replace("Protein 5 g", "Protein\n5 g")
         assertEquals(12.5, readPackage(split, model).nutrition[Nutrient.Protein])
         assertNull(readPackage("Bread\nNet carbs 7g\nProtein 5g", null).amount)
+    }
+
+    @Test fun labelIdentityCanUsePrintedRowsButNeverFactsOrAnInventedBrand() = runBlocking {
+        val numbered = extracted.replace("\"Rolled oats\"", "2").replace("\"FARM MILL\"", "1")
+        model.answer = { numbered }
+        val item = readPackage(label, model)
+        assertTrue(item.assisted)
+        assertEquals("Rolled oats", item.name)
+        assertEquals("Farm Mill", item.brand)
+        model.answer = { numbered.replace("brand\":1", "brand\":0") }
+        assertEquals("", readPackage(label, model).brand)
+        val plain = readPackage(label, null)
+        for (invalid in listOf("2", "3", "4", "5", "6", "500", "\"Made up\"")) {
+            model.answer = { numbered.replace("brand\":1", "brand\":$invalid") }
+            assertEquals(plain, readPackage(label, model))
+        }
     }
 
     @Test fun labelIgnoresAmbiguousServingSizesMissingPrintedRowsAndInventedData() = runBlocking {

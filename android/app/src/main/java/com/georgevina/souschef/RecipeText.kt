@@ -60,6 +60,17 @@ internal object RecipeText {
             IngredientParser.startsWithMeasure(line)) || words <= 8 && hint.containsMatchIn(line)
     }
 
+    private fun headingPart(heading: String): Part? = when {
+        ingredients.matches(heading) -> Part.Ingredients
+        steps.matches(heading) -> Part.Steps
+        notes.matches(heading) -> Part.Notes
+        nutrition.matches(heading) -> Part.Nutrition
+        else -> null
+    }
+
+    internal fun isHeading(text: String) =
+        headingPart(text.trim().replaceFirst(bullet, "").trim().trim('#', '*').trim().removeSuffix(":").trim()) != null
+
     fun read(text: String, title: String? = null, source: String = ""): Recipe {
         require(text.isNotBlank() && text.length <= MAX_RECIPE_INPUT)
         var section = Part.Intro
@@ -85,13 +96,7 @@ internal object RecipeText {
                 continue
             }
             val heading = line.removeSuffix(":").trim()
-            val next = when {
-                ingredients.matches(heading) -> Part.Ingredients
-                steps.matches(heading) -> Part.Steps
-                notes.matches(heading) -> Part.Notes
-                nutrition.matches(heading) -> Part.Nutrition
-                else -> null
-            }
+            val next = headingPart(heading)
             if (next != null) { section = next; continue }
             if (section != Part.Steps) {
                 val row = nutrient.matchEntire(line)?.groupValues

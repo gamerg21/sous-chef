@@ -874,7 +874,9 @@ offline kitchen. **Use what expires soon** puts dated items first.
 persists. Up to eight recent titles per mode stay in memory to encourage
 variety. The model receives only your request, recent titles for that mode
 and any included pantry details. Device dictation may use an online speech
-service. The live preview is read-only. **Stop** discards it and keeps
+service. The live preview is read-only. If the answer contains an invalid
+recipe, Sous Chef discards it and makes one more on-device request for a
+shorter recipe. **Stop** discards the preview and keeps
 your request. Check the completed recipe and make any edits before
 **Save**. Normal sync settings apply to saved recipes.
 
@@ -1340,6 +1342,20 @@ unavailable. Pass `-e liveRecipe true` with `DeviceModelTest` to request
 a real recipe from a ready model using only fixed example foods. Look
 for “Live recipe validated” in the output. A passing runner summary alone
 can include skipped checks. No kitchen data goes to an external provider.
+
+Live preparation and inference use a visible test activity. Leave the phone
+unlocked with the test in front. Once the model is ready, run the combined
+check below. It includes a real pantry-based recipe draft, review, title
+edit, save and offline reopen. The scanner tests switch from controlled
+answers to Gemini Nano for the generated package and cookbook images.
+The opt-out case still runs without the model.
+
+```sh
+adb shell am instrument -w -e liveModel true -e liveRecipe true \
+  -e liveReading true -e liveChat true \
+  -e class com.georgevina.souschef.DeviceModelTest,com.georgevina.souschef.LiveIdeaDeviceTest,com.georgevina.souschef.ReadingDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
 
 ## Isolated server Community test
 
