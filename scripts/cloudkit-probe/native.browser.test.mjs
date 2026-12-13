@@ -50,6 +50,11 @@ for (const variant of ["development", "production"])
     transfer(t, variant, false, null, "restore"),
   );
 
+for (const exit of ["removed-local", "access-active", "access-changed"])
+  test("returning guest checks the exact household before clearing offline data: " + exit, (t) =>
+    transfer(t, "development", false, null, false, exit),
+  );
+
 for (const exit of ["left", "removed", "changed", "missing"])
   test("reopening the member's private kitchen after exit: " + exit, (t) =>
     transfer(t, exit === "removed" ? "production" : "development", exit !== "removed", null, false, exit),
@@ -290,6 +295,7 @@ async function transfer(
       leaving
         ? { path: "shared/household/leave", body: { zoneID } }
         : { path: "shared/changes/zone", body: { zones: [{ zoneID }] } },
+      ...(!leaving ? [{ path: "public/users/caller", body: {} }] : []),
       { done: true, success: true, reopen: true },
       ...(exit === "changed"
         ? [{ done: true, success: false }]
@@ -309,6 +315,8 @@ async function transfer(
           ]),
     );
   }
+  if (exit === "removed-local") commands.splice(3, commands.length, { done: true, success: true });
+  if (exit?.startsWith("access-")) commands.splice(2, commands.length, { done: true, success: false });
   const remoteRemoval = removal === "remote";
   const succeeded = remoteRemoval || ["development", "production"].includes(removal);
   if (removal) {
@@ -440,6 +448,8 @@ async function transfer(
             headers,
             json: { userRecordName: "different-person" },
           });
+        if (exit === "access-changed" && calls.some((call) => call.path === "shared/zones/lookup"))
+          return route.fulfill({ headers, json: { userRecordName: "different-person" } });
         if (exit === "changed" && calls.some((call) => call.path === "shared/records/modify"))
           return route.fulfill({ headers, json: { userRecordName: "different-person" } });
         return route.fulfill({
@@ -609,8 +619,13 @@ async function transfer(
           },
         });
       }
+      case "shared/zones/lookup":
+        if (!exit || leaving) throw new Error("Unexpected guest lookup");
+        assert.deepEqual(body.zones, [zoneID]);
+        if (exit === "access-active") return route.fulfill({ headers, json: { zones: [{ zoneID }] } });
+        return route.fulfill({ headers, json: { zones: [{ zoneID, serverErrorCode: "ZONE_NOT_FOUND" }] } });
       case "shared/changes/zone":
-        if (exit === "removed")
+        if (exit && !leaving)
           return route.fulfill({ headers, json: { zones: [{ zoneID, serverErrorCode: "ZONE_NOT_FOUND" }] } });
         return route.fulfill({
           headers,
@@ -730,7 +745,7 @@ async function transfer(
                     : "remove"
                   : setup
                     ? "create"
-                    : exit === "removed"
+                    : exit && !leaving
                       ? "guest"
                       : personal
                         ? personal === "restore"
@@ -1053,7 +1068,25 @@ async function transfer(
     if (exit) {
       await page.locator("#return-option").waitFor();
       assert.equal(await page.isChecked("#reopen"), true);
+      if (exit === "removed-local") await page.uncheck("#reopen");
       await page.click(leaving ? "#leave" : "#sync");
+      if (exit === "removed-local" || exit.startsWith("access-")) {
+        const removed = exit === "removed-local";
+        await page.getByText(removed ? /Shared kitchen access ended/ : /Sync didn’t finish/).waitFor();
+        const answers = await page.evaluate(() => window.received);
+        assert.deepEqual(errors, []);
+        assert.deepEqual(calls.map((c) => c.path).filter((path) => !path.startsWith("public/")),
+          ["shared/changes/zone", "shared/zones/lookup"]);
+        if (removed) {
+          assert.equal(answers[0].reopen, undefined);
+          assert.deepEqual(answers[2].response, { membershipEnded: true, account: "test-guest", zoneID });
+          assert.deepEqual(answers[3].response, { userRecordName: "test-guest" });
+        } else {
+          assert.equal(answers[2].response, undefined);
+          assert.equal(answers[2].error, exit === "access-changed" ? "ACCOUNT_CHANGED" : "ZONE_NOT_FOUND");
+        }
+        return;
+      }
       const failed = exit === "missing" || exit === "changed";
       await page.getByText(failed ? /Couldn’t reopen/ : /Your personal kitchen is open/).waitFor();
       const answers = await page.evaluate(() => window.received);
@@ -1061,19 +1094,23 @@ async function transfer(
       assert.equal(answers[0].reopen, true);
       assert.equal(answers[0].shared, true);
       if (leaving) assert.equal(answers[2].response.left, true);
-      else assert.equal(answers[2].error, "ZONE_NOT_FOUND");
+      else {
+        assert.deepEqual(answers[2].response, { membershipEnded: true, account: "test-guest", zoneID });
+        assert.deepEqual(answers[3].response, { userRecordName: "test-guest" });
+      }
       const requests = calls.map((call) => call.path).filter((path) => !path.startsWith("public/"));
       assert.deepEqual(requests, [
         "shared/changes/zone",
-        ...(leaving ? ["shared/records/lookup", "shared/records/modify"] : []),
+        ...(leaving ? ["shared/records/lookup", "shared/records/modify"] : ["shared/zones/lookup"]),
         ...(exit === "changed" ? [] : ["private/changes/zone"]),
       ]);
-      assert.equal(answers[3].sequence, 0);
-      if (exit === "changed") assert.equal(answers[3].error, "ACCOUNT_CHANGED");
+      const handshake = answers[leaving ? 3 : 4];
+      assert.equal(handshake.sequence, 0);
+      if (exit === "changed") assert.equal(handshake.error, "ACCOUNT_CHANGED");
       else {
-        assert.equal(answers[3].personal, true);
-        assert.equal(answers[3].shared, false);
-        assert.equal(answers[3].owner, "test-guest");
+        assert.equal(handshake.personal, true);
+        assert.equal(handshake.shared, false);
+        assert.equal(handshake.owner, "test-guest");
         assert.equal(answers.at(-1).error, failed ? "ZONE_NOT_FOUND" : "INVALID_REQUEST");
       }
       return;

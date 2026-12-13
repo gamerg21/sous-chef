@@ -208,7 +208,8 @@ internal class TabExchange(
             HouseholdKey(account, owner, site.zone, shared, environment)
         }
         val owner = current?.shared == false && !managing && !preview
-        return CloudKitGateway(key, this, leaving, managing, creating, removing, ownerSession = owner).also {
+        return CloudKitGateway(key, this, leaving, managing, creating, removing, ownerSession = owner,
+            returningMember = current?.shared == true && !leaving).also {
             if (current?.shared == true && hello.opt("reopen") == true) departure = it
         }
     }

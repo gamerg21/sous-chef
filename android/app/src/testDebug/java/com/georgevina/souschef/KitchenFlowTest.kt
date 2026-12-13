@@ -1063,7 +1063,15 @@ class KitchenFlowTest {
         ui.activityRule.scenario.recreate()
         await("Edited bread")
         tap("Save")
-        await("Bake.")
+        // Both title and instructions are already visible in the draft.
+        // Wait for the saved detail screen before inspecting the commit.
+        await("Delete recipe")
+        KitchenStore(ui.activity.application).use { store ->
+            val saved = store.recipes().single()
+            assertEquals("Edited bread", saved.title)
+            assertEquals("Bake.", saved.steps.last().text)
+        }
+        ui.onNodeWithText("Bake.").assertExists()
         ui.onNodeWithText("Edited bread").assertExists()
         ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
         tap("Delete")

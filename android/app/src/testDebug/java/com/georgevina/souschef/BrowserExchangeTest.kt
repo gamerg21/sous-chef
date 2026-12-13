@@ -55,7 +55,7 @@ class BrowserExchangeTest {
                 assertEquals(TEST_ZONE, zone.getString("zoneName"))
                 val result = post(channel, JSONObject().put("sequence", 2).put("error", "ZONE_NOT_FOUND"))
                 assertFalse(result.getBoolean("success"))
-                assertEquals("SHARED_ZONE_REMOVED", exchange.get(5, TimeUnit.SECONDS))
+                assertEquals("ACCESS_UNCONFIRMED", exchange.get(5, TimeUnit.SECONDS))
             }
             BrowserExchange.start(key).use { channel ->
                 val exchange = executor.submit<String> {
@@ -72,6 +72,30 @@ class BrowserExchangeTest {
                 assertTrue(end.getBoolean("done"))
                 assertFalse(end.getBoolean("success"))
                 assertEquals("ACCOUNT_CHANGED", exchange.get(5, TimeUnit.SECONDS))
+            }
+        } finally { executor.shutdownNow() }
+    }
+
+    @Test fun usbRemovalUsesScopedReceiptAndRechecksTheAccount() {
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            BrowserExchange.start(key).use { channel ->
+                val exchange = executor.submit<HouseholdKey> {
+                    val error = assertThrows(SharedZoneRemoved::class.java) { channel.open().snapshot() }
+                    channel.finish(true)
+                    error.household
+                }
+                val hello = JSONObject().put("sequence", 0).put("account", "guest").put("resume", true)
+                assertEquals("public/users/caller", post(channel, hello).getString("path"))
+                val caller = JSONObject().put("userRecordName", "guest")
+                val second = post(channel, JSONObject().put("sequence", 1).put("response", caller))
+                val zone = second.getJSONObject("body").getJSONArray("zones").getJSONObject(0).getJSONObject("zoneID")
+                val receipt = JSONObject().put("membershipEnded", true).put("account", "guest").put("zoneID", zone)
+                val third = post(channel, JSONObject().put("sequence", 2).put("response", receipt))
+                assertEquals("public/users/caller", third.getString("path"))
+                val end = post(channel, JSONObject().put("sequence", 3).put("response", caller))
+                assertTrue(end.getBoolean("success"))
+                assertEquals(key, exchange.get(5, TimeUnit.SECONDS))
             }
         } finally { executor.shutdownNow() }
     }

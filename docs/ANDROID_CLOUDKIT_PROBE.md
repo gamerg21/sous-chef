@@ -384,9 +384,18 @@ marker when applicable and reads the current change tag for
 participant’s shared database, following [Apple’s guidance for leaving a share](https://developer.apple.com/documentation/cloudkit/ckshare).
 Normal sync and the USB test page cannot issue this command. A lost or
 mismatched receipt keeps the cache. Sync again to check membership before
-retrying. A rejected write keeps the pending edits. An ambiguous read denial
-triggers a second lookup for the same shared zone. An unscoped permission
-failure alone cannot clear the offline kitchen.
+retrying. A rejected write keeps the pending edits.
+
+When a returning member’s zone read reports a missing kitchen or denied
+access, Chrome checks the caller and looks up the exact shared zone again.
+Only a single matching zone error confirming absence or loss of permission
+can end membership. After another identity check Chrome returns a receipt
+containing the account, owner and zone. Android checks the receipt against
+the selected household and asks for the caller again before clearing that
+cache. This also applies to the USB test. A generic error from an older
+page, a failed lookup or a mismatched receipt leaves pending edits intact.
+If the account changes, Android hides the previous kitchen and opens local
+storage. It never copies the former member’s records into another kitchen.
 
 Mobile Chromium tests intercepted Apple requests for both site configurations
 and verified the exact share operation and absence of private writes.

@@ -459,10 +459,52 @@ class CloudTabTest {
                 }
             })
             when (who) {
-                "owner" -> assertEquals(guest, assertThrows(SharedZoneRemoved::class.java) { api.snapshot() }.household)
+                "owner" -> expect("ACCESS_UNCONFIRMED") { api.snapshot() }
                 "another" -> expect("UNEXPECTED_ZONE") { api.snapshot() }
                 "me" -> expect("ZONE_NOT_FOUND") { api.snapshot() }
             }
+        }
+    }
+
+    @Test fun receiptMustMatchReturningMemberAndSurviveASecondIdentityCheck() {
+        for (issue in listOf("ok", "legacy", "identity", "switched", "joining", "account", "owner", "zone",
+                "extra", "mixed", "string", "missing")) {
+            var calls = 0
+            val api = CloudKitGateway(guest, object : CloudTransport {
+                override val environment = guest.environment
+                override fun request(path: String, body: JSONObject): JSONObject {
+                    if (path == "public/users/caller") {
+                        calls++
+                        if (calls > 1 && issue == "identity") throw CloudFailure("ZONE_NOT_FOUND")
+                        val switched = calls > 1 && issue == "switched"
+                        return JSONObject().put("userRecordName", if (switched) "other" else guest.account)
+                    }
+                    assertEquals("shared/changes/zone", path)
+                    if (issue == "legacy") throw CloudFailure("USER_DELETED_ZONE")
+                    val id = body.getJSONArray("zones").getJSONObject(0).getJSONObject("zoneID")
+                    val reply = JSONObject().put("membershipEnded", true).put("account", guest.account).put("zoneID", id)
+                    when (issue) {
+                        "account" -> reply.put("account", "other")
+                        "owner" -> id.put("ownerRecordName", "another")
+                        "zone" -> id.put("zoneName", "Kitchen")
+                        "extra" -> id.put("another", true)
+                        "mixed" -> reply.put("zones", JSONArray())
+                        "string" -> reply.put("membershipEnded", "true")
+                        "missing" -> reply.remove("zoneID")
+                    }
+                    return reply
+                }
+            }, returningMember = issue != "joining")
+            when (issue) {
+                "ok" -> {
+                    assertEquals(guest, assertThrows(SharedZoneRemoved::class.java) { api.snapshot() }.household)
+                    expect("WRONG_HOUSEHOLD") { api.snapshot() }
+                }
+                "switched" -> expect("ACCOUNT_CHANGED") { api.snapshot() }
+                else -> expect("ACCESS_UNCONFIRMED") { api.snapshot() }
+            }
+            assertEquals(issue, issue == "ok", api.membershipEnded)
+            assertEquals(issue, if (issue in listOf("ok", "identity", "switched")) 2 else 1, calls)
         }
     }
 
@@ -534,8 +576,11 @@ class CloudTabTest {
                         "public/users/caller" -> answer.put("userRecordName", guest.account)
                         "shared/household/leave" -> answer.put("left", scenario != "unconfirmed")
                             .put("account", guest.account).put("zoneID", request.getJSONObject("body").getJSONObject("zoneID"))
-                        "shared/changes/zone" -> answer.put("serverErrorCode",
-                            if (scenario == "removed") "ZONE_NOT_FOUND" else "PERMISSION_FAILURE")
+                        "shared/changes/zone" -> if (scenario == "removed") {
+                            val target = request.getJSONObject("body").getJSONArray("zones").getJSONObject(0)
+                            answer.put("membershipEnded", true).put("account", guest.account)
+                                .put("zoneID", target.getJSONObject("zoneID"))
+                        } else answer.put("serverErrorCode", "PERMISSION_FAILURE")
                         else -> error("Unexpected call $command")
                     }
                     input.accept(frame(++received, JSONObject().put("sequence", request.getInt("sequence"))

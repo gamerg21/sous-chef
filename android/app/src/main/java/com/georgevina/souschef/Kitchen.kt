@@ -978,9 +978,9 @@ class Kitchen internal constructor(
         }
         mutable.value = local.copy(busy = true, syncing = true, householdNotice = null, syncStatus = reason)
         return withContext(Dispatchers.IO) {
-            // Without the optional continuation, preserve the result of
-            // the original exchange, including a failed sync after removal.
-            var success = left
+            // The departure is confirmed even if the member opted out of
+            // opening their personal kitchen. A new read has its own result.
+            var success = true
             try {
                 val api = channel.openPersonalAfterExit()?.let(selection::bind) ?: return@withContext local
                 success = false

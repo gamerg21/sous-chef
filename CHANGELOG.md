@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Android recipe import tests now wait for the saved detail view before checking the database after rotation. A Pixel test restores a shared recipe draft and verifies one offline copy and an empty inbox after saving.
+
+- Android now requires a separate shared-zone lookup, a matching account and owner receipt, and a fresh identity check before clearing a former member’s offline cache. Ambiguous failures retain pending edits. Updated both browser connections and added intercepted CloudKit JS, Android and isolated Pixel coverage for account changes, revoked access and local fallback.
+
 - Android keeps unsaved recipe edits available after a household edit or deletion. Saving a separate copy preserves source attribution and uses fresh recipe, ingredient and step IDs. The editor groups cooking units, searches large pantries and checks typed servings and minutes without clipping imported recipes. Recipe detail shows the selected serving count without a conflicting header badge. Added activity, SQLite and isolated Pixel tests for recovery, reordering and linked meals and timers.
 
 - Android pauses for review when another device removed a grocery that was stocked offline. The decision survives reopening, preserves unrelated lots and rechecks the kitchen and batch. CloudKit recovery saves confirmed baselines before pausing. The companion API advertises an optional checkout precondition, checks the deleted grocery inside the stock transaction and records a declined receipt for safe retries. Older v1 servers get a separate existence check. Added SQLite, Android and isolated two-account Pixel coverage.

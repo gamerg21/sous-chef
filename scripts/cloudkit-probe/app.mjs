@@ -192,11 +192,11 @@ if (!owner) {
 
   async function transfer(target) {
     report("Syncing with the Android app…");
-    await channel.nativeSync(container, endpoint, target);
+    const result = await channel.nativeSync(container, endpoint, target);
     code = zone = undefined;
     el("invite").value = "";
     el("invitation").hidden = true;
-    report("Sync finished. Return to the Sous Chef app.");
+    report(result === "ended" ? "Shared kitchen access ended. Return to Sous Chef." : "Sync finished. Return to the Sous Chef app.");
   }
   if (paired) action("privateSync", () => transfer(resuming ? "resume" : null));
   async function openKitchen(accept) {

@@ -238,18 +238,56 @@ test("a returning guest checks the saved zone without resolving a revoked invita
   api.sharedCloudDatabase.fetchRecordZoneChanges = async () => ({
     zones: [{ zoneID, serverErrorCode: "ZONE_NOT_FOUND" }],
   });
-  await assert.rejects(
-    nativeSync(api, "fixture", "resume", async (_, data) => {
-      if (!data.sequence) {
-        assert.equal(data.resume, true);
-        assert.equal(data.owner, undefined);
-        return { ...fetchZone, sequence: 1 };
-      }
-      assert.equal(data.error, "ZONE_NOT_FOUND");
+  api.sharedCloudDatabase.fetchRecordZones = async (ids) => {
+    assert.deepEqual(ids, [zoneID]);
+    return { errors: [{ zoneID, serverErrorCode: "ZONE_NOT_FOUND" }] };
+  };
+  const exit = await nativeSync(api, "fixture", "resume", async (_, data) => {
+    if (!data.sequence) {
+      assert.equal(data.resume, true);
+      assert.equal(data.owner, undefined);
+      return { ...fetchZone, sequence: 1 };
+    }
+    if (data.sequence === 1) {
+      assert.deepEqual(data.response, { membershipEnded: true, account: "guest", zoneID });
+      return { path: "public/users/caller", body: {}, sequence: 2 };
+    }
+    assert.deepEqual(data.response, { userRecordName: "guest" });
+    return { done: true, success: true };
+  });
+  assert.equal(exit, "ended");
+});
+
+test("ambiguous missing zones and identity errors never become removal receipts", async () => {
+  for (const scenario of ["switched", "identity", "other", "active", "missing", "mixed", "offline", "join"]) {
+    const failure = { serverErrorCode: "ZONE_NOT_FOUND" };
+    const api = container([], []);
+    const db = api.sharedCloudDatabase;
+    let checks = 0;
+    db.fetchRecordZoneChanges = async () => {
+      if (scenario === "identity") api.fetchCurrentUserIdentity = async () => { throw failure; };
+      throw failure;
+    };
+    db.fetchRecordZones = async () => {
+      checks++;
+      if (scenario === "offline") throw new Error("NETWORK_UNAVAILABLE");
+      if (scenario === "other") return { errors: [{ ...failure, zoneID: { ...zoneID, ownerRecordName: "other" } }] };
+      if (scenario === "switched") api.fetchCurrentUserIdentity = async () => ({ userRecordName: "other" });
+      if (scenario === "active") return { zones: [{ zoneID }] };
+      if (scenario === "mixed") return { errors: [{ zoneID, ...failure }], zones: [{ zoneID }] };
+      if (scenario === "missing") return { errors: [failure] };
+      return { errors: [{ zoneID, ...failure }] };
+    };
+    await assert.rejects(nativeSync(api, "fixture", scenario === "join" ? zoneID : "resume", async (_, data) => {
+      if (!data.sequence) return { ...fetchZone, sequence: 1 };
+      assert.equal(data.response, undefined, scenario);
+      assert.ok(data.error, scenario);
+      if (scenario === "switched") assert.equal(data.error, "ACCOUNT_CHANGED");
+      if (scenario === "other") assert.equal(data.error, "UNEXPECTED_ZONE");
       return { done: true, success: false };
-    }),
-    /CHECK_PHONE/,
-  );
+    }), /CHECK_PHONE/);
+    assert.equal(checks, ["identity", "join"].includes(scenario) ? 0 : 1, scenario);
+  }
 });
 
 test("the photo bridge rejects untrusted URLs, missing uploads, wrong hashes and oversized images", async () => {
@@ -408,7 +446,8 @@ test("only a confirmed loss of the selected shared zone ends membership", async 
     ["offline", "NETWORK_UNAVAILABLE"],
     ["switched", "ACCOUNT_CHANGED"],
     ["different", "UNEXPECTED_ZONE"],
-    ["removed", "ZONE_NOT_FOUND"],
+    ["removed", undefined],
+    ["deleted", undefined],
     ["missing", "ZONE_NOT_FOUND"],
     ["write", "WRITE_DENIED"],
   ]) {
@@ -434,6 +473,7 @@ test("only a confirmed loss of the selected shared zone ends membership", async 
       if (scenario === "different")
         return { zones: [{ zoneID: { ...zoneID, ownerRecordName: "other" }, ...denied }] };
       if (scenario === "missing") throw { serverErrorCode: "ZONE_NOT_FOUND" };
+      if (scenario === "deleted") return { errors: [{ zoneID, serverErrorCode: "USER_DELETED_ZONE" }] };
       if (scenario === "switched") api.fetchCurrentUserIdentity = async () => ({ userRecordName: "other" });
       return { zones: [{ zoneID, ...denied }] };
     };
@@ -445,6 +485,7 @@ test("only a confirmed loss of the selected shared zone ends membership", async 
         async (message) => {
           if (!message.sequence) return { ...fetchZone, sequence: 1 };
           if (!message.error && scenario === "write") return { ...modify, sequence: 2 };
+          if (!reason) assert.deepEqual(message.response, { membershipEnded: true, account: "guest", zoneID });
           failure = message.error;
           return { done: true, success: false };
         },

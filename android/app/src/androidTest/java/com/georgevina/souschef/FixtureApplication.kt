@@ -3,6 +3,8 @@ package com.georgevina.souschef
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import android.database.DatabaseErrorHandler
+import android.database.sqlite.SQLiteDatabase
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
@@ -25,6 +27,16 @@ internal class FixtureApplication(base: Application, val source: HouseholdKey) :
     override fun getNoBackupFilesDir() = root
     override fun getDatabasePath(name: String) =
         if (name == source.database) super.getDatabasePath(name) else File(root, name)
+    // Application delegates database opens to its base context. Route both
+    // overloads explicitly so returning to "local" cannot open the real kitchen.
+    override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?) =
+        baseContext.openOrCreateDatabase(getDatabasePath(name).absolutePath, mode, factory)
+    override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?,
+                                      errorHandler: DatabaseErrorHandler?) =
+        baseContext.openOrCreateDatabase(getDatabasePath(name).absolutePath, mode, factory, errorHandler)
+    override fun deleteDatabase(name: String) = SQLiteDatabase.deleteDatabase(getDatabasePath(name))
+    override fun getSystemService(name: String): Any? =
+        if (name == Context.APPWIDGET_SERVICE) null else super.getSystemService(name)
     override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
         val isolated = "$prefix-$name"
         names.add(isolated)

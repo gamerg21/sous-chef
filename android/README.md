@@ -1210,6 +1210,12 @@ ends membership across devices and removes the shared copy from this
 phone after confirmation. If the result is unclear, sync again to check
 access before retrying.
 
+If a sync can’t verify membership, pending edits stay on the phone.
+A different Apple Account opens the local kitchen and hides the old
+copy. Once Sous Chef confirms that your access ended, it removes the
+shared copy, including unsent edits. Your local and personal kitchens
+stay separate.
+
 In Chrome, **Reopen my personal iCloud kitchen** is checked by default
 when leaving or syncing an existing membership. After a confirmed exit
 or loss of access, keep the tab open while Sous Chef verifies your Apple

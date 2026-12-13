@@ -404,41 +404,33 @@ export async function exchange(
       return page;
     } catch (error) {
       const code = error.serverErrorCode || error.ckErrorCode;
-      if (!shared) throw error;
+      const checkAccess = ["ZONE_NOT_FOUND", "USER_DELETED_ZONE", "PERMISSION_FAILURE", "UNKNOWN_ITEM", "NOT_FOUND"];
+      if (!resume || !checkAccess.includes(code)) throw error;
       if (error.zoneID) verify(error.zoneID);
-      if (["ZONE_NOT_FOUND", "USER_DELETED_ZONE"].includes(code)) {
-        await checkCaller();
-        removed = resume;
-        throw error;
-      }
-      if (!["PERMISSION_FAILURE", "UNKNOWN_ITEM", "NOT_FOUND"].includes(code)) throw error;
-      // A failed fetch might be a service error. Recheck the exact shared
-      // zone as the same user. Never infer removal from a rejected write.
+      // A changes request can fail for reasons unrelated to membership.
+      // Only an independent lookup of this exact shared zone can confirm
+      // removal. In particular, never accept an unscoped SDK error.
       await checkCaller();
-      try {
-        const result = await db.fetchRecordZones([request.zoneID]);
-        const zone = result.zones?.[0];
-        if (zone?.zoneID) verify(zone.zoneID);
-        check(result);
-        if (result.zones?.length !== 1) throw new Error("UNEXPECTED_ZONE");
-        check(zone);
-        verify(zone.zoneID);
-      } catch (confirmation) {
-        if (confirmation.zoneID) verify(confirmation.zoneID);
-        const reason = confirmation.serverErrorCode || confirmation.ckErrorCode;
-        // An unscoped permissions failure (e.g. a bad web token) cannot
-        // authorize erasing an offline kitchen.
-        if (
-          ["ZONE_NOT_FOUND", "USER_DELETED_ZONE"].includes(reason) ||
-          (reason === "PERMISSION_FAILURE" && confirmation.zoneID)
-        ) {
-          await checkCaller();
-          removed = resume;
-          throw new Error("ZONE_NOT_FOUND");
-        }
-        throw confirmation;
-      }
-      throw error;
+      const zoneID = { zoneName, ownerRecordName: owner };
+      const lookup = await db.fetchRecordZones([zoneID]);
+      const zones = lookup.zones ?? [];
+      const errors = lookup.errors ?? [];
+      if (
+        !Array.isArray(zones) ||
+        !Array.isArray(errors) ||
+        zones.length + errors.length !== 1 ||
+        lookup.serverErrorCode ||
+        lookup.ckErrorCode
+      )
+        throw new Error("ACCESS_UNCONFIRMED");
+      const result = errors[0] ?? zones[0];
+      if (!result?.zoneID) throw new Error("ACCESS_UNCONFIRMED");
+      verify(result.zoneID);
+      const reason = result.serverErrorCode || result.ckErrorCode;
+      if (!["ZONE_NOT_FOUND", "USER_DELETED_ZONE", "PERMISSION_FAILURE"].includes(reason)) throw error;
+      await checkCaller();
+      removed = true;
+      return null;
     }
   }
 
@@ -492,9 +484,8 @@ export async function exchange(
   }
 
   async function execute(path, body) {
-    if (removed) throw new Error("INVALID_REQUEST");
     if (path === "public/users/caller") return checkCaller();
-    if (absent) throw new Error("INVALID_REQUEST");
+    if (removed || absent) throw new Error("INVALID_REQUEST");
     if (removing) {
       if (path === "private/household/remove") return removePersonal(body);
       if (path !== "private/changes/zone") throw new Error("INVALID_REQUEST");
@@ -549,6 +540,7 @@ export async function exchange(
         await confirmMissing();
         return { absent: true, account, zoneID: privateID };
       }
+      if (removed) return { membershipEnded: true, account, zoneID: { zoneName, ownerRecordName: owner } };
       if (creating) await setupCheck();
       if (personal) await checkCaller();
       // Only a failed zone read can end membership. A record or asset
@@ -681,6 +673,7 @@ export async function exchange(
   // The app can acknowledge a verified exit and request another handshake.
   // Never carry a shared zone, asset map or permissions into the next read.
   if (next.reopen === true && next.success === true && (left || removed)) return left ? "left" : "removed";
+  if (removed) return "ended";
 }
 
 async function postLocal(endpoint, message) {

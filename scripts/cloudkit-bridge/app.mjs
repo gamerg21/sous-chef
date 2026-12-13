@@ -366,6 +366,10 @@ async function transfer(target, reviewLocal) {
     creating ? () => !done : undefined,
     ["owner", "remove"].includes(channel.mode) ? { mode: channel.mode, active: () => !done } : undefined,
   );
+  if (exit === "ended") {
+    await stop("Shared kitchen access ended. Your local kitchen is open in Sous Chef.");
+    return;
+  }
   if (exit && reopen) {
     const reason = exit === "left" ? "You left the household." : "Shared kitchen access ended.";
     status(reason + " Reopening your personal kitchen. Keep this tab open.");

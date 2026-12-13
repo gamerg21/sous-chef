@@ -492,10 +492,9 @@ class HouseholdTransferTest {
             override fun request(path: String, body: JSONObject): JSONObject = when (path) {
                 "public/users/caller" -> JSONObject().put("userRecordName", key.account)
                 "shared/changes/zone" -> {
-                    val page = JSONObject().put("zoneID", zone)
-                    if (revoked) page.put("serverErrorCode", "ZONE_NOT_FOUND")
-                    else page.put("records", rows).put("moreComing", false)
-                    JSONObject().put("zones", JSONArray().put(page))
+                    if (revoked) JSONObject().put("membershipEnded", true).put("zoneID", zone).put("account", key.account)
+                    else JSONObject().put("zones", JSONArray().put(JSONObject().put("zoneID", zone)
+                        .put("records", rows).put("moreComing", false)))
                 }
                 "shared/records/modify" -> {
                     writes++
@@ -522,7 +521,7 @@ class HouseholdTransferTest {
             }
         }
         fun leave(db: KitchenStore) = CloudSync(db, placement).leave(CloudKitGateway(key, transport, leaving = true))
-        fun sync(db: KitchenStore) = CloudSync(db, placement).sync(CloudKitGateway(key, transport))
+        fun sync(db: KitchenStore) = CloudSync(db, placement).sync(CloudKitGateway(key, transport, returningMember = true))
         try {
             KitchenStore(app, key).use { db ->
                 assertEquals(0, sync(db))

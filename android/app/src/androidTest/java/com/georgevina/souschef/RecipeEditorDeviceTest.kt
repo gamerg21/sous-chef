@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -21,6 +22,55 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class RecipeEditorDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun restoringSharedRecipeReviewSavesOneEditedCopyInTheSelectedKitchen() {
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val host = ui.activity
+        val text = "Tea bread\nServes 3\nIngredients\n2 cups flour\nMethod\nMix flour.\nBake."
+        FixtureApplication(host.application, key).use { app ->
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            context.intelligenceSettings().edit().putBoolean("enabled", false).apply()
+            KitchenStore(app, key).use { assertTrue(it.enqueueRecipe(text)) }
+            KitchenSelection(app).select(key)
+            val models = ViewModelStore()
+            val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
+            val restore = StateRestorationTester(ui)
+            var visible by mutableStateOf(true)
+            fun await(label: String) = ui.waitUntil(10_000) {
+                ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+            }
+            try {
+                restore.setContent {
+                    CompositionLocalProvider(LocalContext provides context) { if (visible) SousChef(kitchen) }
+                }
+                await("Review recipe")
+                ui.onNodeWithText("Review recipe").performClick()
+                await("2 cups flour")
+                ui.onNodeWithText("Recipe title").performTextReplacement("Edited bread")
+                restore.emulateSavedInstanceStateRestore()
+                await("Edited bread")
+                assertTrue(kitchen.state.value.recipes.isEmpty())
+                assertNotNull(kitchen.state.value.sharedRecipe)
+                ui.onNodeWithText("Save").performClick()
+                await("Delete recipe")
+                ui.onNodeWithText("Bake.").assertExists()
+                assertNull(kitchen.state.value.sharedRecipe)
+                assertEquals(1, kitchen.state.value.pending)
+            } finally {
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+            KitchenStore(app, key).use { db ->
+                assertNull(db.nextImport())
+                val saved = db.recipes().single()
+                assertEquals("Edited bread", saved.title)
+                assertEquals("Bake.", saved.steps.last().text)
+            }
+        }
+        assertFalse(host.getDatabasePath(key.database).exists())
+    }
 
     @Test fun reorderLinkAndSaveASeparateDraftAfterAnotherCookEdits() {
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")

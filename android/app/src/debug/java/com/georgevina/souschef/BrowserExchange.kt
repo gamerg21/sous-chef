@@ -35,7 +35,7 @@ internal class BrowserExchange private constructor(private val listener: ServerS
         val me = hello.getString("account")
         if (current != null && current.shared) {
             cloudCheck(me == current.account && hello.optBoolean("resume"), "ACCOUNT_CHANGED")
-            return CloudKitGateway(current, this)
+            return CloudKitGateway(current, this, returningMember = true)
         }
         val owner = hello.getString("owner")
         val key = HouseholdKey(me, owner, TEST_ZONE, hello.getBoolean("shared"), environment)

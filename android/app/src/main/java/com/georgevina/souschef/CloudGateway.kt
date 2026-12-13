@@ -74,6 +74,7 @@ internal class CloudKitGateway(
     private val creating: Boolean = false,
     private val removing: Boolean = false,
     private val ownerSession: Boolean = false,
+    private val returningMember: Boolean = false,
 ) : CloudGateway {
     private val scope = if (key.shared) "shared" else "private"
     private fun zoneId() = JSONObject().put("zoneName", key.zone).apply {
@@ -186,7 +187,7 @@ internal class CloudKitGateway(
     }
 
     override fun snapshot(): Map<String, CloudRecord> {
-        cloudCheck(!removalSent && !leaving && !managing && (!creating || created), "WRONG_HOUSEHOLD")
+        cloudCheck(!membershipEnded && !removalSent && !leaving && !managing && (!creating || created), "WRONG_HOUSEHOLD")
         verified = false
         people = null
         committed.clear()
@@ -209,14 +210,24 @@ internal class CloudKitGateway(
                     verifyCaller()
                     throw PersonalZoneRemoved()
                 }
+                // A raw zone error (including one from an earlier bridge)
+                // must never authorize discarding offline household edits.
+                if (reply.has("membershipEnded")) {
+                    val zone = reply.optJSONObject("zoneID")
+                    cloudCheck(returningMember && key.shared && reply.length() == 3 &&
+                        reply.opt("membershipEnded") == true && reply.opt("account") == key.account &&
+                        zone?.length() == 2 && zone.opt("zoneName") == key.zone &&
+                        zone.opt("ownerRecordName") == key.owner, "ACCESS_UNCONFIRMED")
+                    verifyCaller()
+                    membershipEnded = true
+                    throw SharedZoneRemoved(key)
+                }
                 val zones = reply.optJSONArray("zones")
                 if (zones?.length() == 1) zones.optJSONObject(0)?.optJSONObject("zoneID")?.let(::checkZone)
                 reply.only("zones")
             } catch (e: CloudFailure) {
-                if (key.shared && e.code in setOf("ZONE_NOT_FOUND", "USER_DELETED_ZONE")) {
-                    membershipEnded = true
-                    throw SharedZoneRemoved(key)
-                }
+                if (key.shared && e.code in setOf("ZONE_NOT_FOUND", "USER_DELETED_ZONE"))
+                    throw CloudFailure("ACCESS_UNCONFIRMED")
                 throw e
             }
             checkZone(response.getJSONObject("zoneID"))

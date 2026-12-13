@@ -502,6 +502,15 @@ requires a provisioned site and live verification.
   both exits, retaining private offline edits, changing accounts and a
   missing private zone. Sync tests cover a lost upload receipt, duplicate
   groceries and failed photo validation.
+- Like [the iOS membership check](../ios/SousChef/Cloud/CloudSync.swift),
+  Android checks the exact shared zone before clearing a removed member’s
+  cache. Chrome verifies a separate zone lookup and Android validates the
+  account and zone again before acting. Two [Pixel tests](../android/app/src/androidTest/java/com/georgevina/souschef/MembershipDeviceTest.kt)
+  used simulated browser messages and three disposable kitchens. Unsent
+  stock survived a bare zone error, wrong owner and reopening. An account
+  change hid the cache with the edit intact. Confirmed access loss deleted
+  only the affected shared database. Local and personal rows survived
+  both cases. Live guest removal remains unverified.
 - A Pixel test with a random household and simulated responses blocked a
   departure with unsent groceries. After a single upload the phone kept its
   cache through a lost response and reopen, then verified a successful
@@ -1037,7 +1046,10 @@ requires a provisioned site and live verification.
   exercised drag, a move button, inline validation, changing a pantry
   link, removing a unit and saving pending inputs at double text size.
   Import tests covered rotation with the discard dialog open and returning
-  to the source or suggestion prompt.
+  to the source or suggestion prompt. A [Pixel import test](../android/app/src/androidTest/java/com/georgevina/souschef/RecipeEditorDeviceTest.kt)
+  restored Compose state while editing an incoming recipe. It verified
+  the inbox entry stayed pending until save, then reopened the disposable
+  kitchen and found exactly one edited recipe and an empty inbox.
 - A [Pixel test](../android/app/src/androidTest/java/com/georgevina/souschef/KitchenFeatureDeviceTest.kt)
   edited an offline recipe in a disposable development cache and reopened
   it. A paused cook followed its step from second to first, kept its timer,
