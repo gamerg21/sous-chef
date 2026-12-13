@@ -370,7 +370,7 @@ class KitchenTransferTest {
             member.writableDatabase.version = 10
         }
         kitchens { _, member, transfer ->
-            assertEquals(16, member.readableDatabase.version)
+            assertEquals(17, member.readableDatabase.version)
             assertEquals(listOf(food), member.items())
             val sync = CloudSync(member, rules)
             assertTrue(sync.awaitingReceipt())

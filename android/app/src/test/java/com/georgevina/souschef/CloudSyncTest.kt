@@ -44,6 +44,50 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun version16PreservesAnUnconfirmedUploadAndDoesNotInventASyncTime() {
+        KitchenStore(app, key).use { db ->
+            db.save(food)
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { CloudSync(db, placement).sync(remote) }
+            db.writableDatabase.execSQL("DROP TABLE cloud_status")
+            db.writableDatabase.version = 16
+        }
+        val confirmed = KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(17, db.readableDatabase.version)
+            assertNull(sync.lastConfirmed())
+            assertTrue(sync.awaitingReceipt())
+            assertEquals(food, db.items().single())
+            remote.interrupted = false
+            assertEquals(0, sync.sync(remote))
+            assertEquals(1, remote.requests)
+            assertFalse(sync.awaitingReceipt())
+            requireNotNull(sync.lastConfirmed())
+        }
+        KitchenStore(app, key).use { db ->
+            assertEquals(confirmed, CloudSync(db, placement).lastConfirmed())
+        }
+        KitchenStore(app, key.copy(owner = "other")).use { db ->
+            assertNull(CloudSync(db, placement).lastConfirmed())
+        }
+    }
+
+    @Test fun failedOrWrongHouseholdExchangeKeepsLastSuccessfulRead() {
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertNull(sync.lastConfirmed())
+            assertEquals(0, sync.sync(remote))
+            assertNotNull(sync.lastConfirmed())
+            db.writableDatabase.execSQL("UPDATE cloud_status SET confirmed=42")
+            db.save(food)
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            assertEquals(42L, sync.lastConfirmed())
+            assertThrows(CloudFailure::class.java) { sync.sync(Server(key.copy(owner = "other"))) }
+            assertEquals(42L, sync.lastConfirmed())
+        }
+    }
+
     @Test fun pausedCookFollowsTheMergedStepAndMealEvenWhenTheUploadLosesItsReply() {
         val old = recipe.copy(steps = listOf(RecipeStep("Mix"), RecipeStep("Rest"), RecipeStep("Bake")))
         val meal = PlannedMeal(old.id, date, servings = 6)
@@ -1154,7 +1198,7 @@ class CloudSyncTest {
             db.writableDatabase.version = 15
         }
         KitchenStore(app, key).use { db ->
-            assertEquals(16, db.readableDatabase.version)
+            assertEquals(17, db.readableDatabase.version)
             assertEquals(original.toSet(), db.items().toSet())
             var attempts = 0
             val gateway = object : CloudGateway by remote {
@@ -1213,13 +1257,16 @@ class CloudSyncTest {
             val sync = CloudSync(db, placement)
             assertThrows(CloudFailure::class.java) { sync.restorePersonal(remote) }
             assertTrue(sync.restorePersonal(source))
+            assertNotNull(sync.lastConfirmed())
             source.set(CloudRecords.food(second))
             assertTrue(sync.restorePersonal(source))
             assertEquals(setOf(tea.id, second.id), db.items().map { it.id }.toSet())
             assertEquals(0, sync.pending())
             db.save(tea.copy(note = "Offline edit"))
             source.rows.remove(tea.id)
+            db.writableDatabase.execSQL("UPDATE cloud_status SET confirmed=42")
             assertFalse(sync.restorePersonal(source))
+            assertEquals(42L, sync.lastConfirmed())
             assertEquals(0, source.requests)
             assertEquals(1, sync.pending())
             assertEquals("Offline edit", db.items().single { it.id == tea.id }.note)

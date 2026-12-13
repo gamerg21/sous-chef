@@ -44,6 +44,13 @@ data class PantryOutcome(
     val createdAt: Long = System.currentTimeMillis(),
 )
 
+// Each household (including a recreated owner's zone) has its own database.
+// Earlier versions have no reliable confirmation time to backfill.
+internal fun SQLiteDatabase.addCloudStatus() {
+    execSQL("""CREATE TABLE IF NOT EXISTS cloud_status (
+        id INTEGER PRIMARY KEY CHECK(id = 1), confirmed INTEGER NOT NULL)""")
+}
+
 internal fun SQLiteDatabase.addHouseholdRecords() {
     execSQL("ALTER TABLE food ADD COLUMN brand TEXT NOT NULL DEFAULT ''")
     execSQL("ALTER TABLE food ADD COLUMN category TEXT NOT NULL DEFAULT ''")

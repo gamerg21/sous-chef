@@ -217,6 +217,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     var writing by rememberSaveable { mutableStateOf(false) }
     val tabs = rememberSaveableStateHolder()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var showCloudSync by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var initialSettingsPage by rememberSaveable { mutableStateOf("") }
     val layout = glanceLayout(page == Page.Pantry)
@@ -293,7 +294,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             if (kitchen.linkedRecipe.value?.kitchen != state.selected) kitchen.linkedRecipe.value = null
         }
         val canNavigate = ready && state.placement != null && editing == null && !reviewing &&
-            !showSettings && !kitchen.mealEditorOpen.value && !kitchen.publicationOpen.value &&
+            !showSettings && !showCloudSync && !kitchen.mealEditorOpen.value && !kitchen.publicationOpen.value &&
             server.importReview == null && kitchen.transferReview.value == null && kitchen.incomingRecipes.isEmpty()
         val route = kitchen.shareRoute.value
         val request = kitchen.navigation.value
@@ -383,7 +384,16 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             }
             return@MaterialTheme
         }
-        InvitationReview(kitchen, state) {
+        val cloud = kitchen.currentHousehold?.takeIf {
+            BuildConfig.CLOUD_TAB && CloudSite.current.accepts(it) && state.selected == it.database &&
+                !state.offline && !state.checkoutPending
+        }
+        if (showCloudSync) {
+            if (cloud != null && state.householdNotice == null) {
+                CloudRefreshDialog(kitchen, state, cloud) { showCloudSync = false }
+            } else LaunchedEffect(Unit) { showCloudSync = false }
+        }
+        if (!showCloudSync) InvitationReview(kitchen, state) {
             initialSettingsPage = "Household"
             showSettings = true
         }
@@ -440,10 +450,13 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                     }
                 }
             ) { padding ->
-                val canPull = state.serverName != null && server.host != null &&
+                val canPull = (cloud != null || state.serverName != null && server.host != null) &&
                     page in setOf(Page.Pantry, Page.Recipes, Page.Shopping)
-                ServerRefresh(canPull, server.syncing, Modifier.fillMaxSize().padding(padding), refresh = {
-                    if (ready && !server.syncing) {
+                val syncing = if (cloud != null) state.syncing else server.syncing
+                KitchenRefresh(canPull, syncing, Modifier.fillMaxSize().padding(padding), refresh = {
+                    if (cloud != null) {
+                        if (ready) showCloudSync = true
+                    } else if (ready && !server.syncing) {
                         if (server.automatic && state.session?.keep != true) kitchen.autoSync.now(state.selected)
                         else kitchen.server(ServerCommand.Refresh)
                     }
@@ -460,6 +473,22 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                                 initialSettingsPage = "Sync and Storage"
                                 showSettings = true
                             }, statusWidth) { Text("Review purchase", style = MaterialTheme.typography.labelMedium) }
+                        } else if (cloud != null) {
+                            val label = when {
+                                state.syncing -> "Syncing…"
+                                state.awaitingReceipt -> "Verify sync"
+                                state.pending > 0 -> "${state.pending} pending"
+                                else -> state.kitchenLabel
+                            }
+                            TextButton({ showCloudSync = true }, statusWidth.semantics {
+                                contentDescription = "Household sync"
+                                stateDescription = label
+                            }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                                Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                                Text(label, Modifier.padding(start = 4.dp), maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelMedium)
+                            }
                         } else Text(when {
                             state.selected == "local" -> "On this device"
                             state.syncing || state.serverName != null && server.syncing -> "Syncing…"
@@ -479,7 +508,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         tabs.SaveableStateProvider("shopping") {
                             ShoppingScreen(state, kitchen, today, { reviewing = true }, { editing = it }, { assistant = KitchenFeature.ADD_GROCERIES })
                         }
-                        return@ServerRefresh
+                        return@KitchenRefresh
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         PageTitle(page.name, Modifier.weight(1f).padding(vertical = if (compact) 6.dp else 12.dp))
@@ -599,7 +628,7 @@ internal fun ServerSyncLifecycle(key: String, scheduler: ServerAutoSync) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ServerRefresh(enabled: Boolean, syncing: Boolean, modifier: Modifier,
+internal fun KitchenRefresh(enabled: Boolean, syncing: Boolean, modifier: Modifier,
                            refresh: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val column = @Composable { Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), content = content) }
     if (enabled) PullToRefreshBox(isRefreshing = syncing, onRefresh = refresh, modifier = modifier) { column() }

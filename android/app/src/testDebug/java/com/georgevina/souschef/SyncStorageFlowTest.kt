@@ -55,7 +55,7 @@ class SyncStorageFlowTest {
         }
     }
 
-    private fun launch(cloud: Boolean = false): Kitchen {
+    private fun launch(cloud: Boolean = false, kitchenScreen: Boolean = false): Kitchen {
         val app = ui.activity.application
         val active = if (cloud) HouseholdKey(newId(), newId(), TEST_ZONE, true, "development") else api.session.key(home)
         val secret = javax.crypto.KeyGenerator.getInstance("AES").generateKey()
@@ -78,6 +78,7 @@ class SyncStorageFlowTest {
             ui.runOnIdle { kitchen.server(ServerCommand.Restore) }
             ui.waitUntil(8_000) { ui.waitForIdle(); kitchen.serverStatus.value.loaded }
         }
+        if (kitchenScreen) ui.runOnIdle { kitchen.setup.complete() }
         reads = 0
         offline = true
         ui.setContent {
@@ -85,7 +86,8 @@ class SyncStorageFlowTest {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
                 MaterialTheme(colorScheme = kitchenColors()) {
                     androidx.compose.material3.Surface {
-                        Box(Modifier.padding(horizontal = 20.dp)) { SyncStorage(kitchen, state) {} }
+                        if (kitchenScreen) SousChef(kitchen)
+                        else Box(Modifier.padding(horizontal = 20.dp)) { SyncStorage(kitchen, state) {} }
                     }
                 }
             }
@@ -125,6 +127,17 @@ class SyncStorageFlowTest {
         ui.onNodeWithText("Refresh from server").assertDoesNotExist()
         visible("Household")
         visible("Recipe backup")
+    }
+
+    @Test fun compactHeaderAndSyncActionsRemainReachableAtDoubleTextSize() {
+        val kitchen = launch(cloud = true, kitchenScreen = true)
+        ui.onNodeWithContentDescription("Household sync").assertIsDisplayed().performClick()
+        visible("2 pending changes")
+        visible("Sync with iCloud").assertIsEnabled()
+        ui.onNodeWithText("Close").assertIsDisplayed().performClick()
+        assertEquals(2, kitchen.state.value.pending)
+        assertFalse(kitchen.state.value.busy)
+        ui.onNodeWithContentDescription("Settings").assertIsDisplayed()
     }
 
     @Test fun delayedReaderCannotReopenARevokedCache() {

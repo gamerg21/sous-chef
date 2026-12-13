@@ -65,7 +65,7 @@ internal fun SQLiteDatabase.foodRows(): List<Food> = rawQuery(
 // Store decimal quantities as text so repeated additions do not accumulate rounding errors.
 internal class KitchenStore(context: Context, val source: KitchenSource? = null,
                             val deletions: DeletionHistory = DeletionHistory(source)) :
-    SQLiteOpenHelper(context, source?.database ?: "kitchen.db", null, 16) {
+    SQLiteOpenHelper(context, source?.database ?: "kitchen.db", null, 17) {
     val household get() = source as? HouseholdKey
     private val cacheSelection by lazy { KitchenSelection(context) }
     fun canRestore(copy: OfflineKitchen) = household?.let { cacheSelection.canRestore(copy, it) } == true
@@ -99,6 +99,7 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
         db.addServerCookToken()
         db.addServerImports()
         db.addSyncGroups()
+        db.addCloudStatus()
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -122,6 +123,7 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
         if (oldVersion < 14) db.addServerCookToken()
         if (oldVersion < 15) db.addServerImports()
         if (oldVersion < 16) db.addSyncGroups(upgrade = source != null)
+        if (oldVersion < 17) db.addCloudStatus()
     }
 
     private fun SQLiteDatabase.addFoodLabels() {
@@ -221,6 +223,7 @@ data class KitchenState(
     val householdNotice: String? = null,
     val people: List<HouseholdPerson>? = null,
     val syncStatus: String? = null,
+    val cloudSyncedAt: Long? = null,
     val syncing: Boolean = false,
     val managingHousehold: Boolean = false,
     val sharedRecipe: SharedRecipe? = null,
@@ -899,6 +902,7 @@ class Kitchen internal constructor(
             deletion = db.deletions.latest,
             people = mutable.value.takeIf { it.selected == db.household?.database }?.people,
             checkoutPending = db.checkoutReviews().isNotEmpty(),
+            cloudSyncedAt = sync?.lastConfirmed(),
             pending = sync?.pending() ?: 0, awaitingReceipt = sync?.awaitingReceipt() == true)
     }
 

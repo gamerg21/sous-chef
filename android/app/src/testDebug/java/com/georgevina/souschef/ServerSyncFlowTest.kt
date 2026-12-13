@@ -115,7 +115,7 @@ class ServerSyncFlowTest {
         ui.setContent {
             MaterialTheme {
                 if (status.automatic) ServerSyncLifecycle(key, scheduler)
-                ServerRefresh(true, status.syncing, Modifier.testTag("pull"), {
+                KitchenRefresh(true, status.syncing, Modifier.testTag("pull"), {
                     if (status.automatic) scheduler.now(key) else refreshes++
                 }) {
                     ServerSettings(state, status) {

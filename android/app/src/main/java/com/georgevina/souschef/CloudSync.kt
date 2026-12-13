@@ -174,6 +174,18 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
 
     fun pending() = pendingOperations().size
 
+    fun lastConfirmed(): Long? = database.rawQuery("SELECT confirmed FROM cloud_status WHERE id=1", null)
+        .use { if (it.moveToFirst()) it.getLong(0) else null }
+
+    // Individual page receipts can survive a later failure. Only mark the
+    // whole exchange complete along with its final group cleanup.
+    private fun confirm(batches: SyncBatches<*>) {
+        check(database.inTransaction())
+        batches.confirmed(database)
+        database.execSQL("INSERT OR REPLACE INTO cloud_status(id,confirmed) VALUES (1,?)",
+            arrayOf(System.currentTimeMillis()))
+    }
+
     // Reverting a local edit can make the diff empty while its previous
     // upload still lacks a receipt. A sync must reconcile that write first.
     fun awaitingReceipt() = database.rawQuery("SELECT 1 FROM cloud_attempt LIMIT 1", null)
@@ -387,7 +399,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             if (awaitingReceipt() || pending() != 0) return@transaction false
             val batches = reconcile(remote, restoring = true)
             cloudCheck(batches.pages.isEmpty() && pending() == 0, "INVALID_RESPONSE")
-            batches.confirmed(database)
+            confirm(batches)
             true
         }
     }
@@ -414,7 +426,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
                 retried = true
                 continue
             }
-            batches.confirmed(database)
+            database.transaction { confirm(batches) }
             return sent
         }
     }

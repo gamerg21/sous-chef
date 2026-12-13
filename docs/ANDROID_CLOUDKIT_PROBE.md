@@ -48,6 +48,24 @@ to 8 MiB. Asset transfers retain the 1,500,000 byte per-photo limit.
 The browser contacts Apple directly. This path needs no loopback port,
 workstation or personal kitchen server.
 
+### Checking a connected kitchen
+
+Tap the header refresh button or pull down on Pantry, Recipes or Shopping
+to review the selected household. Only **Sync with iCloud** starts the
+verified browser connection. The same confirmation time is visible in
+Household and Sync and Storage. A missing reply takes priority over the
+pending count, even when an undo leaves no differences. A purchase review
+takes priority over the shortcut.
+
+SQLite schema 17 adds a single confirmation timestamp in each kitchen
+database. Only a successful household exchange or completed personal
+restore records the phone’s time, in the same transaction that retires
+the final sync groups. Older caches show an unknown time until then.
+Page receipts still advance independently. Partial transfers, a rejected
+account, and a restore deferred for unsent changes leave the time alone.
+This is a local record of success, never a server change token or a claim
+that other devices have no newer edits.
+
 ### Opening an invitation
 
 The Android share target accepts the branded HTTPS link, Apple’s

@@ -27,6 +27,13 @@ Uninstalling deletes the local kitchen.
   **Sync with iCloud** for an enabled iCloud kitchen. iCloud sync can
   also send other pending edits. **Household** and **Companion server**
   remain available directly from Settings.
+- In an enabled iCloud kitchen, tap the refresh icon in the header or
+  pull down in Pantry, Recipes or Shopping. **Household sync** shows
+  the last confirmed sync on this phone and pending changes. **Verify
+  sync** means a previous upload might have arrived even if you undid
+  the edit. Only **Sync with iCloud** starts the Chrome connection.
+  **Close** returns to the kitchen. Use **Cancel sync** to stop an active
+  transfer. If a purchase needs a decision, tap **Review purchase** first.
 - **Settings → Undo deletions** offers two independent options, both off
   by default. Turn on **Undo button after deleting** for a five-second
   action after deleting food, groceries, a recipe or a planned meal.

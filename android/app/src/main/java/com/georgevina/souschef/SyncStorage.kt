@@ -162,7 +162,10 @@ internal fun SyncStorage(kitchen: Kitchen, state: KitchenState, open: (String) -
         if (companion) {
             ServerSettings(state, server, kitchen, embedded = true, send = kitchen::server)
         } else if (!state.offline) {
-            if (household != null) SyncChanges(kitchen, state, server = false)
+            if (household != null) {
+                CloudSyncTime(state)
+                SyncChanges(kitchen, state, server = false)
+            }
             state.syncStatus?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
             when {
                 state.syncing -> OutlinedButton({ kitchen.cancelSync() }) { Text("Cancel sync") }

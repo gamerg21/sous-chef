@@ -63,6 +63,7 @@ class MembershipDeviceTest {
                 ui.onNodeWithText(shared.name).assertIsDisplayed()
                 assertEquals(1, current!!.state.value.pending)
             }
+            var connection: TabExchange? = null
             fun attempt(mode: String) {
                 var caller = 0
                 var done: Boolean? = null
@@ -99,15 +100,22 @@ class MembershipDeviceTest {
                 }
                 browser.send(JSONObject().put("sequence", 0).put("shared", true).put("resume", true)
                     .put("zone", key.zone).put("environment", key.environment).put("account", key.account))
-                val channel = TabExchange(CloudSite.Development, key, phone)
-                ui.runOnIdle { current!!.exchange(channel) }
+                ui.onNodeWithContentDescription("Household sync").performClick()
+                ui.waitUntil(8_000) { ui.onAllNodesWithText("1 pending change").fetchSemanticsNodes().isNotEmpty() }
+                assertEquals(0, caller)
+                ui.runOnIdle { connection = TabExchange(CloudSite.Development, key, phone) }
+                ui.onNodeWithText("Sync with iCloud").performScrollTo().performClick()
                 ready()
+                assertNull(connection)
                 assertEquals(mode == "removed", done)
                 assertEquals(if (mode in listOf("switch", "removed")) 2 else 1, caller)
             }
             try {
                 ui.setContent {
-                    CompositionLocalProvider(LocalContext provides context) { current?.let { SousChef(it) } }
+                    CompositionLocalProvider(LocalContext provides context, LocalCloudConnection provides { _, requested ->
+                        assertEquals(key, requested)
+                        requireNotNull(connection).also { connection = null }
+                    }) { current?.let { SousChef(it) } }
                 }
                 for (mode in listOf("legacy", "wrong")) {
                     open()
@@ -116,6 +124,8 @@ class MembershipDeviceTest {
                     assertEquals(1, state.pending)
                     assertEquals(key.database, state.selected)
                     assertEquals(syncMessage(CloudFailure("ACCESS_UNCONFIRMED")), state.syncStatus)
+                    ui.onNodeWithText(requireNotNull(state.syncStatus)).performScrollTo().assertIsDisplayed()
+                    ui.onNodeWithText("Close").performClick()
                     ui.onNodeWithText(shared.name).assertIsDisplayed()
                     stop()
                 }
@@ -125,6 +135,8 @@ class MembershipDeviceTest {
                 assertEquals("local", current!!.state.value.selected)
                 ui.onNodeWithText("Household update").assertIsDisplayed()
                 ui.onNodeWithText("OK").performClick()
+                ui.onNodeWithContentDescription("Household sync").assertDoesNotExist()
+                ui.onNodeWithText("Sync with iCloud").assertDoesNotExist()
                 ui.onNodeWithText(local.name).assertIsDisplayed()
                 ui.onNodeWithText(shared.name).assertDoesNotExist()
                 ui.onNodeWithText(personal.name).assertDoesNotExist()

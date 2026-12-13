@@ -16,7 +16,7 @@ requires a provisioned site and live verification.
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, accent-insensitive recipe search, drag to add and move, serving steppers, notes, snacks, review of concurrent changes, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries with separate addition and top-up counts, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts and review of competing offline purchases | Live iOS and Android checkouts, live model and physical folding layout checks |
 | Community | Branded recipe links, guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email and Apple sign-in, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Site association for direct taps, TalkBack review, Apple Services ID setup and real Chrome return, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
-| Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and batched uploads, field merges and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
+| Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with a header shortcut, pull-down review, per-kitchen confirmation times, isolated offline caches and batched uploads, field merges and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
 | Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | HTTP home servers and live HTTPS device verification |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
 | Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders with recipe and pantry actions, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen delivery, silent mode behavior and background household refresh |
@@ -136,6 +136,25 @@ requires a provisioned site and live verification.
   cooked left 500 g in stock and queued no writes. A lost-reply test
   covered an offline note and a simultaneous household reorder. Physical
   screen interaction and live Apple delivery remain unverified for this flow.
+- [Household sync](ANDROID_CLOUDKIT_PROBE.md#checking-a-connected-kitchen)
+  provides foreground refresh on Android. iOS can use the native CloudKit
+  sync engine on activation. The Android Apple session stays in Chrome,
+  so resuming the app and pulling down only expose local state until the
+  user chooses **Sync with iCloud**. Background Apple delivery remains open.
+  The [Pixel test](../android/app/src/androidTest/java/com/georgevina/souschef/HouseholdRefreshDeviceTest.kt)
+  pulled down in Pantry, Recipes and Shopping with an isolated native
+  kitchen and simulated CloudKit gateway. It paused and resumed without
+  opening a connection, lost the reply for 500 g of rice, retried from
+  the header and downloaded a second household item with one total upload.
+  The [membership checks](../android/app/src/androidTest/java/com/georgevina/souschef/MembershipDeviceTest.kt)
+  used the same shortcut and a simulated Chrome channel. Unconfirmed
+  membership kept the kitchen available. Switching accounts hid the
+  kitchen and retained its edits. Confirmed removal cleared the shared
+  cache. The shortcut disappeared on return to the local kitchen.
+  The confirmation time survived reopening the database. A 320 dp
+  Compose check verified access to the controls at double text size.
+  The version 16 upgrade test retained an unconfirmed upload and recovered
+  it without sending a second request.
 - [Sync and Storage](../android/app/src/main/java/com/georgevina/souschef/SyncStorage.kt)
   follows the [iOS settings screen](../ios/SousChef/Features/Settings/SyncSettingsView.swift)
   with the current kitchen, server account, last download, automatic sync,

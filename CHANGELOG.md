@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android’s connected iCloud kitchens now offer a household sync review from the header and pull-down gestures in Pantry, Recipes and Shopping. The browser connection still requires an explicit tap. SQLite schema 17 retains each kitchen’s last complete sync time alongside final sync group cleanup. Recovery takes priority over the pending count after a lost reply. Tests cover the version 16 upgrade, interrupted transfers, household separation, large text and Pixel foreground recovery with an isolated simulated gateway. Live Chrome site verification and background iCloud delivery remain open.
+
 - Android now prepares recipe backups before opening Files or the share sheet, so later household edits cannot change a pending export. Sharing requires confirmation and grants temporary read access to a single JSON snapshot. Pixel checks covered saving and reopening a photo recipe, dismissing the share sheet, file expiry and denied writes.
 
 - Added an opt-in Pixel check for recipe import through Android Files and the Downloads provider. It verifies cancellation, confirmation, a new recipe identity, offline persistence and one queued change in an isolated kitchen.

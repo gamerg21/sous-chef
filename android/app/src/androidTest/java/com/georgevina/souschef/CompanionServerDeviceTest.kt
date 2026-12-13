@@ -113,7 +113,7 @@ class CompanionServerDeviceTest {
             ui.setContent {
                 MaterialTheme {
                     if (status.automatic) ServerSyncLifecycle(state.selected, scheduler)
-                    ServerRefresh(status.automatic, status.syncing, Modifier.testTag("pull"), {
+                    KitchenRefresh(status.automatic, status.syncing, Modifier.testTag("pull"), {
                         scheduler.now(state.selected)
                     }) {
                         ServerSettings(state, status) { commands.add(it) }
