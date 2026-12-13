@@ -1150,4 +1150,59 @@ class KitchenFlowTest {
         org.junit.Assert.assertFalse(app.getDatabasePath(key.database).exists())
         assertEquals(listOf(own), kitchen.state.value.items)
     }
+
+    @Test fun personalPreviewNeedsExplicitConfirmationAndSurvivesRotationWithoutChangingKitchens() {
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val member = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val personal = member.personalKey()
+        val sharedFood = Food(name = "Shared oats")
+        val privateFood = Food(name = "Personal pears")
+        val finishes = mutableListOf<Boolean>()
+        fun channel(source: HouseholdKey, fail: Boolean = false) = object : HouseholdConnection {
+            override fun open() = object : CloudGateway {
+                override val key = source
+                override fun snapshot(): Map<String, CloudRecord> {
+                    if (fail) throw CloudFailure("CANCELLED")
+                    val row = if (source.shared) sharedFood else privateFood
+                    return mapOf(row.id to CloudRecords.food(row).copy(tag = "server"))
+                }
+                override fun commit(operations: List<CloudOperation>) = error("Unexpected upload")
+            }
+            override fun finish(success: Boolean) { finishes.add(success) }
+            override fun close() = Unit
+        }
+        fun ready() = ui.waitUntil(10000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        fun preview(fail: Boolean = false) {
+            ui.runOnIdle { kitchen.exchange(channel(personal, fail), previewing = member) }
+            ready()
+            assertEquals(member, kitchen.currentHousehold)
+            assertEquals(listOf(sharedFood.id), kitchen.state.value.items.map { it.id })
+            assertEquals(0, kitchen.state.value.pending)
+        }
+        ui.runOnIdle { kitchen.exchange(channel(member)) }
+        ready()
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Household")
+        ui.onNodeWithText("Preview my iCloud kitchen").performScrollTo().assertIsEnabled()
+        preview(fail = true)
+        await("Personal kitchen preview cancelled.")
+        assertEquals(null, kitchen.transferReview.value)
+        preview()
+        await("Copy personal iCloud items?")
+        ui.activityRule.scenario.recreate()
+        tap("Review items")
+        await("Personal pears · 1 each")
+        tap("Cancel")
+        assertEquals(null, kitchen.transferReview.value)
+        preview()
+        tap("Copy to household")
+        await("Household update")
+        tap("OK")
+        ready()
+        assertEquals(1, kitchen.state.value.pending)
+        assertEquals(setOf(sharedFood.name, privateFood.name), kitchen.state.value.items.map { it.name }.toSet())
+        ui.onNodeWithText("Preview my iCloud kitchen").assertIsNotEnabled()
+        assertEquals(listOf(true, false, true, true), finishes)
+        assertEquals(false, ui.activity.getDatabasePath(personal.database).exists())
+    }
 }

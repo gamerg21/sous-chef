@@ -142,7 +142,7 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
                 UndoEvents(kitchen, state)
                 kitchen.transferReview.value?.takeIf { it.destination.database == state.selected }?.let { review ->
                     BringKitchen(review, state, kitchen.joiningWithLocal, { kitchen.transferReview.value = null }) {
-                        kitchen.transferLocal(review)
+                        kitchen.transferKitchen(review)
                     }
                 }
                 state.householdNotice?.let { notice ->

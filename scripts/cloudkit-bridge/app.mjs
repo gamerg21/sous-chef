@@ -59,6 +59,15 @@ function pair(event) {
   el("setup").hidden = el("cancel").hidden = false;
   const development = site.environment === "development";
   el("scope").textContent = development ? "Development" : "Household";
+  if (channel.mode === "personal") {
+    el("title").textContent = "Preview your personal kitchen";
+    el("explain").textContent =
+      "Sign in with the Apple Account that joined the household. This connection can only read your kitchen.";
+    status(
+      development ? "Only your separate Android test kitchen can be read." : "Review the copy in Sous Chef.",
+    );
+    return;
+  }
   if (channel.mode === "manage") {
     el("title").textContent = "Manage household";
     el("explain").textContent = "Sign in as the kitchen owner. Review each change before it takes effect.";
@@ -208,6 +217,11 @@ action("connect", async () => {
     );
     return;
   }
+  if (channel.mode === "personal") {
+    el("sync").textContent = "Preview my iCloud kitchen";
+    status("Send a snapshot to this phone for review. Nothing will be shared with the household yet.");
+    return;
+  }
   if (channel.mode !== "connect") el("sync").textContent = "Sync kitchen";
   status(
     channel.mode === "connect"
@@ -222,9 +236,13 @@ async function transfer(target) {
   clearInvitation();
   clearTimeout(timeout);
   const leaving = channel.mode === "leave";
-  status(
-    leaving ? "Leaving the household. Keep this tab open." : "Syncing with this phone. Keep this tab open.",
-  );
+  const personal = channel.mode === "personal";
+  const action = personal
+    ? "Preparing preview"
+    : leaving
+      ? "Leaving the household"
+      : "Syncing with this phone";
+  status(action + ". Keep this tab open.");
   await exchange(
     container,
     target,
@@ -240,14 +258,14 @@ async function transfer(target) {
     site.environment,
     account,
     leaving,
+    personal,
   );
-  await stop(
-    leaving ? "You left the household. Return to Sous Chef." : "Kitchen synced. Return to Sous Chef.",
-  );
+  const result = personal ? "Preview ready" : leaving ? "You left the household" : "Kitchen synced";
+  await stop(result + ". Return to Sous Chef.");
 }
 
 action("sync", () => {
-  if (!["connect", "guest", "owner"].includes(channel.mode)) throw new Error("INVALID_SESSION");
+  if (!["connect", "guest", "owner", "personal"].includes(channel.mode)) throw new Error("INVALID_SESSION");
   return transfer(channel.mode === "guest" ? "resume" : null);
 });
 action("leave", () => {

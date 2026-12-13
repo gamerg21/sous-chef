@@ -25,7 +25,12 @@ for (const kind of ["invite", "first", "remove", "stop", "cancel", "resend", "ba
   );
 }
 
-async function transfer(t, variant, leaving = false, ownerAction = null) {
+for (const variant of ["development", "production"])
+  test(variant + " previews the member's private kitchen without a write or roster request", (t) =>
+    transfer(t, variant, false, null, true),
+  );
+
+async function transfer(t, variant, leaving = false, ownerAction = null, personal = false) {
   const hosted = variant !== "usb";
   const production = variant === "production";
   const environment = production ? "production" : "development";
@@ -175,47 +180,57 @@ async function transfer(t, variant, leaving = false, ownerAction = null) {
           shortGUID: { value: "fixture_link" },
           participants: [ownerParticipant, invited, accepted],
         };
-  const commands = ownerAction
+  const commands = personal
     ? [
-        { path: "private/household/review", body: { zoneID: privateZone } },
-        action === "back"
-          ? { done: true, success: false }
-          : { path: "private/household/confirm", body: { zoneID: privateZone, action } },
+        { path: "public/users/caller", body: {} },
+        { path: "private/changes/zone", body: { includePeople: true, zones: [{ zoneID: privateZone }] } },
+        { path: "private/photos/read", body: { digest } },
+        { path: "private/photos/stage", body: { digest, data: image.toString("base64") } },
+        { path: "private/records/modify", body: { zoneID: privateZone, atomic: true, operations } },
+        { path: "shared/changes/zone", body: { zones: [{ zoneID }] } },
         { done: true, success: true },
       ]
-    : leaving
+    : ownerAction
       ? [
-          { path: "public/users/caller", body: {} },
-          { path: "shared/household/leave", body: { zoneID } },
+          { path: "private/household/review", body: { zoneID: privateZone } },
+          action === "back"
+            ? { done: true, success: false }
+            : { path: "private/household/confirm", body: { zoneID: privateZone, action } },
           { done: true, success: true },
         ]
-      : [
-          { path: "public/users/caller", body: {} },
-          {
-            path: "shared/changes/zone",
-            body: {
-              includePeople: true,
-              zones: [{ zoneID, desiredRecordTypes: ["PantryItem", "ShoppingItem"] }],
+      : leaving
+        ? [
+            { path: "public/users/caller", body: {} },
+            { path: "shared/household/leave", body: { zoneID } },
+            { done: true, success: true },
+          ]
+        : [
+            { path: "public/users/caller", body: {} },
+            {
+              path: "shared/changes/zone",
+              body: {
+                includePeople: true,
+                zones: [{ zoneID, desiredRecordTypes: ["PantryItem", "ShoppingItem"] }],
+              },
             },
-          },
-          { path: "shared/photos/read", body: { digest } },
-          {
-            path: "shared/photos/stage",
-            body: { digest, data: image.toString("base64") },
-          },
-          { path: "public/users/caller", body: {} },
-          {
-            path: "shared/records/modify",
-            body: { atomic: true, zoneID, operations },
-          },
-          { path: "shared/photos/stage", body: { digest, data: image.toString("base64") } },
-          { path: "public/users/caller", body: {} },
-          {
-            path: "shared/records/modify",
-            body: { atomic: true, zoneID, operations: [{ operationType: "create", record: secondRecipe }] },
-          },
-          { done: true, success: true },
-        ];
+            { path: "shared/photos/read", body: { digest } },
+            {
+              path: "shared/photos/stage",
+              body: { digest, data: image.toString("base64") },
+            },
+            { path: "public/users/caller", body: {} },
+            {
+              path: "shared/records/modify",
+              body: { atomic: true, zoneID, operations },
+            },
+            { path: "shared/photos/stage", body: { digest, data: image.toString("base64") } },
+            { path: "public/users/caller", body: {} },
+            {
+              path: "shared/records/modify",
+              body: { atomic: true, zoneID, operations: [{ operationType: "create", record: secondRecipe }] },
+            },
+            { done: true, success: true },
+          ];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.context().route("**/*", async (route) => {
     const request = route.request();
@@ -308,6 +323,9 @@ async function transfer(t, variant, leaving = false, ownerAction = null) {
                 zoneID: privateZone,
                 moreComing: false,
                 records: [
+                  ...(personal
+                    ? [{ ...recipe, recordChangeTag: "v3", fields: { ...recipe.fields, photo } }]
+                    : []),
                   {
                     recordName: name,
                     recordType: "PantryItem",
@@ -423,7 +441,9 @@ async function transfer(t, variant, leaving = false, ownerAction = null) {
           return route.fulfill({
             headers,
             json: {
-              records: [{ ...secondRecipe, recordChangeTag: "v6", fields: { ...secondRecipe.fields, photo } }],
+              records: [
+                { ...secondRecipe, recordChangeTag: "v6", fields: { ...secondRecipe.fields, photo } },
+              ],
             },
           });
         return route.fulfill({
@@ -449,14 +469,14 @@ async function transfer(t, variant, leaving = false, ownerAction = null) {
     if (hosted) {
       await page.goto(origin + "/");
       await page.evaluate(
-        ({ environment, commands, leaving, ownerAction }) => {
+        ({ environment, commands, leaving, ownerAction, personal }) => {
           const pair = (name) => {
             const bus = new MessageChannel();
             window.postMessage(
               JSON.stringify({
                 protocol: "souschef.cloudkit.1",
                 environment: name,
-                mode: ownerAction ? "manage" : leaving ? "leave" : "connect",
+                mode: personal ? "personal" : ownerAction ? "manage" : leaving ? "leave" : "connect",
               }),
               location.origin,
               [bus.port2],
@@ -488,7 +508,7 @@ async function transfer(t, variant, leaving = false, ownerAction = null) {
             };
           };
         },
-        { environment, commands, leaving, ownerAction },
+        { environment, commands, leaving, ownerAction, personal },
       );
       await page.evaluate(
         () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
@@ -503,6 +523,31 @@ async function transfer(t, variant, leaving = false, ownerAction = null) {
       await page.click("#start");
     }
     await page.click("#apple-sign-in-button .apple-auth-button");
+    if (personal) {
+      await page.getByRole("button", { name: "Preview my iCloud kitchen" }).waitFor();
+      assert.equal(await page.isVisible("#invitation"), false);
+      assert.equal(await page.isVisible("#leave"), false);
+      await page.click("#sync");
+      await page.getByText(/Preview ready/).waitFor();
+      const answers = await page.evaluate(() => window.received);
+      assert.deepEqual(errors, []);
+      assert.equal(answers[0].personal, true);
+      assert.equal(answers[0].shared, false);
+      assert.equal(answers[0].owner, "test-guest");
+      assert.equal(answers[2].response.zones[0].people, undefined);
+      assert.equal(answers[2].response.zones[0].records[0].fields.photo.value, digest);
+      assert.equal(answers[3].response.data, image.toString("base64"));
+      assert.deepEqual(
+        answers.slice(4).map((m) => m.error),
+        Array(3).fill("INVALID_REQUEST"),
+      );
+      assert.deepEqual(
+        calls.filter((c) => !c.path.startsWith("public/")).map((c) => c.path),
+        ["private/changes/zone"],
+      );
+      assert.equal(uploads, 0);
+      return;
+    }
     if (ownerAction) {
       await page.locator("#recipient").waitFor();
       assert.equal(await page.isVisible("#sync"), false);

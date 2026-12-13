@@ -228,4 +228,113 @@ class KitchenTransferTest {
             assertEquals(0, transfer.review().total)
         }
     }
+    private fun privateApi(
+        source: HouseholdKey = key.personalKey(),
+        snapshot: () -> List<CloudRecord>,
+    ) = object : CloudGateway {
+        override val key = source
+        override fun snapshot() = snapshot().associate { it.id to it.copy(tag = "private") }
+        override fun commit(operations: List<CloudOperation>) = error("Private write")
+    }
+
+    @Test fun previewPinsOnlySyncedPersonalRowsAndKeepsLocalReceiptsSeparate() {
+        val cloud = localRecipe.copy(title = "My personal soup")
+        val meal = PlannedMeal(cloud.id, day)
+        val grocery = Food(name = "Chives", shopping = true, recipeId = cloud.id)
+        val stock = Food(name = "Broth", unit = "L", foodFactsJSON = """{"label":"private"}""")
+        val history = PantryOutcome("Oats", false, day, null)
+        val original = mutableListOf(CloudRecords.recipe(cloud), CloudRecords.meal(meal), CloudRecords.food(grocery),
+            CloudRecords.food(stock), CloudRecords.outcome(history), CloudRecords.food(Food(name = TEST_MARKER)))
+        val api = privateApi { original }
+        kitchens { local, member, transfer ->
+            local.saveRecipe(localRecipe)
+            val localReview = transfer.review()
+            transfer.confirm(localReview)
+            val sync = CloudSync(member, rules)
+            assertEquals(1, sync.sync(server))
+            val preview = KitchenTransfer.previewPersonal(api, member, rules)
+            assertEquals(5, preview.total)
+            assertEquals(1, member.recipes().size)
+            assertEquals(0, sync.pending())
+            assertFalse(app.getDatabasePath(api.key.database).exists())
+            assertNotEquals(localReview.recipes.single().id, preview.recipes.single().id)
+            assertThrows(CloudFailure::class.java) { transfer.confirm(preview) }
+            original[0] = CloudRecords.recipe(cloud.copy(title = "Later edit"))
+            KitchenTransfer.confirmPersonal(preview, member, rules)
+            assertEquals(listOf(localRecipe), local.recipes())
+            val copy = member.recipes().single { it.title == cloud.title }
+            assertEquals(copy.id, member.meals().single().recipeId)
+            assertEquals(copy.id, member.items().single { it.shopping }.recipeId)
+            assertEquals(stock.foodFactsJSON, member.items().single { !it.shopping }.foodFactsJSON)
+            assertEquals(history.name, member.outcomes().single().name)
+            assertEquals(5, sync.pending())
+            interrupt = true
+            assertThrows(IOException::class.java) { sync.sync(server) }
+        }
+        kitchens { _, member, transfer ->
+            interrupt = false
+            val sync = CloudSync(member, rules)
+            assertEquals(0, sync.sync(server))
+            assertEquals(2, writes)
+            rows.remove(member.recipes().first { it.title == cloud.title }.id)
+            sync.sync(server)
+            val next = KitchenTransfer.previewPersonal(api, member, rules)
+            assertEquals(0, next.total)
+            assertEquals(5, next.skipped)
+            assertEquals(1, transfer.review().skipped)
+            assertEquals(1, member.recipes().size)
+        }
+    }
+
+    @Test fun personalPreviewRejectsWrongSourceDestinationAndUnsentOrStaleChanges() {
+        kitchens { _, member, _ ->
+            val own = key.personalKey()
+            for (wrong in listOf(key, own.copy(account = "other", owner = "other"), own.copy(zone = "Kitchen"),
+                    HouseholdKey(own.account, own.account, "Kitchen", false, "production"))) {
+                assertThrows(CloudFailure::class.java) {
+                    KitchenTransfer.previewPersonal(privateApi(wrong) { error("Unexpected private read") }, member, rules)
+                }
+            }
+            val api = privateApi { listOf(CloudRecords.recipe(localRecipe)) }
+            val preview = KitchenTransfer.previewPersonal(api, member, rules)
+            KitchenStore(app, key.copy(owner = newId())).use { other ->
+                assertThrows(CloudFailure::class.java) { KitchenTransfer.confirmPersonal(preview, other, rules) }
+                assertTrue(other.recipes().isEmpty())
+            }
+            val added = Food(name = "Household beans")
+            member.save(added)
+            assertEquals("UNSENT_CHANGES", assertThrows(CloudFailure::class.java) {
+                KitchenTransfer.previewPersonal(privateApi { error("Unexpected private read") }, member, rules)
+            }.code)
+            assertThrows(CloudFailure::class.java) { KitchenTransfer.confirmPersonal(preview, member, rules) }
+            CloudSync(member, rules).sync(server)
+            assertEquals("REVIEW_CHANGED", assertThrows(CloudFailure::class.java) {
+                KitchenTransfer.confirmPersonal(preview, member, rules)
+            }.code)
+            assertTrue(member.recipes().isEmpty())
+            assertEquals(1, KitchenTransfer.previewPersonal(api, member, rules).total)
+        }
+    }
+
+    @Test fun personalBatchPreservesLinksAcrossFreshSnapshotsInDifferentOrders() {
+        val recipes = List(181) { localRecipe.copy(id = newId(), title = "Soup $it") }
+        val meal = PlannedMeal(recipes.first().id, day)
+        val records = recipes.map { CloudRecords.recipe(it) } + CloudRecords.meal(meal)
+        kitchens { _, member, _ ->
+            val preview = KitchenTransfer.previewPersonal(privateApi { records }, member, rules)
+            assertEquals(180, preview.total)
+            assertEquals(2, preview.remaining)
+            KitchenTransfer.confirmPersonal(preview, member, rules)
+            assertEquals(180, CloudSync(member, rules).sync(server))
+        }
+        kitchens { _, member, _ ->
+            val preview = KitchenTransfer.previewPersonal(privateApi { records.reversed() }, member, rules)
+            assertEquals(2, preview.total)
+            assertEquals(0, preview.unlinked)
+            KitchenTransfer.confirmPersonal(preview, member, rules)
+            assertEquals(2, CloudSync(member, rules).sync(server))
+            assertEquals(181, member.recipes().size)
+            assertEquals(member.recipes().first { it.title == "Soup 0" }.id, member.meals().single().recipeId)
+        }
+    }
 }

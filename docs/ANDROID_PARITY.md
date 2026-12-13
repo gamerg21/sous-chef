@@ -16,7 +16,7 @@ requires a provisioned site and live verification.
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | Live model and physical folding layout checks |
 | Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service | Apple-only accounts, live login and recovery, production report delivery and companion moderation sync |
-| Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and batched uploads, field merges, photo transfer, member list, owner controls in Chrome, optional local kitchen copy, member leave confirmation and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner share changes and migration |
+| Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and batched uploads, field merges, photo transfer, member list, owner controls in Chrome, reviewed local and personal iCloud copies, member leave confirmation and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner share changes and migration |
 | Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Unlocked Pixel gesture and lifecycle verification, HTTP home servers and live HTTPS device verification |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | System-level voice invocation, live speech recognition and audio verification |
 | Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four launcher shortcuts and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen equivalents and background household refresh |
@@ -273,8 +273,20 @@ requires a provisioned site and live verification.
   appear before accepting. Android verifies the destination and opens the
   shared cache first. A member can then
   [review a local copy](ANDROID_CLOUDKIT_PROBE.md#bringing-a-local-kitchen-along)
-  or keep both kitchens separate. The source is Android’s on-device
-  kitchen. A personal iCloud zone cannot be used as the source yet.
+  or keep both kitchens separate. From Household, a member can also
+  [preview a personal iCloud kitchen](ANDROID_CLOUDKIT_PROBE.md#previewing-a-personal-icloud-kitchen).
+  A separate read-only Chrome session uses the member’s Apple Account.
+  The preview includes only data already in iCloud. Android keeps
+  on-device edits separate and asks for confirmation per batch.
+- Compose tests cover a cancelled download, rotation, declining the
+  personal preview, confirming and blocking another copy until sync.
+  Transfer tests cover account and zone mismatches, independent source
+  IDs, stale reviews, changed page order, linked meals and lost receipts.
+  Chromium exercised the two site configurations with intercepted
+  responses. A Pixel test verified a two-page private snapshot, rejecting
+  a corrupt photo, confirming three linked entries offline, reopening,
+  uploading their one shared image and skipping a repeat copy. Live
+  CloudKit verification and an unlocked Pixel walkthrough remain open.
 - SQLite schema 11 adds per-cache copy receipts. Tests cover upgrading
   a populated version 10 during a lost upload reply, stale reviews,
   household isolation, rollback, grocery matches, cross-batch links and

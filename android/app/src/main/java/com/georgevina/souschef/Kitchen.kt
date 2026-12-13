@@ -596,17 +596,20 @@ class Kitchen internal constructor(application: Application, private val compani
     internal var joiningWithLocal = false
         private set
 
-    internal fun transferLocal(expected: KitchenTransferReview? = null, joining: Boolean = false) {
+    internal fun transferKitchen(expected: KitchenTransferReview? = null, joining: Boolean = false) {
         val before = mutable.value
         val rules = before.placement ?: return
         val key = store.household ?: return
         if (before.busy || before.error || !key.shared || key.database != before.selected ||
-            expected != transferReview.value || (expected != null && expected.destination != key)) return
+            expected !== transferReview.value || (expected != null && expected.destination != key)) return
         mutable.value = before.copy(busy = true)
         viewModelScope.launch {
             try {
                 val review = withContext(Dispatchers.IO) {
-                    KitchenStore(getApplication<Application>()).use { local ->
+                    if (expected?.personal != null) {
+                        KitchenTransfer.confirmPersonal(expected, store, rules)
+                        null
+                    } else KitchenStore(getApplication<Application>()).use { local ->
                         val transfer = KitchenTransfer(local, store, rules)
                         if (expected == null) transfer.review()
                         else {
@@ -624,7 +627,7 @@ class Kitchen internal constructor(application: Application, private val compani
                             "Matching items were already in the household. Review the next batch in Settings."
                         after.pending == 0 -> "Matching items were already in the household."
                         expected != null && expected.remaining > 0 ->
-                            "Batch copied. Sync, then choose Bring my kitchen along again to review the rest."
+                            "Batch copied. Sync, then review the next batch from the same source in Household."
                         else -> "Kitchen copied on this phone. Sync to share the changes with your household."
                     }
                     mutable.value = after.copy(householdNotice = message)
@@ -637,8 +640,8 @@ class Kitchen internal constructor(application: Application, private val compani
                 val message = when ((e as? CloudFailure)?.code) {
                     "UNSENT_CHANGES" -> "Sync pending changes before bringing your kitchen along."
                     "REVIEW_CHANGED" -> "Your kitchen changed. Review the copy again."
-                    "PHOTO_UNAVAILABLE", "PHOTO_MISMATCH" -> "Check the photos in your local kitchen and try again."
-                    "BATCH_TOO_LARGE" -> "An item is too large to sync. Review your local kitchen."
+                    "PHOTO_UNAVAILABLE", "PHOTO_MISMATCH" -> "Check the photos in the original kitchen and try again."
+                    "BATCH_TOO_LARGE" -> "An item is too large to sync. Review the original kitchen."
                     else -> "Couldn’t finish copying. Check the household before trying again."
                 }
                 mutable.value = withContext(Dispatchers.IO) {
@@ -680,10 +683,17 @@ class Kitchen internal constructor(application: Application, private val compani
         }
     }
 
-    internal fun exchange(channel: HouseholdConnection?, leaving: HouseholdKey? = null, managing: HouseholdKey? = null) {
+    internal fun exchange(channel: HouseholdConnection?, leaving: HouseholdKey? = null, managing: HouseholdKey? = null,
+                          previewing: HouseholdKey? = null) {
         val before = mutable.value
         val rules = before.placement
         if (before.busy || rules == null || store.source is ServerKey) {
+            channel?.close()
+            return
+        }
+        if (previewing != null && (channel == null || !previewing.shared || managing != null || leaving != null ||
+                before.error || store.household != previewing || before.selected != previewing.database ||
+                before.pending != 0 || before.awaitingReceipt || transferReview.value != null)) {
             channel?.close()
             return
         }
@@ -705,7 +715,14 @@ class Kitchen internal constructor(application: Application, private val compani
         viewModelScope.launch {
             try {
                 var offerCopy = false
-                val result = if (managing != null) {
+                var personalReview: KitchenTransferReview? = null
+                val result = if (previewing != null) {
+                    personalReview = withContext(Dispatchers.IO) {
+                        val api = requireNotNull(channel).open()
+                        KitchenTransfer.previewPersonal(api, store, rules)
+                    }
+                    before.copy(syncStatus = null)
+                } else if (managing != null) {
                     withContext(Dispatchers.IO) {
                         val api = requireNotNull(channel).open()
                         cloudCheck(api.key == managing, "WRONG_HOUSEHOLD")
@@ -758,14 +775,19 @@ class Kitchen internal constructor(application: Application, private val compani
                     }
                 }
                 withContext(Dispatchers.IO) { runCatching { channel?.finish(true) } }
+                if (personalReview != null) {
+                    joiningWithLocal = false
+                    transferReview.value = personalReview
+                }
                 mutable.value = result
-                if (offerCopy) transferLocal(joining = true)
+                if (offerCopy) transferKitchen(joining = true)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val code = (e as? CloudFailure)?.code
                 val key = store.household
-                val revoked = e is SharedZoneRemoved && e.household == key && key?.shared == true
+                val revoked = previewing == null && e is SharedZoneRemoved &&
+                    e.household == key && key?.shared == true
                 val result = if (key != null && (revoked || code == "ACCOUNT_CHANGED")) {
                     returnToLocal(key, rules, revoked, if (revoked)
                         "Shared kitchen access ended. Switched to local kitchen."
@@ -773,9 +795,13 @@ class Kitchen internal constructor(application: Application, private val compani
                 } else {
                     // A fetch can succeed before a send fails. Refresh native rows and pending counts.
                     withContext(Dispatchers.IO) {
-                        val message = if (managing != null && code == "CANCELLED") "Household review cancelled."
-                            else syncMessage(e)
-                        runCatching { load(store, rules) }.getOrDefault(before).copy(people = null, syncStatus = message)
+                        val message = when {
+                            previewing != null && code == "CANCELLED" -> "Personal kitchen preview cancelled."
+                            managing != null && code == "CANCELLED" -> "Household review cancelled."
+                            else -> syncMessage(e)
+                        }
+                        if (previewing != null) before.copy(syncStatus = message)
+                        else runCatching { load(store, rules) }.getOrDefault(before).copy(people = null, syncStatus = message)
                     }
                 }
                 withContext(Dispatchers.IO) { runCatching { channel?.finish(false) } }

@@ -465,3 +465,34 @@ test("an account change, missing test marker or misrouted share never returns a 
   const wrong = await householdSnapshot({ fetch: (zone) => fetch({ ...zone, ownerRecordName: "other" }) });
   assert.equal(wrong.messages.at(-1).error, "UNEXPECTED_ZONE");
 });
+
+test("personal preview rejects another scope or a changed identity before forwarding private records", async () => {
+  let account = "member";
+  const zoneID = { zoneName: "Kitchen" };
+  const api = {
+    fetchCurrentUserIdentity: async () => ({ userRecordName: account }),
+    privateCloudDatabase: {
+      fetchRecordZoneChanges: async () => {
+        account = "other";
+        return { zones: [{ zoneID, records: [item], moreComing: false }] };
+      },
+    },
+  };
+  for (const zone of ["resume", zoneID]) {
+    await assert.rejects(
+      exchange(api, zone, () => assert.fail("unexpected session"), "production", account, false, true),
+      /INVALID_SESSION/,
+    );
+  }
+  const messages = [];
+  const send = async (message) => {
+    messages.push(message);
+    if (message.sequence === 0)
+      return { sequence: 1, path: "private/changes/zone", body: { zones: [{ zoneID }] } };
+    return { done: true, success: false };
+  };
+  await assert.rejects(exchange(api, null, send, "production", account, false, true), /CHECK_PHONE/);
+  assert.equal(messages[0].personal, true);
+  assert.deepEqual(messages[1], { sequence: 1, error: "ACCOUNT_CHANGED" });
+  assert.equal(JSON.stringify(messages).includes(item.recordName), false);
+});

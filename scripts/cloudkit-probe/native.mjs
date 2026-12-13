@@ -168,7 +168,15 @@ export async function nativeSync(container, endpoint, zone, post = postLocal) {
 
 // The Custom Tab uses a verified message port, never a URL from the page.
 // The USB probe above always retains the development zone and marker.
-export async function exchange(container, zone, post, environment, expectedAccount, leaving = false) {
+export async function exchange(
+  container,
+  zone,
+  post,
+  environment,
+  expectedAccount,
+  leaving = false,
+  personal = false,
+) {
   if (!["production", "development"].includes(environment)) throw new Error("INVALID_ENVIRONMENT");
   const production = environment === "production";
   const zoneName = production ? "Kitchen" : ownerTestZone.zoneName;
@@ -177,6 +185,7 @@ export async function exchange(container, zone, post, environment, expectedAccou
   if (expectedAccount && account !== expectedAccount) throw new Error("ACCOUNT_CHANGED");
   const resume = zone === "resume";
   const shared = !!zone;
+  if (personal && (zone !== null || leaving || !expectedAccount)) throw new Error("INVALID_SESSION");
   if (leaving && (!resume || !expectedAccount)) throw new Error("INVALID_SESSION");
   if (
     !account ||
@@ -360,6 +369,7 @@ export async function exchange(container, zone, post, environment, expectedAccou
       const request = body.zones[0];
       verify(request.zoneID);
       const page = await readPage(request);
+      if (personal) await checkCaller();
       // Only a failed zone read can end membership. A record or asset
       // error inside a successful page must never discard the local cache.
       const records = await projectAll(page.records).catch((error) => {
@@ -371,7 +381,9 @@ export async function exchange(container, zone, post, environment, expectedAccou
         marked = true;
       complete = page.moreComing === false;
       const people =
-        complete && marked && body.includePeople === true ? await readPeople(request.zoneID) : undefined;
+        !personal && complete && marked && body.includePeople === true
+          ? await readPeople(request.zoneID)
+          : undefined;
       return {
         zones: [
           {
@@ -384,7 +396,12 @@ export async function exchange(container, zone, post, environment, expectedAccou
         ],
       };
     }
-    if (complete && marked && path === scope + "/photos/read") return photos.read(body.digest);
+    if (complete && marked && path === scope + "/photos/read") {
+      if (personal) await checkCaller();
+      return photos.read(body.digest);
+    }
+    // A private preview never stages an asset, modifies a record or reads a roster.
+    if (personal) throw new Error("INVALID_REQUEST");
     if (complete && marked && path === scope + "/photos/stage") return photos.stage(body.digest, body.data);
     if (path !== scope + "/records/modify" || !complete || !marked || body.atomic !== true)
       throw new Error("INVALID_REQUEST");
@@ -424,6 +441,7 @@ export async function exchange(container, zone, post, environment, expectedAccou
     owner,
     resume,
     ...(leaving ? { leaving: true } : {}),
+    ...(personal ? { personal: true } : {}),
   });
   let sequence = 0;
   while (!next.done) {
@@ -440,7 +458,8 @@ export async function exchange(container, zone, post, environment, expectedAccou
     }
     next = await post(answer);
   }
-  if (!next.success || (leaving && !left)) throw new Error("CHECK_PHONE");
+  if (!next.success || (leaving && !left) || (personal && (!complete || !marked)))
+    throw new Error("CHECK_PHONE");
 }
 
 async function postLocal(endpoint, message) {

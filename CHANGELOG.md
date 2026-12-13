@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android household members can preview a personal iCloud kitchen through a separate read-only Chrome connection. The review stays in memory until confirmed. The shared offline cache saves copies with source-specific IDs and receipts, preserving existing local import history. Tests cover a changed account or zone, declined reviews, interrupted writes, linked meals across batches and photo validation. Apple service responses are simulated. Live hosted verification remains open.
+
 - Android now stacks pantry and shopping quantities, cooking actions and storage filters when larger text needs more room. Add controls moved into the header to keep list rows clear. Screen readers can adjust stock, copy items and delete from row actions. Compose tests cover five tabs, compact phones and a dark tablet.
 
 - Android now batches large offline uploads to the companion server and the CloudKit prototype. SQLite schema 16 tracks related record IDs for atomic inventory updates. Confirmed batches survive interruption. Later edits keep their own links and quantity deltas. Added coverage for interrupted second uploads, linked meals and purchases, schema upgrades, payload and photo budgets, and repeated SDK writes.

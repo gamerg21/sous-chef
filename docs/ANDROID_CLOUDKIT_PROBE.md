@@ -129,8 +129,8 @@ with theirs** or Back dismisses it. This leaves membership in place.
 the active member. A pending change or an uncertain write must sync first.
 
 **Copy to household** queues the reviewed batch on the phone. The next
-sync sends it to all members. Only the original device kitchen can be the
-source. It stays intact. Recipes, pantry items, shopping, planned meals and
+sync sends it to all members. The original device kitchen stays intact.
+Recipes, pantry items, shopping, planned meals and
 pantry history can include notes, photos, nutrition, source links, favorites
 and cooking dates. Account credentials, Community update links, active
 cooking sessions, undo history and unreviewed recipe shares stay separate.
@@ -148,6 +148,39 @@ Use disposable local data when testing with a development share.
   This is a one-time copy per item. Leaving or losing access discards the
   cache and its receipts. If you later rejoin, review the list carefully.
   A previously deleted item can be copied again after the cache is gone.
+
+### Previewing a personal iCloud kitchen
+
+After joining, a member can select **Settings → Household → Preview my
+iCloud kitchen**. This uses a new verified Chrome session. Sign in as the
+member and tap **Preview my iCloud kitchen** in Chrome. Review the current
+batch in Android before deciding to copy. If there are more entries, sync
+the shared kitchen, then request a new preview for the next batch.
+
+- The phone derives the private zone from the active member’s account,
+  environment and zone name. Android and the browser both enforce the
+  `personal` session mode. Only identity, private changes and photo reads
+  are allowed. The preview excludes the participant list and the Android
+  test marker. The development zone still requires the marker.
+- The source is a snapshot of saved iCloud data. The browser closes its
+  connection before the copy is confirmed. Pending edits on other devices
+  or in a personal offline cache are excluded. Cancelling the preview or
+  terminating the app before confirmation discards the in-memory snapshot.
+  The app keeps the member kitchen selected. A different Apple Account
+  triggers the usual switch to local storage.
+- Confirmation rechecks the member kitchen and queues one reviewed batch
+  in the same transaction as the receipts. The next normal **Sync with
+  iCloud** sends the copies. Local and personal sources have distinct
+  identifiers, so importing similar content from both can create duplicates.
+  The usual rule for combining open groceries still applies.
+
+The browser tests use the Apple SDK and intercepted endpoints. The Pixel
+test uses a simulated CloudKit transport and real SQLite. Before relying on
+this with live data, verify on the development site with two disposable
+accounts and marked test zones. Cancel a preview and check both originals.
+Then copy, sync and verify the member’s photo, meal link and grocery from
+the owner’s device. Confirm the original personal records and change tags
+are unchanged, and that another preview skips copied entries.
 
 ### Leaving a household
 

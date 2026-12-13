@@ -288,4 +288,25 @@ class CloudTabTest {
             }
         }
     }
+
+    @Test fun personalModeIsPrivateAccountBoundAndCannotForwardAnyMutation() {
+        val own = guest.personalKey()
+        for (invalid in listOf(null, guest)) {
+            assertThrows(IllegalArgumentException::class.java) { TabExchange(dev, invalid, TabMessages {}, preview = true) }
+        }
+        for (preview in listOf(true, false)) {
+            val input = TabMessages { fail("Mismatched channel leaked a request") }
+            input.accept(frame(0, hello(shared = false).put("personal", !preview)))
+            expect("WRONG_HOUSEHOLD") { TabExchange(dev, own, input, preview = preview).open() }
+        }
+        val input = TabMessages { fail("Unexpected command") }
+        input.accept(frame(0, hello(shared = false).put("personal", true)))
+        val preview = TabExchange(dev, own, input, preview = true)
+        assertEquals("personal", JSONObject(preview.startMessage()).getString("mode"))
+        assertEquals(own, preview.open().key)
+        for (path in listOf("private/records/modify", "private/photos/stage", "shared/changes/zone",
+                "private/household/review", "shared/household/leave", "public/records/accept")) {
+            expect("INVALID_REQUEST") { preview.request(path, JSONObject()) }
+        }
+    }
 }

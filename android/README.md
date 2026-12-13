@@ -667,6 +667,18 @@ rounds of review, copy and sync. A second copy skips previously copied items
 in the current household cache, even if you edited them locally or another
 member deleted them. [Copy details](../docs/ANDROID_CLOUDKIT_PROBE.md#bringing-a-local-kitchen-along)
 
+For the verified Chrome connection, members also have **Preview my iCloud
+kitchen** under **Household**. Sign in as the member, then open the preview
+in Chrome. Back in Sous Chef, **Review items** shows the current batch.
+**Cancel** discards the preview. **Copy to household** saves the batch
+offline for the next shared sync. This uses your personal kitchen as it
+was saved in iCloud when you opened the preview. Edits waiting on a phone
+or another device are excluded. The personal kitchen stays intact. If
+you also copied the phone’s local kitchen, check for duplicates before
+confirming. The two sources have separate copy histories.
+[Preview verification](../docs/ANDROID_CLOUDKIT_PROBE.md#previewing-a-personal-icloud-kitchen)
+uses simulated Apple responses. The hosted connection still needs live testing.
+
 **Switch to local kitchen** keeps household membership and offline edits.
 For a connected member, **Leave household** requires the verified site.
 Sync pending changes first, then confirm in the app and in Chrome. This

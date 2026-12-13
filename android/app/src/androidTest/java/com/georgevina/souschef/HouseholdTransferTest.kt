@@ -390,4 +390,99 @@ class HouseholdTransferTest {
             app.deleteDatabase(key.database)
         }
     }
+
+    @Test fun personalSnapshotUsesOnlyPrivateReadsAndQueuesTheReviewedPhotoOnce() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val member = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val source = member.personalKey()
+        check(!app.getDatabasePath(member.database).exists() && !app.getDatabasePath(source.database).exists())
+        val rules = Placement(app.assets)
+        val bitmap = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(0xff438765.toInt())
+        val bytes = PhotoCodec.encode(bitmap)
+        bitmap.recycle()
+        val digest = photoDigest(bytes)
+        val recipe = Recipe(title = "Personal soup", photo = digest)
+        val food = Food(name = "Personal kale", photo = digest, note = "Wash leaves")
+        val meal = PlannedMeal(recipe.id, java.time.LocalDate.parse("2031-07-03"))
+        val marker = CloudRecords.food(Food(name = TEST_MARKER)).copy(tag = "m")
+        val zone = JSONObject().put("zoneName", TEST_ZONE)
+        var reads = 0
+        var corrupt = true
+
+        fun preview(db: KitchenStore): KitchenTransferReview {
+            var page = 0
+            val transport = object : CloudTransport {
+                override val environment = member.environment
+                override fun request(path: String, body: JSONObject): JSONObject = when (path) {
+                    "public/users/caller" -> JSONObject().put("userRecordName", member.account)
+                    "private/changes/zone" -> {
+                        val request = body.getJSONArray("zones").getJSONObject(0)
+                        assertEquals(zone.toString(), request.getJSONObject("zoneID").toString())
+                        val rows = JSONArray()
+                        if (page++ == 0) {
+                            assertFalse(request.has("syncToken"))
+                            rows.put(marker.wire()).put(CloudRecords.recipe(recipe).copy(tag = "r").wire())
+                        } else {
+                            assertEquals("next", request.getString("syncToken"))
+                            rows.put(CloudRecords.food(food).copy(tag = "f").wire())
+                                .put(CloudRecords.meal(meal).copy(tag = "p").wire())
+                        }
+                        JSONObject().put("zones", JSONArray().put(JSONObject().put("zoneID", zone)
+                            .put("records", rows).put("syncToken", "next").put("moreComing", page == 1)))
+                    }
+                    "private/photos/read" -> {
+                        assertEquals(2, page)
+                        assertEquals(digest, body.getString("digest"))
+                        reads++
+                        val photo = if (corrupt) byteArrayOf(1, 2) else bytes
+                        JSONObject().put("data", Base64.getEncoder().encodeToString(photo))
+                    }
+                    else -> error("Unexpected private request $path")
+                }
+            }
+            return KitchenTransfer.previewPersonal(CloudKitGateway(source, transport), db, rules)
+        }
+
+        try {
+            KitchenStore(app, member).use { db ->
+                assertEquals("PHOTO_MISMATCH", assertThrows(CloudFailure::class.java) { preview(db) }.code)
+                assertTrue(db.recipes().isEmpty())
+                corrupt = false
+                val review = preview(db)
+                assertEquals(3, review.total)
+                assertEquals(setOf(digest), review.photos)
+                assertNull(db.photos.read(digest))
+                assertEquals(0, CloudSync(db, rules).pending())
+                KitchenTransfer.confirmPersonal(review, db, rules)
+                assertEquals(2, reads)
+            }
+            KitchenStore(app, member).use { db ->
+                val sync = CloudSync(db, rules)
+                assertEquals(3, sync.pending())
+                assertEquals("Personal soup", db.recipes().single().title)
+                assertEquals(db.recipes().single().id, db.meals().single().recipeId)
+                assertEquals("Wash leaves", db.items().single().note)
+                assertArrayEquals(bytes, db.photos.read(digest))
+                var uploads = 0
+                val shared = object : CloudGateway {
+                    override val key = member
+                    override fun snapshot() = emptyMap<String, CloudRecord>()
+                    override fun uploadPhoto(digest: String, bytes: ByteArray) {
+                        uploads++
+                        assertEquals(photoDigest(bytes), digest)
+                    }
+                    override fun commit(operations: List<CloudOperation>) =
+                        operations.associate { it.record.id to it.record.copy(tag = "accepted") }
+                }
+                assertEquals(3, sync.sync(shared))
+                assertEquals(1, uploads)
+                assertEquals(0, preview(db).total)
+                assertEquals(2, reads)
+                assertFalse(app.getDatabasePath(source.database).exists())
+            }
+        } finally {
+            app.deleteDatabase(member.database)
+        }
+    }
 }

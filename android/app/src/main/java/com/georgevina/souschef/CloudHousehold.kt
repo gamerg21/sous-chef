@@ -98,11 +98,21 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
             }
         }
         if (current.shared) {
-            OutlinedButton({ kitchen.transferLocal() }, enabled = ready && state.pending == 0 && !state.awaitingReceipt) {
+            val canCopy = ready && state.pending == 0 && !state.awaitingReceipt
+            OutlinedButton({ kitchen.transferKitchen() }, enabled = canCopy) {
                 Text("Bring my kitchen along")
             }
+            Text("Review items from this phone’s local kitchen.", style = MaterialTheme.typography.bodySmall)
+            if (BuildConfig.CLOUD_TAB && CloudSite.current.accepts(current)) {
+                OutlinedButton({
+                    val tab = CloudTab(context, current.personalKey(), preview = true)
+                    kitchen.exchange(tab.start(), previewing = current)
+                }, enabled = canCopy) { Text("Preview my iCloud kitchen") }
+                Text("Use the same Apple Account in Chrome to read your personal kitchen. " +
+                    "You’ll review the copy here before sharing anything.", style = MaterialTheme.typography.bodySmall)
+            }
             if (state.pending != 0 || state.awaitingReceipt)
-                Text("Sync before copying more local items.", style = MaterialTheme.typography.bodySmall)
+                Text("Sync before copying more items.", style = MaterialTheme.typography.bodySmall)
         }
         OutlinedButton({ kitchen.useLocal() }, enabled = ready) { Text("Switch to local kitchen") }
         Text("Switching keeps pending changes on this phone. Reconnect with the same account and household to sync them.",
@@ -165,11 +175,19 @@ internal fun LeaveHousehold(state: KitchenState, ready: Boolean, leave: () -> Un
 internal fun BringKitchen(review: KitchenTransferReview, state: KitchenState, joining: Boolean,
                           dismiss: () -> Unit, copy: () -> Unit) {
     AlertDialog(onDismissRequest = { if (!state.busy) dismiss() },
-        title = { Text(if (joining) "Bring my kitchen along?" else "Copy local items?") },
+        title = { Text(when {
+            review.personal != null -> "Copy personal iCloud items?"
+            joining -> "Bring my kitchen along?"
+            else -> "Copy local items?"
+        }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val destination = state.householdSummary?.let { "$it (${state.kitchenLabel})" } ?: state.kitchenLabel
-                Text("Your local kitchen stays on this phone. Copies go to $destination and are shared with all members the next time you sync.")
+                if (review.personal != null) {
+                    Text("This snapshot includes only items saved in your personal iCloud kitchen when you opened the preview. " +
+                        "Unsynced edits stay separate. The original kitchen won’t change.")
+                    Text("Copies go to $destination. All members will see them the next time you sync.")
+                } else Text("Your local kitchen stays on this phone. Copies go to $destination and are shared with all members the next time you sync.")
                 if (review.total > 0) {
                     val pantry = review.items.count { !it.shopping }
                     val shopping = review.items.size - pantry + review.combined
@@ -189,7 +207,8 @@ internal fun BringKitchen(review: KitchenTransferReview, state: KitchenState, jo
                         review.meals.forEach { Text("${it.day} · ${it.slot}") }
                         review.history.forEach { Text("${it.on} · ${it.name}") }
                     }
-                } else Text("There are no new local items to copy.")
+                } else Text(if (review.personal != null) "There are no new personal iCloud items to copy."
+                    else "There are no new local items to copy.")
                 if (review.skipped > 0) Text("${review.skipped} previously copied items will stay as they are in the household.")
             }
         },

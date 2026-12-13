@@ -114,12 +114,14 @@ internal class TabExchange(
     private val messages: TabMessages,
     private val leaving: Boolean = false,
     private val managing: Boolean = false,
+    private val preview: Boolean = false,
     private val disconnect: () -> Unit = {},
 ) : HouseholdConnection, CloudTransport {
     init {
         require(current == null || site.accepts(current))
         require(!leaving || current?.shared == true)
         require(!managing || current?.shared == false)
+        require(!preview || current?.shared == false && !leaving && !managing)
     }
     override val environment = site.environment
     private var sequence = 0
@@ -128,7 +130,14 @@ internal class TabExchange(
     fun startMessage(): String = JSONObject()
         .put("protocol", "souschef.cloudkit.1")
         .put("environment", environment)
-        .put("mode", if (managing) "manage" else if (leaving) "leave" else when (current?.shared) { null -> "connect"; true -> "guest"; false -> "owner" })
+        .put("mode", when {
+            preview -> "personal"
+            managing -> "manage"
+            leaving -> "leave"
+            current == null -> "connect"
+            current.shared -> "guest"
+            else -> "owner"
+        })
         .toString()
 
     private fun response(wait: Long): JSONObject {
@@ -143,7 +152,8 @@ internal class TabExchange(
         val hello = response(300)
         cloudCheck(hello.getString("environment") == environment && hello.getString("zone") == site.zone,
             "WRONG_HOUSEHOLD")
-        cloudCheck(hello.optBoolean("leaving") == leaving && hello.optBoolean("managing") == managing,
+        cloudCheck(hello.optBoolean("leaving") == leaving && hello.optBoolean("managing") == managing &&
+            hello.optBoolean("personal") == preview,
             "WRONG_HOUSEHOLD")
         val account = hello.getString("account")
         cloudCheck(account.isNotBlank() && account != "_defaultOwner", "MISSING_IDENTITY")
@@ -163,6 +173,11 @@ internal class TabExchange(
     }
 
     override fun request(path: String, body: JSONObject): JSONObject {
+        if (preview) {
+            cloudCheck(path == "public/users/caller" || path == "private/changes/zone" ||
+                path == "private/photos/read", "INVALID_REQUEST")
+            body.remove("includePeople")
+        }
         messages.send(JSONObject().put("sequence", ++sequence).put("path", path).put("body", body))
         return response(if (managing && sequence == 1) 300 else 120).getJSONObject("response")
     }
@@ -180,7 +195,8 @@ internal class TabExchange(
     }
 }
 
-internal class CloudTab(context: Context, current: HouseholdKey?, leaving: Boolean = false, managing: Boolean = false) {
+internal class CloudTab(context: Context, current: HouseholdKey?, leaving: Boolean = false,
+                        managing: Boolean = false, preview: Boolean = false) {
     private val app = context.applicationContext
     private val site = CloudSite.current
     private val origin = site.origin.toUri()
@@ -193,7 +209,7 @@ internal class CloudTab(context: Context, current: HouseholdKey?, leaving: Boole
     private val messages = TabMessages { data ->
         cloudCheck(session?.postMessage(data, null) == CustomTabsService.RESULT_SUCCESS, "CHANNEL_CLOSED")
     }
-    private val exchange = TabExchange(site, current, messages, leaving, managing) { main.post { release() } }
+    private val exchange = TabExchange(site, current, messages, leaving, managing, preview) { main.post { release() } }
     private val timeout = Runnable { if (!ready) messages.fail("SITE_UNAVAILABLE") }
 
     private fun release() {
