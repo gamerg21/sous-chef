@@ -1,6 +1,7 @@
 package com.georgevina.souschef
 
 import android.graphics.Bitmap
+import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
@@ -12,6 +13,43 @@ import java.io.File
 // No app launch, network, account selection or permission changes.
 @RunWith(AndroidJUnit4::class)
 class RecipeBackupDeviceTest {
+    @Test fun privateShareUsesASingleReadOnlyDocumentWithExpiry() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val recipe = Recipe(title = "Backup soup", notes = "Garlic", communityAuthor = "private")
+        RecipeExport.create(app, "local", listOf(recipe)) { null }.use { export ->
+            val chooser = export.chooser(app)
+            assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+            @Suppress("DEPRECATION")
+            val send = requireNotNull(chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
+            assertEquals(Intent.ACTION_SEND, send.action)
+            assertEquals("application/json", send.type)
+            assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, send.flags)
+            assertEquals(1, send.clipData!!.itemCount)
+            val uri = send.clipData!!.getItemAt(0).uri!!
+            @Suppress("DEPRECATION")
+            assertEquals(uri, send.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM))
+            assertEquals(app.packageName + ".backups", uri.authority)
+            val resolver = app.contentResolver
+            assertEquals("application/json", resolver.getType(uri))
+            resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)!!.use {
+                assertTrue(it.moveToFirst())
+                assertEquals(export.name, it.getString(0))
+            }
+            val json = resolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
+            assertTrue(json.contains("Garlic"))
+            assertFalse(json.contains(recipe.id) || json.contains("private"))
+            assertThrows(java.io.FileNotFoundException::class.java) { resolver.openOutputStream(uri)?.close() }
+            val file = File(app.cacheDir, "recipe-backups/" + export.id + ".json")
+            assertTrue(file.setLastModified(System.currentTimeMillis() - 3_601_000L))
+            assertThrows(java.io.FileNotFoundException::class.java) { resolver.openInputStream(uri)?.close() }
+            var opened = false
+            assertThrows(IllegalStateException::class.java) {
+                export.save { opened = true; java.io.ByteArrayOutputStream() }
+            }
+            assertFalse(opened)
+        }
+    }
+
     @Test fun portableBackupKeepsExistingRowsAndQueuesOnlyConfirmedCopiesOffline() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")

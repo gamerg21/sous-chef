@@ -717,16 +717,78 @@ class Kitchen internal constructor(
             RecipeBackup.review(scope, open(), getApplication<Application>().cacheDir) to null
         }
 
-    internal fun exportBackup(scope: String, open: () -> java.io.OutputStream) =
-        backupFile(scope, "Exporting recipes…", "Export failed. Delete any incomplete file and choose a new location.") { rows ->
-            val omitted = RecipeBackup.write(rows, open(), store.photos::read)
-            null to ("Exported ${recipeCount(rows.size)}." + if (omitted == 0) "" else " Photos omitted: $omitted.")
+    private var preparedExport: RecipeExport? = null
+
+    internal fun cancelExport(id: String?) {
+        if (id != null && preparedExport?.id == id) {
+            preparedExport?.close()
+            preparedExport = null
         }
+    }
+
+    // Freeze the selected kitchen before opening Files or the share sheet.
+    // A later edit must never add private notes to an earlier request.
+    internal suspend fun prepareExport(scope: String, expected: List<Recipe>): RecipeExport? {
+        val before = mutable.value
+        if (before.busy || before.error || before.placement == null || before.recipes.isEmpty() ||
+            backupReview.value != null || before.backupScope != scope || store.backupScope != scope) return null
+        if (expected != before.recipes) {
+            backupStatus.value = scope to "Recipes changed. Review them and try again."
+            return null
+        }
+        mutable.value = before.copy(busy = true)
+        backupStatus.value = scope to "Preparing backup…"
+        var result: RecipeExport? = null
+        try {
+            withContext(Dispatchers.IO) {
+                result = RecipeExport.create(getApplication(), scope, before.recipes, store.photos::read)
+            }
+            preparedExport?.close()
+            preparedExport = result
+            result = null
+            backupStatus.value = null
+            return preparedExport
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            backupStatus.value = null
+            throw e
+        } catch (_: Exception) {
+            backupStatus.value = scope to "Couldn’t prepare the backup. Check storage and try again."
+            return null
+        } finally {
+            result?.close()
+            mutable.value = before
+        }
+    }
+
+    internal fun takeExport(scope: String, id: String?): RecipeExport? {
+        val export = preparedExport?.takeIf { it.id == id } ?: return null
+        preparedExport = null
+        if (scope == export.scope && scope == mutable.value.backupScope && scope == store.backupScope)
+            return export
+        export.close()
+        return null
+    }
+
+    internal fun exportBackup(scope: String, id: String?, open: () -> java.io.OutputStream) {
+        val export = takeExport(scope, id)
+        if (export == null) {
+            backupStatus.value = scope to "Backup expired. Export recipes again."
+            return
+        }
+        if (mutable.value.busy || mutable.value.error || backupReview.value != null) {
+            export.close()
+            return
+        }
+        backupFile(scope, "Exporting recipes…", "Export failed. Delete any incomplete file and choose a new location.") {
+            export.use { it.save(open) }
+            null to ("Exported ${recipeCount(export.count)}." + export.warning)
+        }
+    }
 
     // Serialize file access with kitchen switches. Returning from a system
     // picker must never redirect a backup to a newly selected household.
     private fun backupFile(scope: String, progress: String, failure: String,
-                           operation: (List<Recipe>) -> Pair<RecipeBackupReview?, String?>) {
+                           operation: () -> Pair<RecipeBackupReview?, String?>) {
         val before = mutable.value
         if (before.busy || before.error || before.placement == null || backupReview.value != null ||
             before.backupScope != scope || store.backupScope != scope) return
@@ -737,7 +799,7 @@ class Kitchen internal constructor(
             var pending: RecipeBackupReview? = null
             try {
                 val message = withContext(Dispatchers.IO) {
-                    val (review, text) = operation(before.recipes)
+                    val (review, text) = operation()
                     pending = review
                     text
                 }
@@ -1400,6 +1462,7 @@ class Kitchen internal constructor(
     }
 
     override fun onCleared() {
+        preparedExport?.close()
         discardBackup()
         connection?.close()
         store.close()

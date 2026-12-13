@@ -421,12 +421,23 @@ They never fall back to a provider on your companion server.
 ## Recipe backup
 
 Under **Settings → Sync and Storage**, check the name of your kitchen.
-**Export recipes** opens the Android file picker. Choose a private
+**Export recipes** prepares a snapshot, then opens the Android file picker.
+Later edits stay out of the snapshot. Choose a private
 location for `sous-chef-recipes-YYYY-MM-DD.json`. The unencrypted JSON
 includes notes, links, ingredients, instructions, tags, nutrition and
 available photos. Use local storage to work offline. A cloud file
 provider may upload the file to its own service. The app needs access
 only to the file you choose.
+
+**Share backup** opens the Android share sheet after you confirm the
+kitchen and recipe count. Anyone who gets the file can read the notes
+and photos. A receiving app gets read access to one temporary file.
+Sous Chef stops accepting new reads after an hour. The receiving app
+can keep its own copy. Dismiss the sheet to leave without sending.
+
+Both actions need room for a temporary copy in the app cache. Canceling
+the save picker discards that copy. If Android closes the app during
+export, start again and remove any incomplete file in Files.
 
 **Import recipes** accepts Sous Chef files from Android, iOS and the
 web. Check the destination, recipe count, sample titles and warnings.
@@ -450,7 +461,7 @@ Canceling the review leaves your kitchen alone.
   requested. Very large or deeply nested files may be rejected. Try
   smaller groups if the app cannot read a backup.
 
-### Test importing from Downloads
+### Test recipe backup on a device
 
 With the debug app and test APK installed on an unlocked Android 10 or
 later test device, run the following command with that device selected.
@@ -467,6 +478,18 @@ terminal within one minute. The test cancels the first review and
 confirms the second. It checks the reopened test kitchen, then removes
 its own file and database. No Apple sign-in or storage permission is
 needed. The test is skipped without the `recipePicker` argument.
+
+Use the same command with one of the following arguments in place of
+`-e recipePicker true` for the other device checks.
+
+- `-e recipeExport true` opens the save picker. Within 90 seconds save
+  the test backup in Downloads with the exact name printed in the
+  terminal. Select it when Files opens again. The test verifies the
+  reimported recipe and photo. Remove only that exported test file
+  afterward. The app cannot assume ownership of a user-selected file.
+- `-e backupChooser true` opens the system share sheet with a synthetic
+  recipe. Dismiss it without choosing a recipient. The test checks the
+  returned screen and removes its temporary file.
 
 ## Companion server
 

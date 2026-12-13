@@ -287,6 +287,7 @@ class KitchenFlowTest {
         fun pick(export: Boolean = false, cancel: Boolean = false) {
             val label = if (export) "Export recipes" else "Import recipes"
             ui.onNodeWithText(label).performScrollTo().assertIsEnabled().performClick()
+            if (export) ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
             ui.runOnIdle {
                 val shadow = org.robolectric.Shadows.shadowOf(ui.activity)
                 val provider = org.robolectric.Shadows.shadowOf(ui.activity.contentResolver)
@@ -327,6 +328,57 @@ class KitchenFlowTest {
         await("Settings")
     }
 
+    @Test fun exportFreezesNotesAndRecipesBeforeFilesOpensAndSharesOnlyAfterConsent() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val soup = Recipe(title = "Lentil soup", notes = "Original")
+        fun save(row: Recipe) {
+            ui.runOnIdle { kitchen.saveRecipe(row) }
+            ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        }
+        save(soup)
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Sync and Storage")
+        await("Recipe backup")
+        val shadow = org.robolectric.Shadows.shadowOf(ui.activity)
+        fun export(): android.content.Intent {
+            ui.onNodeWithText("Export recipes").performScrollTo().performClick()
+            ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+            return ui.runOnIdle { shadow.nextStartedActivityForResult.intent }
+        }
+        val cancelled = export()
+        ui.runOnIdle { shadow.receiveResult(cancelled, android.app.Activity.RESULT_CANCELED, null) }
+        assertTrue(ui.activity.cacheDir.resolve("recipe-backups").listFiles().orEmpty().isEmpty())
+        val request = export()
+        save(soup.copy(notes = "Private addition"))
+        save(Recipe(title = "Unreviewed"))
+        val uri = android.net.Uri.parse("content://fixture/export.json")
+        val bytes = java.io.ByteArrayOutputStream()
+        ui.runOnIdle {
+            org.robolectric.Shadows.shadowOf(ui.activity.contentResolver).registerOutputStream(uri, bytes)
+            shadow.receiveResult(request, android.app.Activity.RESULT_OK, android.content.Intent().setData(uri))
+        }
+        await("Exported 1 recipe.")
+        val rows = org.json.JSONObject(bytes.toString("UTF-8")).getJSONArray("recipes")
+        assertEquals(1, rows.length())
+        assertEquals("Original", rows.getJSONObject(0).getString("notes"))
+        assertEquals(2, kitchen.state.value.recipes.size)
+        assertTrue(ui.activity.cacheDir.resolve("recipe-backups").listFiles().orEmpty().isEmpty())
+
+        ui.onNodeWithText("Share backup").performScrollTo().performClick()
+        await("Share recipe backup?")
+        tap("Cancel")
+        assertTrue(ui.activity.cacheDir.resolve("recipe-backups").listFiles().orEmpty().isEmpty())
+        ui.onNodeWithText("Share backup").performScrollTo().performClick()
+        tap("Choose app")
+        await("Prepared 2 recipes for sharing.")
+        val chooser = ui.runOnIdle { shadow.nextStartedActivity }
+        assertEquals(android.content.Intent.ACTION_CHOOSER, chooser.action)
+        val file = ui.activity.cacheDir.resolve("recipe-backups").listFiles()!!.single()
+        assertEquals(2, org.json.JSONObject(file.readText()).getJSONArray("recipes").length())
+        file.delete()
+    }
+
     @Test fun backupStalePickerAndUnreadableFilesLeaveKitchenAvailable() {
         await("What’s in your kitchen?")
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
@@ -335,13 +387,21 @@ class KitchenFlowTest {
         var opened = false
         ui.runOnIdle {
             kitchen.previewBackup("other") { opened = true; "[]".byteInputStream() }
-            kitchen.exportBackup("other") { opened = true; java.io.ByteArrayOutputStream() }
+            kitchen.exportBackup("other", "expired") { opened = true; java.io.ByteArrayOutputStream() }
             kitchen.previewBackup("local") { """[{"title":"Incomplete"}""".byteInputStream() }
         }
         await("Couldn’t read this file. Choose a Sous Chef JSON backup within the size limits.")
         assertTrue(!opened && !kitchen.state.value.error && kitchen.state.value.recipes.isEmpty())
+        ui.runOnIdle { kitchen.saveRecipe(Recipe(title = "Soup")) }
+        ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        val export = kotlinx.coroutines.runBlocking {
+            assertTrue(kitchen.prepareExport("local", emptyList()) == null)
+            kitchen.prepareExport("local", kitchen.state.value.recipes)
+        }!!
         ui.runOnIdle {
-            kitchen.exportBackup("local") { object : java.io.ByteArrayOutputStream() {
+            kitchen.exportBackup("local", "expired") { opened = true; java.io.ByteArrayOutputStream() }
+            assertTrue(!opened)
+            kitchen.exportBackup("local", export.id) { object : java.io.ByteArrayOutputStream() {
                 override fun close() = throw java.io.IOException("provider offline")
             } }
         }

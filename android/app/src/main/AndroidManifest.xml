@@ -16,6 +16,10 @@
         android:supportsRtl="true">
         <!-- Chrome must bind across packages. This AndroidX service only relays to the caller-supplied session callback. -->
         <service android:name="androidx.browser.customtabs.PostMessageService" android:enabled="${cloudTabEnabled}" android:exported="true"/>
+        <provider android:name=".RecipeBackupProvider"
+            android:authorities="${applicationId}.backups" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/recipe_backup_paths"/>
+        </provider>
         <provider android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.camera" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/camera_paths"/>

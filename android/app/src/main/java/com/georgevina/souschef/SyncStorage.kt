@@ -16,7 +16,9 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import java.time.LocalDate
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.launch
 
 internal fun KitchenState.householdOptions() = householdSummary ?: when {
     offline -> "Manage this offline copy"
@@ -50,7 +52,8 @@ internal fun SyncStorage(kitchen: Kitchen, state: KitchenState, open: (String) -
     val ready = !state.busy && !state.error && state.placement != null && !server.syncing
     val review by kitchen.backupReview
     val status by kitchen.backupStatus
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
+    val resolver = context.contentResolver
     var pickerScope by rememberSaveable { mutableStateOf<String?>(null) }
     var error by rememberSaveable(state.backupScope) { mutableStateOf<String?>(null) }
 
@@ -65,13 +68,22 @@ internal fun SyncStorage(kitchen: Kitchen, state: KitchenState, open: (String) -
             else -> use(scope, uri)
         }
     }
+    var exportId by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmShare by rememberSaveable(state.backupScope, state.recipes) { mutableStateOf(false) }
+    val coroutine = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        picked(uri) { scope, file -> kitchen.exportBackup(scope) { requireNotNull(resolver.openOutputStream(file, "wt")) } }
+        val id = exportId
+        exportId = null
+        picked(uri) { scope, file ->
+            kitchen.exportBackup(scope, id) { requireNotNull(resolver.openOutputStream(file, "wt")) }
+        }
+        kitchen.cancelExport(id)
     }
     val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         picked(uri) { scope, file -> kitchen.previewBackup(scope) { requireNotNull(resolver.openInputStream(file)) } }
     }
-    fun launch(action: () -> Unit) {
+    fun launchPicker(action: () -> Unit) {
         pickerScope = state.backupScope
         error = null
         kitchen.backupStatus.value = null
@@ -85,6 +97,45 @@ internal fun SyncStorage(kitchen: Kitchen, state: KitchenState, open: (String) -
             error = "Android couldn’t open a file picker."
         }
     }
+    fun prepare(share: Boolean) {
+        val scope = state.backupScope
+        error = null
+        coroutine.launch {
+            val export = kitchen.prepareExport(scope, state.recipes) ?: return@launch
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                kitchen.cancelExport(export.id)
+                error = "Return to Sync and Storage and export again."
+                return@launch
+            }
+            if (share) {
+                val selected = kitchen.takeExport(scope, export.id) ?: return@launch
+                try {
+                    context.startActivity(selected.chooser(context))
+                    kitchen.backupStatus.value = scope to ("Prepared ${recipeCount(selected.count)} for sharing." + selected.warning)
+                } catch (_: Exception) {
+                    selected.close()
+                    error = "Couldn’t open the share sheet. Try Export recipes instead."
+                }
+            } else {
+                exportId = export.id
+                launchPicker { save.launch(export.name) }
+                if (pickerScope == null) {
+                    kitchen.cancelExport(export.id)
+                    exportId = null
+                }
+            }
+        }
+    }
+    if (confirmShare) AlertDialog(
+        onDismissRequest = { confirmShare = false },
+        title = { Text("Share recipe backup?") },
+        text = { Text("This file includes ${recipeCount(state.recipes.size)} from $destination, including notes and available photos. Choose a trusted recipient.") },
+        confirmButton = {
+            TextButton({ confirmShare = false; prepare(true) }, enabled = ready && state.recipes.isNotEmpty()) {
+                Text("Choose app")
+            }
+        },
+        dismissButton = { TextButton({ confirmShare = false }) { Text("Cancel") } })
     LaunchedEffect(state.backupScope, review) {
         review?.let { if (it.scope != state.backupScope) kitchen.discardBackup() }
     }
@@ -134,9 +185,11 @@ internal fun SyncStorage(kitchen: Kitchen, state: KitchenState, open: (String) -
             "Keep the file somewhere private.", style = MaterialTheme.typography.bodyMedium)
         if (state.recipes.size > 500) Text("Export includes every recipe. Split large backups into groups of 500 before importing.")
         val enabled = ready && pickerScope == null && review == null
-        Button({ launch { save.launch("sous-chef-recipes-${LocalDate.now()}.json") } },
+        Button({ prepare(false) },
             enabled = enabled && state.recipes.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Export recipes") }
-        OutlinedButton({ launch { load.launch(arrayOf("application/json", "text/json", "text/plain", "application/octet-stream")) } },
+        OutlinedButton({ confirmShare = true }, enabled = enabled && state.recipes.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth()) { Text("Share backup") }
+        OutlinedButton({ launchPicker { load.launch(arrayOf("application/json", "text/json", "text/plain", "application/octet-stream")) } },
             enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("Import recipes") }
         Text("Choose a Sous Chef backup from Android, iOS or the web. Review up to 500 recipes before adding them.",
             style = MaterialTheme.typography.bodySmall)

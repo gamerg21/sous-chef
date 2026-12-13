@@ -154,8 +154,12 @@ requires a provisioned site and live verification.
   and personal kitchens. Physical screen interaction and hosted sign-in
   remain open.
 - [Recipe backup](../android/README.md#recipe-backup) uses
-  Android’s document picker in place of the iOS file sheet. Android
-  previews a file before writing and checks the destination again at
+  Android Files for import and export. Like the [iOS share sheet](../ios/SousChef/Features/Settings/SyncSettingsView.swift),
+  the [Android share sheet](../android/app/src/main/java/com/georgevina/souschef/RecipeExport.kt)
+  receives a snapshot prepared before choosing a destination. The native
+  picker test changes a recipe note and adds another recipe during export
+  in Robolectric. Neither change appears in the file. Android previews
+  imported recipes and checks the destination again at
   confirmation. The offline copy and active iCloud kitchen have distinct
   review scopes even when they use the same database file.
 - [Backup tests](../android/app/src/test/java/com/georgevina/souschef/RecipeBackupTest.kt)
@@ -180,9 +184,16 @@ requires a provisioned site and live verification.
   Downloads. Canceling the first review left no pending edits. After
   confirmation, reopening the isolated database showed a new recipe ID,
   the original notes, 1.25 cups of lentils, the instruction and one queued
-  edit. The file and database were removed. The system export picker and
-  third-party file providers still need device testing. These checks used
-  no live household.
+  edit. The file and database were removed.
+- The Pixel also saved a recipe through the system **Create document**
+  picker in Downloads and reopened it through **Import recipes**. The
+  restored copy had a new identity, a photo, notes, a step, protein and
+  2.5 cups of peas. Only the original kept its favorite flag and pantry
+  mapping. The Pixel opened and dismissed the Android share sheet without
+  sending. A separate provider test verified the JSON filename, a single
+  read grant, refusal of writes and rejection after simulated expiry.
+  These checks used disposable kitchens. Third-party file providers and
+  actual delivery to a recipient remain unverified.
 
 - [Adaptive layout](../android/app/src/main/java/com/georgevina/souschef/AdaptiveLayout.kt)
   follows the iOS [trailing detail layout](../ios/SousChef/UI/AdaptiveLayout.swift).
