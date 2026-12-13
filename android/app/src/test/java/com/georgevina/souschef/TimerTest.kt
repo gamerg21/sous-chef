@@ -495,6 +495,73 @@ class TimerTest {
         assertTrue(alarm.scheduledAlarms.isEmpty())
     }
 
+    @Test fun restoringNotificationsOnlyArmsTimersThatAreStillRunning() {
+        val manager = allow()
+        TimerAlerts.repeatSound(app, true)
+        val next = CookTimer("Beans", 185, now)
+        val saved = CookSession(recipe.id, 1.0, showing = false).add(timer).add(next)
+        KitchenStore(app).use { db -> db.saveRecipe(recipe); db.updateSession(saved) }
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        TimerAlerts.refresh(app, now)
+        assertTrue(manager.activeNotifications.isEmpty())
+        allow()
+        // No receiver ran while the app was closed and alerts were off.
+        TimerAlerts.refresh(app, timer.ends + 1_000)
+        assertEquals(listOf(TimerAlerts.RUNNING), manager.activeNotifications.map { it.notification.channelId })
+        assertEquals(next.ends, manager.activeNotifications.single().notification.`when`)
+        TimerAlerts.refresh(app, next.ends)
+        val alert = manager.activeNotifications.single()
+        assertEquals(tag(next), alert.tag)
+        assertNotEquals(0, alert.notification.flags and Notification.FLAG_INSISTENT)
+        TimerAlerts.silence(app, TimerTarget.forTimer("local", recipe.id, next).address)
+        TimerAlerts.refresh(app, next.ends + 1_000)
+        assertTrue(manager.activeNotifications.isEmpty())
+        KitchenStore(app).use { assertEquals(saved, it.cookSession(next.ends)) }
+    }
+
+    @Test fun accessRestoredInAnotherKitchenCannotReplayADeadlineFromTheMutedKitchen() {
+        val manager = allow()
+        KitchenStore(app).use { db ->
+            db.saveRecipe(recipe)
+            db.updateSession(CookSession(recipe.id, 1.0, showing = false).add(timer))
+        }
+        shadowOf(manager).setNotificationsEnabled(false)
+        TimerAlerts.refresh(app, now)
+        KitchenSelection(app).select(HouseholdKey("guest", "owner", TEST_ZONE, true, "development"))
+        shadowOf(manager).setNotificationsEnabled(true)
+        TimerAlerts.refresh(app, timer.ends + 1_000)
+        KitchenSelection(app).select(null)
+        TimerAlerts.refresh(app, timer.ends + 2_000)
+        assertTrue(manager.activeNotifications.isEmpty())
+        KitchenStore(app).use { assertEquals(listOf(timer), it.cookSession(timer.ends)!!.timers) }
+    }
+
+    @Test fun switchingKitchenRetiresActiveAndFinishedAlertsBeforeAnotherRefresh() {
+        val manager = allow()
+        val source = HouseholdKey("guest", "owner", TEST_ZONE, true, "development")
+        val boiled = CookTimer("Potatoes", 30, now - 31_000)
+        KitchenStore(app).use { db ->
+            db.saveRecipe(recipe)
+            db.updateSession(CookSession(recipe.id, 1.0, showing = false).add(boiled).add(timer))
+        }
+        TimerAlerts.refresh(app, now)
+        assertEquals(2, manager.activeNotifications.size)
+        KitchenSelection(app).select(source)
+        assertTrue(manager.activeNotifications.isEmpty())
+        val alarm = shadowOf(app.getSystemService(AlarmManager::class.java)!!)
+        assertTrue(alarm.scheduledAlarms.isEmpty())
+        KitchenSelection(app).select(null)
+        TimerAlerts.refresh(app, now)
+        assertEquals(TimerAlerts.RUNNING, manager.activeNotifications.single().notification.channelId)
+        TimerAlerts.refresh(app, timer.ends)
+        assertEquals(tag(timer), manager.activeNotifications.single().tag)
+        KitchenSelection(app).select(source)
+        assertTrue(manager.activeNotifications.isEmpty())
+        KitchenSelection(app).select(null)
+        TimerAlerts.refresh(app, timer.ends)
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
     @Test fun deniedNotificationPermissionPreservesOfflineTimersAndInexactModeHasAFallback() {
         val manager = app.getSystemService(NotificationManager::class.java)!!
         val alarm = shadowOf(app.getSystemService(AlarmManager::class.java)!!)

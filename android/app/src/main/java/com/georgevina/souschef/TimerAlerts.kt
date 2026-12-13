@@ -53,6 +53,7 @@ internal object TimerAlerts {
     private const val REPEAT = "repeat-sound"
     private const val ARMED = "armed"
     private const val KITCHEN = "kitchen"
+    private const val MUTED = "muted"
 
     private fun preferences(context: Context) =
         context.getSharedPreferences("cook-notices", Context.MODE_PRIVATE)
@@ -146,6 +147,16 @@ internal object TimerAlerts {
         }
     }
 
+    // Called under the selection lock. A browser or server callback may
+    // never return after the switch. Replace the old kitchen's notifications
+    // here, including pre-upgrade finished alerts with no stored scope.
+    fun selectionChanged(context: Context, source: KitchenSource?) {
+        val prefs = preferences(context)
+        val previous = prefs.getString(KITCHEN, null)
+        if (previous != (source?.database ?: "local") &&
+            (previous != null || !prefs.getStringSet("delivered", null).isNullOrEmpty())) sync(context)
+    }
+
     // Synchronize with the selection write so a late receiver cannot
     // publish another household's cooking session after a switch.
     fun refresh(context: Context, now: Long = System.currentTimeMillis()) = synchronized(KitchenWidgets) {
@@ -171,31 +182,48 @@ internal object TimerAlerts {
             val deadline = it.substringBefore('|').toLongOrNull()
             deadline != null && deadline >= now - WINDOW
         }
+        // While alerts are blocked no receiver may run at the deadline.
+        // On resuming, retire only those exact deadlines which elapsed.
+        // A replacement timer or a different kitchen can share the same time.
+        val previouslyMuted = prefs.getStringSet(MUTED, emptySet()).orEmpty()
+        val muted = mutableSetOf<String>()
+        for (token in previouslyMuted) {
+            val end = token.substringBefore('|').toLongOrNull() ?: continue
+            if (end in (now - WINDOW)..now) seen.add(token)
+            if (end > now && !access.canFinish) muted.add(token)
+        }
         val armed = prefs.getStringSet(ARMED, emptySet()).orEmpty()
         val previous = prefs.getString(KITCHEN, null)
         var scope: String? = null
         var failed = false
-        val schedule = try {
-            if (!access.canFinish && !access.canCountDown) null else {
-                val key = KitchenSelection(context).current()
-                val current = key?.database ?: "local"
-                scope = current
-                val file = context.getDatabasePath(key?.database ?: "kitchen.db")
-                if (file.isFile) {
-                    SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY) { }.use { it.schedule(current, now) }
-                } else {
-                    failed = scope == previous && armed.isNotEmpty()
-                    null
-                }
+        val enabled = access.canFinish || access.canCountDown
+        val saved = try {
+            val key = KitchenSelection(context).current()
+            val current = key?.database ?: "local"
+            scope = current
+            val file = context.getDatabasePath(key?.database ?: "kitchen.db")
+            if (file.isFile) {
+                SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY) { }.use { it.schedule(current, now) }
+            } else {
+                failed = scope == previous && armed.isNotEmpty()
+                null
             }
         } catch (_: Exception) {
             failed = true
             null
         }
+        if (!access.canFinish && saved != null) {
+            for (timer in saved.timers) {
+                if (timer.ends < now - WINDOW) continue
+                val token = "${timer.ends}|${saved.target(timer).address}"
+                if (timer.ends > now) muted.add(token) else seen.add(token)
+            }
+        }
+        val schedule = saved.takeIf { enabled }
         // Never reuse the names from an unreadable kitchen. Retry consumed
         // deadlines only during the existing late delivery window, without
         // losing the next timer or posting anything from preferences.
-        val retry = if (failed && (scope == null || scope == previous)) {
+        val retry = if (enabled && failed && (scope == null || scope == previous)) {
             armed.mapNotNull { it.toLongOrNull() }.mapNotNull { deadline ->
                 when {
                     deadline > now -> deadline
@@ -262,8 +290,9 @@ internal object TimerAlerts {
             }
         }
         val deadlines = if (retry != null) armed else timers.filter { it.ends > now }.mapTo(mutableSetOf()) { it.ends.toString() }
-        val kitchen = if (retry != null) previous else schedule?.scope?.takeIf { deadlines.isNotEmpty() }
-        if (ids != delivered || seen != recent || deadlines != armed || kitchen != previous) prefs.edit {
+        val kitchen = if (retry != null) previous else schedule?.scope?.takeIf { deadlines.isNotEmpty() || ids.isNotEmpty() }
+        if (ids != delivered || seen != recent || deadlines != armed || kitchen != previous || muted != previouslyMuted) prefs.edit {
+            putStringSet(MUTED, muted)
             putStringSet(ARMED, deadlines)
             putString(KITCHEN, kitchen)
             putStringSet("delivered", ids)

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Cook tracks muted timer deadlines so restoring notification access skips completed timers and keeps live countdowns. Switching kitchens now replaces active and finished timer notices during selection. Added regression coverage for different kitchens, interrupted delivery and permission changes, plus silent, offline Pixel checks across process exits.
+
 - Android Pantry now reveals Use and Add or To list and Delete on a partial swipe. Kept full-swipe shortcuts, past-date review and Undo. Added an empty-pantry shortcut, a name-based shopping action with a transactional stale-item check and tests for canceled gestures, offline edits, right-to-left layouts, large text and paired cards.
 
 - Android can now recover a CloudKit upload that changed only pantry or shopping amounts when the reply was lost and the household changed again. The review shows the attempted, offline and household amounts. SQLite preserves each choice across restarts and defers duplicate cleanup. Added sync tests, a Pixel review check and five paired browser phases covering account changes and repeat edits with simulated Apple responses.

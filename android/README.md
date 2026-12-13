@@ -383,8 +383,11 @@ Uninstalling deletes the local kitchen.
   notification permission, check the timer in the app. Android may delay
   background delivery without **Exact alarms** access. If you turn this
   access off during cooking, an inexact backup can still alert you late.
-  The active kitchen alone supplies the countdown notification. Switching kitchens hides its
-  timers. The deadlines remain with the original kitchen on this device.
+  Only the active kitchen shows countdowns and finished alerts. Switching
+  kitchens clears the old alerts and keeps the timers with the original
+  kitchen on this device. When you restore notification access, timers
+  that finished while alerts were off stay marked **Done** in Cook.
+  Timers still running can alert at their deadlines.
   If the app temporarily cannot read a saved timer, it retries for up
   to ten minutes after the deadline. Check the timer in Cook if an alert
   is late.
@@ -1272,7 +1275,31 @@ may also post a group summary.
    **Open**. Confirm Cook resumes Lemon rice with both timers done.
 3. Remove the fresh package with `pixel uninstall "$pkg"`.
 
-For restart and permission changes use a fresh disposable emulator only.
+To check timers across a notification grant on Android 13 or later,
+install the fresh offline package as above and **skip the initial
+notification grant**. Use a test phone where the package starts with
+notifications off. Use a new installation for each pass.
+
+1. Run `checkReminder timersMuted`. Expect `muted` and two Unix timestamps.
+   Rice ends in 12 seconds and Beans in 70. From the launcher run
+   `pixel shell am kill "$pkg"` and confirm the process has exited.
+2. After Rice ends and before Beans ends, grant notification access to
+   this package with `pixel shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS`.
+   Run `checkReminder timersAllowed`. Expect a Beans countdown alone.
+3. Run `checkReminder timersAway`. The countdown should clear at the
+   kitchen switch. Run `checkReminder timersBack`. The test verifies
+   removal before returning to the original kitchen. Expect the same
+   Beans deadline and the reported exact alarm access state.
+4. Kill the background process again. Wait for one finished notification
+   (ID 202) and no countdown. Android may delay delivery. Run
+   `checkReminder openTimer`. Confirm the recipe shows both timers done.
+5. On a second pass use `checkReminder finishedAway` in place of
+   `checkReminder openTimer`. It confirms only Beans alerted and switches
+   kitchens while the alert is still posted. Run `checkReminder finishedBack`
+   to verify both timers survived and neither alert was replayed.
+6. Remove the temporary package after each pass with `pixel uninstall "$pkg"`.
+
+For reboot and exact alarm permission changes use a fresh disposable emulator only.
 The check package declares the same optional **Alarms & reminders** access
 as the app. The ordinary checks above need only notifications. Use the
 same installation and shell function with the emulator serial, replacing

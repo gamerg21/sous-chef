@@ -36,12 +36,27 @@ class ReminderCheck : Activity() {
                     "widgetSeed", "widgetLocal", "widgetBack" -> widgetKitchen(step)
                     "pinShopping", "pinExpiry", "pinTonight" -> pin(step.removePrefix("pin"))
                     "timers" -> timers()
+                    "timersMuted" -> timers(muted = true)
+                    "timersAllowed", "timersAway", "timersBack" -> restoreTimers(step)
                     "restart" -> {
                         // Stagger deadlines to exercise rearming after both boot and delivery.
                         arm()
                         timers(requireNotNull(KitchenSelection(this).current()))
                     }
-                    "stopTimer", "openTimer" -> timerAction(step)
+                    "stopTimer", "openTimer", "finishedAway" -> timerAction(step)
+                    "finishedBack" -> {
+                        val selection = KitchenSelection(this)
+                        check(selection.current() == null && manager.activeNotifications.isEmpty())
+                        check(getDatabasePath(timerKitchen.database).isFile)
+                        selection.select(timerKitchen)
+                        TimerAlerts.refresh(this)
+                        check(manager.activeNotifications.isEmpty())
+                        KitchenStore(this, timerKitchen).use { db ->
+                            val session = requireNotNull(db.cookSession())
+                            check(session.timers.size == 2 && session.timers.all { it.ends <= System.currentTimeMillis() })
+                        }
+                        report.writeText("finishedBack")
+                    }
                     "cook", "pantry" -> open(step)
                     "switch" -> switch()
                     else -> error("Unknown check")
@@ -115,28 +130,60 @@ class ReminderCheck : Activity() {
         check(stored.sound == null && !stored.shouldVibrate())
     }
 
-    private fun timers(existing: KitchenSource? = null) {
-        check(alertAccess().notifications && KitchenSelection(this).current() == existing)
+    private fun timers(existing: KitchenSource? = null, muted: Boolean = false) {
+        check(alertAccess().notifications == !muted && KitchenSelection(this).current() == existing)
         silentChannel(TimerAlerts.RUNNING)
         silentChannel(TimerAlerts.DONE)
-        val kitchen = existing ?: HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val kitchen = if (muted) timerKitchen else existing ?: HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        check(existing != null || !getDatabasePath(kitchen.database).exists())
         FirstLaunch(this).complete()
         intelligenceSettings().edit().putBoolean("enabled", false).apply()
         val recipe = Recipe(title = "Lemon rice", steps = listOf(RecipeStep("Stir in the lemon.")))
         val now = System.currentTimeMillis()
-        val rice = CookTimer("Rice", if (existing == null) 25 else 120, now, 0)
-        val beans = CookTimer("Beans", if (existing == null) 25 else 165, now, 0)
+        val rice = CookTimer("Rice", if (muted) 12 else if (existing == null) 25 else 120, now, 0)
+        val beans = CookTimer("Beans", if (muted) 70 else if (existing == null) 25 else 165, now, 0)
         KitchenStore(this, kitchen).use { db ->
             db.saveRecipe(recipe)
             db.updateSession(CookSession(recipe.id, 1.0, page = 1, showing = false).add(rice).add(beans))
         }
         KitchenSelection(this).select(kitchen)
         TimerAlerts.refresh(this)
+        if (muted) {
+            check(manager.activeNotifications.isEmpty())
+            report.writeText("muted ${rice.ends / 1000} ${beans.ends / 1000}")
+            return
+        }
         val countdown = manager.activeNotifications.single().notification
         check(countdown.channelId == TimerAlerts.RUNNING && countdown.timeoutAfter > 0)
         val times = "timers ${rice.ends / 1000}"
         report.writeText(if (existing == null) times else
             "${report.readText()} $times ${beans.ends / 1000} exact=${TimerAlerts.exact(this)}")
+    }
+
+    private val timerKitchen = HouseholdKey("timer-guest", "timer-owner", TEST_ZONE, true, "development")
+
+    // Exercise the real scheduler across process death, a permission grant
+    // and two switches. The offline package owns both silent channels.
+    private fun restoreTimers(step: String) {
+        val selection = KitchenSelection(this)
+        check(alertAccess().notifications)
+        check(selection.current() == if (step == "timersBack") null else timerKitchen)
+        check(getDatabasePath(timerKitchen.database).isFile)
+        val session = KitchenStore(this, timerKitchen).use { requireNotNull(it.cookSession()) }
+        val now = System.currentTimeMillis()
+        val rice = session.timers.single { it.label == "Rice" }
+        val beans = session.timers.single { it.label == "Beans" }
+        check(!session.showing && rice.ends <= now && beans.ends > now)
+        if (step == "timersBack") {
+            check(manager.activeNotifications.isEmpty())
+            selection.select(timerKitchen)
+        }
+        if (step != "timersAway") TimerAlerts.refresh(this)
+        val active = manager.activeNotifications.single().notification
+        check(active.channelId == TimerAlerts.RUNNING && active.`when` == beans.ends)
+        check(active.extras.getString(Notification.EXTRA_TITLE)?.startsWith("Beans") == true)
+        if (step == "timersAway") selection.select(null)
+        report.writeText("$step ${beans.ends / 1000} exact=${TimerAlerts.exact(this)}")
     }
 
     private fun timerAction(step: String) {
@@ -156,6 +203,13 @@ class ReminderCheck : Activity() {
         KitchenStore(this, requireNotNull(KitchenSelection(this).current())).use { db ->
             val session = requireNotNull(db.cookSession())
             check(!session.showing && session.timers.size == 2 && session.timers.all { it.remaining(System.currentTimeMillis()) == 0 })
+        }
+        if (step == "finishedAway") {
+            val selection = KitchenSelection(this)
+            check(selection.current() == timerKitchen)
+            selection.select(null)
+            report.writeText("finishedAway")
+            return
         }
         val target = if (stopping) "Rice done" else "Beans done"
         val alert = alerts.single { it.extras.getString(Notification.EXTRA_TITLE) == target }

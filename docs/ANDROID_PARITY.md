@@ -1076,6 +1076,26 @@ requires a provisioned site and live verification.
   It did not exercise shade taps, exact alarm permission, a reboot or sound.
   We removed the temporary test package. The debug app’s notifications
   remained off.
+- [Timer delivery](../android/app/src/main/java/com/georgevina/souschef/TimerAlerts.kt)
+  follows the [iOS restore rule](../ios/SousChef/Features/Cook/CookTimerAlerts.swift)
+  for timers that finished while notifications were disabled. The phone
+  remembers only the deadline and an opaque ID for each muted timer.
+  Re-enabling alerts retires elapsed deadlines and arms the ones still
+  running. A replacement timer can alert independently. Switching kitchens
+  replaces timer notifications under the selection lock, even if a
+  server or browser callback stalls.
+- In the offline Pixel test, Rice finished after the process exited with
+  notifications off. Granting the temporary package notification access
+  showed only the Beans countdown. Switching kitchens cleared it. Returning
+  restored its original deadline. After a second process exit the single
+  Beans alert was observed about 33 seconds late. Its **Open** action
+  restored Lemon rice at the first step with both timers marked **Done**.
+  On a second fresh installation, the app reported exact alarms off.
+  The Beans alert was observed about 24 seconds late. Switching kitchens
+  cleared that finished alert. Returning preserved both saved timers
+  without replaying either alert. Both runs used silent channels and
+  removed the temporary package. The installed debug app’s permissions
+  stayed unchanged.
 - On a disposable Android 15 emulator, granting access changed an active
   countdown to an exact alarm. We rebooted across the scheduled pantry
   reminder. After startup the shade showed the updated yogurt reminder
