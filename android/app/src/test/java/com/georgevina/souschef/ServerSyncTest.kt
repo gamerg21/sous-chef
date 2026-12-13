@@ -23,6 +23,7 @@ class ServerSyncTest {
 
     private inner class Api : ServerWriter {
         override val session = this@ServerSyncTest.session
+        var expiry: String? = null
         var quantity = 500
         var unit = "g"
         var hide = false
@@ -49,7 +50,7 @@ class ServerSyncTest {
                 "companion:capabilities" -> result.put("version", if (supportsSync) 1 else 0).put("cooking", cooking)
                 "inventory:list" -> result.put("items", JSONArray().apply {
                     if (!hide) put(JSONObject().put("id", "stock").put("name", "Oats").put("unit", unit)
-                        .put("locationId", "pantry").put("quantity", quantity).put("notes", "From server"))
+                        .put("locationId", "pantry").put("expiresOn", expiry).put("quantity", quantity).put("notes", "From server"))
                 })
                 "recipes:list" -> result.put("recipes", JSONArray())
                 "shoppingList:get" -> result.put("items", JSONArray())
@@ -68,6 +69,46 @@ class ServerSyncTest {
         }
         return JSONObject().put("householdId", home.id).put("sequence", input.getLong("sequence"))
             .put("device", input.getString("device")).put("applied", applied).put("results", result)
+    }
+
+    @Test fun travelDoesNotTurnANoteIntoAnExpiryEditOrHideANewerHouseholdDate() {
+        val api = Api().apply { expiry = "2030-03-10" }
+        val sync = ServerSync(api, home)
+        inZone("America/New_York") {
+            KitchenStore(app, key).use { db ->
+                sync.run(db, rules, false)
+                db.save(db.items().single().copy(note = "Use first"))
+                api.answer = { throw IOException("Lost reply") }
+                assertThrows(IOException::class.java) { sync.run(db, rules, true) }
+            }
+        }
+        inZone("America/Los_Angeles") {
+            KitchenStore(app, key).use { db ->
+                api.answer = {
+                    assertTrue(it.optBoolean("settle"))
+                    assertEquals(1, it.getJSONArray("changes").getJSONObject(0).getJSONObject("fields").length())
+                    reply(it)
+                }
+                api.expiry = "2030-03-12"
+                sync.run(db, rules, true)
+                assertEquals("2030-03-12", db.items().single().expires.toString())
+                db.save(db.items().single().copy(expires = null))
+            }
+        }
+        inZone("Asia/Kathmandu") {
+            KitchenStore(app, key).use { db ->
+                api.answer = {
+                    val fields = it.getJSONArray("changes").getJSONObject(0).getJSONObject("fields")
+                    assertTrue(fields.has("expiresOn") && fields.isNull("expiresOn"))
+                    api.expiry = null
+                    reply(it)
+                }
+                sync.run(db, rules, true)
+                assertNull(db.items().single().expires)
+                assertTrue(serverChanges(db.serverBase(), db.serverRows()).isEmpty())
+                assertEquals(3, api.batches.size)
+            }
+        }
     }
 
     @Test fun refreshKeepsOriginalDeltaAndExplicitClearsAfterVersionTwelveMigration() {

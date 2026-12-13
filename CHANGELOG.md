@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Fixed Android household sync treating a time-zone change as an edit to a pantry expiry. SQLite snapshots and pending receipts now retain the calendar day. The CloudKit adapter also retains the original timestamp and sends local noon for a new date. Companion sync continues to send calendar dates. Added Pixel coverage for lost replies, travel, independent household edits and date removal using a simulated Apple zone and a disposable SQLite server.
+
 - Android can sync a recipe with more linked meals and groceries than fit in one CloudKit or companion request. The batch planner orders recipe creation before dependents and removal after them, keeping cooks, purchases, duplicate grocery merges and reviewed copies together. Companion requests use the confirmed recipe ID from SQLite across batches. Added recovery tests for dropped replies, offline edits and deletion on the Pixel with a simulated CloudKit zone and a disposable companion server.
 
 - Android Community adds public cook statistics, a profile block menu and unblock action, guest prompts for likes, follows and ratings, and a combined accessibility description for recipe cards. Likes and follows update immediately across cards, details and profiles. Requests ignore duplicate taps and stale reads and restore the previous state on failure. Account changes clear pending display state and rebuild the grid. Expanded direct and companion Pixel checks with disposable accounts.

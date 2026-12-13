@@ -84,6 +84,21 @@ requires a provisioned site and live verification.
   the local or iCloud kitchen. The account cookie has its own Android Keystore alias
   and no-backup file. Refresh checks membership before committing. A failed
   request or revoked membership leaves the last offline copy in place.
+- [iOS companion dates](../ios/SousChef/Server/ServerDTOs.swift) preserve
+  the local calendar day. [CloudKit](../ios/SousChef/Cloud/CloudRecordMapping.swift)
+  stores a pantry expiry as an instant. Android [records](../android/app/src/main/java/com/georgevina/souschef/CloudRecords.kt)
+  compare the day across both paths. Saved SQLite baselines and pending
+  writes include the day and, where available, the original Apple timestamp.
+  Changing time zones cannot turn an unrelated edit into an expiry upload
+  with these snapshots. Older snapshots only stored local midnight. Android
+  recovers an unambiguous day when possible and otherwise retains the prior
+  local interpretation. The original time zone cannot always be recovered.
+- Pixel tests changed the time zone in the test process only. On a
+  disposable companion server, an offline note survived a lost reply and
+  an independent date change. The phone recovered the receipt in Los
+  Angeles time, then cleared the date explicitly in Kathmandu time. The
+  [simulated Apple test](ANDROID_CLOUDKIT_PROBE.md#native-debug-sync-over-usb)
+  checked a daylight saving transition and an interrupted expiry change.
 - [Batch planning](../android/app/src/main/java/com/georgevina/souschef/SyncBatches.kt)
   supports large offline queues in both household sync paths. SQLite
   schema 16 adds a list of related IDs for cooks, stock changes with

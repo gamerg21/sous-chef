@@ -475,6 +475,22 @@ rules as iOS. Checked items stay separate. A failed acknowledgement can
 be reconciled on the next sync. An ambiguous
 conflicting edit pauses the transfer.
 
+Apple stores pantry expiries as timestamps. The Android SQLite snapshot
+keeps both the day and the instant. A matching timestamp retains the
+known day after travel. A new timestamp is read in the phone’s local zone.
+A new or edited day is written as local noon. No additional CloudKit
+fields are required. A first download on another device can display a
+different day if the time zones are far apart. Pantry outcome history
+uses date strings throughout.
+
+A [Pixel test](../android/app/src/androidTest/java/com/georgevina/souschef/HouseholdTransferTest.kt)
+used simulated Apple responses and changed only the test process’s time
+zone. An item read in New York time kept its original timestamp through
+a note edit in Los Angeles time. An expiry edit lost its reply. After
+reopening in Tokyo time the phone confirmed that edit without sending
+it again, then accepted a new household date. Live Apple verification
+is outstanding.
+
 One connection can carry multiple atomic requests of up to 200 edits each.
 Android plans these requests before writing, using a 7 MB target for record
 data and a 22 MB budget for distinct staged photos per batch. Each request

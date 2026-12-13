@@ -207,7 +207,7 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                     replaceOrThrow("server_base", null, ContentValues().apply {
                         put("id", id)
                         put("remoteId", remoteId)
-                        put("fields", row.copy(fields = incoming).wire().toString())
+                        put("fields", row.copy(fields = incoming).cached().toString())
                         put("received", now)
                     })
                 }

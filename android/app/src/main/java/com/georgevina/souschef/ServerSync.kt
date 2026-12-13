@@ -127,7 +127,7 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
             val remoteId = acknowledged.getOrPut(link) {
                 rawQuery("SELECT remoteId,fields FROM server_base WHERE id=?", arrayOf(link)).use { cursor ->
                     if (cursor.moveToFirst()) {
-                        val row = CloudRecords.fromWire(JSONObject(cursor.getString(1)))
+                        val row = CloudRecords.fromCache(JSONObject(cursor.getString(1)))
                         if (row.type == CloudType.Recipe && row.id == link) return@getOrPut cursor.getString(0)
                     }
                     throw ServerIssue("The linked recipe isn’t confirmed. Refresh your kitchen before syncing.")
@@ -176,7 +176,7 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
                 store.updateSession(session.copy(serverToken = cook.getString("token")))
             }
             for ((_, row) in changes) if (row != null) {
-                val snapshot = row.wire().toString()
+                val snapshot = row.cached().toString()
                 require(snapshot.toByteArray().size <= 1_500_000)
                 execSQL("INSERT INTO server_sent VALUES (?,?)", arrayOf(row.id, snapshot))
             }
@@ -227,7 +227,7 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
                         require(result.getBoolean("merged") && op.getString("kind") == CloudType.ShoppingItem.name)
                         // The server folded this grocery into a previously linked
                         // item. Preserve any later edits made after the lost reply.
-                        if (current[local] == CloudRecords.fromWire(JSONObject(snapshot)))
+                        if (current[local] == CloudRecords.fromCache(JSONObject(snapshot)))
                             delete("food", "id=?", arrayOf(local))
                         continue
                     }

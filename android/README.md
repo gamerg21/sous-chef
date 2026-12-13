@@ -367,6 +367,10 @@ uses relative pantry amounts when the unit is unchanged. It downloads
 the latest values and confirms missing rows individually before removing
 unchanged offline copies. Outcome history is append-only.
 
+Pantry expiry dates stay on the same calendar day when the phone changes
+time zones. If you change a note while offline and someone else corrects
+the expiry on the server, the next sync keeps both edits.
+
 **Sync automatically** is off until you confirm it for the selected kitchen.
 Turning it on includes existing offline edits, photos and deletions. It
 syncs when the kitchen becomes active and 1.5 seconds after the last edit.
@@ -604,7 +608,10 @@ activity. They cover the foreground scheduler, shared cooking, offline
 refills, interrupted uploads and imports into a populated kitchen.
 One test drops the first reply for a recipe and 405 planned meals, adds
 a note offline, reopens the database, checks the recipe links and removes
-the test plan. All four classes require the opt-in argument.
+the test plan. Another drops a note acknowledgement, updates the expiry
+on the server and reopens the kitchen under another time zone. It changes
+only the test process’s time zone and restores it afterward. All four
+classes require the opt-in argument.
 
 ```sh
 adb reverse --no-rebind tcp:18064 tcp:18064
@@ -889,6 +896,11 @@ batches. A single cook, purchase or reviewed import must fit in one batch.
 If it does not fit, Android keeps the edits on the phone and stops before
 uploading. Reviewed imports need a separate confirmation for each group
 of copies.
+
+For iCloud pantry items Android remembers the expiry day it first read
+and keeps it while the Apple timestamp is unchanged. On a first download
+or a new timestamp, the phone uses its local date. Two devices far apart
+in time zones can see different days on first download.
 
 **Settings → Household → People** shows the owner, members and pending
 invitations that iCloud returns during sync. Tap **Show all** on larger

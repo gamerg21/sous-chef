@@ -6,7 +6,10 @@ import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.time.Instant
+import java.time.LocalDate
 import java.util.Base64
+import java.util.TimeZone
 import java.util.Random
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -232,6 +235,94 @@ class HouseholdTransferTest {
             assertEquals(1, writes)
         } finally {
             worker.shutdownNow()
+            app.deleteDatabase(key.database)
+        }
+    }
+
+    @Test fun changingTimeZonesPreservesAppleTimestampAndOfflineExpiryAcrossLostReply() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        val rules = Placement(app.assets)
+        val zone = JSONObject().put("zoneName", key.zone).put("ownerRecordName", key.owner)
+        val marker = CloudRecords.food(Food(name = TEST_MARKER)).copy(tag = "m").wire()
+        val day = LocalDate.parse("2030-03-10")
+        val item = Food(name = "Ricotta", expires = day)
+        val record = CloudRecords.food(item).copy(tag = "v1").wire()
+        val fields = record.getJSONObject("fields")
+        fun stamp() = fields.getJSONObject("expiresOn")
+        val originalInstant = Instant.parse("2030-03-10T05:17:21Z").toEpochMilli()
+        stamp().put("value", originalInstant)
+        var writes = 0
+        val transport = object : CloudTransport {
+            override val environment = key.environment
+            override fun request(path: String, body: JSONObject): JSONObject = when (path) {
+                "public/users/caller" -> JSONObject().put("userRecordName", key.account)
+                "shared/changes/zone" -> JSONObject().put("zones", JSONArray().put(JSONObject()
+                    .put("zoneID", zone).put("records", JSONArray().put(marker).put(record)).put("moreComing", false)))
+                "shared/records/modify" -> {
+                    assertTrue(body.getBoolean("atomic"))
+                    val ops = body.getJSONArray("operations")
+                    assertEquals(1, ops.length())
+                    val sent = ops.getJSONObject(0).getJSONObject("record")
+                    assertEquals(item.id, sent.getString("recordName"))
+                    assertEquals(record.getString("recordChangeTag"), sent.getString("recordChangeTag"))
+                    assertFalse(sent.has("expiryDay") || sent.has("expiryInstant"))
+                    val patch = sent.getJSONObject("fields")
+                    when (++writes) {
+                        1 -> assertEquals(setOf("notes", "updatedAt"), patch.keys().asSequence().toSet())
+                        2 -> assertEquals(setOf("expiresOn", "updatedAt"), patch.keys().asSequence().toSet())
+                        else -> error("Unexpected repeat upload")
+                    }
+                    for (field in patch.keys()) fields.put(field, patch.getJSONObject(field))
+                    record.put("recordChangeTag", newId())
+                    if (writes == 2) throw java.io.IOException("Lost reply")
+                    JSONObject().put("records", JSONArray().put(record))
+                }
+                else -> error("Unexpected request")
+            }
+        }
+        fun gateway() = CloudKitGateway(key, transport)
+        val original = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                assertEquals(0, sync.sync(gateway()))
+                assertEquals(day, db.items().single { it.id == item.id }.expires)
+            }
+            TimeZone.setDefault(TimeZone.getTimeZone("America/Los_Angeles"))
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                assertEquals(0, sync.pending())
+                val row = db.items().single { it.id == item.id }
+                db.save(row.copy(note = "Use first"))
+                assertEquals(1, sync.sync(gateway()))
+                assertEquals(originalInstant, stamp().getLong("value"))
+                assertEquals(day, db.items().single { it.id == item.id }.expires)
+                db.save(row.copy(note = "Use first", expires = day.plusDays(1)))
+                assertThrows(java.io.IOException::class.java) { sync.sync(gateway()) }
+                assertTrue(sync.awaitingReceipt())
+                assertEquals("TIMESTAMP", stamp().getString("type"))
+                assertEquals(Instant.parse("2030-03-11T19:00:00Z").toEpochMilli(), stamp().getLong("value"))
+            }
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                assertEquals(0, sync.sync(gateway()))
+                assertFalse(sync.awaitingReceipt())
+                assertEquals(day.plusDays(1), db.items().single { it.id == item.id }.expires)
+                stamp().put("value", Instant.parse("2030-03-13T02:15:00Z").toEpochMilli())
+                record.put("recordChangeTag", newId())
+                assertEquals(0, sync.sync(gateway()))
+                val updated = db.items().single { it.id == item.id }
+                assertEquals(day.plusDays(3), updated.expires)
+                assertEquals("Use first", updated.note)
+                assertEquals(0, sync.pending())
+                assertEquals(2, writes)
+            }
+        } finally {
+            TimeZone.setDefault(original)
             app.deleteDatabase(key.database)
         }
     }

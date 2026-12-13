@@ -78,6 +78,85 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun timeZoneChangeAndReopenDoNotQueueUneditedPantryDates() {
+        inZone("America/New_York") {
+            KitchenStore(app, key).use { db ->
+                db.save(food)
+                assertEquals(1, CloudSync(db, placement).sync(remote))
+            }
+        }
+        inZone("America/Los_Angeles") {
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, placement)
+                assertEquals(0, sync.pending())
+                assertEquals(0, sync.sync(remote))
+                assertEquals(date, db.items().single().expires)
+                db.save(db.items().single().copy(note = "Opened"))
+                assertEquals(1, sync.sync(remote))
+                assertEquals(2, remote.requests)
+            }
+        }
+    }
+
+    @Test fun legacyMidnightAndCurrentCacheUseSeparateDecodersFromApple() {
+        val old = CloudRecords.food(food).copy(tag = "old").wire()
+        val midnight = java.time.Instant.parse("2030-01-01T05:00:00Z").toEpochMilli()
+        old.getJSONObject("fields").getJSONObject("expiresOn").put("value", midnight)
+        inZone("America/Los_Angeles") {
+            val base = CloudRecords.fromCache(old)
+            assertEquals(date, CloudRecords.toFood(base).expires)
+            val server = CloudRecords.fromWire(old)
+            assertEquals(date.minusDays(1), CloudRecords.toFood(server).expires)
+            assertEquals(date, CloudRecords.toFood(server.keepKnownDay(base)).expires)
+            val cached = server.keepKnownDay(base).cached()
+            assertEquals(date, CloudRecords.toFood(CloudRecords.fromCache(cached)).expires)
+            // Even a response with local-looking keys must use the Apple timestamp.
+            assertEquals(server, CloudRecords.fromWire(cached.put("expiryDay", "2001-01-01")))
+            assertFalse(server.wire().has("expiryDay"))
+            assertFalse(server.wire().has("expiryInstant"))
+        }
+    }
+
+    @Test fun interruptedDateEditSurvivesTravelAndAcceptsALaterOwnerChange() {
+        val original = CloudRecords.food(food)
+        val saved = original.wire().put("recordChangeTag", "v1")
+        val stamp = saved.getJSONObject("fields").getJSONObject("expiresOn")
+        stamp.put("value", java.time.Instant.parse("2030-01-01T05:12:34Z").toEpochMilli())
+        inZone("America/New_York") {
+            remote.rows[food.id] = CloudRecords.canonical(CloudRecords.fromWire(saved))
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, placement)
+                sync.sync(remote)
+                db.save(db.items().single().copy(expires = date.plusDays(1)))
+                remote.interrupted = true
+                assertThrows(IOException::class.java) { sync.sync(remote) }
+                db.save(db.items().single().copy(note = "After interruption"))
+            }
+        }
+        inZone("Pacific/Kiritimati") {
+            val received = remote.rows.getValue(food.id).wire()
+            val expiry = received.getJSONObject("fields").getJSONObject("expiresOn")
+            assertEquals("TIMESTAMP", expiry.getString("type"))
+            assertEquals(java.time.Instant.parse("2030-01-02T17:00:00Z").toEpochMilli(), expiry.getLong("value"))
+            remote.rows[food.id] = CloudRecords.canonical(CloudRecords.fromWire(received))
+            remote.interrupted = false
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, placement)
+                assertEquals(1, sync.sync(remote))
+                assertEquals(date.plusDays(1), db.items().single().expires)
+                assertEquals("After interruption", remote.rows.getValue(food.id).string("notes"))
+                assertEquals(expiry.getLong("value"), remote.rows.getValue(food.id).expiryMillis)
+                assertFalse(sync.awaitingReceipt())
+                expiry.put("value", java.time.Instant.parse("2030-01-07T02:00:00Z").toEpochMilli())
+                remote.set(CloudRecords.fromWire(received))
+                assertEquals(0, sync.sync(remote))
+                assertEquals(date.plusDays(6), db.items().single().expires)
+                assertEquals(0, sync.pending())
+                assertEquals(2, remote.requests)
+            }
+        }
+    }
+
     @Test fun everyRecordRoundTripsWithoutEchoOrOverwritingUnmodelledFields() {
         val rows = listOf(CloudRecords.food(food), CloudRecords.food(food.asPurchase().copy(unspecified = true)),
             CloudRecords.recipe(recipe), CloudRecords.meal(PlannedMeal(recipe.id, date, MealSlot.Lunch, 3)),
@@ -87,7 +166,9 @@ class CloudSyncTest {
             wire.getJSONObject("fields").put("serverID", JSONObject().put("value", "server"))
                 .put("nutrition", JSONObject().put("value", "private"))
             val projected = CloudRecords.canonical(CloudRecords.fromWire(wire))
-            assertEquals(row, projected)
+            val instant = (row.fields["expiresOn"] as? LocalDate)?.atTime(12, 0)
+                ?.atZone(java.time.ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
+            assertEquals(row.copy(expiryMillis = instant), projected)
             remote.set(projected)
         }
         KitchenStore(app, key).use { db ->

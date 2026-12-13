@@ -99,13 +99,13 @@ internal object CloudMerge {
             val row = local[id]
             when {
                 row == null -> CloudOperation(requireNotNull(base), "delete", emptySet())
-                base == null -> CloudOperation(row, "create", row.fields.keys)
+                base == null -> CloudOperation(row.forUpload(null), "create", row.fields.keys)
                 else -> {
                     cloudCheck(base.type == row.type, "RECORD_TYPE_CHANGED")
                     val changed = (row.fields.keys + base.fields.keys).filterTo(mutableSetOf()) {
                         row.fields[it] != base.fields[it]
                     }
-                    if (changed.isEmpty()) null else CloudOperation(row.copy(tag = base.tag), "update", changed)
+                    if (changed.isEmpty()) null else CloudOperation(row.copy(tag = base.tag).forUpload(base), "update", changed)
                 }
             }
         }
@@ -133,7 +133,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
     private fun baseline() = database.rawQuery("SELECT fields FROM cloud_base", null).use { cursor ->
         buildMap {
             while (cursor.moveToNext()) {
-                val record = CloudRecords.fromWire(JSONObject(cursor.getString(0)))
+                val record = CloudRecords.fromCache(JSONObject(cursor.getString(0)))
                 put(record.id, record)
             }
         }
@@ -165,7 +165,11 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         cloudCheck(!gateway.key.shared && gateway.key == store.household, "WRONG_HOUSEHOLD")
         cloudCheck(!awaitingReceipt() && pending() == 0, "UNSENT_CHANGES")
         val snapshot = gateway.snapshot()
-        cloudCheck(snapshot == baseline() && !awaitingReceipt() && pending() == 0, "KITCHEN_CHANGED")
+        val saved = baseline()
+        val unchanged = snapshot.size == saved.size && snapshot.all { (id, row) ->
+            row.keepKnownDay(saved[id]) == saved[id]
+        }
+        cloudCheck(unchanged && !awaitingReceipt() && pending() == 0, "KITCHEN_CHANGED")
         for (digest in snapshot.values.mapNotNull { it.fields["photo"] as? String }.distinct()) {
             val bytes = store.photos.read(digest) ?: throw CloudFailure("PHOTO_UNAVAILABLE")
             cloudCheck(photoDigest(bytes) == digest, "PHOTO_MISMATCH")
@@ -196,7 +200,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             put("id", record.id)
             put("type", record.type.name)
             put("tag", record.tag)
-            put("fields", record.wire().toString())
+            put("fields", record.cached().toString())
         })
     }
 
@@ -212,16 +216,17 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
 
     // If the process died during a write, use the complete atomic batch to
     // establish whether it landed before merging further offline changes.
-    private fun recover(before: MutableMap<String, CloudRecord>, remote: Map<String, CloudRecord>) {
+    private fun recover(before: MutableMap<String, CloudRecord>, remote: MutableMap<String, CloudRecord>) {
         val attempt = database.rawQuery("SELECT id,operation FROM cloud_attempt", null).use { cursor ->
             buildMap {
                 while (cursor.moveToNext()) {
                     val value = cursor.getString(1)
-                    put(cursor.getString(0), if (value == "delete") null else CloudRecords.fromWire(JSONObject(value)))
+                    put(cursor.getString(0), if (value == "delete") null else CloudRecords.fromCache(JSONObject(value)))
                 }
             }
         }
         if (attempt.isEmpty()) return
+        for ((id, sent) in attempt) remote[id]?.let { remote[id] = it.keepKnownDay(sent) }
         val landed = attempt.all { (id, sent) ->
             val server = remote[id]
             val base = before[id]
@@ -252,10 +257,11 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
     }
 
     private fun reconcile(
-        remote: Map<String, CloudRecord>,
+        snapshot: Map<String, CloudRecord>,
         restoring: Boolean = false,
     ): SyncBatches<CloudOperation> = database.transaction {
         val before = baseline().toMutableMap()
+        val remote = snapshot.mapValuesTo(linkedMapOf()) { (id, row) -> row.keepKnownDay(before[id]) }
         recover(before, remote)
         val local = local()
         val foods = store.items().associateBy { it.id }
@@ -359,7 +365,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             for (operation in changes) {
                 insertOrThrow("cloud_attempt", null, ContentValues().apply {
                     put("id", operation.record.id)
-                    put("operation", if (operation.kind == "delete") "delete" else operation.record.wire().toString())
+                    put("operation", if (operation.kind == "delete") "delete" else operation.record.cached().toString())
                 })
             }
         }
@@ -377,7 +383,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
                 val id = change.record.id
                 if (change.kind == "delete") delete("cloud_base", "id = ?", arrayOf(id))
                 else {
-                    val server = saved[id] ?: throw CloudFailure("UNCONFIRMED_WRITE")
+                    val server = saved[id]?.keepKnownDay(change.record) ?: throw CloudFailure("UNCONFIRMED_WRITE")
                     cloudCheck(server.type == change.record.type && server.fields == change.record.fields, "UNCONFIRMED_WRITE")
                     saveBase(server)
                 }

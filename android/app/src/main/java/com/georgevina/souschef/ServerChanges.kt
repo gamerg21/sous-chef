@@ -9,7 +9,7 @@ internal fun KitchenStore.serverBase() =
     readableDatabase.rawQuery("SELECT remoteId, fields FROM server_base", null).use { c ->
         buildMap {
             while (c.moveToNext()) {
-                val row = CloudRecords.fromWire(JSONObject(c.getString(1)))
+                val row = CloudRecords.fromCache(JSONObject(c.getString(1)))
                 put(row.id, ServerBase(c.getString(0), row))
             }
         }

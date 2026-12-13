@@ -2,6 +2,8 @@ package com.georgevina.souschef
 
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneOffset
 import java.time.ZoneId
 import java.util.Base64
 import java.util.UUID
@@ -17,11 +19,45 @@ internal data class CloudRecord(
     val type: CloudType,
     val fields: Map<String, Any>,
     val tag: String? = null,
+    // Only CloudKit needs the exact instant. Household comparisons use the day.
+    val expiryMillis: Long? = null,
 ) {
     init { require(UUID.fromString(id).toString().equals(id, true)) }
 
     fun string(key: String) = fields[key] as? String ?: ""
     fun number(key: String) = fields[key] as? Number
+    private val expiry get() = fields["expiresOn"] as? LocalDate
+
+    // Capture the instant once for the entire attempt, including a lost reply.
+    // Local noon follows the iOS companion date convention and avoids midnight
+    // transitions. Never restamp an unchanged iOS expiry on unrelated edits.
+    fun forUpload(previous: CloudRecord?): CloudRecord {
+        val day = expiry ?: return if (expiryMillis == null) this else copy(expiryMillis = null)
+        val instant = if (day == previous?.expiry) previous.expiryMillis else day.noon()
+        return copy(expiryMillis = instant)
+    }
+
+    fun keepKnownDay(previous: CloudRecord?): CloudRecord {
+        if (expiryMillis == null || previous == null || previous.id != id) return this
+        val day = previous.expiry ?: return this
+        // A legacy baseline has no original instant. Only trust its day if
+        // the server still has the very same record version.
+        if (previous.expiryMillis != expiryMillis &&
+            !(previous.expiryMillis == null && tag != null && previous.tag == tag)) return this
+        return if (day == expiry) this else copy(fields = fields + ("expiresOn" to day))
+    }
+
+    // Only the SQLite journal sees these keys. Retain the timestamp in fields
+    // so pre-upgrade readers can still decode the snapshot.
+    fun cached() = wire().apply {
+        expiry?.let {
+            put("expiryDay", it.toString())
+            put("expiryInstant", expiryMillis)
+        }
+    }
+
+    private fun LocalDate.noon() = atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
     fun wire(keys: Set<String> = fields.keys): JSONObject {
         val result = JSONObject().put("recordName", id).put("recordType", type.name).put("recordChangeTag", tag)
         val values = JSONObject()
@@ -30,6 +66,7 @@ internal data class CloudRecord(
             val kind = CloudRecords.fieldType(key, type)
             val encoded = when (value) {
                 null -> JSONObject.NULL
+                is LocalDate -> expiryMillis ?: value.noon()
                 is List<*> -> JSONArray(value)
                 else -> value
             }
@@ -59,14 +96,47 @@ internal object CloudRecords {
     private fun array(value: String) = if (value.isEmpty()) JSONArray()
         else JSONArray(String(Base64.getDecoder().decode(value), Charsets.UTF_8))
 
-    fun fromWire(record: JSONObject): CloudRecord {
+    fun fromWire(record: JSONObject) = decode(record, cached = false)
+    fun fromCache(record: JSONObject) = decode(record, cached = true)
+
+    // Legacy pantry snapshots contain a local start-of-day, without a zone.
+    // Recover a unique midnight when possible even after travel. If two dates
+    // are possible, retain the old decoder's local interpretation.
+    private fun legacyDay(instant: Instant): LocalDate {
+        val earliest = instant.atOffset(ZoneOffset.MIN)
+        val latest = instant.atOffset(ZoneOffset.MAX).toLocalDate()
+        if (earliest.toLocalTime() != LocalTime.MIDNIGHT && earliest.toLocalDate().plusDays(1) == latest)
+            return latest
+        return instant.atZone(ZoneId.systemDefault()).toLocalDate()
+    }
+
+    private fun decode(record: JSONObject, cached: Boolean): CloudRecord {
         val type = CloudType.valueOf(record.getString("recordType"))
         val wire = record.getJSONObject("fields")
+        var expiryMillis: Long? = null
         val fields = buildMap<String, Any> {
             for (key in wire.keys()) {
                 if (key !in types) continue
                 val field = wire.getJSONObject(key)
                 if (field.isNull("value")) continue
+                if (key == "expiresOn" && type == CloudType.PantryItem) {
+                    val instant = Instant.ofEpochMilli(field.getLong("value"))
+                    when {
+                        !cached -> {
+                            put(key, instant.atZone(ZoneId.systemDefault()).toLocalDate())
+                            expiryMillis = instant.toEpochMilli()
+                        }
+                        record.has("expiryDay") -> {
+                            put(key, LocalDate.parse(record.getString("expiryDay")))
+                            if (record.has("expiryInstant")) {
+                                expiryMillis = record.getLong("expiryInstant")
+                                require(expiryMillis == instant.toEpochMilli())
+                            }
+                        }
+                        else -> put(key, legacyDay(instant))
+                    }
+                    continue
+                }
                 put(key, when (fieldType(key, type)) {
                     "ASSET" -> {
                         // The bridge replaces signed URLs with content digests.
@@ -82,7 +152,7 @@ internal object CloudRecords {
                 })
             }
         }
-        return CloudRecord(record.getString("recordName"), type, fields, record.optString("recordChangeTag").ifBlank { null })
+        return CloudRecord(record.getString("recordName"), type, fields, record.optString("recordChangeTag").ifBlank { null }, expiryMillis)
     }
 
     private fun MutableMap<String, Any>.text(key: String, value: String?) {
@@ -108,7 +178,7 @@ internal object CloudRecords {
             row.nutritionJSON?.let { put("nutritionJSON", Base64.getEncoder().encodeToString(it.toByteArray())) }
             row.foodFactsJSON?.let { put("foodFactsJSON", Base64.getEncoder().encodeToString(it.toByteArray())) }
             text("photo", row.photo)
-            row.expires?.let { put("expiresOn", it.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()) }
+            row.expires?.let { put("expiresOn", it) }
         }
     })
 
@@ -168,9 +238,7 @@ internal object CloudRecords {
         }
         Food(id, name.trim(), (amount ?: 1.0).toBigDecimal().stripTrailingZeros(),
             string("unit").trim().ifEmpty { if (shopping) "" else "each" }, location,
-            if (shopping) previous?.expires else number("expiresOn")?.let {
-                Instant.ofEpochMilli(it.toLong()).atZone(ZoneId.systemDefault()).toLocalDate()
-            }, shopping, shopping && flag("checked"), string("recipeUUID").ifEmpty { null },
+            if (shopping) previous?.expires else fields["expiresOn"] as? LocalDate, shopping, shopping && flag("checked"), string("recipeUUID").ifEmpty { null },
             shopping && amount == null, string(if (shopping) "note" else "notes"),
             number("createdAt")?.toLong() ?: 0L, string("brand"), string("category"),
             string("barcode"), string("sourceRaw").ifBlank { "manual" }, string("photo").ifEmpty { null },
@@ -209,5 +277,5 @@ internal object CloudRecords {
         CloudType.Recipe -> recipe(toRecipe(record))
         CloudType.PlannedMeal -> meal(toMeal(record))
         CloudType.PantryOutcome -> outcome(toOutcome(record))
-    }.copy(tag = record.tag)
+    }.copy(tag = record.tag, expiryMillis = record.expiryMillis)
 }

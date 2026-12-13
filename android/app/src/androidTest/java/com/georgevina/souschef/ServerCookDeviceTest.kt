@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.IOException
 import java.time.LocalDate
+import java.util.TimeZone
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -117,6 +118,75 @@ class ServerCookDeviceTest {
                 vault.clear()
                 file?.let { app.deleteDatabase(it) }
             }
+        }
+    }
+
+    @Test fun changingTimeZonesDoesNotOverwriteAnIndependentExpiryAfterALostReply() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val client = CompanionClient.authenticate("http://127.0.0.1:18064",
+            "expiry-${newId().lowercase()}@example.org", newId(), true, "Fixture")
+        val original = TimeZone.getDefault()
+        var file: String? = null
+        try {
+            val home = client.homes().single()
+            val key = client.session.key(home)
+            check(!app.getDatabasePath(key.database).exists())
+            file = key.database
+            val rules = Placement(app.assets)
+            val day = LocalDate.parse("2030-03-10")
+            fun remote() = client.rows(home, "inventory:list").getJSONArray("items").getJSONObject(0)
+            var requests = 0
+            val writer = object : ServerWriter by client {
+                override fun commit(batch: JSONObject): JSONObject {
+                    val ops = batch.getJSONArray("changes")
+                    assertEquals(1, ops.length())
+                    val patch = ops.getJSONObject(0).getJSONObject("fields")
+                    when (++requests) {
+                        1 -> assertEquals(day.toString(), patch.getString("expiresOn"))
+                        2, 3 -> {
+                            assertEquals(requests == 3, batch.optBoolean("settle"))
+                            assertEquals(setOf("notes"), patch.keys().asSequence().toSet())
+                        }
+                        4 -> assertTrue(patch.has("expiresOn") && patch.isNull("expiresOn"))
+                        else -> error("Unexpected extra edit")
+                    }
+                    val response = client.commit(batch)
+                    if (requests == 2) throw IOException("Lost note reply")
+                    return response
+                }
+            }
+            val sync = ServerSync(writer, home)
+            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
+            KitchenStore(app, key).use { db ->
+                db.save(Food(name = "Yogurt", expires = day))
+                sync.run(db, rules, true)
+                db.save(db.items().single().copy(note = "Use first"))
+                assertThrows(IOException::class.java) { sync.run(db, rules, true) }
+            }
+            client.call("inventory:update", JSONObject().put("id", remote().id())
+                .put("expiresOn", day.plusDays(2).toString()))
+            TimeZone.setDefault(TimeZone.getTimeZone("America/Los_Angeles"))
+            KitchenStore(app, key).use { db ->
+                sync.run(db, rules, true)
+                assertEquals(day.plusDays(2), db.items().single().expires)
+                assertEquals("Use first", db.items().single().note)
+                assertEquals(day.plusDays(2).toString(), remote().getString("expiresOn"))
+                assertEquals(3, requests)
+            }
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kathmandu"))
+            KitchenStore(app, key).use { db ->
+                sync.run(db, rules, true)
+                assertEquals(3, requests)
+                db.save(db.items().single().copy(expires = null))
+                sync.run(db, rules, true)
+                assertNull(db.items().single().expires)
+                assertTrue(remote().isNull("expiresOn"))
+                assertEquals(4, requests)
+            }
+        } finally {
+            TimeZone.setDefault(original)
+            try { client.signOut() } finally { file?.let { app.deleteDatabase(it) } }
         }
     }
 
