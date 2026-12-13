@@ -22,7 +22,7 @@ class KitchenAssistantDeviceTest {
     @Test fun searchSavedRecipesAndOpenPantrySuggestions() {
         val today = LocalDate.now()
         val soup = Recipe(title = "Fixture soup", ingredients = listOf(Ingredient("Carrots")))
-        val pie = Recipe(title = "Fixture pie", tags = listOf("baking"))
+        val pie = Recipe(title = "Fixture pie", tags = listOf("pâtisserie"))
         val state = KitchenState(items = listOf(Food(name = "Carrots", expires = today)), recipes = listOf(soup, pie),
             plans = listOf(soup, pie).associate { it.id to CookingPlan(emptyList(), emptyList(), emptyList(), 1) })
         val opened = mutableListOf<Recipe>()
@@ -32,11 +32,12 @@ class KitchenAssistantDeviceTest {
             }
         }
         ui.onNodeWithText("Find recipe").performClick()
-        ui.onNode(hasSetTextAction()).performTextReplacement("baking")
+        ui.onNode(hasSetTextAction()).performTextReplacement("patisserie")
         ui.onNodeWithText("Fixture soup", substring = true).assertDoesNotExist()
-        ui.onNodeWithText("Fixture pie · Ready now").performScrollTo().performClick()
+        ui.onNodeWithText("Fixture pie · Ready now").performScrollTo().assertIsDisplayed().performClick()
+        ui.runOnIdle { assertEquals(listOf(pie), opened) }
         ui.onNodeWithText("What can I cook?").performScrollTo().performClick()
-        ui.onNodeWithText("Fixture soup · Ready now").performClick()
+        ui.onNodeWithText("Fixture soup · Ready now").performScrollTo().assertIsDisplayed().performClick()
         ui.runOnIdle { assertEquals(listOf(pie, soup), opened) }
     }
 

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Recipes groups new recipes, imports, scans and ideas under **+**. The adaptive grid shows favorite badges and ingredient coverage. Offline search ignores accents in titles, tags and ingredients. Returning from a recipe restores the search, filter and position. Pixel and tablet tests cover filter changes, large text and offline persistence.
+
 - Android can connect to a local HTTP companion server after confirmation of the full address. HTTPS stays the default. The local transport checks every DNS result, isolates connection pools and binds HTTP consent to the encrypted session. Added a separate loopback HTTPS test package and server fixture. Pixel tests cover cancellation, secure cookies, photo sync and rejection of an unexpected certificate. No kitchen migration is required.
 
 - Android companion sync keeps numbers and units together during offline refresh. Sync and Storage now offers the same amount review as iCloud. The optional `amountReview` capability lets the SQLite server decline a stale batch and replay its receipt. Reconnecting after a lost rejection restores the review in one sign-in. Same-unit pantry deductions still combine with concurrent refills. Earlier v1 servers get a separate preflight check. Added regression tests for missing grocery amounts, stale reviews, large text and lost replies on a Pixel using a disposable two-member kitchen.

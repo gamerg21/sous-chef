@@ -227,7 +227,8 @@ Uninstalling deletes the local kitchen.
   with a camera app or select a single image with the system picker.
   Change or remove it before saving. The debug build also offers **Use test
   image** to exercise the flow without accessing personal media.
-- Write recipes or paste one ingredient or step per line. Tap a parsed
+- In **Recipes**, tap **+** and choose **New recipe** to write your own.
+  Type or paste one ingredient or step per line. Tap a parsed
   ingredient to edit its amount, choose a unit or link a pantry item.
   Edit a step in place. Choose **Reorder**, drag a handle or use the
   arrows, then tap **Done**. Save includes lines still in the entry boxes.
@@ -241,8 +242,15 @@ Uninstalling deletes the local kitchen.
 - Use the plus and minus buttons for servings and minutes or enter a
   number directly. Add tags with the keyboard or plus button. Commas
   separate new tags. Tap a saved tag in the editor to remove it.
-- Search by name, ingredient or tag.
-  Filter by favorite or readiness, scale portions and share recipe text.
+- Tap the magnifying glass in **Recipes** to search names, ingredients
+  and tags offline. For example, typing `creme` finds *Crème brûlée*.
+  Combine a search with **Favorites**, **Ready to cook** or a tag.
+  Opening a recipe and going back keeps the search, filter and position.
+  Change the search or filter to see the first match. Tap the selected
+  filter again or choose **All** to remove it.
+- A pink heart marks a favorite. Tap it to remove the favorite, or
+  open any recipe to change its favorite status, scale portions and
+  share recipe text.
 - Tap the chart beside **Recipes** to find recipes that use expiring food,
   take up to 20 minutes, or are missing just one or two ingredients.
   **Popular** ranks planned and cooked recipes over the last 7 or 30 days
@@ -267,8 +275,9 @@ Uninstalling deletes the local kitchen.
 - Long press a recipe card to favorite it, add missing ingredients or
   delete it. Deleting a recipe removes its meals from the plan too.
   Undo brings back the recipe and meals without restarting cooking timers.
-- In **Recipes**, choose **Import recipe** to paste recipe text or
-  schema.org JSON, or open a public recipe page. Android also accepts
+- In **Recipes**, tap **+**, then **Paste recipe text** for text or
+  schema.org JSON, or **Import from a link** for a public recipe page.
+  Android also accepts
   shared text and links from other apps. Tap **Review recipe** or **Import
   from link**, edit the result and choose **Save**. Choose **Cancel** and
   **Discard recipe** to return to the original input, or **Keep editing**
@@ -277,7 +286,7 @@ Uninstalling deletes the local kitchen.
   Finish your current edit or close Settings to review them. Sharing a
   page you already saved opens that recipe offline. Tracking links to
   the same page count once. To make a new copy, paste the link into
-  **Import recipe** yourself.
+  **Import from a link** yourself.
 - Text imports work offline. Structured recipe JSON has priority.
   When **Use Gemini Nano** is enabled and ready, the app can organize
   plain text, web recipe sections and scanned pages into ingredient and
@@ -288,7 +297,7 @@ Uninstalling deletes the local kitchen.
   may download a photo. It uses HTTPS on the standard port, upgrades HTTP
   links and skips private network destinations. For a sign-in page or a
   site without readable recipe data, copy the text and paste it instead.
-- Under **Import recipe**, choose **Scan** to photograph or select up to
+- Choose **Recipes → + → Scan a recipe** to photograph or select up to
   six English recipe pages. If camera permission is already granted, an
   empty cookbook or label scanner opens the available camera once.
   Dismiss the camera to choose **Photos**. The picker requests the
@@ -820,7 +829,7 @@ model only and never sends the conversation to your companion server.
 
 ### Recipe ideas
 
-Open **Cook → Suggest a recipe**, **Recipes → Import recipe → Ideas**,
+Open **Cook → Suggest a recipe**, **Recipes → + → Recipe ideas**,
 or **Kitchen assistant → Recipe ideas**. Check **Settings → Intelligence
 and Lookups** for model readiness. A ready on-device model is selected
 first. A companion kitchen also offers **Your server**. The two options

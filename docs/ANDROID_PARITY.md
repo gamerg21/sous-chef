@@ -11,7 +11,7 @@ requires a provisioned site and live verification.
 | --- | --- | --- |
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with pending changes, kitchen switching and recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Live model verification, large text in secondary screens, physical TalkBack and visual review |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, natural name sorting, location counts, accent-insensitive search with location filters, Use soon preview, relative expiry labels and adaptive two-column sections, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, live label inference and physical folding display review |
-| Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, searchable ingredient links, draft recovery after conflicting edits, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares with offline lookup of saved pages, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook camera capture, live provider and on-device output, physical folding display review |
+| Recipes | Adaptive grid, grouped add menu, accent-insensitive search with position recovery, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, searchable ingredient links, draft recovery after conflicting edits, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares with offline lookup of saved pages, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook camera capture, live provider and on-device output, physical folding display review |
 | Cook | Today’s planned meal with scaled cooking and a refreshed review after household edits, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, Stop and Open alerts, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold, audible alerts and exact alarm timing, real shared household changes during cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, accent-insensitive recipe search, drag to add and move, serving steppers, notes, snacks, review of concurrent changes, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries with separate addition and top-up counts, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts and review of competing offline purchases | Live iOS and Android checkouts, live model and physical folding layout checks |
@@ -1301,6 +1301,22 @@ requires a provisioned site and live verification.
   Pantry swipes exercised both use and delete. Tests cover failed writes,
   expired stock prompts and a simulated household delete, sync, undo and
   re-upload. The undo flow has yet to be checked against live CloudKit.
+- The [Android library](../android/app/src/main/java/com/georgevina/souschef/RecipeViews.kt)
+  follows the [iOS recipe book](../ios/SousChef/Features/Recipes/RecipesView.swift).
+  Compared the six sample cards in an iPhone 17 Pro simulator with the same
+  titles on a Pixel 9 Pro XL in dark mode. Both show a two-column grid,
+  favorite hearts, time and ingredient coverage. Android keeps Material
+  navigation and opens search from the header. The add menu includes
+  writing, link import, scanning, pasted text and recipe ideas.
+  [RecipeLibraryDeviceTest](../android/app/src/androidTest/java/com/georgevina/souschef/RecipeLibraryDeviceTest.kt)
+  used an isolated offline kitchen with 30 recipes. Searches for `cafe`
+  and `creme` found an accented ingredient and title. After opening the
+  last card, Back kept the last row visible without focusing the keyboard.
+  At double text size, the grid used one column. Clearing **Ready to cook**
+  returned to the first recipe. Reopening SQLite confirmed that only the
+  intended favorite changed and pantry stock stayed intact. A separate
+  tablet layout test checks switching from a popular recipe to **Almost
+  there** in the adjacent panel.
 - The [Android editor](../android/app/src/main/java/com/georgevina/souschef/RecipeEditor.kt)
   follows the [iOS editor](../ios/SousChef/Features/Recipes/RecipeEditorView.swift)
   for editing instructions, picking units, linking pantry items, changing

@@ -224,7 +224,8 @@ class RecipeIdeaFlowTest {
         offline = true
         start()
         tap("Recipes")
-        tap("Import recipe")
+        ui.onNodeWithContentDescription("Add recipe").performClick()
+        tap("Paste recipe text")
         node("Ideas").performScrollTo().performClick()
         node("Can’t reach the server. Check your connection. Saved recipes still work offline.").assertExists()
         node("Suggest a recipe").assertIsNotEnabled()

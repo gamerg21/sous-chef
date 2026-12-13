@@ -96,7 +96,12 @@ class KitchenDisplayTest {
                 }
                 "Recipes" -> {
                     ui.onNodeWithContentDescription("Add recipe").assertIsDisplayed()
-                    ui.onNode(hasContentDescription("Import recipe") or hasText("Import recipe")).assertIsDisplayed()
+                    ui.onNodeWithContentDescription("Add recipe").performClick()
+                    ui.onNodeWithText("Scan a recipe").performScrollTo().assertIsDisplayed()
+                    ui.onNodeWithText("Recipe ideas").performScrollTo().assertIsDisplayed()
+                    ui.onNodeWithText("Paste recipe text").performScrollTo().performClick()
+                    ui.onNodeWithText("Recipe text").assertExists()
+                    ui.onNodeWithText("Cancel").performClick()
                 }
                 "Cook" -> {
                     ui.onNodeWithText("Cook meal").assertIsDisplayed()

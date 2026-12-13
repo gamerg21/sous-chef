@@ -221,6 +221,8 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     var filter by rememberSaveable { mutableStateOf<Place?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     val pantryScroll = rememberLazyListState()
+    var focusRecipeSearch by remember { mutableStateOf(false) }
+    var recipeSearch by rememberSaveable { mutableStateOf<String?>(null) }
     fun narrowPantry(place: Place?, useSoon: Boolean) {
         filter = place
         soon = useSoon
@@ -420,8 +422,10 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         val iconTabs = if (wide) scale > 1.25f else width < 340 * scale
         val compact = width < 360 * scale || height < 500
         val canAdd = (page == Page.Pantry || page == Page.Recipes && recipe == null) && ready
-        val addLabel = if (page == Page.Recipes) "Add recipe" else "Add food"
-        val add: () -> Unit = { if (page == Page.Recipes) writing = true else editing = "new" }
+        val add: @Composable () -> Unit = {
+            if (page == Page.Recipes) RecipeAddMenu({ writing = true }, { importing = it })
+            else FilledIconButton({ editing = "new" }) { Icon(Icons.Default.Add, "Add food") }
+        }
         val count = state.items.count { it.shopping && !it.checked }
         // Material hides the icon semantics when a visible label is present.
         // Put the shopping count on the selectable tab in both layouts.
@@ -504,7 +508,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         }, modifier = statusWidth, maxLines = 2,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             color = colors.primary, style = MaterialTheme.typography.labelMedium)
-                        if (canAdd && compact) FilledIconButton(add) { Icon(Icons.Default.Add, addLabel) }
+                        if (canAdd && compact) add()
                         IconButton({ assistant = KitchenFeature.ADD_GROCERIES }, enabled = ready) {
                             Icon(painterResource(R.drawable.assistant), "Kitchen assistant")
                         }
@@ -517,7 +521,18 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         return@KitchenRefresh
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        PageTitle(page.name, Modifier.weight(1f).padding(vertical = if (compact) 6.dp else 12.dp))
+                        val onLibrary = page == Page.Recipes && recipe == null && state.recipes.isNotEmpty()
+                        val search = recipeSearch
+                        if (onLibrary && search != null) {
+                            RecipeSearch(search, { recipeSearch = it }, Modifier.weight(1f), focusRecipeSearch) {
+                                focusRecipeSearch = false
+                            }
+                        } else {
+                            PageTitle(page.name, Modifier.weight(1f).padding(vertical = if (compact) 6.dp else 12.dp))
+                            if (onLibrary) IconButton({ focusRecipeSearch = true; recipeSearch = "" }) {
+                                Icon(Icons.Default.Search, "Search recipes")
+                            }
+                        }
                         if (page == Page.Pantry) IconButton({ editing = "scan" }, enabled = ready) {
                             Icon(painterResource(R.drawable.barcode), "Scan barcode")
                         }
@@ -531,13 +546,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                                 Icon(painterResource(R.drawable.suggest), "Suggest a recipe")
                             } else OutlinedButton(ideas, enabled = ready) { Text("Suggest a recipe") }
                         }
-                        if (page == Page.Recipes && recipe == null) {
-                            val startImport = { importing = RecipeInput.Text }
-                            if (compact || width < 384 * scale) IconButton(startImport, enabled = ready) {
-                                Icon(painterResource(R.drawable.recipe_import), "Import recipe")
-                            } else OutlinedButton(startImport, enabled = ready) { Text("Import recipe") }
-                        }
-                        if (canAdd && !compact) FilledIconButton(add) { Icon(Icons.Default.Add, addLabel) }
+                        if (canAdd && !compact) add()
                     }
                     if (state.error) {
                         Text("Couldn’t access your kitchen. Check device storage and try again.")
@@ -555,7 +564,8 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                     } else if (page == Page.Recipes) {
                         tabs.SaveableStateProvider("recipes") {
                             RecipeLibrary(state, kitchen, layout, glance, { glance = false }, today, settings.days,
-                                recipe, { recipeId = null }, { writing = true }, { importing = it }) { recipeId = it.id }
+                                recipe, recipeSearch.orEmpty(), { recipeSearch = null },
+                                { recipeId = null }, { writing = true }, { importing = it }) { recipeId = it.id }
                         }
                     } else {
                         GlancePanes(layout, glance, { glance = false }, insights = {

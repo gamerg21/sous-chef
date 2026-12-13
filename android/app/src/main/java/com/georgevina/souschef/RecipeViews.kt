@@ -1,6 +1,19 @@
 package com.georgevina.souschef
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -13,6 +26,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.*
@@ -41,6 +55,62 @@ internal fun ConfirmRemoval(title: String, action: String, dismiss: () -> Unit, 
 }
 
 @Composable
+internal fun RecipeSearch(query: String, search: (String?) -> Unit, modifier: Modifier,
+                          requestFocus: Boolean, focused: () -> Unit) {
+    val focus = LocalFocusManager.current
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(requestFocus) {
+        if (requestFocus) {
+            requester.requestFocus()
+            focused()
+        }
+    }
+    fun close() {
+        focus.clearFocus()
+        search(null)
+    }
+    androidx.activity.compose.BackHandler { close() }
+    val colors = MaterialTheme.colorScheme
+    OutlinedTextField(query, search, modifier.padding(vertical = 4.dp).testTag("recipeSearch").focusRequester(requester),
+        singleLine = true, leadingIcon = {
+            IconButton(::close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close recipe search") }
+        },
+        placeholder = { Text(if (largeText()) "Find a recipe" else "Recipes, tags or ingredients", maxLines = 1,
+            overflow = TextOverflow.Ellipsis) },
+        trailingIcon = if (query.isEmpty()) null else {
+            { IconButton({ search("") }) { Icon(Icons.Default.Close, "Clear search") } }
+        },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+        shape = CircleShape, colors = OutlinedTextFieldDefaults.colors(
+            unfocusedContainerColor = colors.onSurface.copy(alpha = .055f),
+            unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent))
+}
+
+@Composable
+internal fun RecipeAddMenu(write: () -> Unit, start: (RecipeInput) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    Box {
+        FilledIconButton({ focus.clearFocus(); expanded = true }) { Icon(Icons.Default.Add, "Add recipe") }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text("New recipe") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
+                onClick = { expanded = false; write() })
+            @Composable
+            fun option(label: String, icon: Int, input: RecipeInput) {
+                DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(painterResource(icon), null) },
+                    onClick = { expanded = false; start(input) })
+            }
+            option("Import from a link", R.drawable.recipe_link, RecipeInput.Link)
+            option("Scan a recipe", R.drawable.recipe_scan, RecipeInput.Scan)
+            option("Paste recipe text", R.drawable.recipe_paste, RecipeInput.Text)
+            HorizontalDivider()
+            option("Recipe ideas", R.drawable.suggest, RecipeInput.Ideas)
+        }
+    }
+}
+
+@Composable
 internal fun Favorite(recipe: Recipe, state: KitchenState, kitchen: Kitchen) {
     IconButton(onClick = { kitchen.favorite(state.selected, recipe.id, !recipe.favorited) }, enabled = !state.busy) {
         Icon(if (recipe.favorited) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
@@ -57,10 +127,14 @@ private val Recipe.metadata: String get() = listOfNotNull(
 @Composable
 internal fun RecipeLibrary(state: KitchenState, kitchen: Kitchen, layout: CookLayout, glance: Boolean,
                            close: () -> Unit, today: java.time.LocalDate, days: Int, selected: Recipe?,
+                           query: String, clearSearch: () -> Unit,
                            back: () -> Unit, edit: () -> Unit, startImport: (RecipeInput) -> Unit, open: (Recipe) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("") }
     var period by rememberSaveable { mutableStateOf(RecipePeriod.Month) }
+    // Preserve the anchor through edits, detail views and rotation. A different
+    // result set starts at the top even when it contains the old first card.
+    val grid = rememberSaveable(query, filter, period.takeIf { filter == "popular" },
+        saver = LazyGridState.Saver) { LazyGridState() }
     val stats = remember(state.recipes, state.items, state.plans, state.meals, today, days, period) {
         RecipeStats(state, today, days, period)
     }
@@ -88,69 +162,103 @@ internal fun RecipeLibrary(state: KitchenState, kitchen: Kitchen, layout: CookLa
                 TextButton(edit, Modifier.fillMaxWidth()) { Text("Write one") }
             }
         } else Column(Modifier.fillMaxSize()) {
-            RecipeGrid(state, kitchen, query, { query = it }, filter, ::toggle, stats, open)
+            RecipeGrid(state, kitchen, query, clearSearch, filter, ::toggle, stats, grid, open)
         }
     }
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun RecipeGrid(state: KitchenState, kitchen: Kitchen, query: String, search: (String) -> Unit,
-                       filter: String, toggle: (String) -> Unit, stats: RecipeStats, open: (Recipe) -> Unit) {
+private fun RecipeGrid(state: KitchenState, kitchen: Kitchen, query: String, clearSearch: () -> Unit,
+                       filter: String, toggle: (String) -> Unit, stats: RecipeStats, grid: LazyGridState,
+                       open: (Recipe) -> Unit) {
     val context = LocalContext.current
     val tags = remember(stats) { stats.tags.map { it.first }.sorted().take(20) }
     val recipes = remember(stats, query, filter) { stats.visible(query, filter) }
-    OutlinedTextField(query, search, Modifier.fillMaxWidth(), singleLine = true,
-        leadingIcon = { Icon(Icons.Default.Search, null) }, placeholder = { Text(if (largeText()) "Find a recipe" else "Recipe, ingredient or tag") },
-        shape = RoundedCornerShape(18.dp))
-    val scroll = rememberScrollState()
-    LaunchedEffect(filter) { scroll.scrollTo(0) }
-    Row(Modifier.horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        insightFilters[filter]?.let { title ->
-            FilterChip(true, { toggle(filter) }, { Text(title) },
-                trailingIcon = { Icon(Icons.Default.Close, "Clear filter", Modifier.size(18.dp)) })
-        }
-        FilterChip(filter == "", { toggle("") }, { Text("All") })
-        FilterChip(filter == "favorite", { toggle("favorite") }, { Text("Favorites") })
-        FilterChip(filter == "ready", { toggle("ready") }, { Text("Ready to cook") })
-        val selectedTag = filter.takeIf { it.startsWith("tag:") }?.removePrefix("tag:")
-        val visibleTags = if (selectedTag == null) tags else listOf(selectedTag) + (tags - selectedTag)
-        for (tag in visibleTags) FilterChip(filter == "tag:$tag", { toggle("tag:$tag") }, { Text(tag) })
-    }
-    if (recipes.isEmpty()) {
-        InfoPanel("No matches", "Try another ingredient or filter.")
-        TextButton({ search(""); toggle("") }) { Text("Show all") }
-    }
+    val focus = LocalFocusManager.current
+    val colors = MaterialTheme.colorScheme
+    val selectedChip = remember { BringIntoViewRequester() }
     val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
-    LazyVerticalGrid(GridCells.Adaptive(160.dp * scale), horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+    LaunchedEffect(filter, scale) { selectedChip.bringIntoView() }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        @Composable
+        fun chip(value: String, title: String, leading: @Composable (() -> Unit)? = null) {
+            val selected = filter == value
+            val ink = if (selected) colors.onPrimary else colors.primary
+            val active = selected && value.isNotEmpty()
+            CompositionLocalProvider(LocalContentColor provides ink) {
+                val target = if (selected) Modifier.bringIntoViewRequester(selectedChip) else Modifier
+                Row(target.heightIn(min = 48.dp).selectable(selected, role = Role.Button) {
+                    focus.clearFocus()
+                    toggle(value)
+                }, verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.background(if (selected) colors.primary else colors.primary.copy(alpha = .12f), CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        leading?.invoke()
+                        Text(title, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        if (active && value in insightFilters)
+                            Icon(Icons.Default.Close, "Clear filter", Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+        val selectedTag = filter.takeIf { it.startsWith("tag:") }?.removePrefix("tag:")
+        insightFilters[filter]?.let { chip(filter, it) }
+        if (selectedTag != null) chip(filter, selectedTag) { Text("#", style = MaterialTheme.typography.labelMedium) }
+        chip("", "All")
+        chip("favorite", "Favorites") { Icon(Icons.Default.Favorite, null, Modifier.size(14.dp)) }
+        chip("ready", "Ready to cook") { Icon(Icons.Default.CheckCircle, null, Modifier.size(14.dp)) }
+        for (tag in tags) if (tag != selectedTag) {
+            chip("tag:$tag", tag) { Text("#", style = MaterialTheme.typography.labelMedium) }
+        }
+    }
+    LazyVerticalGrid(GridCells.Adaptive(152.dp * scale), modifier = Modifier.testTag("recipeGrid"),
+        state = grid, horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+        if (recipes.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            Column {
+                InfoPanel("No matches", "Try another ingredient or filter.")
+                TextButton({ focus.clearFocus(); clearSearch(); toggle("") }) { Text("Show all") }
+            }
+        }
         items(recipes, key = { it.id }) { recipe ->
             var menu by remember { mutableStateOf(false) }
             var publishing by rememberSaveable { mutableStateOf(false) }
             if (publishing) ShareRecipeSheet(recipe, kitchen) { publishing = false }
-            Surface(shape = RoundedCornerShape(18.dp)) {
-                Column(Modifier.combinedClickable(enabled = !state.busy, onClick = { open(recipe) },
+            fun favorite() = kitchen.favorite(state.selected, recipe.id, !recipe.favorited)
+            Surface(shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.testTag("recipeCard-${recipe.id}").semantics {
+                    if (!state.busy && !recipe.favorited) customActions = listOf(
+                        CustomAccessibilityAction("Favorite") { favorite(); true })
+                }.combinedClickable(enabled = !state.busy, onClick = {
+                    focus.clearFocus()
+                    open(recipe)
+                },
                     onLongClickLabel = "Recipe actions", onLongClick = { menu = true })) {
                     Box {
                         RecipeImage(recipe, Modifier.fillMaxWidth().height(120.dp))
-                        Box(Modifier.align(Alignment.TopEnd).padding(6.dp)
-                            .background(MaterialTheme.colorScheme.surface.copy(alpha = .9f), CircleShape)) {
-                            Favorite(recipe, state, kitchen)
+                        if (recipe.favorited) IconButton({ favorite() }, Modifier.align(Alignment.TopEnd),
+                            enabled = !state.busy) {
+                            val dark = androidx.compose.foundation.isSystemInDarkTheme()
+                            Icon(Icons.Default.Favorite, "Unfavorite ${recipe.title}",
+                                Modifier.size(30.dp).background(colors.surface.copy(alpha = .9f), CircleShape).padding(7.dp),
+                                tint = androidx.compose.ui.graphics.Color(if (dark) 0xFFFF6492 else 0xFFD52D62))
                         }
                     }
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(recipe.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(recipe.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                             minLines = 2, maxLines = if (largeText()) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
                         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                             verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             recipe.totalTimeMinutes?.let {
                                 Row(Modifier.padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(painterResource(R.drawable.timer), null, Modifier.size(14.dp))
-                                    Text(" $it min", style = MaterialTheme.typography.labelMedium)
+                                    Text(" $it min", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                                 }
                             }
-                            if (recipe.ingredients.isEmpty()) Text("0 ingredients", style = MaterialTheme.typography.labelMedium)
-                            else {
+                            if (recipe.ingredients.isNotEmpty()) {
                                 val missing = state.plans.getValue(recipe.id).missing.size
                                 val color = if (missing == 0) MaterialTheme.colorScheme.primary else insightOrange()
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -165,7 +273,7 @@ private fun RecipeGrid(state: KitchenState, kitchen: Kitchen, query: String, sea
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text(if (recipe.favorited) "Unfavorite" else "Favorite") }, {
                         menu = false
-                        kitchen.favorite(state.selected, recipe.id, !recipe.favorited)
+                        favorite()
                     })
                     val plan = state.plans.getValue(recipe.id)
                     DropdownMenuItem({ Text("Add missing to list") }, {

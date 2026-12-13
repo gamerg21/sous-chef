@@ -47,8 +47,12 @@ data class Recipe(
     val updatedAt: Long = createdAt,
     val photo: String? = null,
 ) {
-    fun matches(query: String) = (listOf(title) + tags + ingredients.map { it.name })
-        .any { it.contains(query.trim(), ignoreCase = true) }
+    // Keep the display strings and any ingredient-to-pantry links untouched.
+    internal fun searchText() = foldDiacritics(
+        (listOf(title) + tags + ingredients.map { it.name }).joinToString("\n")
+    )
+
+    fun matches(query: String) = searchText().contains(foldDiacritics(query.trim()), ignoreCase = true)
 }
 
 // A rescued draft is a new recipe. Leave the other cook’s version, links,

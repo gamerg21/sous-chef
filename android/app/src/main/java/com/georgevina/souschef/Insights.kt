@@ -85,6 +85,7 @@ internal const val RECENT_DAYS = 30L
 internal class RecipeStats(state: KitchenState, today: LocalDate, days: Int, period: RecipePeriod,
                            now: ZonedDateTime = ZonedDateTime.now()) {
     private val recipes = state.recipes
+    private val searchText by lazy { recipes.associate { it.id to it.searchText() } }
     val total = recipes.size
     val ready = recipes.filter { state.missing(it) == 0 }.map { it.id }.toSet()
     val almost = recipes.filter { state.missing(it) in 1..2 }.map { it.id }.toSet()
@@ -125,6 +126,9 @@ internal class RecipeStats(state: KitchenState, today: LocalDate, days: Int, per
             "" -> recipes
             else -> recipes.filter { filter.removePrefix("tag:") in it.tags }
         }
-        return if (query.isBlank()) candidates else candidates.filter { it.matches(query) }
+        val term = foldDiacritics(query.trim())
+        return if (term.isEmpty()) candidates else candidates.filter {
+            searchText.getValue(it.id).contains(term, ignoreCase = true)
+        }
     }
 }

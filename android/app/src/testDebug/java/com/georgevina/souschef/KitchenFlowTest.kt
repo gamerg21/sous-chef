@@ -561,6 +561,7 @@ class KitchenFlowTest {
         await("Rye flour")
         tap("Recipes")
         ui.onNodeWithContentDescription("Add recipe").performClick()
+        tap("New recipe")
         ui.onNodeWithText("Recipe title").performTextInput("Rye loaf")
         ui.onNodeWithText("Servings").performTextReplacement("4")
         ui.onNodeWithText("One ingredient per line").performTextInput("200 g rye flour")
@@ -1322,7 +1323,8 @@ class KitchenFlowTest {
 
     @Test fun importReviewReturnsToInputAndSavesOnceAfterRotation() {
         tap("Recipes")
-        tap("Import recipe")
+        ui.onNodeWithContentDescription("Add recipe").performClick()
+        tap("Paste recipe text")
         val source = "Tea bread\nServes 3\nIngredients\n2 cups flour\nMethod\nMix flour.\nBake."
         ui.onNode(hasSetTextAction()).performTextReplacement(source)
         tap("Review recipe")
@@ -1633,8 +1635,8 @@ class KitchenFlowTest {
 
     @Test fun scanPagesSurviveRecreationAndAreRemovedOnCancel() {
         tap("Recipes")
-        tap("Import recipe")
-        tap("Scan")
+        ui.onNodeWithContentDescription("Add recipe").performClick()
+        tap("Scan a recipe")
         val cache = java.io.File(ui.activity.cacheDir, "recipe-pages")
         val before = cache.list().orEmpty().toSet()
         for (i in 1..2) {
@@ -1690,6 +1692,7 @@ class KitchenFlowTest {
         tap("Recipes")
         await("Your recipe book")
         ui.onNodeWithContentDescription("Add recipe").performClick()
+        tap("New recipe")
         ui.onNodeWithText("Recipe title").performTextInput("Sunday bread")
         ui.onNodeWithText("Servings").performTextInput("2")
         ui.onNodeWithText("One ingredient per line").performTextInput("1½ cups flour")
@@ -1777,7 +1780,7 @@ class KitchenFlowTest {
         await("Unsaved basil")
         tap("Cancel")
         tap("Recipes")
-        ui.onNodeWithText("0 ingredients").performClick()
+        ui.onNodeWithTag("recipeCard-${recipe.id}").performClick()
         ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
         tap("Delete")
         await("Your recipe book")

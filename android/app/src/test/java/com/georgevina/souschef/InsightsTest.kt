@@ -66,6 +66,23 @@ class InsightsTest {
         assertEquals(emptySet<String>(), RecipeStats(state, today, 2, RecipePeriod.Week, now).expiring)
     }
 
+    @Test fun librarySearchFoldsNamesTagsAndIngredientsWithoutChangingFavoritesOrRank() {
+        val cream = Recipe(title = "Crème brûlée", tags = listOf("Sucré"), favorited = true,
+            ingredients = listOf(Ingredient("Café", mappingLabel = "Coffee")))
+        val other = Recipe(title = "Café au lait", tags = listOf("Brunch"))
+        val state = KitchenState(recipes = listOf(cream, other), plans = mapOf(cream.id to plan(1)), meals = listOf(
+            PlannedMeal(cream.id, today), PlannedMeal(other.id, today), PlannedMeal(other.id, today.plusDays(1))))
+        val stats = RecipeStats(state, today, 3, RecipePeriod.Month, now)
+        assertEquals(listOf(cream), stats.visible("  CREME BRULEE ", ""))
+        assertEquals(listOf(cream), stats.visible("sucre", "favorite"))
+        assertEquals(listOf(other, cream), stats.visible("cafe", "popular"))
+        assertEquals(listOf(cream), stats.visible("cafe\u0301", "tag:Sucré"))
+        assertEquals(listOf(other), stats.visible("CafÉ", "tag:Brunch"))
+        assertTrue(stats.visible("Coffee", "").isEmpty())
+        assertTrue(cream.matches("cafe"))
+        assertFalse(cream.matches("coffee"))
+    }
+
     @Test fun periodsUseCalendarDaysAcrossDSTAndIncludeOnlySixFutureDays() {
         val clock = ZonedDateTime.parse("2026-03-11T12:00:00-04:00[America/New_York]")
         val date = clock.toLocalDate()
