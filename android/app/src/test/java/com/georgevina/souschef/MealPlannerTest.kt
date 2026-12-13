@@ -69,8 +69,8 @@ class MealPlannerTest {
             assertEquals(3, week.open)
             assertEquals(2000.0, needs.missing.single().quantity!!, 0.001)
             store.dropPlan(PlanSource.Meal(dinner.id), target.copy(day = date.plusWeeks(1)))
-            assertEquals(1, store.addWeek(date, placement))
-            assertEquals(0, store.addWeek(date, placement))
+            assertEquals(WeekShopResult(1, 0), store.addWeek(date, placement))
+            assertEquals(WeekShopResult(0, 0), store.addWeek(date, placement))
             assertEquals("1000 ml", store.items().single().amount)
         }
         KitchenStore(context).use { store ->
@@ -80,6 +80,83 @@ class MealPlannerTest {
         }
     }
 
+    @Test fun weekReceiptMatchesIOSShoppingFixturesAndPersistsAcrossReopen() {
+        val dish = Recipe(title = "Pancakes", ingredients = listOf(Ingredient("Carrot", 1.0),
+            Ingredient("Milk", 1.0, "l"), Ingredient("Flour", 200.0, "g"), Ingredient("Salt"), Ingredient("Eggs", 6.0)))
+        val carrots = Food(name = "Carrots", quantity = 500.toBigDecimal(), unit = "g", shopping = true, note = "Small ones")
+        val milk = Food(name = "milk", quantity = 500.toBigDecimal(), unit = "ml", shopping = true, checked = true)
+        val flour = Food(name = "Flour", shopping = true, unspecified = true)
+        val salt = Food(name = "salt", shopping = true, checked = true, unspecified = true)
+        val eggs = Food(name = "Egg", unit = "", quantity = 12.toBigDecimal(), shopping = true)
+        KitchenStore(context).use { store ->
+            store.saveRecipe(dish)
+            store.saveMeal(PlannedMeal(dish.id, date))
+            listOf(carrots, milk, flour, salt, eggs).forEach(store::save)
+            val needs = MealPlanner.shortages(date, store.meals(), store.recipes(), store.items(), store.planner)
+            val preview = MealPlanner.gap(needs.missing, store.items(), placement)
+            assertEquals(5, preview.needs)
+            assertEquals(2, preview.covered)
+            assertEquals(3, preview.remaining)
+            assertEquals(WeekShopResult(1, 2), preview.result)
+            assertEquals(preview.result, store.addWeek(date, placement))
+        }
+        KitchenStore(context).use { store ->
+            val items = store.items().associateBy { it.id }
+            assertEquals(6, items.size)
+            assertEquals(milk, items[milk.id])
+            assertEquals(salt, items[salt.id])
+            assertEquals(eggs, items[eggs.id])
+            assertEquals("Small ones; plus 1 for planned meals", items[carrots.id]!!.note)
+            assertEquals("200 g", items[flour.id]!!.amount)
+            assertEquals("0.5 l", items.values.single { it.source == "meal-plan" }.amount)
+            assertEquals(WeekShopResult(0, 0), store.addWeek(date, placement))
+            assertEquals(items, store.items().associateBy { it.id })
+        }
+    }
+
+    @Test fun noteMergesAndUnitConversionsCountChangedRowsOnlyOnce() {
+        val carrots = Food(name = "Carrots", quantity = 500.toBigDecimal(), unit = "g", shopping = true,
+            note = "Organic; plus 1 for planned meals")
+        val needs = listOf(Ingredient("Carrot", 2.0), Ingredient("carrots", 1.0, "cup"))
+        val gap = MealPlanner.gap(needs, listOf(carrots), placement)
+        assertEquals(2, gap.remaining)
+        assertEquals(WeekShopResult(0, 1), gap.result)
+        assertEquals("Organic; plus 2 and 1 cup for planned meals", gap.changes.single().note)
+        assertEquals(0, MealPlanner.gap(needs, gap.changes, placement).remaining)
+        val empty = MealPlanner.gap(needs, emptyList(), placement)
+        assertEquals(WeekShopResult(1, 0), empty.result)
+        assertEquals("plus 1 cup for planned meals", empty.changes.single().note)
+        val newMilk = Food(name = "Milk", unit = "l", shopping = true, createdAt = 100)
+        val oldMilk = newMilk.copy(id = newId(), createdAt = 1)
+        val milk = listOf(Ingredient("Milk", 3.0, "l"))
+        val result = MealPlanner.gap(milk, listOf(newMilk, oldMilk), placement)
+        assertEquals(result, MealPlanner.gap(milk, listOf(oldMilk, newMilk), placement))
+        assertEquals(oldMilk.copy(quantity = 2.toBigDecimal()), result.changes.single())
+    }
+
+    @Test fun conversionRemainderDoesNotKeepOfferingAnIdenticalTopUp() {
+        val rows = listOf(Food(name = "Milk", unit = "cup", shopping = true))
+        val missing = listOf(Ingredient("Milk", 400.0, "ml"))
+        val first = MealPlanner.gap(missing, rows, placement)
+        assertEquals(WeekShopResult(0, 1), first.result)
+        assertEquals("1.6907 cup", first.changes.single().amount)
+        val again = MealPlanner.gap(missing, first.changes, placement)
+        assertEquals(0, again.remaining)
+        assertTrue(again.changes.isEmpty())
+        val precise = rows.single().copy(quantity = "1.690701".toBigDecimal())
+        assertTrue(MealPlanner.gap(missing, listOf(precise), placement).changes.isEmpty())
+    }
+
+    @Test fun receiptWordingDistinguishesNewRowsFromTopUps() {
+        assertEquals("Your list already covers this week", WeekShopResult(0, 0).message)
+        assertEquals("Added 1 item to your list", WeekShopResult(1, 0).message)
+        assertEquals("Added 5 items to your list", WeekShopResult(5, 0).message)
+        assertEquals("Topped up 1 item on your list", WeekShopResult(0, 1).message)
+        assertEquals("Topped up 2 items on your list", WeekShopResult(0, 2).message)
+        assertEquals("Added 1 and topped up 1 on your list", WeekShopResult(1, 1).message)
+        assertEquals("Added 3 and topped up 2 on your list", WeekShopResult(3, 2).message)
+    }
+
     @Test fun pickerPrioritizesFavoritesAndSearchesTitles() {
         val a = Recipe(title = "Apple")
         val b = Recipe(title = "Banana")
@@ -87,6 +164,9 @@ class MealPlannerTest {
         val recipes = listOf(b, c, a)
         assertEquals(listOf(c, a, b), recipes.plannerChoices(""))
         assertEquals(listOf(c, a), recipes.plannerChoices(" P "))
+        val flan = Recipe(title = "Crème brûlée")
+        assertEquals(listOf(flan), (recipes + flan).plannerChoices(" CREME BRU "))
+        assertEquals(1.0, dinner.copy(servings = 0).scale(recipe), 0.0)
     }
 
     @Test fun scaledMealsShareStockAcrossDaysAndIgnoreCookedAndOtherWeeks() {
@@ -125,8 +205,8 @@ class MealPlannerTest {
             store.saveMeal(dinner)
             store.saveMeal(breakfast)
             store.save(Food(name = "Milk", unit = "ml", quantity = 1200.toBigDecimal()))
-            assertEquals(1, store.addWeek(date, placement))
-            assertEquals(0, store.addWeek(date, placement))
+            assertEquals(WeekShopResult(1, 0), store.addWeek(date, placement))
+            assertEquals(WeekShopResult(0, 0), store.addWeek(date, placement))
             store.updateSession(CookSession(recipe.id, dinner.scale(recipe), mealId = dinner.id))
         }
         KitchenStore(context).use { store ->
@@ -139,7 +219,7 @@ class MealPlannerTest {
             assertNull(store.meals().first().cookedAt)
             assertNotNull(store.meals().last().cookedAt)
             assertNull(store.cookSession())
-            assertEquals(0, store.addWeek(date, placement))
+            assertEquals(WeekShopResult(0, 0), store.addWeek(date, placement))
         }
     }
 
@@ -147,7 +227,7 @@ class MealPlannerTest {
         KitchenStore(context).use { store ->
             store.saveRecipe(recipe)
             store.saveMeal(dinner)
-            assertEquals(1, store.addWeek(date, placement))
+            assertEquals(WeekShopResult(1, 0), store.addWeek(date, placement))
             val before = store.items()
             val scale = dinner.scale(recipe)
             store.updateSession(CookSession(recipe.id, scale, mealId = dinner.id))

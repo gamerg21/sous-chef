@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.core.database.sqlite.transaction
 import java.math.BigDecimal
 import java.math.MathContext
+import java.text.Normalizer
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.WeekFields
@@ -24,11 +25,25 @@ data class PlannedMeal(
     val updatedAt: Long = createdAt,
 ) {
     fun scale(recipe: Recipe): Double =
-        if (servings != null && recipe.servings != null && recipe.servings > 0) servings.toDouble() / recipe.servings else 1.0
+        if (servings != null && servings > 0 && recipe.servings != null && recipe.servings > 0) servings.toDouble() / recipe.servings else 1.0
 }
 
 internal data class WeekNeeds(val missing: List<Ingredient>, val checks: List<String>, val count: Int)
-internal data class ListGap(val needs: Int, val covered: Int, val changes: List<Food>)
+internal data class WeekShopResult(val added: Int, val updated: Int) {
+    val message: String get() {
+        fun items(count: Int) = if (count == 1) "1 item" else "$count items"
+        return when {
+            added == 0 && updated == 0 -> "Your list already covers this week"
+            updated == 0 -> "Added ${items(added)} to your list"
+            added == 0 -> "Topped up ${items(updated)} on your list"
+            else -> "Added $added and topped up $updated on your list"
+        }
+    }
+}
+
+internal data class ListGap(val needs: Int, val covered: Int, val changes: List<Food>, val result: WeekShopResult) {
+    val remaining get() = needs - covered
+}
 
 internal object MealPlanner {
     fun start(day: LocalDate) = day.with(WeekFields.of(Locale.getDefault()).dayOfWeek(), 1)
@@ -118,7 +133,10 @@ internal object MealPlanner {
                 open != null -> {
                     val row = rows[open]
                     val total = row.quantity.toDouble() + Units.convert(left, need.unit, row.unit)!!
-                    rows[open] = row.copy(quantity = rounded(total))
+                    // Re-converting a six-digit top-up can leave a tiny apparent
+                    // deficit. Never reduce an existing quantity or offer a no-op.
+                    val next = rounded(total)
+                    if (next <= row.quantity) covered++ else rows[open] = row.copy(quantity = next)
                 }
                 unknown != null -> rows[unknown] = rows[unknown].copy(quantity = rounded(left), unit = need.unit, unspecified = false)
                 other != null -> extras.getOrPut(other) { mutableListOf() }.add(Units.amount(rounded(left).toDouble(), need.unit))
@@ -132,7 +150,10 @@ internal object MealPlanner {
                 .filter(String::isNotBlank).joinToString("; ")
             if (note == row.note) covered += amounts.size else rows[index] = row.copy(note = note)
         }
-        return ListGap(missing.size, covered, rows.filter { it != original[it.id] })
+        // Several needs can update the same row, including via its note.
+        val changes = rows.filter { it != original[it.id] }
+        val added = rows.size - original.size
+        return ListGap(missing.size, covered, changes, WeekShopResult(added, changes.size - added))
     }
 }
 
@@ -178,7 +199,7 @@ internal fun KitchenStore.addWeek(start: LocalDate, placement: Placement) = writ
     val needs = MealPlanner.shortages(start, meals(), recipes(), stock, planner)
     val gap = MealPlanner.gap(needs.missing, stock, placement)
     gap.changes.forEach { save(it) }
-    gap.changes.size
+    gap.result
 }
 
 internal data class PlanTarget(val day: LocalDate, val slot: MealSlot)
@@ -187,9 +208,14 @@ internal sealed interface PlanSource {
     data class Meal(val id: String) : PlanSource
 }
 
-internal fun List<Recipe>.plannerChoices(search: String) =
-    filter { it.title.contains(search.trim(), ignoreCase = true) }
+private val marks = Regex("\\p{M}+")
+private fun plannerTitle(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD).replace(marks, "")
+
+internal fun List<Recipe>.plannerChoices(search: String): List<Recipe> {
+    val query = plannerTitle(search.trim())
+    return filter { query.isEmpty() || plannerTitle(it.title).contains(query, ignoreCase = true) }
         .sortedWith(compareByDescending<Recipe> { it.favorited }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+}
 
 // Re-read the source in the write transaction. A drag may outlive a
 // refresh, and moving a meal should only change its schedule.

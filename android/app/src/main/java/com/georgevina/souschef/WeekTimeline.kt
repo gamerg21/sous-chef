@@ -19,6 +19,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import android.widget.Toast
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,8 +59,23 @@ internal fun PlanNavigation(week: PlanWeek, today: LocalDate, move: (LocalDate) 
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         IconButton({ move(week.start.minusWeeks(1)) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous week") }
-        TextButton({ move(current) }) { Text("Today") }
+        if (week.start != current) {
+            if (largeText()) IconButton({ move(current) }) { Icon(Icons.Default.DateRange, "This week") }
+            else TextButton({ move(current) }) { Text("This week") }
+        }
         IconButton({ move(week.start.plusWeeks(1)) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next week") }
+    }
+}
+
+@Composable
+internal fun weekShoppingAction(kitchen: Kitchen, selected: String, start: LocalDate): () -> Unit {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    return {
+        kitchen.shopWeek(start, selected) { result ->
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+        }
     }
 }
 
@@ -82,16 +101,19 @@ internal fun WeekSummary(week: PlanWeek, grid: Boolean, busy: Boolean, shop: () 
                         }
                     }
                 }
-            } else Text("This week’s groceries", style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold)
+            } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.ShoppingCart, null)
+                Text("This week’s groceries", Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
             val summary = when {
                 week.slots.isEmpty() && grid -> "Hold a recipe, then drag it to a day. Or tap a meal to choose a recipe."
-                week.open == 0 -> if (week.slots.isEmpty()) "No meals left to shop for" else "Every meal is cooked."
+                week.open == 0 -> if (!grid || week.slots.isEmpty()) "No meals left to shop for" else "Every meal is cooked."
                 needs.count < week.open -> "Some planned recipes are unavailable. Check the plan before shopping."
                 count == 0 && needs.checks.isEmpty() -> "Your pantry covers this week."
                 count == 0 -> "Check ingredient amounts before shopping."
-                else -> "$count " + (if (count == 1) "item" else "items") + " short across ${week.open} " +
-                    (if (week.open == 1) "meal" else "meals")
+                else -> "${week.open} " + (if (week.open == 1) "meal" else "meals") + " · $count " +
+                    (if (count == 1) "item" else "items") + " missing from the pantry"
             }
             Text(summary, style = MaterialTheme.typography.bodyMedium)
             if (count > 0 && !grid) Text(needs.missing.take(4).joinToString(" · ") { it.copy(note = "").line() } +
@@ -103,12 +125,17 @@ internal fun WeekSummary(week: PlanWeek, grid: Boolean, busy: Boolean, shop: () 
                 }
                 if (expanded) needs.checks.distinct().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
-            if (gap.changes.isNotEmpty()) {
+            if (gap.remaining > 0) {
                 if (gap.covered > 0) Text("${gap.covered} already on your list")
-                Button(shop, enabled = !busy) {
-                    Text(if (gap.covered == 0) "Add week to shopping" else "Add ${gap.needs - gap.covered} more to list")
+                Button(shop, enabled = !busy, modifier = if (grid) Modifier else Modifier.fillMaxWidth()) {
+                    Text(if (gap.covered == 0) "Add week to shopping" else "Add ${gap.remaining} more to list")
                 }
-            } else if (gap.needs > 0) Text("Everything for the week is on your list")
+            } else if (gap.needs > 0) Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.CheckCircle, null)
+                Text("Everything for the week is on your list",
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite }, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }

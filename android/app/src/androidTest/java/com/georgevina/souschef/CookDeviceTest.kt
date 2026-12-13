@@ -1,8 +1,5 @@
 package com.georgevina.souschef
 
-import android.app.Application
-import android.content.Context
-import android.content.SharedPreferences
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -12,10 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -29,33 +23,6 @@ import org.junit.runner.RunWith
 class CookDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
-    // Keep onboarding, saved sessions and device surfaces out of the real kitchen.
-    private class CookApplication(base: Application, val source: HouseholdKey) : Application(), AutoCloseable {
-        private val prefix = "cook-test-${newId()}"
-        private val root = File(base.cacheDir, prefix)
-        private val names = mutableSetOf<String>()
-
-        init {
-            check(root.mkdir())
-            attachBaseContext(base)
-        }
-
-        override fun getApplicationContext(): Context = this
-        override fun getNoBackupFilesDir() = root
-        override fun getDatabasePath(name: String) =
-            if (name == source.database) super.getDatabasePath(name) else File(root, name)
-        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
-            val isolated = "$prefix-$name"
-            names.add(isolated)
-            return super.getSharedPreferences(isolated, mode)
-        }
-
-        override fun close() {
-            names.forEach { baseContext.deleteSharedPreferences(it) }
-            root.deleteRecursively()
-        }
-    }
-
     private val model = object : DeviceModel {
         override suspend fun status() = ModelStatus.Unavailable
         override suspend fun download(progress: (Long) -> Unit) = error("Unexpected download")
@@ -68,7 +35,6 @@ class CookDeviceTest {
     private fun cook(ownerFinished: Boolean) {
         val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         val base = ui.activity.application
-        check(!base.getDatabasePath(source.database).exists())
         val recipe = Recipe(title = "Rice and beans", servings = 2,
             ingredients = listOf(Ingredient("Rice", 100.0, "g"), Ingredient("White beans", 60.0, "g")),
             steps = listOf(RecipeStep("Simmer the rice for 5 minutes."), RecipeStep("Fold in the beans.")))
@@ -99,12 +65,9 @@ class CookDeviceTest {
             ui.runOnIdle { models.clear() }
         }
         fun tap(label: String) = ui.onNodeWithText(label).assertIsEnabled().performClick()
-        CookApplication(base, source).use { app ->
+        FixtureApplication(base, source).use { app ->
             fun open() {
-                val factory = viewModelFactory {
-                    initializer { Kitchen(app, CompanionServer(app), KitchenEffects({}, {}, {}, {}), source) }
-                }
-                ui.runOnIdle { current.value = ViewModelProvider(models, factory)[Kitchen::class.java] }
+                ui.runOnIdle { current.value = app.open(models) }
                 ready()
             }
             fun receive(dish: Recipe, planned: PlannedMeal, stock: Food) {
@@ -232,7 +195,6 @@ class CookDeviceTest {
                 assertEquals(4, saved.pending) // Recipe, meal, stock and shopping row.
             } finally {
                 stop()
-                base.deleteDatabase(source.database)
             }
         }
     }

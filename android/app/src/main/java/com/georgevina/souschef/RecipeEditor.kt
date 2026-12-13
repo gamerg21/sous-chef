@@ -232,11 +232,12 @@ internal fun List<String>.withNewTags(input: String): List<String> {
 }
 
 @Composable
-private fun NumberStepper(label: String, text: String, step: Int, limit: Int, update: (String) -> Unit) {
+internal fun NumberStepper(label: String, text: String, step: Int, limit: Int, minimum: Int = 0,
+                           invalid: Boolean = text.invalidInt(), update: (String) -> Unit) {
     val number = text.positiveInt() ?: 0
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Field(label, text, Modifier.weight(1f), KeyboardType.Number, invalid = text.invalidInt(), update = update)
-        IconButton({ update(if (number > step) (number - step).toString() else "") }, enabled = number > 0) {
+        Field(label, text, Modifier.weight(1f), KeyboardType.Number, invalid = invalid, update = update)
+        IconButton({ update(if (number > step) (number - step).toString() else "") }, enabled = number > minimum) {
             Text("−", Modifier.semantics { contentDescription = "Decrease $label" }, style = MaterialTheme.typography.titleLarge)
         }
         IconButton({ update(minOf(number + step, limit).toString()) }, enabled = !text.invalidInt() && number < limit) {

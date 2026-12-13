@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android’s weekly meal planner now shows day actions, serving steppers and an accent-insensitive recipe picker. Meal plan and Shopping report additions separately from top-ups using the committed rows. Converted quantities that round back to the current amount no longer trigger a repeat top-up. Pixel tests cover preserving cart rows, a household note edit and recovery after a simulated lost CloudKit response.
+
 - Fixed an intermittent Android recipe chat issue where a finished answer could revert to an ellipsis. Streaming and completed messages now share a row. The Pixel test checks that the final text replaces the last partial response and that retries preserve the earlier conversation.
 
 - Android Cook now shows running and finished timers beside the instruction, previews the next step on tabletop displays and groups pantry deductions, shortages and manual checks. Timer deadlines survive step reordering and removal. A new optional flag in device-local timer JSON distinguishes generated labels from saved names. Pixel tests exercise scaled meal completion and the guard against a second deduction after a simulated household update.

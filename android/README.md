@@ -296,11 +296,19 @@ Uninstalling deletes the local kitchen.
   settings still apply. See [Android’s sound behavior](https://developer.android.com/reference/android/app/Notification#FLAG_INSISTENT).
 - Open **Cook → Meal plan**, follow `souschef://plan` or tap
   **Add to meal plan** on a recipe. Choose a day,
-  meal slot and portions. Add the week's shortages to Shopping, or cook a
-  planned meal to deduct its scaled ingredients. Mark a meal cooked in the
+  meal slot and portions. In the list, use **Plan a meal** or **Add another
+  meal** under a date. Find a recipe with or without accents. **Edit meal**
+  lets you type servings or use the plus and minus buttons. Cook a planned
+  meal to deduct its scaled ingredients. Mark a meal cooked in the
   editor to leave stock unchanged. Swipe a planned meal right to cook or
   left to remove it. Long press to change its meal slot, adjust portions
   or mark it cooked without using stock.
+- **This week’s groceries** shows what all uncooked meals need beyond
+  the pantry. An item can be missing from the pantry and already on your
+  shopping list. Adding shortages counts checked purchases, tops up open
+  items and tells you how many items were added or topped up. When units
+  don’t convert, the extra amount appears alongside your note. The same
+  action is available in Shopping under **At a glance**.
 - Choose **Grid** for a week of breakfasts, lunches and dinners. On wide
   screens the planner appears beside Cook. Hold a recipe and drag it to a
   slot. Drag a planned meal to move it with its notes and portions. Tap an
@@ -823,6 +831,23 @@ adb shell am instrument -w -e class com.georgevina.souschef.CookDeviceTest \
 Add `-e captureCook true` before the runner to save the timer, review and
 confirmation screens as `cache/cook-fixture-*.png` in the debug app. These
 captures contain only the test recipe and use the device’s theme.
+
+### Isolated meal planner checks
+
+With both debug APKs installed, start on the unlocked launcher. The tests
+use disposable databases and preferences. No Apple or server account is
+required. To run the agenda and Shopping workflows, use
+
+```sh
+adb shell am instrument -w -e class com.georgevina.souschef.WeekPlannerDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The agenda test checks the totals before and after reopening. Pass
+`-e captureWeek true` before the runner to capture the two planner screens
+with synthetic ingredients in `cache/week-fixture-*.png`. The Shopping test
+simulates an owner’s independent grocery note and an interrupted CloudKit
+write, reopens SQLite and checks that recovery sends no duplicate changes.
 
 ### On-device model checks
 

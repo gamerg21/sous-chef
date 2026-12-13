@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ShoppingCart
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,10 +18,10 @@ import kotlinx.coroutines.withContext
 internal fun ShoppingInsights(list: ShoppingList, state: KitchenState, kitchen: Kitchen, today: LocalDate,
                               aisle: String?, layout: CookLayout, close: () -> Unit, filter: (String) -> Unit) {
     val start = MealPlanner.start(today)
-    val context = LocalContext.current
+    val shop = weekShoppingAction(kitchen, state.selected, start)
     val week = remember(start, state.items, state.meals, state.recipes) { kitchen.week(start, state) }
     val gap = remember(week, list) { MealPlanner.gap(week.missing, list.all, requireNotNull(state.placement)) }
-    val remaining = gap.needs - gap.covered
+    val remaining = gap.remaining
     val unlocked by produceState<List<Recipe>?>(null, list, state.recipes, state.items) {
         value = withContext(Dispatchers.Default) {
             val stocked = state.items.map {
@@ -74,12 +73,7 @@ internal fun ShoppingInsights(list: ShoppingList, state: KitchenState, kitchen: 
                 week.count == 0 -> Text("Plan meals in Cook to shop for them here.")
                 remaining == 0 -> Text(if (gap.needs == 0) "Your list covers the week."
                     else "Everything for the week is on your list.")
-                else -> Button({
-                    kitchen.shopWeek(start) { count ->
-                        val text = if (count == 1) "Updated 1 shopping item" else "Updated $count shopping items"
-                        android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                }, enabled = !state.busy) { Text("Add $remaining missing for the week") }
+                else -> Button(shop, enabled = !state.busy) { Text("Add $remaining missing for the week") }
             }
         }
         InsightCard {

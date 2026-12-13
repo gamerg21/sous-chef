@@ -1,0 +1,92 @@
+package com.georgevina.souschef
+
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.lifecycle.ViewModelProvider
+import java.time.LocalDate
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowToast
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w320dp-h640dp-mdpi")
+class WeekPlannerLayoutTest {
+    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+    private val day = MealPlanner.start(LocalDate.of(2031, 1, 7))
+    private val dish = Recipe(title = "Crème pancakes", servings = 2, ingredients = listOf(
+        Ingredient("Milk", 300.0, "ml"), Ingredient("Flour", 100.0, "g")))
+    private lateinit var kitchen: Kitchen
+
+    private fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+
+    private fun display(scale: Float) {
+        val app = ui.activity.application
+        KitchenStore(app).use {
+            it.saveRecipe(dish)
+            it.save(Food(name = "Milk", unit = "ml", quantity = 100.toBigDecimal(), shopping = true))
+        }
+        kitchen = ui.runOnIdle {
+            ViewModelProvider(ui.activity, ViewModelProvider.AndroidViewModelFactory(app))[Kitchen::class.java]
+        }
+        ready()
+        ui.setContent {
+            val state by kitchen.state.collectAsState()
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
+                MaterialTheme(colorScheme = kitchenColors()) {
+                    CookPlanner(state, day, 3, kitchen, CookLayout.Single, false, {}, true, {}, {}, null, {}, {}, {})
+                }
+            }
+        }
+        ui.waitForIdle()
+    }
+
+    private fun addLunch() {
+        val button = "Add meal for ${day.label()}"
+        ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription(button))
+        ui.onNodeWithContentDescription(button).assertIsDisplayed().performClick()
+        ui.onNodeWithText("Find a recipe").performTextReplacement("creme")
+        fun choose(text: String) {
+            ui.onNode(hasScrollToNodeAction() and hasAnyAncestor(isDialog())).performScrollToNode(hasText(text))
+            ui.onNodeWithText(text).assertIsDisplayed().performClick()
+        }
+        choose("Lunch")
+        choose(dish.title)
+        ready()
+        assertEquals(MealSlot.Lunch, kitchen.state.value.meals.single().slot)
+    }
+
+    @Test fun doubleTextPickerAndWeekControlsSurviveReflow() {
+        display(2f)
+        ui.onNodeWithContentDescription("Next week").assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("This week").assertIsDisplayed().performClick()
+        addLunch()
+        ui.runOnIdle { kitchen.shopWeek(day, "former-kitchen") { fail("Unexpected kitchen update") } }
+        ready()
+        assertEquals("100 ml", kitchen.state.value.items.single().amount)
+        ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Add week to shopping"))
+        ui.onNodeWithText("Add week to shopping").assertIsDisplayed().performClick()
+        ready()
+        assertEquals("Added 1 and topped up 1 on your list", ShadowToast.getTextOfLatestToast())
+        ui.onNodeWithText("Everything for the week is on your list").performScrollTo().assertIsDisplayed()
+        val saved = kitchen.state.value.items
+        assertEquals(2, saved.size)
+        assertEquals("300 ml", saved.single { it.name == "Milk" }.amount)
+    }
+
+    @Config(qualifiers = "w568dp-h320dp-land-mdpi")
+    @Test fun landscapePickerScrollsPastMealChoicesToTheResults() {
+        display(1.5f)
+        addLunch()
+    }
+}

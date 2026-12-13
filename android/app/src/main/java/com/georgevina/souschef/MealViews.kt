@@ -13,7 +13,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -24,7 +26,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -67,9 +71,9 @@ internal fun MealEditor(recipe: Recipe?, day: LocalDate, meal: PlannedMeal?, sta
                     }
                 }
             }
-            OutlinedTextField(servings, { servings = it }, label = { Text("Servings") }, singleLine = true,
-                isError = invalid, supportingText = if (invalid) ({ Text("Enter 1 to $limit servings") }) else null,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            NumberStepper("Servings", servings, 1, limit, minimum = 1, invalid = invalid) { servings = it }
+            if (invalid) Text("Enter 1 to $limit servings", color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall)
             OutlinedTextField(note, { note = it }, label = { Text("Meal notes") })
             if (meal != null) {
                 TextButton({
@@ -100,6 +104,7 @@ internal fun CookPlanner(state: KitchenState, today: LocalDate, days: Int, kitch
                          full: Boolean, plan: () -> Unit, close: () -> Unit,
                          selected: Recipe?, back: () -> Unit, editRecipe: () -> Unit, open: (Recipe) -> Unit) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     var first by rememberSaveable { mutableLongStateOf(MealPlanner.start(today).toEpochDay()) }
     val start = LocalDate.ofEpochDay(first)
     var grid by rememberSaveable { mutableStateOf(false) }
@@ -132,12 +137,13 @@ internal fun CookPlanner(state: KitchenState, today: LocalDate, days: Int, kitch
         kitchen.dropPlan(source, target, state.selected) { meal ->
             cancel()
             if (meal != null) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 val verb = if (source is PlanSource.Meal) "Moved" else "Added"
                 Toast.makeText(context, "$verb to ${meal.slot.name} · ${meal.day.label()}", Toast.LENGTH_SHORT).show()
             }
         }
     }
-    fun shop() = kitchen.shopWeek(start)
+    val shop = weekShoppingAction(kitchen, state.selected, start)
     fun cook(meal: PlannedMeal) {
         val recipe = recipes[meal.recipeId] ?: return
         val current = state.session
@@ -152,14 +158,14 @@ internal fun CookPlanner(state: KitchenState, today: LocalDate, days: Int, kitch
     val drag = remember(first, layout, grid, state.selected) { PlanDrag() }
     val scroll = key(first) { rememberScrollState() }
     @Composable fun navigation() = PlanNavigation(week, today) { first = it.toEpochDay() }
-    @Composable fun timeline() = WeekTimeline(week, state, kitchen, today, drag, scroll, ::shop, ::pick, ::manage, open)
+    @Composable fun timeline() = WeekTimeline(week, state, kitchen, today, drag, scroll, shop, ::pick, ::manage, open)
     if (full) {
         BackHandler(onBack = close)
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.safeDrawingPadding().padding(horizontal = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to Cook") }
-                    Text("Meal plan", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                    PageTitle("Meal plan", Modifier.weight(1f))
                     TextButton({ grid = !grid }) { Text(if (grid) "List" else "Grid") }
                 }
                 navigation()
@@ -182,21 +188,32 @@ internal fun CookPlanner(state: KitchenState, today: LocalDate, days: Int, kitch
                     } else key(first) {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 32.dp)) {
-                            if (week.open > 0) item { WeekSummary(week, false, state.busy, ::shop) }
+                            item { WeekSummary(week, false, state.busy, shop) }
                             for (day in week.days) {
+                                val meals = state.meals.filter { it.day == day }
                                 item(key = day.toString()) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text((if (day == today) "Today · " else "") + day.label(),
-                                            Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                                        IconButton({ pick(PlanTarget(day, MealSlot.Dinner)) }) {
-                                            Icon(Icons.Default.Add, "Add meal for ${day.label()}")
+                                        Text(day.label(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold)
+                                        if (day == today) Surface(shape = MaterialTheme.shapes.small,
+                                            color = MaterialTheme.colorScheme.primaryContainer) {
+                                            Text("Today", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
-                                    HorizontalDivider()
                                 }
-                                items(state.meals.filter { it.day == day }, key = { it.id }) { meal ->
+                                items(meals, key = { it.id }) { meal ->
                                     PlannedMealRow(meal, recipes[meal.recipeId], state, kitchen, { cook(meal) },
                                         { editing = meal.id }, open)
+                                }
+                                item(key = "add-$day") {
+                                    TextButton({ pick(PlanTarget(day, MealSlot.Dinner)) }, enabled = !state.busy,
+                                        modifier = Modifier.semantics { contentDescription = "Add meal for ${day.label()}" }) {
+                                        Icon(Icons.Default.Add, null)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (meals.isEmpty()) "Plan a meal" else "Add another meal")
+                                    }
+                                    HorizontalDivider()
                                 }
                             }
                         }
@@ -273,13 +290,20 @@ private fun PlanRecipePicker(day: LocalDate, slot: MealSlot, select: (MealSlot) 
     var query by rememberSaveable { mutableStateOf("") }
     val choices = remember(state.recipes, query) { state.recipes.plannerChoices(query) }
     PlanDialog("Plan ${day.label()}", "Cancel", dismiss) {
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Find a recipe") }, singleLine = true)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            MealSlot.entries.forEach { choice ->
-                FilterChip(slot == choice, { select(choice) }, { Text(choice.name) })
-            }
-        }
+        // Keep the results reachable when the keyboard or large text
+        // leaves less room than the search field and meal choices need.
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            item {
+                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
+                    label = { Text("Find a recipe") }, singleLine = true)
+            }
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MealSlot.entries.forEach { choice ->
+                        FilterChip(slot == choice, { select(choice) }, { Text(choice.name) })
+                    }
+                }
+            }
             if (choices.isEmpty()) item {
                 Text(if (state.recipes.isEmpty()) "Save a recipe in Recipes first." else "No recipes found.")
             }
@@ -292,7 +316,8 @@ private fun PlanRecipePicker(day: LocalDate, slot: MealSlot, select: (MealSlot) 
                             Text(recipe.title, style = MaterialTheme.typography.titleSmall)
                             recipe.servings?.let { Text("Serves $it", style = MaterialTheme.typography.bodySmall) }
                         }
-                        if (recipe.favorited) Text("★", color = MaterialTheme.colorScheme.primary)
+                        if (recipe.favorited) Text("★", Modifier.semantics { contentDescription = "Favorite" },
+                            color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -321,13 +346,18 @@ private fun PlannedMealRow(meal: PlannedMeal, recipe: Recipe?, state: KitchenSta
                 onLongClick = { menu = true }, onClick = { if (recipe != null) open(recipe) else edit() })
                 .padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (recipe != null) RecipeImage(recipe, Modifier.padding(end = 12.dp).size(56.dp), 200)
+                    if (recipe != null) RecipeImage(recipe, Modifier.padding(end = 12.dp).size(56.dp)
+                        .alpha(if (meal.cookedAt == null) 1f else .5f), 200)
                     Column(Modifier.weight(1f)) {
                         Text(listOfNotNull(meal.slot.name, meal.servings?.let { "Serves $it" },
                             if (meal.cookedAt != null) "Cooked" else null).joinToString(" · "),
                             color = MaterialTheme.colorScheme.primary)
-                        Text(recipe?.title ?: "Recipe unavailable", style = MaterialTheme.typography.titleLarge)
-                        if (readiness != null) Text(readiness, style = MaterialTheme.typography.labelMedium)
+                        Text(recipe?.title ?: "Recipe unavailable", style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            color = if (meal.cookedAt == null) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (readiness != null) Text("Pantry · $readiness", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 if (meal.note.isNotEmpty()) Text(meal.note)

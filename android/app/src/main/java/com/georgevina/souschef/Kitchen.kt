@@ -356,9 +356,14 @@ class Kitchen internal constructor(
     internal fun week(start: LocalDate, state: KitchenState) =
         MealPlanner.shortages(start, state.meals, state.recipes, state.items, store.planner)
 
-    fun shopWeek(start: LocalDate, done: (Int) -> Unit = {}) {
-        var count = 0
-        change({ done(count) }) { count = addWeek(start, requireNotNull(mutable.value.placement)) }
+    internal fun shopWeek(start: LocalDate, selected: String, done: (WeekShopResult) -> Unit) {
+        val snapshot = mutable.value
+        if (snapshot.selected != selected) return
+        val rules = snapshot.placement ?: return
+        var result: WeekShopResult? = null
+        change({ result?.let(done) }) {
+            if (scopeId == selected) result = addWeek(start, rules)
+        }
     }
 
     fun reload() = change {}

@@ -1,0 +1,47 @@
+package com.georgevina.souschef
+
+import android.app.Application
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import java.io.File
+
+// Keep onboarding, saved sessions and device surfaces out of the real kitchen.
+internal class FixtureApplication(base: Application, val source: HouseholdKey) : Application(), AutoCloseable {
+    private val prefix = "screen-test-${newId()}"
+    private val root = File(base.cacheDir, prefix)
+    private val names = mutableSetOf<String>()
+
+    init {
+        check(!base.getDatabasePath(source.database).exists())
+        check(root.mkdir())
+        attachBaseContext(base)
+    }
+
+    override fun getApplicationContext(): Context = this
+    override fun getNoBackupFilesDir() = root
+    override fun getDatabasePath(name: String) =
+        if (name == source.database) super.getDatabasePath(name) else File(root, name)
+    override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+        val isolated = "$prefix-$name"
+        names.add(isolated)
+        return super.getSharedPreferences(isolated, mode)
+    }
+
+    fun open(models: ViewModelStore): Kitchen {
+        val app = this
+        val factory = viewModelFactory {
+            initializer { Kitchen(app, CompanionServer(app), KitchenEffects({}, {}, {}, {}), source) }
+        }
+        return ViewModelProvider(models, factory)[Kitchen::class.java]
+    }
+
+    override fun close() {
+        baseContext.deleteDatabase(source.database)
+        names.forEach { baseContext.deleteSharedPreferences(it) }
+        root.deleteRecursively()
+    }
+}
