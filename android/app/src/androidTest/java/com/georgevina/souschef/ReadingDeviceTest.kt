@@ -57,7 +57,19 @@ class ReadingDeviceTest {
 
     private fun tap(text: String) = node(text).assertIsEnabled().performClick()
 
+    private lateinit var clearInput: () -> Unit
+
     private fun openScanner() {
+        // Finish text entry before scrolling. Compose can be idle while
+        // the system keyboard is still changing the editor's viewport.
+        ui.runOnIdle { clearInput() }
+        val decor = ui.activity.window.decorView
+        ui.waitUntil(5_000) {
+            ui.runOnUiThread {
+                androidx.core.view.ViewCompat.getRootWindowInsets(decor)
+                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) != true
+            }
+        }
         val scan = node("Scan label")
         scan.performScrollTo()
         ui.waitForIdle()
@@ -91,6 +103,11 @@ class ReadingDeviceTest {
     private fun render(context: Context, content: @Composable () -> Unit) {
         ui.setContent {
             CompositionLocalProvider(LocalContext provides context, LocalDeviceModel provides model) {
+                val focus = androidx.compose.ui.platform.LocalFocusManager.current
+                val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+                androidx.compose.runtime.SideEffect {
+                    clearInput = { focus.clearFocus(force = true); keyboard?.hide() }
+                }
                 MaterialTheme { content() }
             }
         }
