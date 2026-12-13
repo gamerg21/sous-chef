@@ -12,14 +12,14 @@ requires a provisioned site and live verification.
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with pending changes, kitchen switching and recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Live model verification, large text in secondary screens, physical TalkBack and visual review |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, live label inference and physical folding display review |
 | Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, searchable ingredient links, draft recovery after conflicting edits, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares with offline lookup of saved pages, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook camera capture, live provider and on-device output, physical folding display review |
-| Cook | Today’s planned meal with scaled cooking and a refreshed review after household edits, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, Stop and Open alerts, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, real shared household changes during cooking |
+| Cook | Today’s planned meal with scaled cooking and a refreshed review after household edits, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, Stop and Open alerts, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold, audible alerts and exact alarm timing, real shared household changes during cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, accent-insensitive recipe search, drag to add and move, serving steppers, notes, snacks, review of concurrent changes, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries with separate addition and top-up counts, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts and review of competing offline purchases | Live iOS and Android checkouts, live model and physical folding layout checks |
 | Community | Branded recipe links, guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email and Apple sign-in, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Site association for direct taps, TalkBack review, Apple Services ID setup and real Chrome return, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with a header shortcut, pull-down review, per-kitchen confirmation times, isolated offline caches and batched uploads, field merges and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
 | Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | HTTP home servers and live HTTPS device verification |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
-| Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders with recipe and pantry actions, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera and reminder delivery checks, launcher placement, lock screen delivery, silent mode behavior and background household refresh |
+| Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders with recipe and pantry actions, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera and exact alarm checks, launcher placement, lock screen delivery, silent mode behavior and background household refresh |
 
 ## Evidence and boundaries
 
@@ -716,7 +716,13 @@ requires a provisioned site and live verification.
   The app drops stale notices when the text changes or the kitchen switches.
   [Scheduler tests](../android/app/src/test/java/com/georgevina/souschef/ExpiryTest.kt)
   cover clock changes, simulated alarm loss, permission-independent opt-out,
-  kitchen changes and leaving an older database intact. The
+  kitchen changes and recovery after a failed read. Even before the
+  first launch after an update, reminders can read the original pantry
+  schema without migrating it. Invalid dates and quantities are skipped.
+  When a scheduled kitchen is temporarily unavailable, Android clears stale
+  names and retries after 15 minutes, then one, four and six hours. An
+  earlier reminder time takes precedence. Switching kitchens prevents a
+  retry from posting the previous kitchen’s food. The
   [activity test](../android/app/src/testDebug/java/com/georgevina/souschef/KitchenFlowTest.kt)
   checks both taps through MainActivity and the pantry filter after rotation.
   On a [Pixel](../android/app/src/androidTest/java/com/georgevina/souschef/ExpiryDeviceTest.kt)
@@ -724,8 +730,17 @@ requires a provisioned site and live verification.
   an isolated kitchen. An unsaved draft delayed navigation. A previous
   kitchen’s request could not replace it. Cook showed Rice pudding and
   excluded Plain rice. Pantry showed the milk and excluded later-dated rice.
-  App notifications were off. System tray delivery, actual restart and
-  lock-screen presentation remain unverified.
+  App notifications were off for that test.
+- A [separate offline Pixel build](../android/README.md#isolated-reminder-check)
+  exercised real delivery with a silent channel. We changed milk to yogurt
+  after scheduling, stopped the background process and confirmed it was gone.
+  Android started a new process and posted “Yogurt expires today.” The next
+  alarm was scheduled for the following morning. Invoking the posted intents
+  opened Cook with only Vanilla yogurt, then Pantry with only the expiring
+  yogurt. A kitchen switch cleared both the notification and alarm and left
+  the original rows intact. Notification access was granted only to the
+  disposable package, which was removed. Shade taps, lock-screen appearance,
+  sound and device reboot remain unverified.
 - Finished timers use a separate alert channel. **Stop** cancels one alert
   and **Open** returns to the matching session. Each action is scoped to
   the kitchen, recipe, timer and deadline. Legacy open links match the
@@ -743,7 +758,23 @@ requires a provisioned site and live verification.
   count, a completed timer and the next deadline. No alert was posted.
   [Automated tests](../android/app/src/test/java/com/georgevina/souschef/TimerTest.kt)
   also cover simultaneous deadlines, stale Stop actions and a late wake.
-- Pixel testing used a disposable recipe. A 12-second timer finished while
+  The receiver reads the recipe and timers in one read-only query, including
+  on the first database version with timers. If a scheduled kitchen becomes
+  unreadable, the receiver clears stale names and retries due timers for up
+  to ten minutes. Earlier deadlines take priority over a retry. The app only
+  posts timers read from the current kitchen.
+- In a [separate offline Pixel check](../android/README.md#isolated-reminder-check),
+  the phone showed a countdown notification for two 25-second timers with
+  the same deadline. We stopped the background process. With no exact alarm
+  access, the system started a new process and both silent finish alerts
+  were present about 22 seconds after the deadline. Android added a group
+  summary. Invoking **Stop** on Rice cleared only its alert. **Open** on
+  Beans resumed Lemon rice at the correct step with both timers marked
+  **Done**. The check invoked the actions from Android’s posted notifications.
+  It did not exercise shade taps, exact alarm permission, a reboot or sound.
+  We removed the temporary test package. The debug app’s notifications
+  remained off.
+- Earlier Pixel testing used a disposable recipe. A 12-second timer finished while
   another counted down across tabs and an in-place APK update. The resume
   bar reopened the right step. Canceling one timer left the other running
   through the pantry confirmation. Finish stopped the session. The Pixel

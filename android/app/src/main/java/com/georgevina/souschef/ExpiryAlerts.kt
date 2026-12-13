@@ -3,6 +3,7 @@ package com.georgevina.souschef
 import android.app.*
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.database.sqlite.SQLiteDatabase
 import androidx.core.content.edit
 import java.time.*
@@ -54,11 +55,31 @@ internal fun nextExpiry(stock: List<Food>, window: Int, time: LocalTime, now: Zo
         .minOrNull()?.let { maxOf(first, it.minusDays(window.toLong())).fireAt(time, now.zone) }
 }
 
+// These columns have existed since the first Android kitchen. A package
+// update can wake the receiver before the app has upgraded the database.
+// Read only the stock needed here. Ignore a malformed lot without hiding
+// valid items or rewriting a single row.
+private fun SQLiteDatabase.reminderStock(): List<Food> = rawQuery(
+    "SELECT id,name,quantity,expires FROM food WHERE shopping=0 AND expires IS NOT NULL ORDER BY id", null
+).use { cursor ->
+    buildList {
+        while (cursor.moveToNext()) {
+            val quantity = cursor.getString(2)?.toBigDecimalOrNull() ?: continue
+            if (quantity.signum() <= 0) continue
+            val expires = try { LocalDate.parse(cursor.getString(3)) }
+                catch (_: java.time.format.DateTimeParseException) { continue }
+            add(Food(id = cursor.getString(0), name = cursor.getString(1), quantity = quantity, expires = expires))
+        }
+    }
+}
+
 internal object ExpiryAlerts {
     const val TICK = "com.georgevina.souschef.EXPIRY"
     const val OPEN = "com.georgevina.souschef.USE_SOON"
     const val CHANNEL = "pantry-expiry"
     private const val ID = 301
+    private const val RETRY_AT = "expiryRetryAt"
+    private const val RETRY_MINUTES = "expiryRetryMinutes"
 
     fun available(context: Context) = context.alertAccess().canRemind
 
@@ -104,6 +125,29 @@ internal object ExpiryAlerts {
         refreshSelected(context, deliver, now)
     }
 
+    // A delivered one-shot alarm has already been consumed. On a failed
+    // read, retry without advancing the stored kitchen/day/minute. App
+    // resumes must not keep pushing out a pending retry. Back off persistent
+    // failures and never move a near-term reminder past its chosen minute.
+    private fun retryRead(prefs: SharedPreferences, alarm: AlarmManager, tick: PendingIntent,
+                          now: ZonedDateTime, time: LocalTime) {
+        val current = now.toInstant().toEpochMilli()
+        val previous = prefs.getLong(RETRY_AT, 0L)
+        val waiting = previous > current && previous <= current + Duration.ofHours(6).toMillis()
+        val minutes = prefs.getInt(RETRY_MINUTES, 15).coerceIn(15, 360)
+        val retry = if (waiting) previous else now.plusMinutes(minutes.toLong()).toInstant().toEpochMilli()
+        val today = now.toLocalDate()
+        val target = today.fireAt(time, now.zone).takeIf { it > now } ?: today.plusDays(1).fireAt(time, now.zone)
+        val at = minOf(retry, target.toInstant().toEpochMilli())
+        alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, tick)
+        prefs.edit {
+            putLong(RETRY_AT, at)
+            if (!waiting && at == retry) putInt(RETRY_MINUTES, (minutes * 4).coerceAtMost(360))
+            // A retry cannot stand in for a legacy delivery with no scope.
+            if (!prefs.contains("scheduled")) putString("scheduled", "")
+        }
+    }
+
     private fun refreshSelected(context: Context, deliver: Boolean, now: ZonedDateTime) {
         val prefs = context.getSharedPreferences("pantry", Context.MODE_PRIVATE)
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -113,26 +157,35 @@ internal object ExpiryAlerts {
         if (!prefs.getBoolean("remind", false) || !available(context)) {
             alarm.cancel(tick)
             manager.cancel(ID)
-            if (prefs.contains("scheduled")) prefs.edit { putString("scheduled", "") }
+            if (prefs.contains("scheduled") || prefs.contains(RETRY_AT)) prefs.edit {
+                putString("scheduled", "")
+                remove(RETRY_AT)
+                remove(RETRY_MINUTES)
+            }
             return
         }
-        // As for widgets, a broadcast must never create, migrate or repair
-        // a kitchen. On a failed read clear stale names and leave any
-        // existing alarm in place for another chance to read the database.
+        val minute = prefs.getInt("minute", 540)
+        val time = LocalTime.ofSecondOfDay(minute * 60L)
+        // A broadcast may not create, migrate or repair a kitchen.
         val key: KitchenSource?
         val stock: List<Food>
         try {
             key = KitchenSelection(context).current()
             val path = context.getDatabasePath(key?.database ?: "kitchen.db")
-            stock = if (!path.isFile) emptyList() else
-                SQLiteDatabase.openDatabase(path.path, null, SQLiteDatabase.OPEN_READONLY) { }.use { it.foodRows() }
+            stock = if (!path.isFile) {
+                // A new kitchen may not have a file yet. Only retry a
+                // missing file if this very kitchen had an armed reminder.
+                check(prefs.getString("scheduled", null)?.startsWith(path.name + "/") != true)
+                emptyList()
+            } else SQLiteDatabase.openDatabase(path.path, null, SQLiteDatabase.OPEN_READONLY) { }.use {
+                it.reminderStock()
+            }
         } catch (_: Exception) {
             manager.cancel(ID)
+            retryRead(prefs, alarm, tick, now, time)
             return
         }
         val file = key?.database ?: "kitchen.db"
-        val minute = prefs.getInt("minute", 540)
-        val time = LocalTime.ofSecondOfDay(minute * 60L)
         val window = prefs.getInt("days", 3)
         val day = now.toLocalDate()
         val notice = expiryNotice(stock, day, window)
@@ -163,6 +216,10 @@ internal object ExpiryAlerts {
         val next = nextExpiry(stock, window, time, now, sent)
         if (next == null) alarm.cancel(tick)
         else alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.toInstant().toEpochMilli(), tick)
-        prefs.edit { putString("scheduled", next?.let { slot(it.toLocalDate()) }.orEmpty()) }
+        prefs.edit {
+            putString("scheduled", next?.let { slot(it.toLocalDate()) }.orEmpty())
+            remove(RETRY_AT)
+            remove(RETRY_MINUTES)
+        }
     }
 }

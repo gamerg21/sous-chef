@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
 import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.net.Uri
@@ -50,6 +51,8 @@ internal object TimerAlerts {
 
     private const val WINDOW = 600_000L
     private const val REPEAT = "repeat-sound"
+    private const val ARMED = "armed"
+    private const val KITCHEN = "kitchen"
 
     private fun preferences(context: Context) =
         context.getSharedPreferences("cook-notices", Context.MODE_PRIVATE)
@@ -125,10 +128,32 @@ internal object TimerAlerts {
             }
     }
 
-    // Notifications are a projection of committed data. A delayed broadcast
-    // contains no recipe or household data and always checks the active kitchen.
+    private data class Schedule(val scope: String, val recipe: String, val title: String, val timers: List<CookTimer>) {
+        fun target(timer: CookTimer) = TimerTarget.forTimer(scope, recipe, timer)
+    }
+
+    // A broadcast may arrive before the first app launch after an update.
+    // Read both rows in one snapshot, without migrating, creating or
+    // repairing the kitchen. Schema 6 was the first to have timers.
+    private fun SQLiteDatabase.schedule(scope: String, now: Long): Schedule? {
+        if (version < 6) return null
+        return rawQuery("""SELECT c.recipeId, c.timers, r.data FROM cook c
+            JOIN recipes r ON r.id = c.recipeId""", null).use { row ->
+            if (!row.moveToFirst()) return@use null
+            val timers = CookTimer.decode(row.getString(1))
+            if (timers.isEmpty()) return@use null
+            Schedule(scope, row.getString(0), org.json.JSONObject(row.getString(2)).getString("title"), timers.ordered(now))
+        }
+    }
+
+    // Synchronize with the selection write so a late receiver cannot
+    // publish another household's cooking session after a switch.
+    fun refresh(context: Context, now: Long = System.currentTimeMillis()) = synchronized(KitchenWidgets) {
+        refreshSelected(context, now)
+    }
+
     @Synchronized
-    fun refresh(context: Context, now: Long = System.currentTimeMillis()) {
+    private fun refreshSelected(context: Context, now: Long) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val access = context.alertAccess()
         val elapsed = android.os.SystemClock.elapsedRealtime()
@@ -144,47 +169,61 @@ internal object TimerAlerts {
             val deadline = it.substringBefore('|').toLongOrNull()
             deadline != null && deadline >= now - WINDOW
         }
-        var title = ""
-        var scope = ""
-        var recipe = ""
-        val timers = try {
-            val key = KitchenSelection(context).current()
-            val file = context.getDatabasePath(key?.database ?: "kitchen.db")
-            if (!file.exists() || (!access.canFinish && !access.canCountDown)) emptyList() else KitchenStore(context, key).use { db ->
-                val session = db.cookSession(now) ?: return@use emptyList()
-                if (session.timers.isEmpty()) return@use emptyList()
-                scope = db.scopeId
-                recipe = session.recipeId
-                title = db.readableDatabase.rawQuery("SELECT data FROM recipes WHERE id=?",
-                    arrayOf(session.recipeId)).use { cursor ->
-                    if (!cursor.moveToFirst()) null else RecipeCodec.decode(cursor.getString(0)).title
-                } ?: return@use emptyList()
-                session.timers.ordered(now)
+        val armed = prefs.getStringSet(ARMED, emptySet()).orEmpty()
+        val previous = prefs.getString(KITCHEN, null)
+        var scope: String? = null
+        var failed = false
+        val schedule = try {
+            if (!access.canFinish && !access.canCountDown) null else {
+                val key = KitchenSelection(context).current()
+                val current = key?.database ?: "local"
+                scope = current
+                val file = context.getDatabasePath(key?.database ?: "kitchen.db")
+                if (file.isFile) {
+                    SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY) { }.use { it.schedule(current, now) }
+                } else {
+                    failed = scope == previous && armed.isNotEmpty()
+                    null
+                }
             }
         } catch (_: Exception) {
-            emptyList()
+            failed = true
+            null
         }
-        val done = timers.filter { it.ends <= now }
-        fun target(timer: CookTimer) = TimerTarget.forTimer(scope, recipe, timer)
-        val finished = done.associateWith { target(it) }
+        // Never reuse the names from an unreadable kitchen. Retry consumed
+        // deadlines only during the existing late delivery window, without
+        // losing the next timer or posting anything from preferences.
+        val retry = if (failed && (scope == null || scope == previous)) {
+            armed.mapNotNull { it.toLongOrNull() }.mapNotNull { deadline ->
+                when {
+                    deadline > now -> deadline
+                    deadline + WINDOW > now -> minOf(now + 30_000L, deadline + WINDOW)
+                    else -> null
+                }
+            }.minOrNull()
+        } else null
+        val timers = schedule?.timers.orEmpty()
+        val finished = schedule?.let { timers.filter { timer -> timer.ends <= now }.associateWith(it::target) }.orEmpty()
         val ids = if (access.canFinish) finished.values.mapTo(mutableSetOf()) { it.address.toString() }
             else emptySet()
         for (id in delivered - ids) manager.cancel(id, ALERT_ID)
         val next = timers.firstOrNull { it.ends > now }
         if (next == null || !access.canCountDown) manager.cancel(COUNTDOWN_ID)
-        if (next == null) {
+        val wake = next?.ends ?: retry
+        if (wake == null) {
             alarm.cancel(tick)
         } else {
             // One pending alarm for the nearest deadline. The receiver drains
             // all due timers before scheduling the next one.
             try {
-                if (access.exact) alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.ends, tick)
-                else alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.ends, tick)
+                if (access.exact) alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wake, tick)
+                else alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wake, tick)
             } catch (_: SecurityException) {
-                alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.ends, tick)
+                alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wake, tick)
             }
         }
-        if (timers.isNotEmpty()) {
+        if (schedule != null) {
+            val title = schedule.title
             if (access.countdown == ChannelState.Default) {
                 manager.createNotificationChannel(NotificationChannel(RUNNING, "Cooking countdowns",
                     NotificationManager.IMPORTANCE_LOW))
@@ -198,7 +237,7 @@ internal object TimerAlerts {
                 })
             }
             if (next != null && access.canCountDown) {
-                val notification = countdownNotice(context, title, timers, target(next), now, elapsed)
+                val notification = countdownNotice(context, title, timers, schedule.target(next), now, elapsed)
                 manager.notify(COUNTDOWN_ID, notification)
             }
             for ((timer, target) in finished) {
@@ -212,7 +251,11 @@ internal object TimerAlerts {
                 manager.notify(tag, ALERT_ID, finishedNotice(context, timer, title, target, now))
             }
         }
-        if (ids != delivered || seen != recent) prefs.edit {
+        val deadlines = if (retry != null) armed else timers.filter { it.ends > now }.mapTo(mutableSetOf()) { it.ends.toString() }
+        val kitchen = if (retry != null) previous else schedule?.scope?.takeIf { deadlines.isNotEmpty() }
+        if (ids != delivered || seen != recent || deadlines != armed || kitchen != previous) prefs.edit {
+            putStringSet(ARMED, deadlines)
+            putString(KITCHEN, kitchen)
             putStringSet("delivered", ids)
             putStringSet("recent", seen)
         }

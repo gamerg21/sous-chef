@@ -53,6 +53,18 @@ android {
             buildConfigField("boolean", "CLOUD_TAB", "true")
         }
     }
+    // Opt in only on a test device. No seed activity in either installed
+    // app, and no need to change notification access on a user's kitchen.
+    if (providers.gradleProperty("reminderCheck").orNull == "true") {
+        buildTypes.create("reminderCheck") {
+            initWith(buildTypes.getByName("debug"))
+            applicationIdSuffix = ".remindercheck"
+            matchingFallbacks += "debug"
+            buildConfigField("boolean", "CLOUD_TAB", "false")
+            manifestPlaceholders["cloudTabEnabled"] = "false"
+        }
+        sourceSets.getByName("reminderCheck").java.srcDir("src/release/java")
+    }
     sourceSets.getByName("main").assets.srcDir(foodAssets)
     sourceSets.getByName("debug").assets.srcDir(probeAssets)
     sourceSets.getByName("debug").res.srcDir(layout.buildDirectory.dir("generated/debugActions"))

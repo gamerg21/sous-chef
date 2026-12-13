@@ -183,6 +183,86 @@ class TimerTest {
         }
     }
 
+    @Test fun receiverReadsTheOriginalTimerSchemaWithoutRunningMigrations() {
+        val manager = allow()
+        app.openOrCreateDatabase("kitchen.db", 0, null).use { db ->
+            db.createRecipeTable()
+            db.createCookTable()
+            db.execSQL("ALTER TABLE cook ADD COLUMN mealId TEXT")
+            db.addCookTimers()
+            db.execSQL("INSERT INTO recipes VALUES(?,?,?)", arrayOf<Any>(recipe.id, now, RecipeCodec.encode(recipe)))
+            db.execSQL("INSERT INTO cook VALUES(1,?,1,1,'[]',0,0,?,NULL,?,NULL)",
+                arrayOf<Any>(recipe.id, now, CookTimer.encode(listOf(timer))))
+            db.version = 6
+        }
+        TimerAlerts.refresh(app, now)
+        assertEquals(TimerAlerts.RUNNING, manager.activeNotifications.single().notification.channelId)
+        TimerAlerts.refresh(app, timer.ends)
+        assertEquals(tag(timer), manager.activeNotifications.single().tag)
+        app.openOrCreateDatabase("kitchen.db", 0, null).use { db ->
+            assertEquals(6, db.version)
+            db.rawQuery("SELECT timers FROM cook", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(listOf(timer), CookTimer.decode(it.getString(0)))
+            }
+        }
+    }
+
+    @Test fun failedTimerReadKeepsBothDeadlinesAndCannotReplayOrLeakOldNames() {
+        val manager = allow()
+        val alarm = app.getSystemService(AlarmManager::class.java)!!
+        val later = CookTimer("Tea", 135, now)
+        KitchenStore(app).use { db ->
+            db.saveRecipe(recipe)
+            db.updateSession(CookSession(recipe.id, 1.0, showing = false).add(timer).add(later))
+        }
+        TimerAlerts.refresh(app, now)
+        val file = app.getDatabasePath("kitchen.db")
+        val held = java.io.File(file.parentFile, "temporarily-offline")
+        assertTrue(file.renameTo(held))
+        alarm.cancelAll()
+        TimerAlerts.refresh(app, timer.ends)
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertFalse(file.exists())
+        assertEquals(later.ends, shadowOf(alarm).scheduledAlarms.single().triggerAtMs)
+        TimerAlerts.refresh(app, later.ends)
+        assertEquals(later.ends + 30_000L, shadowOf(alarm).scheduledAlarms.single().triggerAtMs)
+        assertTrue(held.renameTo(file))
+        KitchenStore(app).use { it.saveRecipe(recipe.copy(title = "Updated soup")) }
+        TimerAlerts.refresh(app, later.ends + 30_000L)
+        assertEquals(setOf(tag(timer), tag(later)), manager.activeNotifications.map { it.tag }.toSet())
+        assertTrue(manager.activeNotifications.all { it.notification.extras.getString(Notification.EXTRA_TEXT) == "Updated soup" })
+        assertTrue(shadowOf(alarm).scheduledAlarms.isEmpty())
+        manager.cancelAll()
+        TimerAlerts.refresh(app, later.ends + 31_000L)
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test fun timerRetriesStopAtTheLateWindowOrOnKitchenSwitch() {
+        val manager = allow()
+        val alarm = shadowOf(app.getSystemService(AlarmManager::class.java)!!)
+        KitchenStore(app).use { db ->
+            db.saveRecipe(recipe)
+            db.updateSession(CookSession(recipe.id, 1.0, showing = false).add(timer))
+        }
+        val file = java.io.File(app.noBackupFilesDir, "selected-kitchen")
+        TimerAlerts.refresh(app, now)
+        file.writeText("{broken")
+        TimerAlerts.refresh(app, timer.ends + 599_000L)
+        assertEquals(timer.ends + 600_000L, alarm.scheduledAlarms.single().triggerAtMs)
+        TimerAlerts.refresh(app, timer.ends + 600_000L)
+        assertTrue(alarm.scheduledAlarms.isEmpty())
+        KitchenSelection(app).select(null)
+        TimerAlerts.refresh(app, now)
+        file.writeText("{broken")
+        TimerAlerts.refresh(app, timer.ends)
+        assertEquals(1, alarm.scheduledAlarms.size)
+        KitchenSelection(app).select(HouseholdKey("guest", "owner", TEST_ZONE, true, "development"))
+        TimerAlerts.refresh(app, timer.ends + 30_000L)
+        assertTrue(alarm.scheduledAlarms.isEmpty())
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
     @Test fun systemCountdownReschedulesAndAlertsOnlyOncePerDeadlineAndOnlyInSelectedKitchen() {
         val manager = app.getSystemService(NotificationManager::class.java)!!
         val alarm = shadowOf(app.getSystemService(AlarmManager::class.java)!!)

@@ -1,0 +1,164 @@
+package com.georgevina.souschef
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Bundle
+import java.io.File
+import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
+
+// Only compiled into the disposable, offline reminderCheck package. A
+// foreground adb launch can exercise the posted intents without pulling
+// down the notification shade or reading another app's notifications.
+class ReminderCheck : Activity() {
+    private val manager get() = requireNotNull(getSystemService(NotificationManager::class.java))
+    private val pantry by lazy { getSharedPreferences("pantry", MODE_PRIVATE) }
+    private val report get() = File(filesDir, "reminder-result")
+    private var handled = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        check(BuildConfig.DEBUG && packageName == "com.georgevina.souschef.remindercheck")
+        report.writeText("starting")
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus || handled) return
+        handled = true
+        val step = intent.getStringExtra("step")
+        window.decorView.post {
+            try {
+                when (step) {
+                    "arm" -> arm()
+                    "timers" -> timers()
+                    "stopTimer", "openTimer" -> timerAction(step)
+                    "cook", "pantry" -> open(step)
+                    "switch" -> switch()
+                    else -> error("Unknown check")
+                }
+            } catch (failure: Exception) {
+                report.writeText("failed $step ${failure.javaClass.simpleName} at ${failure.stackTrace.firstOrNull()?.lineNumber}")
+            } finally {
+                finish()
+            }
+        }
+    }
+
+    private fun silentChannel(id: String) {
+        val channel = NotificationChannel(id, "Silent check $id", NotificationManager.IMPORTANCE_LOW)
+        channel.setSound(null, null)
+        channel.enableVibration(false)
+        manager.createNotificationChannel(channel)
+        val stored = requireNotNull(manager.getNotificationChannel(id))
+        check(stored.sound == null && !stored.shouldVibrate())
+    }
+
+    private fun timers() {
+        check(alertAccess().notifications && KitchenSelection(this).current() == null)
+        silentChannel(TimerAlerts.RUNNING)
+        silentChannel(TimerAlerts.DONE)
+        val kitchen = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        FirstLaunch(this).complete()
+        intelligenceSettings().edit().putBoolean("enabled", false).apply()
+        val recipe = Recipe(title = "Lemon rice", steps = listOf(RecipeStep("Stir in the lemon.")))
+        val now = System.currentTimeMillis()
+        val rice = CookTimer("Rice", 25, now, 0)
+        val beans = CookTimer("Beans", 25, now, 0)
+        KitchenStore(this, kitchen).use { db ->
+            db.saveRecipe(recipe)
+            db.updateSession(CookSession(recipe.id, 1.0, page = 1, showing = false).add(rice).add(beans))
+        }
+        KitchenSelection(this).select(kitchen)
+        TimerAlerts.refresh(this)
+        val countdown = manager.activeNotifications.single().notification
+        check(countdown.channelId == TimerAlerts.RUNNING && countdown.timeoutAfter > 0)
+        report.writeText("timers ${rice.ends / 1000}")
+    }
+
+    private fun timerAction(step: String) {
+        val stopping = step == "stopTimer"
+        // Android can add a synthetic group summary for simultaneous alerts.
+        val alerts = manager.activeNotifications.map { it.notification }
+            .filter { it.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
+        val expected = if (stopping) setOf("Rice done", "Beans done") else setOf("Beans done")
+        check(alerts.size == expected.size)
+        check(alerts.map { it.extras.getString(Notification.EXTRA_TITLE) }.toSet() == expected)
+        for (alert in alerts) {
+            check(alert.channelId == TimerAlerts.DONE && alert.visibility == Notification.VISIBILITY_PRIVATE)
+            check(alert.extras.getString(Notification.EXTRA_TEXT) == "Lemon rice")
+            check(alert.flags and Notification.FLAG_INSISTENT == 0)
+            check(alert.actions.map { it.title.toString() } == listOf("Stop", "Open"))
+        }
+        KitchenStore(this, requireNotNull(KitchenSelection(this).current())).use { db ->
+            val session = requireNotNull(db.cookSession())
+            check(!session.showing && session.timers.size == 2 && session.timers.all { it.remaining(System.currentTimeMillis()) == 0 })
+        }
+        val target = if (stopping) "Rice done" else "Beans done"
+        val alert = alerts.single { it.extras.getString(Notification.EXTRA_TITLE) == target }
+        val action = if (stopping) alert.actions.first() else alert.actions.last()
+        action.actionIntent.send()
+        report.writeText("sent $step")
+    }
+
+    private fun arm() {
+        check(alertAccess().notifications)
+        check(!pantry.contains("scheduled") && KitchenSelection(this).current() == null)
+        silentChannel(ExpiryAlerts.CHANNEL)
+        val kitchen = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val now = ZonedDateTime.now()
+        val due = now.plusSeconds(85).truncatedTo(ChronoUnit.MINUTES)
+        val day = due.toLocalDate()
+        val original = Food(name = "Milk", quantity = 500.toBigDecimal(), unit = "g", expires = day)
+        FirstLaunch(this).complete()
+        intelligenceSettings().edit().putBoolean("enabled", false).apply()
+        KitchenStore(this, kitchen).use { db ->
+            db.save(original)
+            db.save(Food(name = "Rice", quantity = 500.toBigDecimal(), unit = "g", expires = day.plusDays(12)))
+            db.saveRecipe(Recipe(title = "Vanilla yogurt", ingredients = listOf(Ingredient("Yogurt", 100.0, "g"))))
+            db.saveRecipe(Recipe(title = "Plain rice", ingredients = listOf(Ingredient("Rice", 100.0, "g"))))
+        }
+        KitchenSelection(this).select(kitchen)
+        val minute = due.hour * 60 + due.minute
+        check(pantry.edit().putBoolean("remind", true).putInt("minute", minute).commit())
+        ExpiryAlerts.refresh(this, false, now)
+        check(pantry.getString("scheduled", null) == "${kitchen.database}/$day/$minute")
+        // Change the committed lot without touching the alarm. Only a fresh
+        // read by the receiver can produce the expected notification.
+        KitchenStore(this, kitchen).use { it.save(original.copy(name = "Yogurt")) }
+        check(manager.activeNotifications.isEmpty())
+        report.writeText("armed ${due.toEpochSecond()}")
+    }
+
+    private fun open(step: String) {
+        val alert = manager.activeNotifications.single().notification
+        check(alert.channelId == ExpiryAlerts.CHANNEL && alert.visibility == Notification.VISIBILITY_PRIVATE)
+        check(alert.category == Notification.CATEGORY_REMINDER && alert.timeoutAfter > 0)
+        check(alert.extras.getString(Notification.EXTRA_TEXT) == "Yogurt expires today.")
+        check(alert.actions.single().title.toString() == "Show in Pantry")
+        val channel = requireNotNull(manager.getNotificationChannel(alert.channelId))
+        check(channel.sound == null && !channel.shouldVibrate())
+        val source = requireNotNull(KitchenSelection(this).current())
+        val day = java.time.LocalDate.now()
+        check(pantry.getString("sent", null) == day.toString())
+        check(pantry.getString("scheduled", null) == "${source.database}/${day.plusDays(1)}/${pantry.getInt("minute", -1)}")
+        val pending = if (step == "cook") alert.contentIntent else alert.actions.single().actionIntent
+        requireNotNull(pending).send()
+        report.writeText("opened $step")
+    }
+
+    private fun switch() {
+        val source = requireNotNull(KitchenSelection(this).current())
+        check(manager.activeNotifications.size == 1)
+        KitchenSelection(this).select(null)
+        ExpiryAlerts.sync(this)
+        check(manager.activeNotifications.isEmpty() && pantry.getString("scheduled", null) == "")
+        KitchenStore(this, source).use { db ->
+            check(db.items().single { it.name == "Yogurt" }.amount == "500 g")
+            check(db.recipes().size == 2)
+        }
+        report.writeText("cleared")
+    }
+}

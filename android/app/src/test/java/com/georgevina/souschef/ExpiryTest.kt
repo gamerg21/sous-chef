@@ -171,6 +171,102 @@ class ExpiryTest {
         }
     }
 
+    @Test fun originalSchemaCanRemindBeforeTheFirstLaunchWithoutUpgradingOrEditingIt() {
+        val manager = enable()
+        val now = today.atTime(nine).atZone(zone)
+        app.openOrCreateDatabase("kitchen.db", 0, null).use { db ->
+            db.execSQL("""CREATE TABLE food (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, quantity TEXT NOT NULL,
+                unit TEXT NOT NULL, place TEXT NOT NULL, expires TEXT, shopping INTEGER NOT NULL, checked INTEGER NOT NULL)""")
+            for ((id, value) in listOf("0.25", "0", "invalid", "1", "2").withIndex()) {
+                db.execSQL("INSERT INTO food VALUES (?,?,?,'L','Fridge',?,?,0)",
+                    arrayOf<Any>(id.toString(), if (id == 0) "Milk" else "Ignore", value,
+                        if (id == 3) "bad-date" else today.toString(), if (id == 4) 1 else 0))
+            }
+            db.version = 1
+        }
+        ExpiryAlerts.refresh(app, false, now.minusMinutes(6))
+        ExpiryAlerts.refresh(app, true, now)
+        assertEquals("Milk expires today.", manager.activeNotifications.single().notification.extras.getString(Notification.EXTRA_TEXT))
+        app.openOrCreateDatabase("kitchen.db", 0, null).use { db ->
+            assertEquals(1, db.version)
+            db.rawQuery("SELECT COUNT(*) FROM food", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(5, it.getInt(0))
+            }
+        }
+    }
+
+    @Test fun consumedAlarmRetriesTheSameSlotBacksOffAndDeliversFreshStockOnlyOnce() {
+        val manager = enable()
+        val alarm = app.getSystemService(AlarmManager::class.java)!!
+        val now = today.atTime(nine).atZone(zone)
+        val prefs = app.getSharedPreferences("pantry", android.content.Context.MODE_PRIVATE)
+        val source = HouseholdKey("guest", "owner", TEST_ZONE, true, "development")
+        KitchenStore(app, source).use { it.save(milk) }
+        KitchenSelection(app).select(source)
+        ExpiryAlerts.refresh(app, false, now.minusHours(1))
+        val slot = prefs.getString("scheduled", null)
+        val file = app.getDatabasePath(source.database)
+        val held = java.io.File(file.parentFile, "temporarily-offline")
+        assertTrue(file.renameTo(held))
+        fun retry(at: ZonedDateTime, expected: ZonedDateTime, deliver: Boolean = true) {
+            if (deliver) alarm.cancelAll()
+            ExpiryAlerts.refresh(app, deliver, at)
+            val next = shadowOf(alarm).scheduledAlarms.single()
+            assertTrue(next.isAllowWhileIdle)
+            assertEquals(expected.toInstant().toEpochMilli(), next.triggerAtMs)
+            assertEquals(slot, prefs.getString("scheduled", null))
+            assertTrue(manager.activeNotifications.isEmpty())
+            assertFalse(file.exists())
+        }
+        retry(now.minusMinutes(4), now, deliver = false)
+        retry(now, now.plusMinutes(15))
+        retry(now.plusMinutes(1), now.plusMinutes(15), deliver = false)
+        val second = now.plusMinutes(75)
+        retry(now.plusMinutes(15), second)
+        retry(second, second.plusHours(4))
+        retry(second.plusHours(4), second.plusHours(10))
+        assertTrue(held.renameTo(file))
+        KitchenStore(app, source).use { it.save(milk.copy(name = "Cream")) }
+        ExpiryAlerts.refresh(app, true, second.plusHours(10))
+        val alert = manager.activeNotifications.single().notification
+        assertEquals("Cream expires today.", alert.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals(source.database, KitchenRequest.from(shadowOf(alert.contentIntent).savedIntent)?.kitchen)
+        assertEquals(now.plusDays(1).toInstant().toEpochMilli(), shadowOf(alarm).scheduledAlarms.single().triggerAtMs)
+        manager.cancelAll()
+        ExpiryAlerts.refresh(app, true, now.plusHours(12))
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertFalse(prefs.contains("expiryRetryAt"))
+        assertFalse(prefs.contains("expiryRetryMinutes"))
+    }
+
+    @Test fun failedReadCannotSendAnotherKitchensStockAndOptOutCancelsRetry() {
+        val manager = enable()
+        val alarm = shadowOf(app.getSystemService(AlarmManager::class.java)!!)
+        val now = today.atTime(nine).atZone(zone)
+        val previous = HouseholdKey("guest", "owner", TEST_ZONE, true, "development")
+        KitchenStore(app, previous).use { it.save(milk) }
+        KitchenStore(app).use { it.save(milk.copy(name = "Private")) }
+        KitchenSelection(app).select(previous)
+        ExpiryAlerts.refresh(app, false, now.minusHours(1))
+        val selection = java.io.File(app.noBackupFilesDir, "selected-kitchen")
+        selection.writeText("{broken")
+        ExpiryAlerts.refresh(app, true, now)
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertEquals(now.plusMinutes(15).toInstant().toEpochMilli(), alarm.scheduledAlarms.single().triggerAtMs)
+        KitchenSelection(app).select(null)
+        ExpiryAlerts.refresh(app, true, now.plusMinutes(15))
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertEquals(now.plusDays(1).toInstant().toEpochMilli(), alarm.scheduledAlarms.single().triggerAtMs)
+        selection.writeText("{broken")
+        ExpiryAlerts.refresh(app, true, now.plusDays(1))
+        assertEquals(now.plusDays(1).plusMinutes(15).toInstant().toEpochMilli(), alarm.scheduledAlarms.single().triggerAtMs)
+        PantrySettings(app).notifications(false)
+        ExpiryAlerts.refresh(app, false, now.plusDays(1).plusMinutes(1))
+        assertTrue(alarm.scheduledAlarms.isEmpty())
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
     @Test fun alarmRereadsStockOnceAndClearsWhenSwitchingKitchens() {
         val manager = app.getSystemService(NotificationManager::class.java)!!
         val alarm = shadowOf(app.getSystemService(AlarmManager::class.java)!!)

@@ -58,6 +58,7 @@ Uninstalling deletes the local kitchen.
   That list also includes older items you can mark used or thrown away.
   Android may delay delivery. If the app opens before a delayed alert
   arrives, it checks that day’s stock again and reminds you at most once.
+  If the kitchen is temporarily unavailable, the app retries automatically.
   Switching kitchens clears the previous kitchen’s reminder.
 - In a companion kitchen, [Community through your server](#community-through-your-server)
   uses the account linked on that server. The following steps cover the
@@ -331,6 +332,9 @@ Uninstalling deletes the local kitchen.
   background delivery without **Exact alarms** access. The active kitchen
   alone supplies the countdown notification. Switching kitchens hides its
   timers. The deadlines remain with the original kitchen on this device.
+  If the app temporarily cannot read a saved timer, it retries for up
+  to ten minutes after the deadline. Check the timer in Cook if an alert
+  is late.
 - Expand the cooking notification to see the recipe, the next timer and
   its finish time. Other running timers appear first, then finished ones
   marked **Done**. Tap the notification to return to Cook. On a finished
@@ -986,13 +990,64 @@ replacement cook and resumes a paused recipe with a timer. Pass
 `-e captureCookList true` before the runner to save a synthetic preview at
 `cache/cook-list-fixture.png` in the debug app.
 
-For real delivery, use a dedicated test installation with notifications
-enabled. Add milk dated today and a recipe that uses it. Choose a future
-time in **Settings → Notifications**, enable reminders and leave the app.
-On delivery, verify the recipe shortcut. On the next eligible day, use
-**Show in Pantry** and verify that yesterday’s milk appears. Check that a
-restart before the chosen time restores the alarm and that a kitchen
-switch clears the old notification.
+For real delivery on an unlocked test phone, set `serial` to its USB serial.
+Use a fresh, separate package. The opt-in build has no Internet permission,
+launcher icon, incoming shares or app links. Only this installation needs
+notification access. The activity requires the system dump permission.
+
+```sh
+./gradlew -PreminderCheck=true :app:assembleReminderCheck
+pixel() { adb -s "${serial:?Set the USB serial first}" "$@"; }
+pkg=com.georgevina.souschef.remindercheck
+if pixel shell pm path "$pkg" | grep -q '^package:'; then
+  echo "Stop. The test package is already installed."
+  exit 1
+fi
+pixel install app/build/outputs/apk/reminderCheck/app-reminderCheck.apk || exit 1
+pixel shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+checkReminder() {
+  pixel shell am start -W -f 0x18000000 -n "$pkg/com.georgevina.souschef.ReminderCheck" --es step "$1"
+  sleep 2
+  pixel shell run-as "$pkg" cat files/reminder-result
+  echo
+}
+checkReminder arm
+```
+
+Expect `armed` and a Unix timestamp. The fixture schedules a reminder on
+a silent channel and changes the milk to yogurt. Once back at the launcher,
+run `pixel shell am kill "$pkg"` and confirm `pixel shell pidof "$pkg"`
+is empty. Force stop cancels alarms. Wait for the alarm, allowing for
+[Android delivery delays](https://developer.android.com/develop/background-work/services/alarms).
+Look for ID 301 with `pixel shell dumpsys notification | grep -F "$pkg" | grep NotificationRecord`.
+Leave the notification in place.
+
+1. Run `checkReminder cook`. Expect `opened cook` and only Vanilla yogurt
+   in **Use it up**. The check reads the posted notification, verifies the
+   updated name and next reminder, then invokes its content intent.
+2. Run `checkReminder pantry`. Expect `opened pantry` with only yogurt in
+   **Use soon**. This uses the notification’s **Show in Pantry** action.
+3. Run `checkReminder switch`. Expect `cleared` and verify that no alarm or
+   notification remains. This checks that the original kitchen is intact.
+4. Remove only the package freshly installed above with `pixel uninstall "$pkg"`,
+   including after a failed check.
+
+For cooking timers, repeat the installation above with a fresh package.
+Use `checkReminder timers` in place of `checkReminder arm`. Expect `timers`
+and a Unix timestamp about 25 seconds ahead. Verify one countdown (ID 201)
+and stop the background process at the launcher as above. Wait for two
+finished notifications (ID 202) and the countdown to disappear. Android
+may also post a group summary.
+
+1. Run `checkReminder stopTimer`. Expect `sent stopTimer`. Only the Rice
+   alert should go away.
+2. Run `checkReminder openTimer`. Expect `sent openTimer`. This checks
+   that Beans remains and both deadlines are still saved. It then invokes
+   **Open**. Confirm Cook resumes Lemon rice with both timers done.
+3. Remove the fresh package with `pixel uninstall "$pkg"`.
+
+Check tray taps, a reboot before the chosen time, sound and lock screen
+behavior separately on a dedicated test device.
 
 ### Isolated cooking checks
 
