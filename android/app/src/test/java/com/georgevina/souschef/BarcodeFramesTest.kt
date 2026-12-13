@@ -42,6 +42,28 @@ class BarcodeFramesTest {
         }
     }
 
+    @Test fun highlightFollowsTheDecodedBarsInBufferCoordinatesEvenAfterFallback() {
+        for (rotated in listOf(false, true)) for (vertical in listOf(false, true)) {
+            val code = "3017620422003"
+            val sample = Sample(code, BarcodeFormat.EAN_13, rotated)
+            val hits = mutableListOf<BarcodeLine>()
+            val result = ProductDecoder().readPlane(sample.bytes, sample.stride, 2,
+                sample.width, sample.height, vertical) { hits.add(it) }
+            assertEquals(code, result)
+            val line = hits.single()
+            assertEquals(sample.width / 2f, (line.x1 + line.x2) / 2f, 2f)
+            assertEquals(sample.height / 2f, (line.y1 + line.y2) / 2f, 2f)
+            if (rotated) {
+                assertEquals(line.x1, line.x2, 0f)
+                assertTrue(kotlin.math.abs(line.y1 - line.y2) > 420)
+            } else {
+                assertEquals(line.y1, line.y2, 0f)
+                assertTrue(kotlin.math.abs(line.x1 - line.x2) > 420)
+            }
+            assertEquals(7, sample.bytes.position())
+        }
+    }
+
     @Test fun ignoresUnrelatedCodesLateFramesAndDifferentProducts() {
         val frames = BarcodeFrames()
         for (sample in listOf(Sample("https://example.com/0123456789", BarcodeFormat.QR_CODE),

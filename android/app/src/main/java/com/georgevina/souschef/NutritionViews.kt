@@ -217,7 +217,7 @@ internal fun BarcodeInput(barcode: String, busy: Boolean, update: (String) -> Un
                     finally { searching = false; loading(false) }
                 }
             }
-        }, Modifier.padding(start = 8.dp), enabled = free) { Text("Look up") }
+        }, enabled = free) { Text("Look up") }
     }
     Text(if (settings.enabled) "Scanning stays on this device. Look up sends only the barcode to Open Food Facts."
         else "Online lookups are off. You can still scan and save a barcode.",

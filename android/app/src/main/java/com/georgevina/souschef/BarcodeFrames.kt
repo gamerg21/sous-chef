@@ -15,16 +15,29 @@ internal class ProductDecoder(still: Boolean = false) {
     private val digits = Regex("[0-9]{8,14}")
 
     fun readPlane(buffer: ByteBuffer, rowStride: Int, pixelStride: Int,
-                  width: Int, height: Int, vertical: Boolean = false): String? {
-        fun decode(columns: Boolean, contrast: Boolean = false) =
-            read(BarcodePlane(buffer, rowStride, pixelStride, width, height, columns, contrast))
+                  width: Int, height: Int, vertical: Boolean = false,
+                  onLine: ((BarcodeLine) -> Unit)? = null): String? {
+        fun decode(columns: Boolean, contrast: Boolean = false): String? {
+            val source = BarcodePlane(buffer, rowStride, pixelStride, width, height, columns, contrast)
+            val result = decodeSymbol(source) ?: return null
+            // ZXing returns the start and end of the successful scan line,
+            // including reversal. Undo the transpose for a column read.
+            val points = result.resultPoints
+            if (onLine != null && points != null && points.size >= 2) {
+                val (a, b) = points
+                onLine(if (columns) BarcodeLine(a.y, a.x, b.y, b.x) else BarcodeLine(a.x, a.y, b.x, b.y))
+            }
+            return result.text
+        }
         return decode(vertical) ?: decode(!vertical) ?:
             decode(vertical, true) ?: decode(!vertical, true)
     }
 
-    fun read(source: LuminanceSource): String? = try {
+    fun read(source: LuminanceSource): String? = decodeSymbol(source)?.text
+
+    private fun decodeSymbol(source: LuminanceSource): Result? = try {
         val result = reader.decodeWithState(BinaryBitmap(HybridBinarizer(source)))
-        result.text.takeIf { digits.matches(it) && (result.barcodeFormat != BarcodeFormat.ITF || it.length == 14) }
+        result.takeIf { digits.matches(it.text) && (it.barcodeFormat != BarcodeFormat.ITF || it.text.length == 14) }
     } catch (_: NotFoundException) { null } finally { reader.reset() }
 }
 
@@ -75,6 +88,8 @@ internal class BarcodePlane(
     }
 }
 
+internal data class BarcodeLine(val x1: Float, val y1: Float, val x2: Float, val y2: Float)
+
 // One instance per camera binding. Nothing from an earlier kitchen or
 // preview can count toward confirmation when scanning starts again.
 internal class BarcodeFrames {
@@ -84,10 +99,10 @@ internal class BarcodeFrames {
     private var delivered = false
 
     fun analyze(buffer: ByteBuffer, rowStride: Int, pixelStride: Int, width: Int, height: Int,
-                rotation: Int, nowMillis: Long): String? {
+                rotation: Int, nowMillis: Long, onLine: ((BarcodeLine) -> Unit)? = null): String? {
         if (delivered) return null
         val vertical = rotation == 90 || rotation == 270
-        val code = reader.readPlane(buffer, rowStride, pixelStride, width, height, vertical) ?: return null
+        val code = reader.readPlane(buffer, rowStride, pixelStride, width, height, vertical, onLine) ?: return null
         if (candidate == code && nowMillis - candidateAt in 1L..900L) {
             delivered = true
             return code

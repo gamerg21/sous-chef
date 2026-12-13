@@ -2,7 +2,12 @@ package com.georgevina.souschef
 
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import java.io.IOException
 import java.time.LocalDate
@@ -30,6 +35,36 @@ class BarcodeScannerFlowTest {
     private fun tap(text: String) {
         await(text)
         ui.onNodeWithText(text).performScrollTo().performClick()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun barcodeActionsStayReadableAtDoubleFontSize() {
+        var result: ScannedProduct? = null
+        ui.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                MaterialTheme {
+                    BarcodeScanContent(code, emptyList(), true, {}, { result = it }) { throw ProductMissing() }
+                }
+            }
+        }
+        fun fits(label: String) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            ui.onNodeWithText(label, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertEquals(label, 1, layout.lineCount)
+            assertEquals(2f, layout.layoutInput.density.fontScale)
+            assertTrue("$label ${layout.getLineLeft(0)}..${layout.getLineRight(0)} in ${layout.size.width}",
+                !layout.isLineEllipsized(0) && !layout.didOverflowHeight &&
+                    layout.getLineLeft(0) >= -1 && layout.getLineRight(0) <= layout.size.width + 1)
+        }
+        listOf("Scan & look up", "Scan offline", "Look up", "Use barcode", "Scan from photo").forEach(::fits)
+        tap("Look up")
+        await("Add by hand")
+        fits("Add by hand")
+        tap("Add by hand")
+        assertEquals(ScannedProduct(code), result)
     }
 
     @Test fun offlineCameraResultRestoresStockedDefaultsAndRequiresSave() {

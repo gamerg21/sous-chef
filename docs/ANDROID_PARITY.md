@@ -1357,6 +1357,26 @@ requires a provisioned site and live verification.
   scan. iOS uses the global lookup preference. Neither saves food until
   the cook reviews the draft. The offline path uses a prior product in
   the selected kitchen without requesting a remote image.
+- iOS highlights a recognized product with VisionKit. Android draws the
+  decoded line across the bars during confirmation and uses the system
+  confirmation haptic on Android 11 and newer. Live decoding uses the
+  CameraX crop. The line follows the sensor and preview transforms.
+  A missing transform suppresses the line without blocking the read.
+- A [Pixel image queue check](../android/README.md#barcode-preview-check)
+  placed one generated EAN-13 in the center of a YUV frame and another
+  in the visible crop. Only the visible product reached confirmation.
+  Pixel checks covered the rotated line position, throttling, frame
+  closure, invalid crops and cancellation with queued callbacks. A
+  separate offline scan canceled a refill, then saved it and reopened
+  one jar on the original row with its note and fridge location intact.
+  These checks require no camera permission.
+- On a disposable Android 15 emulator with only a virtual rear camera,
+  device discovery retries consumed most of the initial preview timeout.
+  After separating the two timeouts, the first offline scan after a cold
+  launch highlighted the generated barcode, opened the correct unsaved
+  draft and released the camera. Cancel left an empty pantry. At 320 dp
+  and double font size the scanner and draft moved adjacent actions onto
+  separate rows without splitting the button labels.
 - Unit tests cover all six product formats, rotation, padded buffers, timing,
   duplicate suppression, unrelated QR codes, swapped products and lookup
   fallback. Compose tests cover editing, prefill, missing products and retry.

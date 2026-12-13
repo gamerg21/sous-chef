@@ -173,7 +173,9 @@ Uninstalling deletes the local kitchen.
   camera** in a food draft. Use **Scan offline** to keep the code on the
   device. With online lookups turned off the button says **Start camera**.
   Center one package in the preview. Tap to focus or pinch to zoom.
-  A repeated reading opens the food editor. Review before tapping **Save**.
+  A green line briefly marks the barcode while the scanner checks it.
+  A second matching reading opens the food editor. Review before tapping
+  **Save**.
 - **Scan & look up** sends the detected digits to Open Food Facts and
   may load the matching package preview. Camera frames stay on the phone.
   **Look up** does the same search for typed digits or a photo scan.
@@ -1113,6 +1115,26 @@ data and debug web assets directly from the repository.
 The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. It uses the
 package `com.georgevina.souschef.debug`. The debug signing key is local to the
 build machine. Keep it for future updates that preserve the device database.
+
+### Barcode preview check
+
+Install the debug app and debug test APK on an unlocked device. This
+test uses generated YUV frames and needs no camera or library access.
+
+```sh
+adb shell am instrument -w -e class com.georgevina.souschef.BarcodeCameraDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Two different products appear in the same frame. Only the one inside
+the crop should be highlighted and confirmed. The test also checks that
+stopping before a callback discards it and that invalid frames close.
+A separate test uses a temporary kitchen to cancel a refill, rescan,
+save and reopen the same item.
+
+For a physical check, use a disposable kitchen, choose **Scan offline**
+and aim at a real package. Check the line at different zoom levels,
+verify the draft digits against the package, then cancel without saving.
 
 ### Isolated Pantry check
 

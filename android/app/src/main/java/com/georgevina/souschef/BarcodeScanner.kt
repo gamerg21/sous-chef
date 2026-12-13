@@ -1,5 +1,7 @@
 package com.georgevina.souschef
 
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
@@ -41,6 +43,7 @@ internal fun BarcodeScanner(initial: String, items: List<Food>, close: () -> Uni
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BarcodeScanContent(initial: String, items: List<Food>, online: Boolean, close: () -> Unit,
                                 apply: (ScannedProduct) -> Unit, lookup: suspend (String) -> Product) {
@@ -80,7 +83,8 @@ internal fun BarcodeScanContent(initial: String, items: List<Food>, online: Bool
         }
     }
     fun detected(value: String, search: Boolean) {
-        view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        view.performHapticFeedback(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM
+            else HapticFeedbackConstants.VIRTUAL_KEY)
         accept(value, search)
     }
 
@@ -128,7 +132,7 @@ internal fun BarcodeScanContent(initial: String, items: List<Food>, online: Bool
                             Modifier.fillMaxWidth(), label = { Text("Barcode digits") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             isError = code.length > 14, enabled = !working)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val valid = !working && code.length in 8..14
                             if (online) Button({ accept(code, true) }, enabled = valid) { Text("Look up") }
                             OutlinedButton({ accept(code, false) }, enabled = valid) {

@@ -3,7 +3,6 @@ package com.georgevina.souschef
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.SystemClock
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,6 +13,7 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,7 +22,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -32,7 +34,6 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 internal const val CAMERA_DENIED = "Camera access is off. Allow it in app settings or choose a photo instead."
 
@@ -68,19 +69,18 @@ internal fun BarcodeCamera(onCode: (String) -> Unit, onFailure: () -> Unit) {
     }
     val found by rememberUpdatedState(onCode)
     val failed by rememberUpdatedState(onFailure)
+    var bound by remember { mutableStateOf(false) }
     var streaming by remember { mutableStateOf(false) }
-    var resumed by remember { mutableStateOf(false) }
+    var analyzer by remember { mutableStateOf<BarcodeAnalyzer?>(null) }
+    var line by remember { mutableStateOf<BarcodeLine?>(null) }
 
     LifecycleResumeEffect(preview, owner) {
-        resumed = true
-        val active = AtomicBoolean(true)
+        val session = BarcodeAnalyzer(main, { line = it }, { found(it) }, { failed() })
+        analyzer = session
         val executor = Executors.newSingleThreadExecutor()
-        val frames = BarcodeFrames()
-        var nextFrameAt = 0L
         var camera: LifecycleCameraController? = null
         val observer = Observer<PreviewView.StreamState> { streaming = it == PreviewView.StreamState.STREAMING }
         preview.previewStreamState.observe(owner, observer)
-        fun fail() { if (active.getAndSet(false)) failed() }
         try {
             check(context.cameraAllowed())
             val controller = LifecycleCameraController(context)
@@ -91,39 +91,23 @@ internal fun BarcodeCamera(onCode: (String) -> Unit, onFailure: () -> Unit) {
             controller.imageAnalysisResolutionSelector = ResolutionSelector.Builder().setResolutionStrategy(
                 ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
             ).build()
-            controller.setImageAnalysisAnalyzer(executor) { frame ->
-                try {
-                    val now = SystemClock.elapsedRealtime()
-                    // The analyzer runs serially. Bound CPU use while waiting
-                    // for a package without holding any frames for later.
-                    if (active.get() && now >= nextFrameAt) {
-                        nextFrameAt = now + 100L
-                        val y = frame.planes.first()
-                        val code = frames.analyze(y.buffer, y.rowStride, y.pixelStride, frame.width, frame.height,
-                            frame.imageInfo.rotationDegrees, now)
-                        if (code != null) main.execute {
-                            if (active.getAndSet(false)) found(code)
-                        }
-                    }
-                } catch (_: Exception) {
-                    main.execute { fail() }
-                } finally {
-                    frame.close()
-                }
-            }
+            controller.setImageAnalysisAnalyzer(executor, session)
             val initialized = controller.initializationFuture
             initialized.addListener({
-                if (active.get()) try {
+                if (analyzer === session) try {
                     initialized.get()
                     check(controller.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA))
                     preview.controller = controller
                     controller.bindToLifecycle(owner)
-                } catch (_: Exception) { fail() }
+                    bound = true
+                } catch (_: Exception) { session.fail() }
             }, main)
-        } catch (_: RuntimeException) { fail() }
+        } catch (_: RuntimeException) { session.fail() }
         onPauseOrDispose {
-            active.set(false)
-            resumed = false
+            session.stop()
+            analyzer = null
+            bound = false
+            line = null
             preview.previewStreamState.removeObserver(observer)
             streaming = false
             camera?.clearImageAnalysisAnalyzer()
@@ -132,15 +116,31 @@ internal fun BarcodeCamera(onCode: (String) -> Unit, onFailure: () -> Unit) {
             executor.shutdown()
         }
     }
-    LaunchedEffect(resumed, streaming) {
-        if (resumed && !streaming) {
+    // CameraX may retry device discovery on a cold start. Give the
+    // rear preview its own window after binding, even on single-camera
+    // devices. Stop camera remains available during both phases.
+    LaunchedEffect(analyzer, bound, streaming) {
+        val session = analyzer ?: return@LaunchedEffect
+        val wasBound = bound
+        if (!streaming) {
             delay(10_000)
-            if (resumed && !streaming) failed()
+            if (analyzer === session && bound == wasBound && !streaming) session.fail()
         }
     }
     Box(Modifier.fillMaxWidth().heightIn(max = 350.dp).aspectRatio(1.1f)
         .clip(RoundedCornerShape(24.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
         AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
         if (!streaming) CircularProgressIndicator(color = Color.White)
+        else line?.let { BarcodeHighlight(it) }
+    }
+}
+
+@Composable
+internal fun BarcodeHighlight(line: BarcodeLine) {
+    Canvas(Modifier.fillMaxSize()) {
+        val start = Offset(line.x1, line.y1)
+        val end = Offset(line.x2, line.y2)
+        drawLine(Color.Black.copy(alpha = .65f), start, end, 7.dp.toPx(), StrokeCap.Round)
+        drawLine(Color(0xFF80F8AF), start, end, 3.dp.toPx(), StrokeCap.Round)
     }
 }

@@ -54,6 +54,7 @@ internal fun PhotoEditor(digest: String?, busy: Boolean, setBusy: (Boolean) -> U
         })
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PhotoInput(label: String, busy: Boolean, setBusy: (Boolean) -> Unit,
                         process: (ByteArray) -> String, result: (String) -> Unit,
@@ -107,7 +108,7 @@ internal fun PhotoInput(label: String, busy: Boolean, setBusy: (Boolean) -> Unit
         }
     }
     if (denied) Text(CAMERA_DENIED, color = MaterialTheme.colorScheme.error)
-    Row {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box {
             OutlinedButton({ menu = true }, enabled = !busy) {
                 Text(label)
