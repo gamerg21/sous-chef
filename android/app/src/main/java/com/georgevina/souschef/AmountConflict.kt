@@ -5,7 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.core.database.sqlite.transaction
 
 internal const val AMOUNT_NOTICE =
-    "An amount and its unit changed on different devices. Review amounts in Sync and Storage before syncing again."
+    "Two devices changed the same amount. Review amounts in Sync and Storage before syncing again."
 
 internal class AmountConflict : CloudFailure("AMOUNT_CONFLICT")
 
@@ -15,7 +15,7 @@ internal fun CloudRecord.sameAmount(other: CloudRecord) =
     fields["quantity"] == other.fields["quantity"] && fields["unit"] == other.fields["unit"]
 
 // Just the identity goes into the action journal. The latest confirmed
-// household measurement stays in cloud_base, and the offline one in food.
+// household measurement stays in the sync baseline, and the offline one in food.
 internal fun SQLiteDatabase.amountMarkers(): Set<String> =
     rawQuery("SELECT record FROM sync_groups WHERE action LIKE 'amount:%' ORDER BY seq", null).use { rows ->
         buildSet { while (rows.moveToNext()) add(rows.getString(0)) }
@@ -31,10 +31,11 @@ internal data class AmountReview(val scope: String, val mine: Food, val househol
 }
 
 internal fun KitchenStore.amountReviews(): List<AmountReview> {
-    if (household == null) return emptyList()
+    if (source !is ServerKey && household == null) return emptyList()
     val ids = readableDatabase.amountMarkers()
     if (ids.isEmpty()) return emptyList()
-    val baseline = readableDatabase.cloudBaseline()
+    val baseline = if (source is ServerKey) serverBase().mapValues { it.value.row }
+        else readableDatabase.cloudBaseline()
     return items().filter { it.id in ids }.mapNotNull { food ->
         val original = baseline[food.id] ?: return@mapNotNull null
         val local = CloudRecords.food(food)
@@ -45,7 +46,7 @@ internal fun KitchenStore.amountReviews(): List<AmountReview> {
 
 internal fun KitchenStore.resolveAmount(review: AmountReview, keepMine: Boolean) {
     writableDatabase.transaction {
-        if (scopeId != review.scope || isDetached() ||
+        if (scopeId != review.scope || isDetached() || serverPending() != null ||
             rawQuery("SELECT 1 FROM cloud_attempt LIMIT 1", null).use { it.moveToFirst() } ||
             review !in amountReviews()) throw SQLException("Amount changed")
         val mine = review.mine

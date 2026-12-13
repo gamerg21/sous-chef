@@ -71,6 +71,64 @@ test('linked creations, duplicate shopping rows and deletes use normal kitchen m
   expect(await client.query(api.companion.absent, { ...args, records })).toEqual({ ids: [result.results[2].id] });
 });
 
+test('a changed grocery unit declines the entire sequence and replays the same receipt', async () => {
+  const { client, batch, remaining, edit } = await setup();
+  const args = { householdId: batch.householdId };
+  const row = await client.mutation(api.shoppingList.addItem, { ...args, name: 'Tea', quantity: 2, unit: 'box' });
+  const grocery = { localId: randomUUID(), kind: 'ShoppingItem' as const, remoteId: row.id,
+    expectedAmount: { quantity: 2, unit: 'box' }, fields: { quantity: 3, unit: 'box' } };
+  const request = { ...batch, changes: [edit, grocery] };
+  await client.mutation(api.shoppingList.updateItem, { id: row.id, unit: 'bag', quantity: 20 });
+  const receipt = await client.mutation(api.companion.commit, request);
+  expect(receipt).toMatchObject({ applied: false, results: [] });
+  expect(await remaining()).toBe(500);
+  expect((await client.query(api.shoppingList.get, args)).items[0]).toMatchObject({ quantity: 20, unit: 'bag' });
+  await client.mutation(api.shoppingList.updateItem, { id: row.id, unit: 'box', quantity: 2 });
+  expect(await client.mutation(api.companion.commit, { ...request, settle: true })).toEqual(receipt);
+  expect(await client.mutation(api.companion.commit, request)).toEqual(receipt);
+  expect(await remaining()).toBe(500);
+  expect((await client.mutation(api.companion.commit, { ...request, sequence: 2 })).applied).toBe(true);
+  expect(await remaining()).toBe(400);
+  expect((await client.query(api.shoppingList.get, args)).items[0]).toMatchObject({ quantity: 3, unit: 'box' });
+});
+
+test('guarded deductions combine with refills but stop at a unit change or another kitchen', async () => {
+  const { client, batch, edit, remaining, other } = await setup();
+  const args = { householdId: batch.householdId };
+  expect((await client.query(api.companion.capabilities, args)).amountReview).toBe(true);
+  const delta = { ...edit, expectedAmount: { quantity: 500, unit: 'g' } };
+  const commit = api.companion.commit;
+  await expect(client.mutation(commit, { ...batch, householdId: other, changes: [delta] })).rejects.toThrow(/Permission/);
+  await client.mutation(api.inventory.update, { id: edit.remoteId, quantity: 700 });
+  expect((await client.mutation(commit, { ...batch, changes: [delta] })).applied).toBe(true);
+  expect(await remaining()).toBe(600);
+  const absolute = { ...delta, expectedUnit: undefined, fields: { quantity: 0.4, unit: 'kg' } };
+  expect((await client.mutation(commit, { ...batch, sequence: 2, changes: [absolute] })).applied).toBe(false);
+  expect(await remaining()).toBe(600);
+  await client.mutation(api.inventory.update, { id: edit.remoteId, quantity: 0.6, unit: 'kg' });
+  expect((await client.mutation(commit, { ...batch, sequence: 3, changes: [delta] })).applied).toBe(false);
+  expect(await remaining()).toBe(0.6);
+});
+
+test('guarded grocery measurements distinguish empty fields from a measured item', async () => {
+  const { client, batch } = await setup();
+  const args = { householdId: batch.householdId };
+  const row = await client.mutation(api.shoppingList.addItem, { ...args, name: 'Tea' });
+  const empty = { quantity: null, unit: null };
+  const measured = { quantity: 3, unit: 'box' };
+  const edit = { localId: randomUUID(), kind: 'ShoppingItem' as const, remoteId: row.id, expectedAmount: empty, fields: measured };
+  const commit = api.companion.commit;
+  await expect(client.mutation(commit, { ...batch, changes: [{ ...edit, fields: { quantity: 3 } }] })).rejects.toThrow(/amount edit/);
+  expect((await client.mutation(commit, { ...batch, changes: [edit] })).applied).toBe(true);
+  expect((await client.query(api.shoppingList.get, args)).items[0]).toMatchObject(measured);
+  expect((await client.mutation(commit, { ...batch, sequence: 2, changes: [edit] })).applied).toBe(false);
+  const clear = { ...edit, expectedAmount: measured, fields: empty };
+  expect((await client.mutation(commit, { ...batch, sequence: 3, changes: [clear] })).applied).toBe(true);
+  const cleared = (await client.query(api.shoppingList.get, args)).items[0];
+  expect(cleared.quantity).toBeUndefined();
+  expect(cleared.unit).toBeUndefined();
+});
+
 test('two offline checkouts cannot add a second lot or replay a rejected refill', async () => {
   const { client, batch, edit, remaining } = await setup();
   const args = { householdId: batch.householdId };
@@ -130,6 +188,28 @@ test('two cooks on separate devices use current stock, late receipts never cook 
   await expect(client.mutation(api.companion.commit, { ...first, cook: other.cook })).rejects.toThrow('Different sync batch');
   expect(await remaining()).toBe(200);
   expect((await client.query(api.shoppingList.get, { householdId: batch.householdId })).items).toHaveLength(1);
+});
+
+test('an amount conflict leaves a planned meal, pantry and shopping list unchanged', async () => {
+  const { batch, client, remaining, cook } = await cookingSetup();
+  const args = { householdId: batch.householdId };
+  const { id: meal } = await client.mutation(api.mealPlan.add, {
+    ...args, recipeId: cook.recipe, date: '2026-12-11', slot: 'dinner', servings: 4,
+  });
+  const tea = await client.mutation(api.shoppingList.addItem, { ...args, name: 'Tea', quantity: 20, unit: 'bag' });
+  const grocery = { localId: randomUUID(), kind: 'ShoppingItem' as const, remoteId: tea.id,
+    expectedAmount: { quantity: 2, unit: 'box' }, fields: { quantity: 3, unit: 'box' } };
+  const planned = { ...batch, changes: [...batch.changes, grocery], cook: { ...cook, meal, scale: 2 } };
+  const receipt = await client.mutation(api.companion.commit, planned);
+  expect(receipt).toMatchObject({ applied: false, results: [] });
+  expect(await client.mutation(api.companion.commit, { ...planned, settle: true })).toEqual(receipt);
+  expect(await remaining()).toBe(500);
+  expect((await client.query(api.mealPlan.list, args)).entries[0].cooked).toBe(false);
+  expect((await client.query(api.shoppingList.get, args)).items).toMatchObject([{ quantity: 20, unit: 'bag' }]);
+  const reviewed = { ...batch, sequence: 2, cook: planned.cook };
+  expect((await client.mutation(api.companion.commit, reviewed)).applied).toBe(true);
+  expect(await remaining()).toBe(200);
+  expect((await client.query(api.mealPlan.list, args)).entries[0].cooked).toBe(true);
 });
 
 test('planned meal, pending edits, servings, stock and receipt commit together', async () => {

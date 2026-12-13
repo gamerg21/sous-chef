@@ -149,6 +149,7 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
             store.writableDatabase.transaction {
                 val food = store.items().associateBy { it.id }
                 val local = store.serverRows()
+                val reviewing = amountMarkers()
                 for (id in absent.sortedBy { base[it]?.row?.type == CloudType.Recipe }) {
                     val old = base.getValue(id).row
                     if (old != local[id]) continue
@@ -171,8 +172,18 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                         val kept = (before.fields.keys + mine.fields.keys).filterTo(mutableSetOf()) {
                             before.fields[it] != mine.fields[it]
                         }
-                        if (row.type == CloudType.PantryItem && ("quantity" in kept || "unit" in kept))
-                            kept.addAll(listOf("quantity", "unit"))
+                        // Keep the number and its unit together. A relative
+                        // pantry change still needs its original base, even
+                        // when another cook used exactly the same quantity.
+                        val measurement = row.type == CloudType.PantryItem || row.type == CloudType.ShoppingItem
+                        val changed = measurement && !mine.sameAmount(before)
+                        val relative = row.type == CloudType.PantryItem && id !in reviewing &&
+                            mine.fields["unit"] == before.fields["unit"] && row.fields["unit"] == before.fields["unit"]
+                        val hold = changed && !relative && !mine.sameAmount(row) &&
+                            (id in reviewing || !before.sameAmount(row))
+                        if (hold && id !in reviewing) markAmount(id)
+                        if (!hold && id in reviewing) delete("sync_groups", "action=?", arrayOf("amount:$id"))
+                        if (changed) kept.addAll(listOf("quantity", "unit"))
                         // The server does not store all of the phone's metadata.
                         if (row.type == CloudType.PantryItem && mine.fields["barcode"] == fields["barcode"]) {
                             kept.add("brand")
@@ -187,6 +198,10 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                             if (value == null) fields.remove(field) else fields[field] = value
                             // Keep the original base for unsent edits, especially
                             // the quantity used to calculate a relative deduction.
+                            // A paused review compares the latest server
+                            // pair with the phone's pair. Converged absolute
+                            // changes no longer need an upload.
+                            if (changed && !relative && (field == "quantity" || field == "unit")) continue
                             val original = before.fields[field]
                             if (original == null) incoming.remove(field) else incoming[field] = original
                         }

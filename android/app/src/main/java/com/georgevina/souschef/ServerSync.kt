@@ -29,7 +29,8 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
         require(store.source == api.session.key(home))
         val db = store.writableDatabase
         val pending = db.serverPending()?.let(::JSONObject)
-        if (pending != null && !pending.has("refreshCook")) finish(store, pending, true, publish)
+        if (pending != null && !pending.has("refreshCook"))
+            finish(store, pending, true, rules, refreshOnly = !upload, publish = publish)
         val refreshCook = store.serverCookState() == ServerCookState.Refreshing
         if (refreshCook) publish(ServerMirror(api, home).stage(store, rules, prune = true))
         if (upload) {
@@ -38,10 +39,10 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
                 throw ServerIssue("Update your server to sync edits. Downloads still work.")
             // Snapshot all tables together. Local saves can proceed while the
             // network is busy, including a cook that touches several tables.
-            val batches = uploads(store, capabilities, publish)
+            val batches = uploads(store, capabilities, rules, publish)
             for (changes in batches.pages) {
                 val request = prepare(store, changes)
-                finish(store, request, false, publish)
+                finish(store, request, false, rules, publish = publish)
             }
             batches.confirmed(db)
         }
@@ -54,7 +55,7 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
         require(local.source == null && review.destination == api.session.key(home) && store.source == review.destination)
         val request = prepare(store, review.changes, importReview = review, photoSource = local)
         try {
-            finish(store, request, false) { apply -> apply() }
+            finish(store, request, false, rules) { apply -> apply() }
         } catch (e: ServerSessionEnded) {
             throw e
         } catch (e: java.io.IOException) {
@@ -77,37 +78,51 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
         val db = store.writableDatabase
         if (store.serverCookState() != ServerCookState.None)
             throw ServerIssue("Check the previous cook before updating stock again.")
-        db.serverPending()?.let { finish(store, JSONObject(it), true) { apply -> apply() } }
+        db.serverPending()?.let { finish(store, JSONObject(it), true, rules) { apply -> apply() } }
         val capability = api.rows(home, "companion:capabilities")
         if (capability.optInt("version") != 1 || !capability.optBoolean("cooking"))
             throw ServerIssue("Update your server for shared cooking, or update the offline copy.")
-        val batches = uploads(store, capability, { it() }) {
+        val batches = uploads(store, capability, rules, { it() }) {
             // Validate before sending anything. Independent earlier edits
             // can be acknowledged first, but deduct stock exactly once.
             store.cookRequest(recipe, session, plan, store.serverBase())
         }
         for (page in batches.pages.dropLast(1)) {
-            finish(store, prepare(store, page), false) { apply -> apply() }
+            finish(store, prepare(store, page), false, rules) { apply -> apply() }
         }
         // The recipe or meal may now have a server identity. Recheck the
         // cooking preview and resolve those IDs before the atomic deduction.
         val cook = db.transaction { store.cookRequest(recipe, session, plan, store.serverBase()) }
         val request = prepare(store, batches.pages.lastOrNull().orEmpty(), cook, session)
-        finish(store, request, false) { apply -> apply() }
+        finish(store, request, false, rules) { apply -> apply() }
         batches.confirmed(db)
         ServerMirror(api, home).refresh(store, rules, prune = true)
     }
 
-    private suspend fun uploads(store: KitchenStore, capabilities: JSONObject, publish: ServerPublish,
+    private suspend fun uploads(store: KitchenStore, capabilities: JSONObject, rules: Placement, publish: ServerPublish,
                                 validate: () -> Unit = {}): SyncBatches<ServerChange> {
         val guarded = capabilities.optBoolean("checkout")
+        val legacy = mutableListOf<Pair<ServerBase, Boolean>>()
         val (batches, purchases) = store.writableDatabase.transaction {
             validate()
             val base = store.serverBase()
             val local = store.serverRows()
             val links = checkouts(base.mapValues { it.value.row }, local).associateBy { it.grocery }
             if (links.values.any { it.reviewing }) throw ServerIssue(CHECKOUT_NOTICE)
+            if (store.amountReviews().isNotEmpty()) throw ServerIssue(AMOUNT_NOTICE)
             val changes = serverChanges(base, local)
+            for (change in changes) {
+                val row = change.sent ?: continue
+                val old = base[row.id]?.row ?: continue
+                if (row.type !in setOf(CloudType.PantryItem, CloudType.ShoppingItem) || row.sameAmount(old)) continue
+                if (!capabilities.optBoolean("amountReview")) {
+                    legacy.add(base.getValue(row.id) to change.op.has("expectedUnit"))
+                    continue
+                }
+                change.op.put("expectedAmount", JSONObject()
+                    .put("quantity", old.fields["quantity"] ?: JSONObject.NULL)
+                    .put("unit", old.fields["unit"] ?: JSONObject.NULL))
+            }
             if (guarded) for (change in changes) {
                 if (change.op.getString("localId") in links) change.op.put("checkout", true)
             }
@@ -116,6 +131,24 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
         // Older v1 servers can confirm an earlier deletion but cannot test
         // the precondition atomically. Never send them an unknown field.
         if (!guarded) checkMissing(store, purchases, publish)
+        // Older servers reject unknown arguments. Check the affected lists
+        // before sending any page, then refresh only on a mismatch. A race
+        // between this read and the commit still needs server support.
+        for ((kind, edits) in legacy.groupBy { it.first.row.type }) {
+            val operation = if (kind == CloudType.PantryItem) "inventory:list" else "shoppingList:get"
+            val rows = api.rows(home, operation).rows("items", 20_000) { it }.associateBy { it.id() }
+            for ((before, relative) in edits) {
+                val row = rows[before.remoteId]
+                    ?: throw ServerIssue("Couldn’t verify this amount. Refresh from server before syncing.")
+                val unit = if (row.isNull("unit")) "" else row.getString("unit")
+                val quantity = if (row.isNull("quantity")) null else row.getDouble("quantity")
+                if (before.row.string("unit") == unit &&
+                    (relative || before.row.number("quantity")?.toDouble() == quantity)) continue
+                publish(ServerMirror(api, home).stage(store, rules, prune = false))
+                if (store.amountReviews().isNotEmpty()) throw ServerIssue(AMOUNT_NOTICE)
+                throw ServerIssue("Household amounts refreshed. Sync again to send any remaining edits.")
+            }
+        }
         return batches
     }
 
@@ -215,7 +248,8 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
         return JSONObject(body)
     }
 
-    private suspend fun finish(store: KitchenStore, request: JSONObject, settle: Boolean, publish: ServerPublish) {
+    private suspend fun finish(store: KitchenStore, request: JSONObject, settle: Boolean, rules: Placement,
+                               refreshOnly: Boolean = false, publish: ServerPublish) {
         require(request.getString("householdId") == home.id)
         if (settle) request.put("settle", true)
         val reply = api.commit(request)
@@ -283,6 +317,14 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
                 }.toMap()
             }
             checkMissing(store, purchases, publish)
+        }
+        // Reconnection and manual refresh already pull the household next.
+        // Let that pull create reviews so a conflict cannot cancel sign-in.
+        if (!applied && !refreshOnly && (0 until ops.length()).any { ops.getJSONObject(it).has("expectedAmount") }) {
+            // A declined receipt is durable before the read. If that read
+            // fails, the next attempt still carries the original precondition.
+            publish(ServerMirror(api, home).stage(store, rules, prune = false))
+            if (store.amountReviews().isNotEmpty()) throw ServerIssue(AMOUNT_NOTICE)
         }
         if (!applied && !settle) throw ServerIssue("The server cancelled the interrupted sync. Try again.")
     }

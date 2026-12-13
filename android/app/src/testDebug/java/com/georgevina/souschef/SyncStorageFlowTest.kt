@@ -55,14 +55,29 @@ class SyncStorageFlowTest {
         }
     }
 
-    private fun launch(cloud: Boolean = false, kitchenScreen: Boolean = false): Kitchen {
+    private fun launch(cloud: Boolean = false, kitchenScreen: Boolean = false, review: Boolean = false): Kitchen {
         val app = ui.activity.application
         val active = if (cloud) HouseholdKey(newId(), newId(), TEST_ZONE, true, "development") else api.session.key(home)
         val secret = javax.crypto.KeyGenerator.getInstance("AES").generateKey()
         val vault = ServerVault(EncryptedAccountFile(app, newId()) { secret })
         if (!cloud) vault.save(api.session)
         KitchenStore(app, active).use { db ->
-            if (!cloud) ServerMirror(api, home).refresh(db, Placement(app.assets))
+            if (review) {
+                var changed = false
+                val owner = object : ServerWriter by api {
+                    override fun rows(home: ServerHome, operation: String, month: String?) =
+                        if (operation != "inventory:list") api.rows(home, operation, month)
+                        else JSONObject().put("items", JSONArray().put(JSONObject()
+                            .put("id", "oats").put("name", "Oats").put("locationId", "pantry")
+                            .put("unit", if (changed) "kg" else "g").put("quantity", if (changed) 0.5 else 500)))
+                }
+                val mirror = ServerMirror(owner, home)
+                val rules = Placement(app.assets)
+                mirror.refresh(db, rules)
+                db.save(db.items().single().copy(quantity = 400.toBigDecimal(), note = "Keep me"))
+                changed = true
+                mirror.refresh(db, rules)
+            } else if (!cloud) ServerMirror(api, home).refresh(db, Placement(app.assets))
             db.save(Food(name = "Beans"))
             db.saveRecipe(Recipe(title = "Soup"))
         }
@@ -98,6 +113,25 @@ class SyncStorageFlowTest {
     private fun visible(label: String): SemanticsNodeInteraction {
         ui.waitUntil(8_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
         return ui.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun reviewHouseholdAmountAtDoubleTextSizePreservesPhoneNoteOffline() {
+        val kitchen = launch(review = true)
+        visible("Uploads are paused until you review the amounts below.")
+        visible("Sync now").assertIsNotEnabled()
+        visible("This device · 400 g")
+        visible("Household · 0.5 kg")
+        visible("Use household amount").performClick()
+        ui.onNodeWithText("Cancel").performClick()
+        assertTrue(kitchen.state.value.amountPending)
+        visible("Use household amount").performClick()
+        ui.onNodeWithText("Confirm amount").performClick()
+        ui.waitUntil(8_000) { ui.waitForIdle(); !kitchen.state.value.amountPending && !kitchen.state.value.busy }
+        visible("Sync now").assertIsEnabled()
+        val oats = kitchen.state.value.items.single { it.name == "Oats" }
+        assertEquals("0.5 kg", oats.amount)
+        assertEquals("Keep me", oats.note)
+        assertEquals(0, reads)
     }
 
     @Test fun storedServerGetsKitchenChoicesWithoutExchangingData() {

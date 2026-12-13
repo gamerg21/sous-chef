@@ -637,8 +637,21 @@ batch before any stock or cook is applied. Earlier v1 servers support a
 separate check before upload. Two uploads racing after that check can
 still duplicate stock. Update the server for the atomic check.
 
-A server unit change can block a relative quantity edit. Review the amount and unit before
-retrying. If another member deleted a row you changed, save a new copy
+When two people change the same pantry or grocery amount, open **Sync and
+Storage** to compare the phone and household values. Choose which number
+and unit to keep together, then confirm. Other changes such as notes and
+checkmarks stay in place. You can review offline. Sync again when ready,
+or let automatic sync resume if enabled. Pull down during a review to
+check the latest household values without sending your edits.
+
+The optional `amountReview` capability checks each edited measurement in
+the same transaction as the batch. Pantry deductions still combine with
+refills in the same unit. A changed unit or a conflicting absolute amount
+stops the batch, including any cook. Earlier v1 servers allow a separate
+check before upload. Update the server to protect against changes between
+that check and the upload.
+
+If another member deleted a row you changed, save a new copy
 of any edits you want to keep and remove the obsolete row before retrying.
 Production builds require HTTPS.
 
@@ -851,8 +864,12 @@ reopens the offline copy and checks that the meal cannot deduct stock
 after removal. The reconnection test removes and restores a test member’s
 access after a lost reply. It checks the shared and personal kitchens before
 and after manual sync. The checkout test stocks the same grocery on two
-accounts, loses the second reply and checks both review choices. All five
-classes require the opt-in argument.
+accounts, loses the second reply and checks both review choices. A second
+test changes rice and tea on the server during an upload, loses the
+rejection, reopens the offline kitchen and verifies both amount choices,
+notes and the grocery checkmark. A third test expires the session after
+a lost rejection and checks that one sign-in restores the review without
+publishing a note. All five classes require the opt-in argument.
 
 ```sh
 adb reverse --no-rebind tcp:18064 tcp:18064

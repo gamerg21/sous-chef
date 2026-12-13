@@ -24,6 +24,10 @@ const change = v.object({
   checkout: v.optional(v.boolean()),
   fields: v.any(),
   expectedUnit: v.optional(v.string()),
+  expectedAmount: v.optional(v.object({
+    quantity: v.union(v.number(), v.null()),
+    unit: v.union(v.string(), v.null()),
+  })),
   recipeLocalId: v.optional(v.string()),
   favorite: v.optional(v.boolean()),
   checked: v.optional(v.boolean()),
@@ -46,7 +50,7 @@ export const capabilities = query({
   args: { householdId: v.id("households") },
   handler: async (ctx, { householdId }) => {
     await authorize(ctx, householdId);
-    return { version: 1, cooking: true, checkout: true };
+    return { version: 1, cooking: true, checkout: true, amountReview: true };
   },
 });
 
@@ -118,7 +122,30 @@ async function target(ctx: MutationCtx, home: Home, kind: Change["kind"], id: st
   const owner = "shoppingListId" in row ? (await ctx.db.get(row.shoppingListId))?.householdId : row.householdId;
   if (owner !== home) throw new Error("Permission denied");
   if (unit !== undefined && (!("unit" in row) || row.unit !== unit)) throw new Error("Pantry unit changed");
-  return true;
+  return row;
+}
+
+// A relative pantry deduction can share a unit with a concurrent refill.
+// Absolute edits must still match the entire amount that the cook reviewed.
+async function amountMatches(ctx: MutationCtx, home: Home, op: Change) {
+  const expected = op.expectedAmount;
+  if (!expected || !op.remoteId || op.deleted || (op.kind !== "PantryItem" && op.kind !== "ShoppingItem") ||
+      !op.fields || typeof op.fields !== "object" || Array.isArray(op.fields))
+    throw new Error("Invalid amount review");
+  const delta = Object.hasOwn(op.fields, "quantityDelta");
+  const hasUnit = Object.hasOwn(op.fields, "unit");
+  const hasQuantity = Object.hasOwn(op.fields, "quantity");
+  if (delta) {
+    if (op.kind !== "PantryItem" || !op.expectedUnit || op.expectedUnit !== expected.unit || hasUnit || hasQuantity)
+      throw new Error("Invalid amount edit");
+  } else if (!hasUnit || !hasQuantity) {
+    throw new Error("Invalid amount edit");
+  }
+  const row = await target(ctx, home, op.kind, op.remoteId);
+  if (!row) throw new Error("Server item removed");
+  const unit = "unit" in row ? row.unit || null : null;
+  const quantity = "quantity" in row ? row.quantity ?? null : null;
+  return unit === expected.unit && (delta || quantity === expected.quantity);
 }
 
 // A missing list entry can also mean a capped or partial download.
@@ -253,13 +280,18 @@ export const commit = mutation({
     // lot or refill an empty one. If another device got there first, close
     // the whole sequence without applying any stock changes or cook.
     let missingPurchase = false;
+    let amountChanged = false;
     if (!settle) for (const op of changes) {
+      if (op.expectedAmount) {
+        if (importRevision) throw new Error("Invalid amount review");
+        if (!await amountMatches(ctx, householdId, op)) amountChanged = true;
+      }
       if (!op.checkout) continue;
       if (op.kind !== "ShoppingItem" || !op.deleted || !op.remoteId || importRevision)
         throw new Error("Invalid purchase");
       if (!await target(ctx, householdId, op.kind, op.remoteId)) missingPurchase = true;
     }
-    const applied = !settle && !missingPurchase;
+    const applied = !settle && !missingPurchase && !amountChanged;
     if (importRevision && !settle) await validateImport(ctx, householdId, importRevision, changes);
     const results: Result[] = [];
     const recipes = new Map<string, string>();

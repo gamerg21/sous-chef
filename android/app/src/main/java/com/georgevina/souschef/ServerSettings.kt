@@ -56,12 +56,13 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: 
                     Switch(server.automatic, onCheckedChange = null, enabled = canSwitch)
                 }
                 Text(when {
+                    state.amountPending -> "Pull down or refresh to check household amounts without sending your edits."
                     state.session?.showing == false -> "While cooking is paused, pull down to download changes. Sync now also sends your edits and deletions."
                     server.automatic -> "Syncs when you open this kitchen and after edits. Pull down to sync now."
                     else -> "Pull down or refresh to download changes. Sync now also sends your edits and deletions."
                 }, style = MaterialTheme.typography.bodyMedium)
             }
-            if (server.selected != null) Button({ sync = true }, Modifier.fillMaxWidth(), enabled = controls) { Text("Sync now") }
+            if (server.selected != null) Button({ sync = true }, Modifier.fillMaxWidth(), enabled = controls && !state.amountPending) { Text("Sync now") }
             OutlinedButton({ send(ServerCommand.Refresh) }, Modifier.fillMaxWidth(), enabled = ready) { Text("Refresh from server") }
             if (!embedded && server.selected != null) OutlinedButton({ send(ServerCommand.ReviewImport) },
                 Modifier.fillMaxWidth(), enabled = canSwitch) { Text("Import local kitchen") }
@@ -90,7 +91,7 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: 
         title = { Text("Sync with ${server.selected.name}?") },
         text = { Text("Send offline changes, including photos and deletions, to this shared kitchen and download the latest changes. Other members can see each batch as it arrives, even if a later batch fails.") },
         confirmButton = {
-            TextButton({ sync = false; send(ServerCommand.Sync) }, enabled = controls) { Text("Send changes") }
+            TextButton({ sync = false; send(ServerCommand.Sync) }, enabled = controls && !state.amountPending) { Text("Send changes") }
         }, dismissButton = { TextButton({ sync = false }) { Text("Cancel") } })
     if (disconnect) AlertDialog(onDismissRequest = { disconnect = false },
         title = { Text("Disconnect server?") },

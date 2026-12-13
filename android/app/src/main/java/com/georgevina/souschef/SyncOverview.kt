@@ -35,7 +35,8 @@ internal fun KitchenStore.syncOverview(rules: Placement): SyncOverview? = readab
             val changes = serverChanges(serverBase(), serverRows())
             val deletes = changes.count { it.sent == null }
             val creates = changes.count { it.sent != null && !it.op.has("remoteId") }
-            SyncOverview(creates, changes.size - creates - deletes, deletes, serverPending() != null, serverCookState(), checkoutReviews())
+            SyncOverview(creates, changes.size - creates - deletes, deletes, serverPending() != null, serverCookState(),
+                checkoutReviews(), amountReviews())
         }
         is HouseholdKey -> {
             val sync = CloudSync(this@syncOverview, rules)
@@ -87,6 +88,7 @@ internal fun SyncChanges(kitchen: Kitchen, state: KitchenState, server: Boolean)
                                     decisionMessage = when {
                                         !saved -> "Amount changed. Check the latest amounts and try again."
                                         overview.amounts.size > 1 -> "Amount saved. Check the next item."
+                                        server && status.automatic -> "Amount saved on this device. Automatic sync will resume."
                                         else -> "Amount saved on this device. Sync again to update the kitchen."
                                     }
                                 }
@@ -128,7 +130,7 @@ private fun AmountDecision(review: AmountReview, count: Int, confirm: (Boolean) 
             Text(if (count == 1) "Review amount" else "Review amounts ($count)", style = MaterialTheme.typography.titleMedium)
             Text(if (row.shopping) "Shopping · ${row.name}" else "${row.place.name} · ${row.name}",
                 style = MaterialTheme.typography.titleSmall)
-            Text("Two devices edited the amount, and the unit changed. Choose one amount to keep. Other edits stay in place.")
+            Text("Two devices edited this amount. Choose one amount to keep. Other edits stay in place.")
             Text("This device · ${amount(row)}")
             Text("Household · ${amount(theirs)}")
             Button({ choice = false }, Modifier.fillMaxWidth()) { Text("Use household amount") }

@@ -497,11 +497,18 @@ class Kitchen internal constructor(
     internal fun decideAmount(review: AmountReview, keepMine: Boolean, done: (Boolean) -> Unit) {
         val current = mutable.value
         if (current.busy || current.selected != review.scope || current.awaitingReceipt ||
-            current.error || current.offline || current.checkoutPending || !current.amountPending) {
+            current.error || current.offline || current.checkoutPending || !current.amountPending ||
+            serverStatus.value.syncing || current.serverCook != ServerCookState.None) {
             done(false)
             return
         }
-        change({ done(true) }, onFailure = { done(false) }) { resolveAmount(review, keepMine) }
+        change({
+            if (!mutable.value.amountPending && serverStatus.value.message == AMOUNT_NOTICE)
+                serverStatus.value = serverStatus.value.copy(message = null, needsAttention = false)
+            if (!mutable.value.amountPending && mutable.value.serverName != null && serverStatus.value.automatic)
+                autoSync.edited(review.scope)
+            done(true)
+        }, onFailure = { done(false) }) { resolveAmount(review, keepMine) }
     }
 
     internal fun decideCheckout(review: CheckoutReview, separate: Boolean, done: (Boolean) -> Unit) {
@@ -949,7 +956,7 @@ class Kitchen internal constructor(
     private suspend fun syncInForeground(key: String): ServerAutoSync.Result {
         val before = mutable.value
         val status = serverStatus.value
-        if (!status.automatic || key != store.scopeId || store.source !is ServerKey)
+        if (!status.automatic || before.amountPending || key != store.scopeId || store.source !is ServerKey)
             return ServerAutoSync.Result.Done
         if (!before.canSyncServer(key) || status.syncing || status.importReview != null) return ServerAutoSync.Result.Deferred
         val rules = before.placement ?: return ServerAutoSync.Result.Deferred

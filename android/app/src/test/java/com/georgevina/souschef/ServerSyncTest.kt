@@ -71,6 +71,70 @@ class ServerSyncTest {
             .put("device", input.getString("device")).put("applied", applied).put("results", result)
     }
 
+    @Test fun downloadDoesNotRelabelGroceryAndKeepsTheRemoteCheckmarkAndLocalNote() {
+        val api = Api()
+        var changed = false
+        val grocery = object : ServerWriter by api {
+            override fun rows(home: ServerHome, operation: String, month: String?) =
+                if (operation != "shoppingList:get") api.rows(home, operation, month)
+                else JSONObject().put("items", JSONArray().put(JSONObject()
+                    .put("id", "tea").put("name", "Tea").put("checked", changed)
+                    .put("unit", if (changed) "bag" else "box").put("quantity", if (changed) 20 else 2)))
+        }
+        val sync = ServerSync(grocery, home)
+        KitchenStore(app, key).use { db ->
+            sync.run(db, rules, false)
+            val row = db.items().single { it.shopping }
+            db.save(row.copy(quantity = 3.toBigDecimal(), note = "Green"))
+            changed = true
+            sync.run(db, rules, false)
+            val local = db.items().single { it.shopping }
+            assertEquals("3 box", local.amount)
+            assertEquals("Green", local.note)
+            assertTrue(local.checked)
+            val review = db.syncOverview(rules)!!.amounts.single()
+            assertEquals("20 bag", review.theirs.amount)
+            db.resolveAmount(review, false)
+            assertEquals("20 bag", db.items().single { it.shopping }.amount)
+            val op = serverChanges(db.serverBase(), db.serverRows()).single().op
+            assertEquals(setOf("note"), op.getJSONObject("fields").keys().asSequence().toSet())
+            assertTrue(api.batches.isEmpty())
+        }
+    }
+
+    @Test fun legacySyncChecksBeforeSendingAndRejectsDecisionsAboutStaleAmounts() {
+        val api = Api()
+        val sync = ServerSync(api, home)
+        KitchenStore(app, key).use { db ->
+            sync.run(db, rules, false)
+            db.save(db.items().single().copy(quantity = "0.4".toBigDecimal(), unit = "kg"))
+            api.quantity = 425
+            val issue = assertThrows(ServerIssue::class.java) { sync.run(db, rules, true) }
+            assertEquals(AMOUNT_NOTICE, issue.explanation)
+            val first = db.amountReviews().single()
+            assertEquals("425 g", first.theirs.amount)
+            api.quantity = 450
+            sync.run(db, rules, false)
+            assertThrows(android.database.SQLException::class.java) { db.resolveAmount(first, true) }
+            assertTrue(api.batches.isEmpty())
+            assertNull(db.readableDatabase.serverPending())
+        }
+        KitchenStore(app, key).use { db ->
+            val review = db.amountReviews().single()
+            assertEquals("450 g", review.theirs.amount)
+            db.resolveAmount(review, true)
+            api.answer = {
+                val op = it.getJSONArray("changes").getJSONObject(0)
+                assertFalse(op.has("expectedAmount"))
+                assertEquals(0.4, op.getJSONObject("fields").getDouble("quantity"), 0.0)
+                assertEquals("kg", op.getJSONObject("fields").getString("unit"))
+                throw IOException("Dropped response")
+            }
+            assertThrows(IOException::class.java) { sync.run(db, rules, true) }
+            assertEquals(1, api.batches.size)
+        }
+    }
+
     @Test fun travelDoesNotTurnANoteIntoAnExpiryEditOrHideANewerHouseholdDate() {
         val api = Api().apply { expiry = "2030-03-10" }
         val sync = ServerSync(api, home)

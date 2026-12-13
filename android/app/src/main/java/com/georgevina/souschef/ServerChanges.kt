@@ -105,6 +105,12 @@ internal fun serverChanges(base: Map<String, ServerBase>, local: Map<String, Clo
                 }
             }
             CloudType.ShoppingItem -> {
+                // Send a complete measurement even to v1 servers without
+                // atomic preconditions. Missing values are intentional clears.
+                if (old != null && !old.sameAmount(row)) {
+                    changes.put("quantity", args.opt("quantity") ?: JSONObject.NULL)
+                    changes.put("unit", args.opt("unit") ?: JSONObject.NULL)
+                }
                 val checked = row.number("checked") == 1L
                 flag("checked", checked, old?.number("checked") == 1L)
                 if (old == null) changes.put("source", row.string("sourceRaw")).put("mergeDuplicate", !checked)

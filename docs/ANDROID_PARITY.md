@@ -17,7 +17,7 @@ requires a provisioned site and live verification.
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts and review of competing offline purchases | Live iOS and Android checkouts, live model and physical folding layout checks |
 | Community | Branded recipe links, guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email and Apple sign-in, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Site association for direct taps, TalkBack review, Apple Services ID setup and real Chrome return, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with a header shortcut, pull-down review, per-kitchen confirmation times, isolated offline caches and batched uploads, field merges, amount and unit review, and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
-| Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | HTTP home servers and live HTTPS device verification |
+| Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, amount and unit review, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | HTTP home servers and live HTTPS device verification |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
 | Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders with recipe and pantry actions, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera and exact alarm checks, launcher placement, lock screen delivery, silent mode behavior and background household refresh |
 
@@ -270,6 +270,27 @@ requires a provisioned site and live verification.
   in the shared kitchen. Only manual sync sent the later change to 425 g
   and a new recipe. The member’s default kitchen stayed empty. This used
   a loopback test server and the real Android Keystore.
+- The [iOS companion merge](../ios/SousChef/Server/SyncMerge.swift)
+  sends a relative pantry adjustment when the unit stays the same.
+  [Android](../android/app/src/main/java/com/georgevina/souschef/ServerSync.kt)
+  also checks the previous unit for these adjustments. For absolute
+  pantry and grocery edits it compares the entire previous measurement,
+  including missing values. Servers advertising `amountReview` verify
+  `expectedAmount` before applying any edit in that batch. A declined
+  receipt survives a lost response. Older v1 servers can race between
+  the separate list check and upload. Existing clients can omit the check.
+  This uses the existing SQLite journal and receipts without a migration.
+  In the [Pixel test](../android/app/src/androidTest/java/com/georgevina/souschef/ServerCheckoutDeviceTest.kt),
+  a disposable owner changed 500 g of rice to 0.5 kg and two boxes of
+  tea to 20 bags while a member uploaded edits. The phone lost the reply.
+  After reopening the kitchen, the member kept the household rice amount
+  and three boxes of tea from the phone. Both notes and the owner's
+  checkmark synced. A second sync found no pending edits. Another
+  Pixel run started with an unmeasured grocery, lost a rejection and
+  expired the session. Reconnecting once restored both amounts for
+  review and left the unsent note on the phone. A separate
+  [Compose test](../android/app/src/testDebug/java/com/georgevina/souschef/SyncStorageFlowTest.kt)
+  covers cancellation and confirmation offline at double text size.
 - [iOS companion dates](../ios/SousChef/Server/ServerDTOs.swift) preserve
   the local calendar day. [CloudKit](../ios/SousChef/Cloud/CloudRecordMapping.swift)
   stores a pantry expiry as an instant. Android [records](../android/app/src/main/java/com/georgevina/souschef/CloudRecords.kt)
