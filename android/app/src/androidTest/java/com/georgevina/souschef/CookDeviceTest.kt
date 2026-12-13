@@ -119,6 +119,41 @@ class CookDeviceTest {
         }
     }
 
+    @Test fun customTimerAdjustsInMinutesAndRetainsWholeCharacters() {
+        var started: CookTimer? = null
+        ui.setContent {
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
+                androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, 2f)) {
+                MaterialTheme(colorScheme = kitchenColors()) { CustomTimer(3, {}) { started = it } }
+            }
+        }
+        val dial = ui.onNodeWithContentDescription("Timer length")
+        fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().assertIsEnabled().performClick()
+        tap("Clear")
+        ui.onNodeWithText("Set a time").performScrollTo().assertIsNotEnabled()
+        tap("+30s")
+        val actions = dial.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+        ui.runOnIdle { assertTrue(actions.single { it.label == "Add one minute" }.action()) }
+        dial.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+            "1 minute 30 seconds"))
+        ui.onNodeWithTag("timerCaption").performScrollTo().assertIsDisplayed()
+        if (InstrumentationRegistry.getArguments().getString("captureCook") == "true") {
+            val bitmap = ui.onNode(isDialog()).captureToImage().asAndroidBitmap()
+            File(ui.activity.cacheDir, "cook-fixture-dial.png").outputStream().use {
+                check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+            }
+        }
+        val label = "A".repeat(39) + "👩🏽‍🍳"
+        ui.onNode(hasSetTextAction()).performScrollTo().performTextReplacement(label + "!")
+        tap("Start timer · 1:30")
+        val timer = requireNotNull(started)
+        assertEquals(label, timer.label)
+        assertEquals(90, timer.seconds)
+        assertEquals(2, timer.customStep)
+        assertFalse(timer.defaultLabel)
+        assertEquals(timer, CookTimer.decode(CookTimer.encode(listOf(timer))).single())
+    }
+
     private fun cook(ownerFinished: Boolean) {
         val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         val base = ui.activity.application

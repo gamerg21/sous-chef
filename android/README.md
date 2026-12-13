@@ -351,8 +351,12 @@ Uninstalling deletes the local kitchen.
   or **Add a custom timer** to name a timer and set its length. A full
   turn adds an hour. The dial starts at five minutes and supports up
   to twelve hours. **Clear** resets the dial and the shortcuts add seconds
-  or minutes. Closing Cook keeps timers going. Tap the bar above the tabs
-  to resume or stop the session.
+  or minutes. The dial reads out the duration in words. At larger text
+  sizes the duration moves below the dial. On **Timer length**, use
+  **Add one minute** or **Subtract one minute** with a screen reader.
+  Names can include up to 40 characters, including emoji. Closing Cook
+  keeps timers going. Tap the bar above the tabs to resume or stop the
+  session.
 - For alerts outside Sous Chef, use **Enable alerts** in Cook. Without
   notification permission, check the timer in the app. Android may delay
   background delivery without **Exact alarms** access. The active kitchen
@@ -1184,22 +1188,25 @@ behavior separately on a dedicated test device.
 
 ### Isolated cooking checks
 
-On an unlocked test phone with both debug APKs installed, run the three
-planned-meal workflows from the launcher. They open Cook with a disposable
-database and simulated household records. Two exercise scaled portions,
-timer resumption and pantry updates. The third changes the displayed meal
-time and serving count while a switch is under review, then checks the
-saved session and unchanged pantry. The device clock, alerts, shortcuts,
-widgets and active kitchen stay separate.
+On an unlocked test phone with both debug APKs installed, run the cooking
+checks from the launcher. Three open Cook with a disposable database and
+simulated household records. Two exercise scaled portions, timer resumption
+and pantry updates. The third changes the displayed meal time and serving
+count while a switch is under review, then checks the saved session and
+unchanged pantry. The fourth opens the timer at double text size, adjusts
+the duration and verifies a saved name containing an emoji. The device
+clock, font settings, alerts, shortcuts, widgets and active kitchen stay
+separate.
 
 ```sh
 adb shell am instrument -w -e class com.georgevina.souschef.CookDeviceTest \
   com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-Add `-e captureCook true` before the runner to save the timer, review and
-confirmation screens as `cache/cook-fixture-*.png` in the debug app. These
-captures contain only the test recipe and use the device’s theme.
+Add `-e captureCook true` before the runner to save the timer, review,
+confirmation and enlarged dial screens as `cache/cook-fixture-*.png` in
+the debug app. These captures contain only fixture data and use the
+device’s theme.
 
 ### Isolated shopping trip check
 

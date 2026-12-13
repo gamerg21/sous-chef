@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android custom timers show the duration in words, wrap their quick actions for larger text and expose one-minute accessibility adjustments. Timer names preserve whole characters at the 40-character limit. Verified double-size text on a 320 dp layout and the Pixel.
+
 - Android Cook now shows the readiness summary and weekly plan together, refreshes meal and expiry context as the hour changes, and ranks numbered recipes in natural order. Switching dishes counts running timers and checks for changed servings before clearing progress. Pending companion cooks stay linked to their original recipe, meal and portions until settlement. Added Pixel and regression coverage for these flows.
 
 - Android household sync now recovers after a lost reply when an unchanged version of another edited or deleted record proves the atomic write failed. A new Pixel and Chromium test covers an invitation, offline edits, an owner update, recovery and photo restoration with simulated Apple services. Ambiguous writes remain paused.

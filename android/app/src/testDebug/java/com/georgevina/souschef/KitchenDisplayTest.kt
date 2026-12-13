@@ -73,6 +73,52 @@ class KitchenDisplayTest {
         assertEquals(false, mine)
     }
 
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun customTimerFitsAtDoubleSizeAndCanAdjustByMinutesWithHalfMinuteOffsets() {
+        var started: CookTimer? = null
+        ui.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                androidx.compose.material3.MaterialTheme { CustomTimer(2, {}) { started = it } }
+            }
+        }
+        fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().assertIsEnabled().performClick()
+        for (label in listOf("+30s", "+1m", "+5m", "+15m", "Clear")) {
+            val node = ui.onNodeWithText(label, useUnmergedTree = true).performScrollTo()
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertEquals(2f, layout.layoutInput.density.fontScale)
+            assertEquals(label, 1, layout.lineCount)
+            // Wrap-content buttons can report the parent's available width.
+            // Check the actual glyph bounds against the measured button label.
+            assertTrue(label, !layout.isLineEllipsized(0) && !layout.didOverflowHeight &&
+                layout.getLineLeft(0) >= -1 && layout.getLineRight(0) <= layout.size.width + 1)
+        }
+        val dial = ui.onNodeWithContentDescription("Timer length")
+        fun adjust(label: String) {
+            val changes = dial.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            ui.runOnIdle { assertTrue(changes.single { it.label == label }.action()) }
+        }
+        dial.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "5 minutes"))
+        tap("Clear")
+        ui.onNodeWithText("Clear").assertIsNotEnabled()
+        ui.onNodeWithText("Set a time").performScrollTo().assertIsNotEnabled()
+        dial.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not set"))
+        tap("+30s")
+        adjust("Add one minute")
+        dial.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "1 minute 30 seconds"))
+        adjust("Subtract one minute")
+        dial.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "30 seconds"))
+        dial.performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { assertTrue(it(43200f)) }
+        dial.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "12 hours"))
+        ui.onNodeWithText("+15m").performScrollTo().assertIsNotEnabled()
+        tap("Start timer · 12:00:00")
+        assertEquals("Step 2", started?.label)
+        assertEquals(43200, started?.seconds)
+        assertEquals(1, started?.customStep)
+    }
+
     private fun tour(scale: Float, stacked: Boolean = scale > 1f) {
         display(scale)
 

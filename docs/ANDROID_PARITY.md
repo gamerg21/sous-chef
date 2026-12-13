@@ -887,6 +887,17 @@ requires a provisioned site and live verification.
   the original rows intact. Notification access was granted only to the
   disposable package, which was removed. Shade taps, lock-screen appearance,
   sound and device reboot remain unverified.
+- The [custom timer](../android/app/src/main/java/com/georgevina/souschef/TimerDial.kt)
+  follows the [iOS dial](../ios/SousChef/Features/Cook/CustomTimerSheet.swift)
+  with five minutes initially selected, a twelve-hour maximum, a duration
+  in words and minute adjustments that preserve a half-minute offset.
+  The quick controls wrap when needed. A [320 dp test](../android/app/src/testDebug/java/com/georgevina/souschef/KitchenDisplayTest.kt)
+  checks their line widths at double text size, disabled controls at the
+  limits and the default step name. On the [Pixel](../android/app/src/androidTest/java/com/georgevina/souschef/CookDeviceTest.kt),
+  adding a minute to 30 seconds showed the duration below the dial. The
+  timer’s JSON round trip preserved a 40-character name ending in a single
+  multi-code-point emoji. The test invokes accessibility actions directly.
+  Spoken TalkBack feedback and physical haptics remain unverified.
 - Finished timers use a separate alert channel. **Stop** cancels one alert
   and **Open** returns to the matching session. Each action is scoped to
   the kitchen, recipe, timer and deadline. Legacy open links match the
