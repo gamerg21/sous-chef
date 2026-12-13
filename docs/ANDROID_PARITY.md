@@ -23,6 +23,14 @@ requires a provisioned site and live verification.
 
 ## Evidence and boundaries
 
+- The [paired Pixel and browser test](ANDROID_CLOUDKIT_PROBE.md#paired-pixel-and-browser-check)
+  verified a development invitation, two-page reads, offline edits, a
+  missing write receipt, concurrent owner changes and a clean restore
+  with the original photo. The Pixel ran the native sync engine while
+  Chromium ran the built page and Apple SDK. The test used a loopback
+  relay and simulated Apple responses. Hosted Chrome and live iCloud
+  participation still require separate verification.
+
 - [Shared recipe links](../android/app/src/main/java/com/georgevina/souschef/CommunityLink.kt)
   follow the [iOS Community navigation](../ios/SousChef/Features/Community/CommunityView.swift)
   through guidelines acceptance and into the recipe detail stack.

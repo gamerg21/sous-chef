@@ -1,0 +1,160 @@
+// Test-only loopback relay. The browser and Android exchange unmodified
+// start messages, frames and acknowledgements. Only Apple responses are fake.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { once, on } from "node:events";
+import { createServer } from "node:net";
+import { createInterface } from "node:readline";
+import { marker } from "./probe.mjs";
+
+async function relay(page, origin, socket, first, interrupted) {
+  const lines = createInterface({ input: socket, crlfDelay: Infinity })[Symbol.asyncIterator]();
+  const start = (await lines.next()).value;
+  assert.deepEqual(JSON.parse(start), {
+    protocol: "souschef.cloudkit.1",
+    environment: "development",
+    mode: first ? "invite" : "guest",
+  });
+  await page.goto(origin + "/");
+  await page.exposeFunction("deliverToAndroid", (message) => {
+    assert.equal(typeof message, "string");
+    socket.write(message + "\n");
+  });
+  await page.evaluate((start) => {
+    const channel = new MessageChannel();
+    window.phone = channel.port1;
+    window.phone.onmessage = (e) => window.deliverToAndroid(e.data);
+    window.postMessage(start, location.origin, [channel.port2]);
+  }, start);
+  async function pump() {
+    for await (const line of lines) {
+      if (line === "finished") return;
+      await page.evaluate((frame) => window.phone.postMessage(frame), line);
+    }
+    throw new Error("Android closed early");
+  }
+  async function signIn() {
+    await page.click("#connect");
+    await page.click("#apple-sign-in-button .apple-auth-button");
+    await page.click(first ? "#join" : "#sync");
+  }
+  await Promise.all([pump(), signIn()]);
+  await page.getByText(interrupted ? /Sync didn’t finish/ : /Kitchen synced/).waitFor();
+}
+
+const text = (value) => ({ type: "STRING", value });
+const grams = (value) => ({ type: "DOUBLE", value });
+
+function item(recordType, name, fields) {
+  return {
+    recordType,
+    recordName: randomUUID().toUpperCase(),
+    recordChangeTag: "v1",
+    fields: { name: text(name), createdAt: { type: "TIMESTAMP", value: 1750000000000 }, ...fields },
+  };
+}
+
+export async function pixelSessions(port, transfer) {
+  assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
+  const rice = item("PantryItem", "Rice", { quantity: grams(500), unit: text("g") });
+  const oats = item("ShoppingItem", "Oats", { checked: { type: "INT64", value: 0 } });
+  const guard = item("PantryItem", marker, {});
+  const rows = new Map([rice, oats].map((row) => [row.recordName, row]));
+  let jpeg;
+  const server = createServer();
+  const connections = on(server, "connection", { signal: AbortSignal.timeout(120000) });
+  server.listen(port, "127.0.0.1");
+  await once(server, "listening");
+  console.log("Ready for CloudBridgeDeviceTest");
+  try {
+    for (const phase of ["join", "interrupt", "recover", "restore"]) {
+      const {
+        value: [socket],
+      } = await connections.next();
+      socket.setTimeout(30000, () => socket.destroy());
+      const interrupted = phase === "interrupt";
+      const writing = interrupted || phase === "recover";
+      let pages = 0,
+        writes = 0,
+        uploads = 0;
+      try {
+        await transfer({
+          first: phase === "join",
+          run: (page, origin) => relay(page, origin, socket, phase === "join", interrupted),
+          photo: () => jpeg,
+          upload(data) {
+            uploads++;
+            const start = data.indexOf(Buffer.from([255, 216]));
+            const end = data.lastIndexOf(Buffer.from([255, 217]));
+            assert.ok(start >= 0 && end - start > 32768);
+            const bytes = data.subarray(start, end + 2);
+            if (jpeg) assert.deepEqual(bytes, jpeg);
+            jpeg = bytes;
+          },
+          snapshot(body, zoneID) {
+            const [request] = body.zones;
+            assert.deepEqual(request.zoneID, zoneID);
+            const first = pages++ === 0;
+            assert.equal(request.syncToken, first ? undefined : "next");
+            return {
+              zones: [
+                {
+                  zoneID,
+                  moreComing: first,
+                  syncToken: first ? "next" : "end",
+                  records: first ? [guard] : Array.from(rows.values()),
+                },
+              ],
+            };
+          },
+          modify(body, zoneID, photo) {
+            assert.ok(writing && ++writes === 1 && uploads === 1 && pages === 2);
+            assert.deepEqual(body.zoneID, zoneID);
+            assert.equal(body.atomic, true);
+            assert.equal(body.operations.length, 3);
+            const saved = body.operations.map(({ operationType, record }) => {
+              const old = rows.get(record.recordName);
+              assert.equal(operationType, old ? "update" : "create");
+              assert.equal(record.recordChangeTag, old?.recordChangeTag);
+              const fields = { ...old?.fields, ...record.fields };
+              if (old === rice) {
+                assert.equal(fields.quantity.value, interrupted ? 400 : 350);
+                assert.equal(record.fields.notes, undefined);
+              } else if (old === oats) {
+                assert.equal(fields.checked.value, 1);
+                assert.equal(fields.note?.value, interrupted ? undefined : "Steel cut");
+              } else {
+                assert.equal(record.recordType, "Recipe");
+                assert.equal(fields.title.value, "Café 🍚");
+                assert.equal(fields.photo.value.fileChecksum, "receipt");
+                fields.photo = photo;
+              }
+              return { ...record, fields, recordChangeTag: "saved" };
+            });
+            if (interrupted) {
+              // No write receipt. Another cook changes just the rice before
+              // the next pull. Oats remain at v1, proving this batch missed.
+              rice.recordChangeTag = "owner";
+              rice.fields.quantity = grams(450);
+              rice.fields.notes = text("Owner edit");
+              return { records: [] };
+            }
+            for (const row of saved) rows.set(row.recordName, row);
+            return { records: saved };
+          },
+        });
+        assert.equal(pages, 2);
+        assert.equal(writes, Number(writing));
+        assert.equal(uploads, Number(writing));
+        console.log("Verified", phase);
+        socket.end("complete\n");
+      } catch (error) {
+        socket.destroy();
+        throw error;
+      }
+    }
+  } finally {
+    await connections.return();
+    server.close();
+  }
+}

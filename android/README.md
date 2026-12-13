@@ -1575,6 +1575,11 @@ If someone checks off or renames a matching grocery during sync, the
 app compares the entries again. When a merge needs an upload, both
 entries may stay visible until the household confirms the change. If
 a reply was lost, sync again before shopping to refresh the list.
+When another cook also changed stock, Android can retry if it verifies
+that the batch never saved. If the outcome is unclear, uploads stay
+paused to avoid applying a stock change twice.
+The [paired Pixel check](../docs/ANDROID_CLOUDKIT_PROBE.md#paired-pixel-and-browser-check)
+exercises recovery with simulated Apple services.
 See the [Mac owner test](../docs/ANDROID_CLOUDKIT_PROBE.md#native-pixel-and-signed-mac-owner-test)
 for what has been verified against development CloudKit.
 

@@ -1,5 +1,5 @@
-// Runs the actual CloudKit JS SDK, with both the Apple service and the
-// native phone endpoint intercepted. No account or test household required.
+// Runs the actual CloudKit JS SDK with intercepted Apple services. The
+// optional device test connects Android in place of the scripted phone.
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { containerIdentifier, marker } from "./probe.mjs";
+import { pixelSessions } from "./pixel-fixture.mjs";
 const { chromium, devices } = createRequire(import.meta.url)("playwright");
 
 test("a conflict through the Apple SDK requires a fresh snapshot and new upload", (t) =>
@@ -73,6 +74,13 @@ for (const removal of ["development", "production", "changed", "remote", "uncert
     transfer(t, removal === "production" ? removal : "development", false, null, false, null, null, removal),
   );
 
+if (process.env.CLOUDKIT_PIXEL_PORT) {
+  test("Pixel sync through the browser bridge and Apple SDK", async (t) => {
+    assert.ok(process.env.CLOUDKIT_SDK, "Use a local SDK for the paired device fixture");
+    await pixelSessions(Number(process.env.CLOUDKIT_PIXEL_PORT), (pixel) => transfer(t, pixel));
+  });
+}
+
 async function transfer(
   t,
   variant,
@@ -83,6 +91,8 @@ async function transfer(
   setup = null,
   removal = null,
 ) {
+  const pixel = typeof variant === "object" ? variant : null;
+  if (pixel) variant = pixel.first ? "invite" : "development";
   const hosted = variant !== "usb";
   const nativeInvite = variant.startsWith("invite");
   const production = variant === "production" || variant === "invite-open";
@@ -448,9 +458,10 @@ async function transfer(
       });
     }
     if (url.href === photo.value.downloadURL)
-      return route.fulfill({ headers, body: image, contentType: "image/jpeg" });
+      return route.fulfill({ headers, body: pixel ? pixel.photo() : image, contentType: "image/jpeg" });
     if (url.href === "https://test.icloud-content.com/upload") {
-      if (request.postDataBuffer().includes(image)) uploads++;
+      if (pixel) pixel.upload(request.postDataBuffer());
+      else if (request.postDataBuffer().includes(image)) uploads++;
       return route.fulfill({
         headers,
         json: { singleFile: { fileChecksum: "receipt" } },
@@ -662,6 +673,7 @@ async function transfer(
         if (exit === "access-active") return route.fulfill({ headers, json: { zones: [{ zoneID }] } });
         return route.fulfill({ headers, json: { zones: [{ zoneID, serverErrorCode: "ZONE_NOT_FOUND" }] } });
       case "shared/changes/zone":
+        if (pixel) return route.fulfill({ headers, json: pixel.snapshot(body, zoneID) });
         if (exit && !leaving)
           return route.fulfill({ headers, json: { zones: [{ zoneID, serverErrorCode: "ZONE_NOT_FOUND" }] } });
         return route.fulfill({
@@ -722,6 +734,7 @@ async function transfer(
           },
         });
       case "shared/records/modify":
+        if (pixel) return route.fulfill({ headers, json: pixel.modify(body, zoneID, photo) });
         if (variant === "grocery")
           return route.fulfill({
             headers,
@@ -781,6 +794,13 @@ async function transfer(
     }
   });
   try {
+    if (pixel) {
+      await pixel.run(page, origin);
+      assert.deepEqual(errors, []);
+      assert.equal(calls.filter((c) => c.path === "public/records/accept").length, pixel.first ? 1 : 0);
+      await browser.close();
+      return;
+    }
     if (hosted) {
       await page.goto(origin + "/");
       await page.evaluate(

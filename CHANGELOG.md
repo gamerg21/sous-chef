@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android household sync now recovers after a lost reply when an unchanged version of another edited or deleted record proves the atomic write failed. A new Pixel and Chromium test covers an invitation, offline edits, an owner update, recovery and photo restoration with simulated Apple services. Ambiguous writes remain paused.
+
 - Android Shopping now keeps bulk removal confirmations tied to the groceries under review. Household changes prompt another review before removal. Grouped aisle rows and shared lists use the same quantity formatting as recipes. Checked items can move to the pantry from the cart or actions menu. Added Pixel and tablet tests for concurrent edits, large text, selection and offline checkout.
 
 - Android Recipes groups new recipes, imports, scans and ideas under **+**. The adaptive grid shows favorite badges and ingredient coverage. Offline search ignores accents in titles, tags and ingredients. Returning from a recipe restores the search, filter and position. Pixel and tablet tests cover filter changes, large text and offline persistence.

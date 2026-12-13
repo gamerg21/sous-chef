@@ -377,9 +377,16 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
                 }
             }
         } else {
-            // A second independent edit can obscure the acknowledgement of a
-            // quantity delta. Don't guess, deduct twice, or drop a new edit.
-            cloudCheck(attempt.keys.all { before[it]?.tag == remote[it]?.tag }, "UNCONFIRMED_WRITE")
+            // The journal covers exactly one atomic batch. An update or delete
+            // still at its original version proves the whole batch missed.
+            // A missing create could have been deleted later, and unchanged
+            // dependency records may have been sent only as guards.
+            val missed = attempt.any { (id, sent) ->
+                val old = before[id] ?: return@any false
+                !old.tag.isNullOrBlank() && old == remote[id] &&
+                    (sent == null || sent.fields != old.fields)
+            }
+            cloudCheck(missed || attempt.keys.all { before[it]?.tag == remote[it]?.tag }, "UNCONFIRMED_WRITE")
         }
         database.delete("cloud_attempt", null, null)
     }

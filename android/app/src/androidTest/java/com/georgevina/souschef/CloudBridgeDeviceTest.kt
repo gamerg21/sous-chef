@@ -1,0 +1,140 @@
+package com.georgevina.souschef
+
+import android.app.Application
+import android.graphics.Bitmap
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.Random
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+// Opt in only with the matching loopback browser fixture. The socket replaces
+// Custom Tabs delivery, never the app's message codec, gateway or database.
+@RunWith(AndroidJUnit4::class)
+class CloudBridgeDeviceTest {
+    private val key = HouseholdKey("test-guest", "test-owner", TEST_ZONE, true, "development")
+
+    private fun exchange(port: Int, first: Boolean = false, interrupted: Boolean = false,
+                         run: (CloudGateway) -> Unit) {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", port), 5000)
+            socket.soTimeout = 30000
+            val input = socket.getInputStream().bufferedReader()
+            val output = socket.getOutputStream().bufferedWriter()
+            fun send(line: String) {
+                output.write(line)
+                output.newLine()
+                output.flush()
+            }
+            val wire = TabMessages(::send)
+            val invite = if (first) requireNotNull(
+                KitchenInvitation.parse("https://souschefkitchen.app/join#native_test_link")
+            ) else null
+            val session = TabExchange(CloudSite.Development, if (first) null else key, wire, invitation = invite)
+            val worker = Executors.newSingleThreadExecutor()
+            try {
+                send(session.startMessage())
+                val reader = worker.submit {
+                    try {
+                        while (true) {
+                            val frame = input.readLine() ?: error("Browser closed early")
+                            if (frame == "complete") break
+                            wire.accept(frame)
+                        }
+                    } finally {
+                        wire.fail("CHANNEL_CLOSED")
+                    }
+                }
+                val gateway = session.open()
+                assertEquals(key, gateway.key)
+                run(gateway)
+                session.finish(!interrupted)
+                send("finished")
+                reader.get(30, TimeUnit.SECONDS)
+            } finally {
+                session.close()
+                worker.shutdownNow()
+            }
+        }
+    }
+
+    @Test fun guestJoinsEditsOfflineRecoversAtomicWriteAndRestoresPhoto() {
+        val port = InstrumentationRegistry.getArguments().getString("cloudBridgePort")
+        assumeTrue("Requires the paired browser fixture", port != null)
+        val endpoint = requireNotNull(port).toInt().also { require(it in 1024..65535) }
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val rules = Placement(app.assets)
+        val random = Random(42)
+        val pixels = IntArray(400 * 400) { random.nextInt() or 0xff000000.toInt() }
+        val bitmap = Bitmap.createBitmap(pixels, 400, 400, Bitmap.Config.ARGB_8888)
+        val bytes = try { PhotoCodec.encode(bitmap) } finally { bitmap.recycle() }
+        assertTrue(bytes.size > 32768)
+        val recipe = Recipe(title = "Café 🍚", photo = photoDigest(bytes),
+            ingredients = listOf(Ingredient("Rice", 50.0, "g", mappingLabel = "Rice")),
+            steps = listOf(RecipeStep("Mix.")))
+
+        fun verify(db: KitchenStore) {
+            val rice = db.items().single { it.name == "Rice" }
+            assertEquals("350 g", rice.amount)
+            assertEquals("Owner edit", rice.note)
+            val oats = db.items().single { it.shopping }
+            assertTrue(oats.checked)
+            assertEquals("Steel cut", oats.note)
+            assertEquals(recipe, db.recipes().single())
+            assertArrayEquals(bytes, db.photos.read(requireNotNull(recipe.photo)))
+            val sync = CloudSync(db, rules)
+            assertFalse(sync.awaitingReceipt())
+            assertEquals(0, sync.pending())
+        }
+
+        // The fixed synthetic account lives only under a randomized cache root.
+        fun isolated() = FixtureApplication(app, key.copy(owner = newId()))
+        isolated().use { fixture ->
+            exchange(endpoint, first = true) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    assertEquals(0, CloudSync(db, rules).sync(api))
+                    assertEquals("Sam", api.people?.first()?.name)
+                    assertEquals("500 g", db.items().single { it.name == "Rice" }.amount)
+                }
+            }
+            KitchenStore(fixture, key).use { db ->
+                db.save(db.items().single { it.name == "Rice" }.copy(quantity = 400.toBigDecimal()))
+                db.save(db.items().single { it.shopping }.copy(checked = true))
+                db.photos.stage(bytes)
+                db.saveRecipe(recipe)
+            }
+            exchange(endpoint, interrupted = true) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals("UNCONFIRMED_WRITE", assertThrows(CloudFailure::class.java) { sync.sync(api) }.code)
+                    assertTrue(sync.awaitingReceipt())
+                    db.save(db.items().single { it.shopping }.copy(note = "Steel cut"))
+                }
+            }
+            exchange(endpoint) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertTrue(sync.awaitingReceipt())
+                    assertEquals(3, sync.sync(api))
+                    verify(db)
+                }
+            }
+        }
+        isolated().use { fixture ->
+            exchange(endpoint) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    assertTrue(db.items().isEmpty())
+                    assertTrue(db.recipes().isEmpty())
+                    assertEquals(0, CloudSync(db, rules).sync(api))
+                    verify(db)
+                }
+            }
+        }
+    }
+}

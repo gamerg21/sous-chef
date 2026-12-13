@@ -511,6 +511,68 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun unchangedTaggedSiblingProvesAnInterruptedAtomicPageDidNotLand() {
+        val grocery = Food(name = "Oats", shopping = true)
+        remote.set(CloudRecords.food(food))
+        remote.set(CloudRecords.food(grocery))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.save(food.copy(quantity = 8.toBigDecimal()))
+            db.save(grocery.copy(checked = true))
+            val dropped = object : CloudGateway by remote {
+                override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                    assertEquals(setOf(food.id, grocery.id), operations.map { it.record.id }.toSet())
+                    throw IOException("No receipt")
+                }
+            }
+            assertThrows(IOException::class.java) { sync.sync(dropped) }
+            assertTrue(sync.awaitingReceipt())
+            db.save(grocery.copy(checked = true, note = "Steel cut"))
+        }
+        remote.set(CloudRecords.food(food.copy(quantity = 7.toBigDecimal(), note = "Open")))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(2, sync.sync(remote))
+            assertEquals("5 L", db.items().single { !it.shopping }.amount)
+            assertEquals("Open", db.items().single { !it.shopping }.note)
+            assertEquals(grocery.copy(checked = true, note = "Steel cut"), db.items().single { it.shopping })
+            assertFalse(sync.awaitingReceipt())
+            assertEquals(0, sync.sync(remote))
+            assertEquals(1, remote.requests)
+        }
+    }
+
+    @Test fun aMissingCreateOrIdenticalContentUnderANewTagCannotProveRejection() {
+        val grocery = Food(name = "Oats", shopping = true)
+        val added = Recipe(title = "Porridge")
+        remote.set(CloudRecords.food(food))
+        remote.set(CloudRecords.food(grocery))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.save(food.copy(quantity = 8.toBigDecimal()))
+            db.save(grocery.copy(checked = true))
+            db.saveRecipe(added)
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+        }
+        // After a successful request another cook can remove the creation,
+        // uncheck the grocery and make a second deduction.
+        remote.rows.remove(added.id)
+        remote.set(CloudRecords.food(grocery))
+        remote.set(CloudRecords.food(food.copy(quantity = 7.toBigDecimal())))
+        remote.interrupted = false
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals("UNCONFIRMED_WRITE", assertThrows(CloudFailure::class.java) { sync.sync(remote) }.code)
+            assertTrue(sync.awaitingReceipt())
+            assertEquals("8 L", db.items().single { !it.shopping }.amount)
+            assertEquals(added, db.recipes().single())
+            assertEquals(1, remote.requests)
+        }
+    }
+
     @Test fun mergeOfflineStockDeltaOnceOverAnIndependentEditAndLostReply() {
         remote.set(CloudRecords.food(food))
         KitchenStore(app, key).use { db ->

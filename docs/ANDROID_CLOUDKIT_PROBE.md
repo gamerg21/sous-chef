@@ -462,7 +462,9 @@ without a duplicate. The test removes its own database at the end.
 Run `./gradlew :app:connectedDebugAndroidTest` from `android/` with a
 dedicated test device. These tests leave successful Digital Asset Links
 verification, real Chrome port delivery and live hosted sign-in unverified.
-The previous Mac-backed and browser-only results are separate.
+The [paired Pixel test](#paired-pixel-and-browser-check) also runs both
+sides together over a loopback relay. The previous Mac-backed and
+browser-only results are separate.
 
 ## Native Pixel and signed Mac owner test
 
@@ -545,6 +547,17 @@ Chrome and the Android app locally.
 The native engine checks all pages before applying a zone snapshot. It
 derives pending changes from a per-household SQLite baseline, sends changed
 fields with record change tags and journals an attempted atomic write.
+
+After a lost receipt, compare the journal for that one page with the
+complete household snapshot. A changed row or deletion still at its
+original tagged version proves the batch did not apply. Android then
+recalculates pending changes against the latest household records. This
+depends on [atomic zone writes](https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/ModifyRecords.html)
+and [record change tags](https://developer.apple.com/documentation/cloudkit/ckrecord/recordchangetag).
+When another row changed, a missing creation, an unchanged guard or
+matching content under a newer tag cannot establish rejection. If the
+result is still uncertain, keep the journal and pause the upload.
+
 On a shopping update the app combines duplicate open rows using the same
 name, unit, oldest identity, largest quantity and first filled metadata
 rules as iOS. Checked items stay separate.
@@ -807,6 +820,56 @@ npm install --prefix "$probe_tools" --no-save playwright@1.58.2
 "$probe_tools/node_modules/.bin/playwright" install chromium
 NODE_PATH="$probe_tools/node_modules" node --test scripts/cloudkit-probe/{browser,native.browser}.test.mjs
 ```
+
+### Paired Pixel and browser check
+
+[CloudBridgeDeviceTest](../android/app/src/androidTest/java/com/georgevina/souschef/CloudBridgeDeviceTest.kt)
+uses a disposable SQLite kitchen and the app’s normal message framing,
+CloudKit gateway and sync engine. The [browser fixture](../scripts/cloudkit-probe/pixel-fixture.mjs)
+passes each frame through a real JavaScript MessageChannel. Playwright
+serves the built development page and local Apple SDK in Chromium. It
+intercepts Apple sign-in, invitation, asset and database calls. No Apple
+Account, certificate changes or API token are needed. The relay replaces
+Custom Tabs transport, so this check cannot verify site association,
+Chrome delivery on the phone or live Apple access.
+
+Use the Playwright installation above. Set `CLOUDKIT_SDK` to the absolute
+path of a local copy of CloudKit JS 2 and `ANDROID_SERIAL` to a dedicated
+test device with the debug and debug test APKs installed. With the device
+attached to the browser host, run this from the repository root in Bash.
+
+```sh
+(
+  set -eu
+  : "${ANDROID_SERIAL:?select a test device}" "${CLOUDKIT_SDK:?select the local SDK}"
+  port=23795
+  adb -s "$ANDROID_SERIAL" reverse --no-rebind tcp:$port tcp:$port
+  trap 'adb -s "$ANDROID_SERIAL" reverse --remove tcp:$port' EXIT
+  log=$(mktemp)
+  CLOUDKIT_PIXEL_PORT=$port CLOUDKIT_SDK="$CLOUDKIT_SDK" NODE_PATH="$probe_tools/node_modules" \
+    node --test --test-name-pattern="Pixel sync" scripts/cloudkit-probe/native.browser.test.mjs >"$log" 2>&1 &
+  server=$!
+  until grep -q 'Ready for CloudBridgeDeviceTest' "$log"; do
+    kill -0 "$server" 2>/dev/null || { cat "$log"; exit 1; }
+    sleep 1
+  done
+  adb -s "$ANDROID_SERIAL" shell am instrument -w -e cloudBridgePort "$port" \
+    -e class com.georgevina.souschef.CloudBridgeDeviceTest \
+    com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+  wait "$server" || { cat "$log"; exit 1; }
+  cat "$log"
+  rm "$log"
+)
+```
+
+Check both the Android result and all four browser phases. The guest
+joins and reads two pages. Offline, the Pixel uses 100 g of 500 g of
+rice, checks off oats and saves a recipe with a generated JPEG. The
+fixture returns an empty write receipt and changes the owner’s rice to
+450 g. The guest adds a grocery note. After reopening, Android merges to
+350 g, preserving both notes and the checked state. The final session
+downloads the recipe into an empty cache, compares the JPEG byte for
+byte and verifies there are no pending writes.
 
 The iOS reference points are [invitation links](../ios/SousChef/Cloud/HouseholdInvites.swift),
 [zone sharing](../ios/SousChef/Cloud/HouseholdSharing.swift) and
