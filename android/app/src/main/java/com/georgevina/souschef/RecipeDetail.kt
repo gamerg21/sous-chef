@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,7 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -44,9 +45,10 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
     val scale = portions.toDouble() / base
     val plan = remember(recipe, state.items, scale) { kitchen.preview(recipe, scale, state.items) }
     var expanded by rememberSaveable(recipe.id) { mutableStateOf(false) }
-    var deleting by rememberSaveable(recipe.id) { mutableStateOf(false) }
-    var publishing by rememberSaveable(recipe.id) { mutableStateOf(false) }
-    var planning by rememberSaveable(recipe.id) { mutableStateOf(false) }
+    var deleting by rememberSaveable(state.selected, recipe.id) { mutableStateOf(false) }
+    var publishing by rememberSaveable(state.selected, recipe.id) { mutableStateOf(false) }
+    var planning by rememberSaveable(state.selected, recipe.id) { mutableStateOf(false) }
+    val ask = recipeChatAction(recipe, state.selected)
     val context = LocalContext.current
     val full = !embedded || expanded
     val density = LocalDensity.current
@@ -65,17 +67,19 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
                 }
                 val header: @Composable () -> Unit = {
                     DetailToolbar(recipe, state, kitchen, if (expanded) ({ expanded = false }) else close, edit,
-                        expand = if (embedded && !expanded) ({ expanded = true }) else null)
+                        expand = if (embedded && !expanded) ({ expanded = true }) else null,
+                        schedule = { planning = true }, ask = ask, publish = { publishing = true },
+                        remove = { deleting = true })
                 }
                 val intro: @Composable () -> Unit = {
                     RecipeHeader(recipe, state, kitchen, layout)
-                    RecipeReadiness(recipe, plan, scale, kitchen, state) { planning = true }
+                    RecipeReadiness(recipe, plan, scale, kitchen, state)
                 }
                 val directions: @Composable () -> Unit = {
                     RecipeDirections(recipe, plan, portions, scale) { portions = it }
                 }
                 val extra: @Composable () -> Unit = {
-                    RecipeExtras(recipe, state, { publishing = true }, { deleting = true })
+                    RecipeExtras(recipe, state)
                 }
                 val start: @Composable () -> Unit = { CookingAction(recipe, scale, state, kitchen) }
                 val spacing = Arrangement.spacedBy(16.dp)
@@ -131,9 +135,19 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
         planning = false
         Toast.makeText(context, "Meal added for $it", Toast.LENGTH_SHORT).show()
     }
-    if (deleting) ConfirmRemoval("Delete ${recipe.title}?", "Delete", { deleting = false }) {
-        deleting = false
-        kitchen.removeRecipe(recipe, state.selected, close)
+    if (deleting) {
+        val meals = state.meals.count { it.recipeId == recipe.id }
+        val shared = !state.offline && (kitchen.currentHousehold != null || state.serverName != null)
+        val message = buildString {
+            append(if (shared) "Syncing removes this recipe for everyone in this kitchen."
+                else "This removes the recipe from your kitchen.")
+            if (meals > 0) append(if (meals == 1) " One linked meal will also be removed."
+                else " $meals linked meals will also be removed.")
+        }
+        ConfirmRemoval("Delete ${recipe.title}?", "Delete", { deleting = false }, message) {
+            deleting = false
+            kitchen.removeRecipe(recipe, state.selected, close)
+        }
     }
 }
 
@@ -143,19 +157,47 @@ private fun Modifier.recipeScroll() = fillMaxWidth().verticalScroll(rememberScro
 
 @Composable
 private fun DetailToolbar(recipe: Recipe, state: KitchenState, kitchen: Kitchen, back: () -> Unit,
-                          edit: () -> Unit, expand: (() -> Unit)?) {
+                          edit: () -> Unit, expand: (() -> Unit)?, schedule: () -> Unit,
+                          ask: (() -> Unit)?, publish: () -> Unit, remove: () -> Unit) {
     val context = LocalContext.current
+    var more by remember(state.selected, recipe.id) { mutableStateOf(false) }
+    fun choose(action: () -> Unit) {
+        more = false
+        action()
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to recipes") }
         Spacer(Modifier.weight(1f))
         if (expand != null) IconButton(expand) { Icon(painterResource(R.drawable.expand_recipe), "Expand recipe") }
         Favorite(recipe, state, kitchen)
-        IconButton({
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_SUBJECT, recipe.title).putExtra(Intent.EXTRA_TEXT, recipe.shareText())
-            context.startActivity(Intent.createChooser(send, recipe.title))
-        }) { Icon(Icons.Default.Share, "Share recipe") }
-        TextButton(edit, enabled = !state.busy) { Text("Edit") }
+        Box {
+            IconButton({ more = true }) { Icon(Icons.Default.MoreVert, "Recipe actions") }
+            DropdownMenu(more, { more = false }, modifier = Modifier.widthIn(min = 216.dp)) {
+                DropdownMenuItem({ Text("Edit") }, { choose(edit) }, enabled = !state.busy,
+                    leadingIcon = { Icon(Icons.Default.Edit, null) })
+                DropdownMenuItem({ Text("Add to Plan") }, { choose(schedule) }, enabled = !state.busy,
+                    leadingIcon = { Icon(Icons.Default.DateRange, null) })
+                if (ask != null) DropdownMenuItem({ Text("Ask Sous Chef") }, { choose(ask) },
+                    leadingIcon = { Icon(painterResource(R.drawable.suggest), null) })
+                DropdownMenuItem({ Text("Share") }, {
+                    more = false
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_SUBJECT, recipe.title).putExtra(Intent.EXTRA_TEXT, recipe.shareText())
+                    try {
+                        context.startActivity(Intent.createChooser(send, recipe.title))
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, "No sharing app available", Toast.LENGTH_SHORT).show()
+                    }
+                }, leadingIcon = { Icon(Icons.Default.Share, null) })
+                DropdownMenuItem({ Text("Publish to community") }, { choose(publish) }, enabled = !state.busy,
+                    leadingIcon = { Icon(painterResource(R.drawable.community), null) })
+                HorizontalDivider()
+                DropdownMenuItem({ Text("Delete recipe", color = MaterialTheme.colorScheme.error) },
+                    { choose(remove) }, enabled = !state.busy, leadingIcon = {
+                        Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error)
+                    })
+            }
+        }
     }
 }
 
@@ -164,7 +206,7 @@ private fun RecipeHeader(recipe: Recipe, state: KitchenState, kitchen: Kitchen, 
     val colors = MaterialTheme.colorScheme
     val heading: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(recipe.title, Modifier.semantics { heading() }, fontFamily = FontFamily.Serif,
+            Text(recipe.title, Modifier.semantics { heading() },
                 style = if (largeText()) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold)
             if (recipe.summary.isNotBlank()) Text(recipe.summary, color = colors.onSurfaceVariant)
@@ -172,55 +214,84 @@ private fun RecipeHeader(recipe: Recipe, state: KitchenState, kitchen: Kitchen, 
                 style = MaterialTheme.typography.bodySmall)
         }
     }
-    if (recipe.photo != null && layout == CookLayout.Stacked) {
+    if (layout == CookLayout.Stacked && !largeText()) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             RecipeImage(recipe, Modifier.size(200.dp).clip(RoundedCornerShape(22.dp)), 1200)
             Box(Modifier.weight(1f)) { heading() }
         }
     } else {
-        if (recipe.photo != null) RecipeImage(recipe, Modifier.fillMaxWidth()
-            .height(if (layout == CookLayout.Single && !largeText()) 240.dp else 180.dp)
-            .clip(RoundedCornerShape(22.dp)), 1600)
+        val height = when {
+            recipe.photo == null -> if (largeText()) 72.dp else 132.dp
+            layout == CookLayout.Beside -> 200.dp
+            largeText() -> 180.dp
+            else -> 240.dp
+        }
+        Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(22.dp))) {
+            RecipeImage(recipe, Modifier.fillMaxSize(), 1600)
+            if (layout == CookLayout.Single) {
+                val surface = colors.surface
+                Spacer(Modifier.matchParentSize().background(Brush.verticalGradient(
+                    0.5f to surface.copy(alpha = 0f), 1f to surface)))
+            }
+        }
         heading()
     }
     if (state.error) Text("Couldn’t update recipe. Try again.", color = colors.error)
-    val labels = buildList {
-        recipe.totalTimeMinutes?.let { add("$it min") }
-        recipe.caloriesKcal?.let { add("${it.toInt()} kcal") }
-        recipe.lastCookedAt?.let { add("Cooked " + Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate().label()) }
-        addAll(recipe.tags)
-    }
-    if (labels.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (label in labels) Text(label, Modifier.background(colors.secondaryContainer, CircleShape)
-            .padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge,
-            color = colors.onSecondaryContainer)
+    if (recipe.totalTimeMinutes != null || recipe.caloriesKcal != null || recipe.lastCookedAt != null || recipe.tags.isNotEmpty()) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            @Composable
+            fun chip(label: String, tint: androidx.compose.ui.graphics.Color = colors.onSurfaceVariant, icon: @Composable () -> Unit) {
+                Surface(shape = CircleShape, color = tint.copy(alpha = .10f), contentColor = tint) {
+                    Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        icon()
+                        Text(label, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            recipe.totalTimeMinutes?.let { chip("$it min", colors.primary) { Icon(painterResource(R.drawable.timer), null, Modifier.size(14.dp)) } }
+            recipe.caloriesKcal?.let { chip("${it.toInt()} kcal", insightOrange()) { Icon(painterResource(R.drawable.cook), null, Modifier.size(14.dp)) } }
+            recipe.lastCookedAt?.let {
+                val day = Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate()
+                val whenCooked = when (val days = LocalDate.now().toEpochDay() - day.toEpochDay()) {
+                    0L -> "today"
+                    1L -> "yesterday"
+                    in 2L..6L -> "$days days ago"
+                    else -> day.label()
+                }
+                chip("Cooked $whenCooked") { Icon(Icons.Default.Check, null, Modifier.size(14.dp)) }
+            }
+            recipe.tags.forEach { label ->
+                chip(label) { Text("#", style = MaterialTheme.typography.labelSmall, modifier = Modifier.clearAndSetSemantics { }) }
+            }
+        }
     }
     if (state.serverName != null) SavedCopyNotice(kitchen.serverUpdates, state, kitchen.communityConfig, recipe.id)
     if (state.copies.isNotEmpty()) SavedCopyNotice(kitchen.updates, state, kitchen.communityConfig, recipe.id)
-    RecipeChatButton(recipe, state.selected)
 }
 
 @Composable
-private fun RecipeReadiness(recipe: Recipe, plan: CookingPlan, scale: Double, kitchen: Kitchen, state: KitchenState,
-                            schedule: () -> Unit) {
+private fun RecipeReadiness(recipe: Recipe, plan: CookingPlan, scale: Double, kitchen: Kitchen, state: KitchenState) {
     val busy = state.busy
     val shop = recipeShoppingAction(recipe, scale, plan, kitchen, state.selected)
     val colors = MaterialTheme.colorScheme
     val total = recipe.ingredients.size
     val have = total - plan.missing.size
-    Surface(color = colors.primaryContainer, shape = RoundedCornerShape(20.dp)) {
+    Surface(color = colors.surfaceContainer, shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             TrailingDetailRow(leading = {
-                Text("From your pantry", Modifier.semantics { heading() }, fontWeight = FontWeight.Bold)
+                RecipeSectionTitle("From your pantry", R.drawable.pantry)
             }, trailing = {
-                if (total > 0) Text(plan.label, style = MaterialTheme.typography.labelLarge)
+                if (total > 0) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (plan.ready) Icon(Icons.Default.CheckCircle, null, Modifier.size(16.dp), tint = colors.primary)
+                    Text(plan.label, style = MaterialTheme.typography.labelLarge, color = if (plan.ready) colors.primary else colors.onSurface)
+                }
             })
             if (total == 0) Text("Add ingredients to see what you have.")
             else {
-                LinearProgressIndicator({ have.toFloat() / total }, Modifier.fillMaxWidth(),
+                LinearProgressIndicator({ have.toFloat() / total }, Modifier.fillMaxWidth().height(10.dp),
                     color = if (plan.missing.isEmpty()) colors.primary else insightOrange(),
-                    trackColor = colors.onPrimaryContainer.copy(alpha = .12f))
+                    trackColor = colors.onSurface.copy(alpha = .12f))
                 Text(when {
                     plan.ready -> "You have everything for this recipe."
                     plan.missing.isEmpty() -> "Check the amounts before you cook."
@@ -231,53 +302,75 @@ private fun RecipeReadiness(recipe: Recipe, plan: CookingPlan, scale: Double, ki
                     Text("Add missing to shopping", textAlign = TextAlign.Center)
                 }
             }
-            TextButton(schedule, Modifier.fillMaxWidth(), enabled = !busy) { Text("Add to meal plan") }
         }
+    }
+}
+
+@Composable
+private fun RecipeSectionTitle(title: String, icon: Int? = null) {
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (icon != null) Icon(painterResource(icon), null, Modifier.size(16.dp), tint = tint)
+        else Icon(Icons.AutoMirrored.Filled.List, null, Modifier.size(16.dp), tint = tint)
+        Text(title, Modifier.semantics { heading() }, color = tint, style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
 private fun RecipeDirections(recipe: Recipe, plan: CookingPlan, portions: Int, scale: Double, change: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    SectionTitle("Ingredients")
-    if (recipe.ingredients.isEmpty()) Text("No ingredients yet.")
-    else {
-        val count = if (recipe.servings == null) "$portions× recipe" else if (portions == 1) "1 serving" else "$portions servings"
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedIconButton({ change(portions - 1) }, enabled = portions > 1,
-                modifier = Modifier.semantics { contentDescription = "Decrease portions" }) {
-                Text("−", style = MaterialTheme.typography.labelLarge)
-            }
-            Text(count, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
-            OutlinedIconButton({ change(portions + 1) }, enabled = portions < maxOf(48, recipe.servings ?: 1),
-                modifier = Modifier.semantics { contentDescription = "Increase portions" }) {
-                Text("+", style = MaterialTheme.typography.labelLarge)
-            }
-        }
-        val missing = plan.missing.associateBy { it.id }
-        recipe.ingredients.forEachIndexed { index, line ->
-            val short = missing[line.id]
-            Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { },
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-                Icon(if (short == null) Icons.Default.CheckCircle else Icons.Default.ShoppingCart,
-                    if (short == null) "No shortage" else "Missing", Modifier.size(22.dp),
-                    tint = if (short == null) colors.primary else insightOrange())
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(line.line(scale))
-                    if (short != null) {
-                        val need = if (short.quantity == line.quantity?.times(scale)) "Missing from pantry"
-                            else "Need · " + Units.amount(short.quantity, short.unit)
-                        Text(need, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    TrailingDetailRow(minimumLeadingWidth = 116.dp, leading = { RecipeSectionTitle("Ingredients") }, trailing = {
+        if (recipe.ingredients.isNotEmpty()) {
+            val count = if (recipe.servings == null) "$portions× recipe" else if (portions == 1) "1 serving" else "$portions servings"
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(count, Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                Row(Modifier.background(colors.surfaceContainerHigh, CircleShape), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ change(portions - 1) }, enabled = portions > 1,
+                        modifier = Modifier.semantics { contentDescription = "Decrease portions" }) {
+                        Text("−", style = MaterialTheme.typography.labelLarge)
                     }
-                    if (line.mappingLabel.isNotBlank()) Text("Pantry · ${line.mappingLabel}",
-                        style = MaterialTheme.typography.bodySmall, color = colors.primary)
+                    VerticalDivider(Modifier.height(18.dp))
+                    IconButton({ change(portions + 1) }, enabled = portions < maxOf(48, recipe.servings ?: 1),
+                        modifier = Modifier.semantics { contentDescription = "Increase portions" }) {
+                        Text("+", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
-            if (index < recipe.ingredients.lastIndex) HorizontalDivider()
+        }
+    })
+    Surface(color = colors.surfaceContainer, shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+            if (recipe.ingredients.isEmpty()) Text("No ingredients yet.", Modifier.padding(vertical = 10.dp))
+            val missing = plan.missing.associateBy { it.id }
+            recipe.ingredients.forEachIndexed { index, line ->
+                val short = missing[line.id]
+                val amount = Units.amount(line.quantity?.times(scale), line.unit)
+                Row(Modifier.fillMaxWidth().padding(vertical = 11.dp).semantics(mergeDescendants = true) { },
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                    Icon(if (short == null) Icons.Default.CheckCircle else Icons.Default.ShoppingCart,
+                        if (short == null) "No shortage" else "Missing", Modifier.size(20.dp),
+                        tint = if (short == null) colors.primary else insightOrange())
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TrailingDetailRow(leading = { Text(line.name) }, trailing = {
+                            if (amount.isNotBlank()) Text(amount, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                        })
+                        if (line.note.isNotBlank()) Text(line.note, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        if (short != null) {
+                            val need = if (short.quantity == line.quantity?.times(scale)) "Missing from pantry"
+                                else "Need · " + Units.amount(short.quantity, short.unit)
+                            Text(need, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        }
+                        if (line.mappingLabel.isNotBlank()) Text("Pantry · ${line.mappingLabel}",
+                            style = MaterialTheme.typography.bodySmall, color = colors.primary)
+                    }
+                }
+                if (index < recipe.ingredients.lastIndex) HorizontalDivider(color = colors.outlineVariant)
+            }
         }
     }
-    SectionTitle("Steps")
+    RecipeSectionTitle("Steps")
     if (recipe.steps.isEmpty()) Text("No steps yet.")
     recipe.steps.forEachIndexed { i, step ->
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -292,10 +385,17 @@ private fun RecipeDirections(recipe: Recipe, plan: CookingPlan, portions: Int, s
 }
 
 @Composable
-private fun RecipeExtras(recipe: Recipe, state: KitchenState, publish: () -> Unit, remove: () -> Unit) {
+private fun RecipeExtras(recipe: Recipe, state: KitchenState) {
     val context = LocalContext.current
     RecipeNutritionCard(recipe, state.items)
-    if (recipe.notes.isNotBlank()) { SectionTitle("Notes"); Text(recipe.notes) }
+    if (recipe.notes.isNotBlank()) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Notes", Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold)
+                Text(recipe.notes, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
     if (recipe.sourceURL.isNotBlank()) {
         val url = remember(recipe.sourceURL) { RecipeWeb.link(recipe.sourceURL) }
         SectionTitle("Source")
@@ -308,8 +408,6 @@ private fun RecipeExtras(recipe: Recipe, state: KitchenState, publish: () -> Uni
             }
         }) { Text(url.host) }
     }
-    TextButton(publish, enabled = !state.busy) { Text("Publish to community") }
-    TextButton(remove, enabled = !state.busy) { Text("Delete recipe", color = MaterialTheme.colorScheme.error) }
 }
 
 @Composable

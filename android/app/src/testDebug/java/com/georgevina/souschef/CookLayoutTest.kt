@@ -86,7 +86,9 @@ class CookLayoutTest {
         model.available = true
         val kitchen = display(CookLayout.Single, details = detail)
         val before = kitchen.state.value.session
-        ui.onNodeWithText("Ask Sous Chef").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Recipe actions").performClick()
+        ui.onNodeWithText("Ask Sous Chef").performClick()
+        ui.onNodeWithText("Add to Plan").assertDoesNotExist()
         ui.onNodeWithText("How do I make this ahead?").performClick()
         ui.onNodeWithText("Add the lemon zest.").assertIsDisplayed()
         ui.onNodeWithContentDescription("Close chat").performClick()

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android recipe details group editing, planning, optional on-device chat, sharing, publishing and deletion in the toolbar. Added household and linked meal information to the deletion confirmation. Aligned the photo placeholder, favorite tint, cooking history, pantry gauge, serving controls and ingredient rows with iOS. Added Pixel and Compose checks for cancellation, text scaling, sharing and navigation.
+
 - Android and the companion server now check for grocery edits during offline checkout. The optional `checkoutReview` capability rejects a stale batch before applying pantry changes. Older servers use a separate list check. Added SQLite, sync, large-text and two-account Pixel tests covering renewed requests, spent stock and recovery after lost replies.
 
 - Android pauses CloudKit uploads when another cook edits a grocery after an offline purchase. The review survives restart and keeps pantry stock under either choice. Reused the existing SQLite baseline and purchase links. Added tests for stale confirmations, later deletions, spent stock, lost replies and three paired Pixel and browser sessions with simulated CloudKit responses.

@@ -23,26 +23,33 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun RecipeChatButton(recipe: Recipe, selected: String, compact: Boolean = false) {
-    val model = activeDeviceModel() ?: return
+    val ask = recipeChatAction(recipe, selected) ?: return
+    if (compact) {
+        TextButton(ask, Modifier.widthIn(min = 48.dp).semantics {
+            contentDescription = "Ask Sous Chef"
+        }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Ask") }
+    } else {
+        OutlinedButton(ask) { Text("Ask Sous Chef") }
+    }
+}
+
+// The dialog outlives the menu that launched it, but never its kitchen,
+// recipe contents or model.
+@Composable
+internal fun recipeChatAction(recipe: Recipe, selected: String): (() -> Unit)? {
+    val model = activeDeviceModel() ?: return null
     var available by remember(model) { mutableStateOf(false) }
     LaunchedEffect(model) { available = model.status() == ModelStatus.Available }
-    if (!available) return
-    // Closing the dialog, changing kitchens or replacing the recipe disposes
-    // the coroutine scope and all conversation state, including partial text.
-    key(selected, recipe.id, recipe.title, recipe.servings, recipe.ingredients, recipe.steps, model) {
+    if (!available) return null
+    return key(selected, recipe.id, recipe.title, recipe.servings, recipe.ingredients, recipe.steps, model) {
         var open by remember { mutableStateOf(false) }
-        if (compact) {
-            TextButton({ open = true }, Modifier.widthIn(min = 48.dp).semantics {
-                contentDescription = "Ask Sous Chef"
-            }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Ask") }
-        } else {
-            OutlinedButton({ open = true }) { Text("Ask Sous Chef") }
-        }
         if (open) Dialog({ open = false }, properties = DialogProperties(
             usePlatformDefaultWidth = false, decorFitsSystemWindows = false
         )) {
             RecipeChat(recipe, model) { open = false }
         }
+        val launch: () -> Unit = { open = true }
+        launch
     }
 }
 

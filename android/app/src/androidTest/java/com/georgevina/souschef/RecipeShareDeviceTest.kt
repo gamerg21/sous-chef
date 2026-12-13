@@ -61,8 +61,9 @@ class RecipeShareDeviceTest {
                 ui.onNodeWithText("Recipes").performClick()
                 await(meal.title)
                 ui.onNodeWithText(meal.title).performClick()
-                await("Add to meal plan")
-                ui.onNodeWithText("Add to meal plan").performScrollTo().performClick()
+                ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Recipe actions").fetchSemanticsNodes().isNotEmpty() }
+                ui.onNodeWithContentDescription("Recipe actions").performClick()
+                ui.onNodeWithText("Add to Plan").performClick()
                 await("Meal notes")
                 ui.onNodeWithText("Meal notes").performScrollTo().performTextReplacement("Saturday brunch")
                 ui.runOnIdle {
@@ -90,7 +91,7 @@ class RecipeShareDeviceTest {
                     }
                 }
                 ui.onNodeWithText("Dismiss").performClick()
-                await("Delete recipe")
+                ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Recipe actions").fetchSemanticsNodes().isNotEmpty() }
                 ui.onNodeWithText(saved.title).assertExists()
                 assertNull(kitchen.state.value.sharedRecipe)
                 assertEquals(1, kitchen.state.value.pending)

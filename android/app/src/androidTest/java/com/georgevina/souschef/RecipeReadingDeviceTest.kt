@@ -2,6 +2,7 @@ package com.georgevina.souschef
 
 import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
+import androidx.core.view.drawToBitmap
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -21,6 +22,83 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class RecipeReadingDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun recipeActionsOpenAboveLongInstructionsAndCancelHouseholdRemoval() {
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val host = ui.activity
+        val pasta = Recipe(title = "Penne all'arrabbiata", servings = 2, totalTimeMinutes = 20,
+            summary = "Bright, garlicky and on the table in 20 minutes.", favorited = true,
+            lastCookedAt = java.time.LocalDate.now().minusDays(3).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+            tags = listOf("dinner", "quick", "vegetarian"),
+            ingredients = listOf(Ingredient("Penne", 200.0, "g"), Ingredient("Tomatoes", 2.0, "each"),
+                Ingredient("Garlic", 2.0, "clove"), Ingredient("Olive oil", 15.0, "ml"), Ingredient("Parmesan", 30.0, "g")),
+            steps = listOf(RecipeStep("Cook the penne in well-salted boiling water for 10 minutes."),
+                RecipeStep("Meanwhile, warm the olive oil and gently fry the sliced garlic for 1 minute."),
+                RecipeStep("Add the chopped tomatoes and simmer for 5 minutes."),
+                RecipeStep("Toss with the pasta and top with grated Parmesan.")))
+        val meal = PlannedMeal(pasta.id, java.time.LocalDate.now().plusDays(1))
+        FixtureApplication(host.application, key).use { app ->
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            context.intelligenceSettings().edit().putBoolean("enabled", false).apply()
+            KitchenStore(app, key).use { db ->
+                db.saveRecipe(pasta)
+                db.saveMeal(meal)
+                for (line in pasta.ingredients) db.save(Food(name = line.name, quantity = requireNotNull(line.quantity).toBigDecimal(), unit = line.unit))
+            }
+            KitchenSelection(app).select(key)
+            val models = ViewModelStore()
+            val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
+            var visible by mutableStateOf(true)
+            fun capture(name: String, node: SemanticsNodeInteraction? = null) {
+                if (InstrumentationRegistry.getArguments().getString("captureReading") != "true") return
+                // Compose captures a popup through system-wide UiAutomation.
+                // Render only our focused fixture window instead.
+                val image = if (node != null) node.captureToImage().asAndroidBitmap()
+                else if (android.os.Build.VERSION.SDK_INT >= 29) ui.runOnIdle {
+                    android.view.inspector.WindowInspector.getGlobalWindowViews().single {
+                        it !== host.window.decorView && it.isShown && it.hasWindowFocus()
+                    }.drawToBitmap()
+                } else return
+                File(host.cacheDir, "reading-$name.png").outputStream().use {
+                    check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                }
+            }
+            try {
+                ui.setContent { CompositionLocalProvider(LocalContext provides context) { if (visible) SousChef(kitchen) } }
+                ui.waitUntil(12_000) { ui.waitForIdle(); !kitchen.state.value.busy && kitchen.state.value.placement != null }
+                ui.runOnIdle { kitchen.navigate(KitchenRequest(KitchenLink.Recipe, pasta.id, key.database)) }
+                ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Recipe actions").fetchSemanticsNodes().isNotEmpty() }
+                ui.onNodeWithText(pasta.title).assertIsDisplayed()
+                ui.onNodeWithContentDescription("Unfavorite ${pasta.title}").assertIsDisplayed()
+                ui.onNodeWithText("Cooked 3 days ago").assertIsDisplayed()
+                ui.onNode(hasText("Penne") and hasText("200 g")).assertIsDisplayed()
+                capture("detail", ui.onRoot())
+                ui.onNodeWithContentDescription("Recipe actions").performClick()
+                for (label in listOf("Edit", "Add to Plan", "Share", "Publish to community", "Delete recipe"))
+                    ui.onNodeWithText(label).assertIsDisplayed()
+                ui.onNodeWithText("Ask Sous Chef").assertDoesNotExist()
+                capture("actions")
+                ui.onNodeWithText("Delete recipe").performClick()
+                ui.onNodeWithText("Delete ${pasta.title}?").assertIsDisplayed()
+                ui.onNodeWithText("Syncing removes this recipe for everyone in this kitchen. One linked meal will also be removed.").assertIsDisplayed()
+                capture("confirm", ui.onNode(isDialog()))
+                ui.onNodeWithText("Cancel").performClick()
+                ui.onNodeWithText(pasta.title).assertIsDisplayed()
+                ui.onNodeWithText("Delete recipe").assertDoesNotExist()
+            } finally {
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+            KitchenStore(app, key).use { db ->
+                assertEquals(pasta, db.recipes().single())
+                assertEquals(meal, db.meals().single())
+                assertEquals(5, db.items().size)
+            }
+        }
+        assertFalse(host.getDatabasePath(key.database).exists())
+    }
 
     @Test fun scaledShortagesAndPausedCookSurviveOfflineReopenAtDoubleTextSize() {
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
@@ -51,7 +129,7 @@ class RecipeReadingDeviceTest {
                 ui.runOnIdle { current = app.open(models).also { it.setup.complete() } }
                 ready()
                 ui.runOnIdle { current!!.navigate(KitchenRequest(KitchenLink.Recipe, soup.id, key.database)) }
-                ui.waitUntil(10_000) { ui.onAllNodesWithText("Edit").fetchSemanticsNodes().isNotEmpty() }
+                ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Recipe actions").fetchSemanticsNodes().isNotEmpty() }
             }
             fun stop() {
                 ui.runOnIdle { current = null }
@@ -92,7 +170,14 @@ class RecipeReadingDeviceTest {
                     tap("Add missing to shopping")
                     checkList()
                 }
-                ui.onNodeWithText("Delete recipe").performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("Stir in lemon and serve.").performScrollTo().assertIsDisplayed()
+                ui.onNodeWithContentDescription("Recipe actions").assertIsDisplayed().performClick()
+                ui.onNodeWithText("Publish to community").performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
+                ui.onNodeWithText("Syncing removes this recipe for everyone in this kitchen.").assertIsDisplayed()
+                ui.onNodeWithText("Cancel").performClick()
+                ready()
+                checkList()
                 tap("Start cooking")
                 assertEquals(1.25, state().session!!.scale, 0.0)
                 ui.onNodeWithText("500 g White beans").performScrollTo()

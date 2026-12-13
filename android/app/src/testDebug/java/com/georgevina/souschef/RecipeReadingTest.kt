@@ -64,7 +64,7 @@ class RecipeReadingTest {
         ui.waitForIdle()
     }
 
-    private fun fits(label: String) {
+    private fun fits(label: String, popup: Boolean = false) {
         val result = mutableListOf<TextLayoutResult>()
         val node = ui.onNodeWithText(label, useUnmergedTree = true)
         node.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
@@ -77,7 +77,7 @@ class RecipeReadingTest {
             assertTrue(label, layout.getLineRight(line) - layout.getLineLeft(line) <= layout.size.width + 1)
         }
         val rect = node.getUnclippedBoundsInRoot()
-        val root = ui.onRoot().getUnclippedBoundsInRoot()
+        val root = (if (popup) ui.onNode(isPopup()) else ui.onRoot()).getUnclippedBoundsInRoot()
         assertTrue("$label $rect in $root", rect.left >= root.left && rect.right <= root.right &&
             rect.top >= root.top && rect.bottom <= root.bottom)
     }
@@ -96,6 +96,28 @@ class RecipeReadingTest {
         assertEquals(stock, kitchen.state.value.items)
     }
 
+    @Test fun doubleTextMenuShowsEveryActionAndSharesTheOriginalWithoutPublishing() {
+        display(2f)
+        ui.onNodeWithContentDescription("Increase portions").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Recipe actions").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Ask Sous Chef").assertDoesNotExist()
+        for (label in listOf("Edit", "Add to Plan", "Share", "Publish to community", "Delete recipe")) {
+            ui.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+            fits(label, popup = true)
+        }
+        ui.onNodeWithText("Share").performScrollTo().performClick()
+        ui.onNodeWithText("Publish to community").assertDoesNotExist()
+        val chooser = org.robolectric.Shadows.shadowOf(ui.activity).nextStartedActivity
+        assertEquals(android.content.Intent.ACTION_CHOOSER, chooser.action)
+        val share = requireNotNull(chooser.getParcelableExtra(android.content.Intent.EXTRA_INTENT, android.content.Intent::class.java))
+        assertEquals(android.content.Intent.ACTION_SEND, share.action)
+        assertEquals("text/plain", share.type)
+        assertEquals(recipe.title, share.getStringExtra(android.content.Intent.EXTRA_SUBJECT))
+        assertEquals(recipe.shareText(), share.getStringExtra(android.content.Intent.EXTRA_TEXT))
+        assertEquals(listOf(recipe), kitchen.state.value.recipes)
+        ui.onNodeWithText("5 servings").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun doubleTextScalesShortageAndStartsExactPortions() {
         display(2f)
         fits("Start cooking")
@@ -112,7 +134,7 @@ class RecipeReadingTest {
         val items = kitchen.state.value.items
         assertEquals(50, items.single { it.shopping && it.name == "White beans" }.quantity.toInt())
         assertEquals(450, items.single { !it.shopping && it.name == "White beans" }.quantity.toInt())
-        ui.onNodeWithText("Delete recipe").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("example.org").performScrollTo().assertIsDisplayed()
         fits("Start cooking")
         ui.onNodeWithText("Start cooking").performClick()
         ready()
@@ -157,7 +179,8 @@ class RecipeReadingTest {
         assertEquals(recipe.sourceURL, source.dataString)
         ui.onNodeWithText("Start cooking").assertIsDisplayed()
         ui.onNodeWithContentDescription("Decrease portions").performScrollTo().performClick()
-        ui.onNodeWithText("300 g White beans").assertExists()
+        ui.onNode(hasText("White beans") and hasText("300 g")).assertExists()
+        ui.onNode(hasText("Extra virgin olive oil") and hasText("plus more to serve")).assertExists()
     }
 
     @Config(qualifiers = "w900dp-h840dp-night-mdpi")
@@ -166,7 +189,7 @@ class RecipeReadingTest {
         val title = ui.onNodeWithText(recipe.title).getUnclippedBoundsInRoot()
         val ingredients = ui.onNodeWithText("Ingredients")
         assertTrue(ingredients.getUnclippedBoundsInRoot().left > title.right)
-        ui.onNodeWithText("Delete recipe").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("example.org").performScrollTo().assertIsDisplayed()
         ingredients.assertIsDisplayed()
         ui.onNodeWithContentDescription("Increase portions").performClick()
         ui.onNodeWithText("You have 1 of 3 ingredients.").performScrollTo().assertIsDisplayed()
@@ -180,11 +203,15 @@ class RecipeReadingTest {
         ui.onNodeWithContentDescription("Increase portions").performScrollTo().performClick()
         ui.onNodeWithContentDescription("Expand recipe").performClick()
         ui.onNodeWithText("5 servings").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Recipe actions").performClick()
+        ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
+        ui.onNodeWithText("Delete ${recipe.title}?").assertIsDisplayed()
+        ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithContentDescription("Increase portions").performClick()
         ui.onNodeWithContentDescription("Back to recipes").performClick()
         ui.onNodeWithContentDescription("Expand recipe").assertIsDisplayed()
         ui.onNodeWithText("6 servings").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("600 g White beans").assertExists()
+        ui.onNode(hasText("White beans") and hasText("600 g")).assertExists()
     }
 
     @Config(qualifiers = "w669dp-h950dp-mdpi")

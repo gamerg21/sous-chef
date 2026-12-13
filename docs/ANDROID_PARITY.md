@@ -1579,12 +1579,24 @@ requires a provisioned site and live verification.
 - [Recipe detail](../android/app/src/main/java/com/georgevina/souschef/RecipeDetail.kt)
   follows [the iOS detail screen](../ios/SousChef/Features/Recipes/RecipeDetailView.swift)
   with a pinned cooking action, pantry coverage, portion changes, ingredient
-  status, numbered steps, notes, nutrition and source links. A photo appears
-  when available. Recipes without photos begin with the title. On a wide
+  status, numbered steps, notes, nutrition and source links. The image
+  area shows the photo or a cutlery symbol over a gradient. On a wide
   screen the library and planner retain their chart or plan until the
   reader expands the recipe. The summary and instructions then scroll
   separately. A horizontal fold puts instructions and cooking below the
   summary. Android keeps the multiplier for recipes without stated servings.
+- Compared Penne all’arrabbiata on an iPhone 17 Pro simulator and the
+  Pixel in dark mode. Both show the heart, actions menu, elapsed time
+  since cooking, pantry coverage, a servings control and a card with
+  ingredient names and scaled quantities. Android uses a Material
+  overflow button and keeps the cooking action above system navigation.
+  Labels and amounts stack when the available width is too small.
+  [The Pixel check](../android/README.md#isolated-recipe-detail-checks)
+  cancelled deletion and verified that the recipe, linked meal and
+  five pantry rows remained after reopening SQLite. The Compose tests
+  check that Share opens the chooser with the original amounts, that
+  chat requires an available model and that publication opens its own
+  review. The iOS and Android scenes used disposable data.
 - [Compose checks](../android/app/src/testDebug/java/com/georgevina/souschef/RecipeReadingTest.kt)
   cover a 320 dp phone at double text size, a 390 dp phone, a 900 dp
   tablet, expansion and a simulated horizontal fold. In large text, the

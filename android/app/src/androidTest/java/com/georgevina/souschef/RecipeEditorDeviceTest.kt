@@ -54,7 +54,7 @@ class RecipeEditorDeviceTest {
                 assertTrue(kitchen.state.value.recipes.isEmpty())
                 assertNotNull(kitchen.state.value.sharedRecipe)
                 ui.onNodeWithText("Save").performClick()
-                await("Delete recipe")
+                ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Recipe actions").fetchSemanticsNodes().isNotEmpty() }
                 ui.onNodeWithText("Bake.").assertExists()
                 assertNull(kitchen.state.value.sharedRecipe)
                 assertEquals(1, kitchen.state.value.pending)
@@ -108,7 +108,8 @@ class RecipeEditorDeviceTest {
                 }
                 ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy && kitchen.state.value.placement != null }
                 ui.runOnIdle { kitchen.navigate(KitchenRequest(KitchenLink.Recipe, old.id, key.database)) }
-                await("Edit")
+                ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Recipe actions").fetchSemanticsNodes().isNotEmpty() }
+                ui.onNodeWithContentDescription("Recipe actions").performClick()
                 ui.onNodeWithText("Edit").performClick()
                 fun action(label: String) = ui.onNodeWithContentDescription(label).performScrollTo().performClick()
                 fun moveFirstToLast(kind: String) {
@@ -149,7 +150,7 @@ class RecipeEditorDeviceTest {
                 ui.onNodeWithText("Save a copy").performClick()
                 ui.onNodeWithText("Copy title").performTextReplacement("Saturday rolls")
                 ui.onNodeWithText("Save copy").performClick()
-                await("Edit")
+                ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Recipe actions").fetchSemanticsNodes().isNotEmpty() }
                 assertEquals(2, kitchen.state.value.recipes.size)
             } finally {
                 ui.runOnIdle { visible = false }

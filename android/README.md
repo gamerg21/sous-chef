@@ -154,7 +154,8 @@ Uninstalling deletes the local kitchen.
   These actions require a connection. The app never queues posts offline.
   Deleting a Community account also deletes its shared recipes and social
   activity. Your private kitchen and saved copies stay on the device.
-- Open a recipe or long-press its card and choose **Publish to community**.
+- Open **Recipe actions → Publish to community** on a saved recipe,
+  or long-press its card and choose **Publish to community**.
   Review the guidelines and the account shown. **Public** puts a recipe in
   the feed. **Unlisted** lets anyone with its link open and save it. Review
   the photo and source URL before sharing. Each can be turned off. The
@@ -266,9 +267,15 @@ Uninstalling deletes the local kitchen.
   Tap a metric to filter the library, then tap the selected chip to clear it.
   **Ready to cook** checks ingredient coverage. In the recipe itself, review
   any amount or unit warnings before deducting stock.
-- Open a recipe to see **From your pantry**. Use the two portion buttons
-  to recalculate ingredient quantities and shortages. A cart marks what
-  you need. If you have some already, the row shows the amount still
+- Open a recipe and tap the three dots next to the heart for **Recipe
+  actions**. Choose **Edit**, **Add to Plan**, **Share**, **Publish to
+  community** or **Delete recipe**. **Ask Sous Chef** appears when the
+  on-device model is ready and enabled. **Share** opens Android’s chooser
+  with the original recipe and quantities. Publishing opens a separate
+  review. Before deleting, check the kitchen and linked meals affected.
+- Look under **From your pantry** to see what you have. Use the portion
+  buttons by **Ingredients** to recalculate amounts and shortages. A cart
+  marks what you need. If you have some, the row shows the amount still
   missing. **Add missing to shopping** updates the list without using stock.
   The original recipe keeps its serving count. Tap a linked source to
   open it in another app.
@@ -385,7 +392,7 @@ Uninstalling deletes the local kitchen.
   a minute late use the regular sound. Notification and Do Not Disturb
   settings still apply. See [Android’s sound behavior](https://developer.android.com/reference/android/app/Notification#FLAG_INSISTENT).
 - Open **Cook → This week’s plan**, follow `souschef://plan` or tap
-  **Add to meal plan** on a recipe. Choose a day,
+  **Recipe actions → Add to Plan** on a recipe. Choose a day,
   meal slot and portions. In the list, use **Plan a meal** or **Add another
   meal** under a date. Find a recipe with or without accents. **Edit meal**
   lets you type servings or use the plus and minus buttons. Cook a planned
@@ -809,7 +816,7 @@ Direct saves keep their local link and open offline.
 
 #### Publish from a server kitchen
 
-Choose **Publish to community** on a recipe. In a server kitchen Android
+Choose **Recipe actions → Publish to community**. In a server kitchen Android
 uses the linked Community profile by default. Confirm the server, cook
 and Community address. If the copy needs syncing, **Sync kitchen** asks
 before sending all pending kitchen edits. Sharing is a separate step.
@@ -871,9 +878,9 @@ in Settings to retrieve its receipt.
 
 ### Ask Sous Chef
 
-When Gemini Nano is ready and enabled, tap **Ask Sous Chef** on a recipe
-or **Ask** in cooking mode. Choose a starter question or type up to 500
-characters. Ask follow-ups in the same window. Closing chat discards
+When Gemini Nano is ready and enabled, tap **Recipe actions → Ask Sous
+Chef** on a recipe or **Ask** in cooking mode. Choose a starter question
+or type up to 500 characters. Ask follow-ups in the same window. Closing chat discards
 the conversation and leaves cooking and timers running.
 
 The model uses the original title, servings, ingredient names and amounts,
@@ -1360,6 +1367,24 @@ shortcuts or change the phone’s text size.
 For a visual check add `-e captureSettings true` before `-e class`.
 The debug app writes PNGs under `cache/settings-fixture-<name>.png`
 for `home`, `storage`, `people`, `days`, `intelligence` and `shortcuts`.
+
+### Isolated recipe detail checks
+
+Install both debug APKs and run on an unlocked test device.
+
+```sh
+adb shell am instrument -w -e captureReading true \
+  -e class com.georgevina.souschef.RecipeReadingDeviceTest,com.georgevina.souschef.RecipeEditorDeviceTest,com.georgevina.souschef.RecipeShareDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+These tests use disposable kitchens. They cover cancelling a household
+recipe deletion, scaling at double text size, reopening a paused cook,
+editing after a concurrent change and handling shared links during meal
+planning. The optional capture flag saves `reading-detail.png`,
+`reading-confirm.png` and `reading-fixture.png` in the debug app’s cache.
+On Android 10 or later, `reading-actions.png` shows the menu. The captures
+contain only test data.
 
 ### Isolated cooking checks
 

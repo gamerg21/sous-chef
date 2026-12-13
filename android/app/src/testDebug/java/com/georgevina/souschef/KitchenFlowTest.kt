@@ -42,6 +42,18 @@ class KitchenFlowTest {
         ui.onNodeWithText(text).performClick()
     }
 
+    private fun recipeActions() = ui.onNodeWithContentDescription("Recipe actions")
+
+    private fun awaitRecipe() {
+        ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Recipe actions").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun recipeAction(action: String) {
+        awaitRecipe()
+        recipeActions().performClick()
+        ui.onNodeWithText(action).performScrollTo().performClick()
+    }
+
     @Test fun groceryDraftRestoresBeforeComparingOverlappingEdits() {
         await("What’s in your kitchen?")
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
@@ -572,7 +584,7 @@ class KitchenFlowTest {
         await("160")
         tap("+")
         await("160")
-        ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
+        recipeAction("Delete recipe")
         tap("Delete")
         await("Your recipe book")
         tap("Pantry")
@@ -773,7 +785,11 @@ class KitchenFlowTest {
         val saved = kitchen.state.value.meals.single { it.id == meal.id }
         tap("Recipes")
         tap("Weekend bread")
-        ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
+        recipeAction("Delete recipe")
+        await("This removes the recipe from your kitchen. One linked meal will also be removed.")
+        tap("Cancel")
+        assertEquals(saved, kitchen.state.value.meals.single())
+        recipeAction("Delete recipe")
         tap("Delete")
         await("Deleted Weekend bread")
         assertEquals(0, kitchen.state.value.meals.size)
@@ -1053,7 +1069,7 @@ class KitchenFlowTest {
         ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
         tap("Recipes")
         tap(recipe.title)
-        ui.onNodeWithText("Add to meal plan").performScrollTo().performClick()
+        recipeAction("Add to Plan")
         await("Add meal")
         val today = java.time.LocalDate.now()
         val format = java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")
@@ -1212,7 +1228,7 @@ class KitchenFlowTest {
         await("Popular")
         glance()
         dialog("Fruit bowl").performScrollTo().performClick()
-        await("Edit")
+        awaitRecipe()
         ui.onNodeWithContentDescription("Back to recipes").performClick()
         await("Popular")
         tap("Popular")
@@ -1228,11 +1244,11 @@ class KitchenFlowTest {
         ui.onNodeWithText("Show all 1 popular").performScrollTo().performClick()
         ui.onNodeWithText("Onion tart").assertDoesNotExist()
         ui.onAllNodesWithText("Fruit bowl").onFirst().performScrollTo().performClick()
-        await("Edit")
+        awaitRecipe()
         await("At a glance")
         ui.onNodeWithText("almost there").performScrollTo().performClick()
         await("Onion tart")
-        ui.onNodeWithText("Edit").assertDoesNotExist()
+        recipeActions().assertDoesNotExist()
         ui.onNodeWithText("Almost there").assertIsSelected()
     }
 
@@ -1396,7 +1412,7 @@ class KitchenFlowTest {
         tap("Save")
         // Both title and instructions are already visible in the draft.
         // Wait for the saved detail screen before inspecting the commit.
-        await("Delete recipe")
+        awaitRecipe()
         KitchenStore(ui.activity.application).use { store ->
             val saved = store.recipes().single()
             assertEquals("Edited bread", saved.title)
@@ -1404,7 +1420,7 @@ class KitchenFlowTest {
         }
         ui.onNodeWithText("Bake.").assertExists()
         ui.onNodeWithText("Edited bread").assertExists()
-        ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
+        recipeAction("Delete recipe")
         tap("Delete")
         await("Your recipe book")
     }
@@ -1576,7 +1592,7 @@ class KitchenFlowTest {
         }
         tap("Recipes")
         tap(meal.title)
-        ui.onNodeWithText("Add to meal plan").performScrollTo().performClick()
+        recipeAction("Add to Plan")
         await("Meal notes")
         ui.onNodeWithText("Meal notes").performScrollTo().performTextReplacement("For Saturday")
         val link = "http://www.example.org/pie/?dish=1&utm_source=mail#top"
@@ -1588,7 +1604,7 @@ class KitchenFlowTest {
         await("For Saturday")
         tap("Add meal")
         await(saved.title)
-        await("Delete recipe")
+        awaitRecipe()
         assertEquals("For Saturday", kitchen.state.value.meals.single().note)
         assertEquals(null, kitchen.state.value.sharedRecipe)
         assertEquals(2, kitchen.state.value.recipes.size)
@@ -1629,7 +1645,7 @@ class KitchenFlowTest {
         ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
         tap("Recipes")
         tap(recipe.title)
-        ui.onNodeWithText("Publish to community").performScrollTo().performClick()
+        recipeAction("Publish to community")
         await("Share with the community")
         val link = "https://example.org/tea"
         ui.runOnIdle { kitchen.queueShare(link) }
@@ -1645,7 +1661,7 @@ class KitchenFlowTest {
         ui.activityRule.scenario.recreate()
         await(edited)
         tap("Dismiss")
-        await("Delete recipe")
+        awaitRecipe()
         ui.onNodeWithText(recipe.title).assertExists()
         assertEquals(null, kitchen.state.value.sharedRecipe)
     }
@@ -1680,7 +1696,7 @@ class KitchenFlowTest {
         await("https://example.org/toast")
         tap("Dismiss")
         await("Toast it.")
-        ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
+        recipeAction("Delete recipe")
         tap("Delete")
         await("Your recipe book")
     }
@@ -1714,7 +1730,7 @@ class KitchenFlowTest {
         ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
         tap("Recipes")
         tap(original.title)
-        tap("Edit")
+        recipeAction("Edit")
         ui.onNodeWithText("Recipe title").performTextReplacement("Skillet bread")
         KitchenStore(ui.activity.application).use { it.removeRecipe(original.id) }
         tap("Save")
@@ -1753,20 +1769,22 @@ class KitchenFlowTest {
         ui.activityRule.scenario.recreate()
         await("New recipe")
         tap("Save")
-        await("1½ cups flour")
+        await("1½ cups")
+        ui.onNode(hasText("flour") and hasText("1½ cups")).assertExists()
         ui.onNodeWithText("Fold dough").assertExists()
-        tap("+")
-        await("2¼ cups flour")
+        ui.onNodeWithText("+").performScrollTo().performClick()
+        await("2¼ cups")
+        ui.onNode(hasText("flour") and hasText("2¼ cups")).assertExists()
         ui.onNodeWithContentDescription("Favorite Sunday bread").performClick()
         ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Unfavorite Sunday bread").fetchSemanticsNodes().isNotEmpty() }
-        tap("Edit")
+        recipeAction("Edit")
         ui.onNodeWithText("Recipe title").performTextReplacement("Saturday bread")
         tap("Save")
         await("Saturday bread")
         ui.onNodeWithContentDescription("Back to recipes").performClick()
         tap("Favorites")
         tap("Saturday bread")
-        ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
+        recipeAction("Delete recipe")
         tap("Delete")
         await("Your recipe book")
     }
@@ -1833,7 +1851,7 @@ class KitchenFlowTest {
         tap("Cancel")
         tap("Recipes")
         ui.onNodeWithTag("recipeCard-${recipe.id}").performClick()
-        ui.onNodeWithText("Delete recipe").performScrollTo().performClick()
+        recipeAction("Delete recipe")
         tap("Delete")
         await("Your recipe book")
     }
