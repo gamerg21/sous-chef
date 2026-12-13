@@ -102,6 +102,32 @@ class KitchenDisplayTest {
             if (stacked) amount.top >= title.bottom && amount.left <= title.left else amount.left >= title.right)
     }
 
+    private fun settingsTour(scale: Float) {
+        val kitchen = display(scale)
+        ui.onNodeWithContentDescription("Settings").performClick()
+        ui.onNodeWithText("Sync and Storage").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Sync and Storage").performClick()
+        ui.onNodeWithText("Recipe backup").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Export recipes").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        ui.onNodeWithText("Import recipes").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        ui.runOnIdle {
+            kitchen.previewBackup("local") { """[{"title":"Black bean and sweet potato enchiladas"}]""".byteInputStream() }
+        }
+        ui.waitUntil(10_000) {
+            ui.onAllNodesWithText("Add recipes").fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithText("Destination · This device").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Add recipes").assertIsDisplayed().assertIsEnabled()
+        ui.onNodeWithText("Cancel").assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Back").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Settings").assertIsDisplayed()
+    }
+
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    @Test fun settingsLargeText() = settingsTour(2f)
+    @Config(qualifiers = "w390dp-h844dp-mdpi")
+    @Test fun settingsPhone() = settingsTour(1f)
+
     @Test fun locationSelectionScopesNewFoodAndTogglesOff() {
         display(2f)
         val freezer = ui.onNodeWithText("Freezer · 1")

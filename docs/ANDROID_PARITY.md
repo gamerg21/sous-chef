@@ -9,7 +9,7 @@ requires a provisioned site and live verification.
 
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
-| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Live model verification, large text in secondary screens, physical TalkBack and visual review |
+| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Live model verification, large text in secondary screens, physical TalkBack and visual review |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, live label inference and physical folding display review |
 | Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library and detail views, on-device recipe chat | Physical cookbook verification, live provider and on-device output, physical folding display review |
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, saved timers, expanded countdowns, Stop and Open alerts, stock preview, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, unlocked Pixel cooking UI |
@@ -22,6 +22,33 @@ requires a provisioned site and live verification.
 | Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen delivery, silent mode behavior and background household refresh |
 
 ## Evidence and boundaries
+
+- [Sync and Storage](../android/app/src/main/java/com/georgevina/souschef/SyncStorage.kt)
+  shows the selected kitchen and routes to existing server or household
+  controls. [Recipe backup](../android/README.md#recipe-backup) uses
+  Android’s document picker in place of the iOS file sheet. Android
+  previews a file before writing and checks the destination again at
+  confirmation. The offline copy and active iCloud kitchen have distinct
+  review scopes even when they use the same database file.
+- [Backup tests](../android/app/src/test/java/com/georgevina/souschef/RecipeBackupTest.kt)
+  cover fresh identities, isolated databases, invalid documents, limits,
+  reduced photos and rollback after an interrupted batch. Compose tests
+  simulate picker results, cancellation and recreation during review.
+  Settings and the backup confirmation were exercised at 390 dp and at
+  320 dp with double text size. Android hides decorative navigation
+  icons at larger font sizes to leave room for the labels.
+  A separate fixture made two round trips from Android. One used the
+  [Swift backup functions](../ios/SousChef/Domain/Kitchen.swift) and
+  image encoder in an iOS simulator with in-memory fetch and save methods.
+  The other used the [web importer and exporter](../src/server/kitchen/recipes.ts)
+  with in-memory SQLite. Both preserved the photo, ingredient quantity,
+  instructions, tags, servings, nutrition and notes.
+- The [Pixel backup check](../android/app/src/androidTest/java/com/georgevina/souschef/RecipeBackupDeviceTest.kt)
+  used a private file and a disposable development database. It covered
+  canceling review, replacing the source file after review, a truncated
+  document, photo decoding, reopening SQLite and counting pending offline
+  changes. The system picker still needs an unlocked phone and a real
+  document provider. No live household participated in these checks.
 
 - [Adaptive layout](../android/app/src/main/java/com/georgevina/souschef/AdaptiveLayout.kt)
   follows the iOS [trailing detail layout](../ios/SousChef/UI/AdaptiveLayout.swift).

@@ -19,6 +19,9 @@ Uninstalling deletes the local kitchen.
   The tiles stack when the text needs more room. A screen reader’s
   actions menu lets you use or add stock, copy food to Shopping and
   delete a food or grocery without swiping.
+- **Settings → Sync and Storage** shows the active kitchen, its sync
+  controls and [recipe backup](#recipe-backup). **Household** and
+  **Companion server** are also available directly from Settings.
 - **Settings → Undo deletions** offers two independent options, both off
   by default. Turn on **Undo button after deleting** for a five-second
   action after deleting food, groceries, a recipe or a planned meal.
@@ -268,6 +271,38 @@ They never fall back to a provider on your companion server.
 - For a new pantry item, the app can suggest a location after a brief
   pause in typing. Your own choice, a filter, scanned product, refill
   or known storage rule takes precedence. You can save without waiting.
+
+## Recipe backup
+
+Under **Settings → Sync and Storage**, check the name of your kitchen.
+**Export recipes** opens the Android file picker. Choose a private
+location for `sous-chef-recipes-YYYY-MM-DD.json`. The unencrypted JSON
+includes notes, links, ingredients, instructions, tags, nutrition and
+available photos. Use local storage to work offline. A cloud file
+provider may upload the file to its own service. The app needs access
+only to the file you choose.
+
+**Import recipes** accepts Sous Chef files from Android, iOS and the
+web. Check the destination, recipe count, sample titles and warnings.
+Tap **Add recipes** to make new copies. Repeating an import can create
+duplicates. In connected kitchens, members can see copies after sync.
+An automatically syncing companion server can receive them right away.
+Canceling the review leaves your kitchen alone.
+
+- The export covers all recipes in the selected kitchen. Pantry stock,
+  groceries, meal plans, favorites, cooking history, publication links,
+  household access and sync settings stay out of the file.
+- For larger collections, split the JSON into groups of 500 entries.
+  Android reviews the first 500 entries and the first 200 ingredients
+  and steps per recipe, following the iOS limits. It skips entries
+  without titles. You can import a bare list or an object with a
+  `recipes` list.
+- Photos export as JPEGs up to 1024 pixels on the longest side and
+  under 500,000 bytes. Check the completion message for omitted photos.
+  Import accepts embedded JPEG, PNG, WebP and GIF images up to 750,000
+  data URL characters and stores a still image. No remote images are
+  requested. Very large or deeply nested files may be rejected. Try
+  smaller groups if the app cannot read a backup.
 
 ## Companion server
 

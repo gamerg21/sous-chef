@@ -105,8 +105,8 @@ internal object PhotoCodec {
         }
     }
 
-    fun encode(bitmap: Bitmap, orientation: Int = 1): ByteArray {
-        val scale = minOf(1f, MAX_SIDE.toFloat() / maxOf(bitmap.width, bitmap.height))
+    fun encode(bitmap: Bitmap, orientation: Int = 1, maxSide: Int = MAX_SIDE, maxBytes: Int = MAX_BYTES): ByteArray {
+        val scale = minOf(1f, maxSide.toFloat() / maxOf(bitmap.width, bitmap.height))
         val transform = Matrix().apply {
             setScale(scale, scale)
             when (orientation) {
@@ -120,7 +120,7 @@ internal object PhotoCodec {
         for (quality in listOf(80, 68, 55)) {
             val output = ByteArrayOutputStream()
             check(fitted.compress(Bitmap.CompressFormat.JPEG, quality, output))
-            if (output.size() <= MAX_BYTES) return output.toByteArray()
+            if (output.size() <= maxBytes) return output.toByteArray()
         }
         throw IllegalArgumentException("Photo too large")
     }

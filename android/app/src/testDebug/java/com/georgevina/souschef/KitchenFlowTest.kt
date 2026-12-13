@@ -205,6 +205,90 @@ class KitchenFlowTest {
         ui.onNodeWithContentDescription("Back to recipes").assertExists()
     }
 
+    @Test fun backupSettingsNavigateReviewRotateCancelAndSavePortableRecipes() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Sync and Storage")
+        await("Recipe backup")
+        ui.onNodeWithText("Export recipes").assertIsNotEnabled()
+        tap("Household")
+        await("Local kitchen")
+        ui.activityRule.scenario.recreate()
+        await("Local kitchen")
+        ui.onNodeWithContentDescription("Back").performClick()
+        await("Recipe backup")
+        tap("Companion server")
+        await("Server address")
+        ui.onNodeWithContentDescription("Back").performClick()
+        await("Recipe backup")
+        val uri = android.net.Uri.parse("content://fixture/one.json")
+        val output = java.io.ByteArrayOutputStream()
+        fun pick(export: Boolean = false, cancel: Boolean = false) {
+            val label = if (export) "Export recipes" else "Import recipes"
+            ui.onNodeWithText(label).performScrollTo().assertIsEnabled().performClick()
+            ui.runOnIdle {
+                val shadow = org.robolectric.Shadows.shadowOf(ui.activity)
+                val provider = org.robolectric.Shadows.shadowOf(ui.activity.contentResolver)
+                val request = shadow.nextStartedActivityForResult.intent
+                if (export) {
+                    assertEquals(android.content.Intent.ACTION_CREATE_DOCUMENT, request.action)
+                    assertEquals("application/json", request.type)
+                    assertTrue(request.getStringExtra(android.content.Intent.EXTRA_TITLE)!!.startsWith("sous-chef-recipes-"))
+                    provider.registerOutputStream(uri, output)
+                } else {
+                    assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, request.action)
+                    provider.registerInputStream(uri, """[{"title":"Rice soup","notes":"Quick"},{}]""".byteInputStream())
+                }
+                shadow.receiveResult(request, if (cancel) android.app.Activity.RESULT_CANCELED else android.app.Activity.RESULT_OK,
+                    android.content.Intent().setData(uri))
+            }
+        }
+        pick(cancel = true)
+        pick()
+        await("Add 1 recipe?")
+        await("Destination · This device")
+        await("Skipped 1 without titles or beyond the first 500.")
+        tap("Cancel")
+        assertTrue(kitchen.state.value.recipes.isEmpty())
+        pick()
+        await("Add 1 recipe?")
+        ui.activityRule.scenario.recreate()
+        await("Add 1 recipe?")
+        tap("Add recipes")
+        await("Imported 1 recipe.")
+        assertEquals("Rice soup", kitchen.state.value.recipes.single().title)
+        pick(export = true)
+        await("Exported 1 recipe.")
+        val recipe = org.json.JSONObject(output.toString("UTF-8")).getJSONArray("recipes").getJSONObject(0)
+        assertEquals("Quick", recipe.getString("notes"))
+        assertTrue(!recipe.has("id"))
+        ui.onNodeWithContentDescription("Back").performClick()
+        await("Settings")
+    }
+
+    @Test fun backupStalePickerAndUnreadableFilesLeaveKitchenAvailable() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Sync and Storage")
+        var opened = false
+        ui.runOnIdle {
+            kitchen.previewBackup("other") { opened = true; "[]".byteInputStream() }
+            kitchen.exportBackup("other") { opened = true; java.io.ByteArrayOutputStream() }
+            kitchen.previewBackup("local") { """[{"title":"Incomplete"}""".byteInputStream() }
+        }
+        await("Couldn’t read this file. Choose a Sous Chef JSON backup within the size limits.")
+        assertTrue(!opened && !kitchen.state.value.error && kitchen.state.value.recipes.isEmpty())
+        ui.runOnIdle {
+            kitchen.exportBackup("local") { object : java.io.ByteArrayOutputStream() {
+                override fun close() = throw java.io.IOException("provider offline")
+            } }
+        }
+        await("Export failed. Delete any incomplete file and choose a new location.")
+        ui.onNodeWithText("Import recipes").assertIsEnabled()
+    }
+
     @Test fun settingsPreserveNotificationChoiceAndWindow() {
         ui.onNodeWithContentDescription("Settings").performClick()
         tap("Notifications")

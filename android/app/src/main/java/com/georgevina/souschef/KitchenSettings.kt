@@ -14,6 +14,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -135,13 +140,39 @@ internal fun Welcome(settings: PantrySettings, finish: () -> Unit) {
     }
 }
 
+internal enum class SettingPage(val title: String, val icon: ImageVector, val tint: Color) {
+    Storage("Sync and Storage", Icons.Default.Refresh, Color(0xff2568bf)),
+    Household("Household", Icons.Default.Home, Color(0xffbc560c)),
+    Notifications("Notifications", Icons.Default.Notifications, Color(0xffcb3847)),
+    Server("Companion server", Icons.Default.Settings, Color(0xff506578)),
+    Intelligence("Intelligence and Lookups", Icons.Default.Star, Color(0xff7745ad)),
+    Community("Community", Icons.Default.Person, Color(0xff127951)),
+    Shortcuts("Shortcuts", Icons.Default.AddCircle, Color(0xff15748b))
+}
+
 @Composable
-private fun SettingRow(title: String, description: String, action: () -> Unit) {
+internal fun SettingLink(page: SettingPage, description: String, open: (String) -> Unit) {
+    SettingRow(page.title, description, page) { open(page.title) }
+}
+
+@Composable
+private fun SettingRow(title: String, description: String, page: SettingPage? = null, action: () -> Unit) {
     Surface(onClick = action, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold)
-            Text(description, style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            val tile = if (largeText()) null else page
+            if (tile != null) {
+                Box(Modifier.size(30.dp).background(tile.tint, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                    Icon(tile.icon, null, Modifier.size(19.dp), tint = Color.White)
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.SemiBold)
+                Text(description, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (tile != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -213,7 +244,20 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
             context.startActivity(Intent(if (url.startsWith("mailto:")) Intent.ACTION_SENDTO else Intent.ACTION_VIEW, url.toUri()))
         } catch (_: ActivityNotFoundException) { linkError = true }
     }
-    val back = { if (detail.isEmpty()) close() else detail = "" }
+    var fromStorage by rememberSaveable { mutableStateOf(false) }
+    val back: () -> Unit = {
+        when {
+            fromStorage -> {
+                detail = "Sync and Storage"
+                fromStorage = false
+            }
+            detail.isEmpty() -> close()
+            else -> {
+                if (detail == "Sync and Storage") kitchen.discardBackup()
+                detail = ""
+            }
+        }
+    }
     val listScroll = rememberScrollState()
     if (detail == "What’s new") {
         WhatsNewScreen(BuildConfig.VERSION_NAME, back)
@@ -229,6 +273,10 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                     fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
             }
             when (detail) {
+                "Sync and Storage" -> SyncStorage(kitchen, state) {
+                    fromStorage = true
+                    detail = it
+                }
                 "Household" -> if (state.selected.startsWith("server-")) {
                     Text("Disconnect the companion server before opening an iCloud household.")
                     Button({ detail = "Companion server" }) { Text("Companion server") }
@@ -251,16 +299,33 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                 "Welcome" -> Welcome(prefs, back)
                 else -> Column(Modifier.verticalScroll(listScroll).padding(bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionTitle("Your kitchen, your data")
-                    SettingRow("Household", state.householdSummary ?: state.kitchenLabel) { detail = "Household" }
-                    SettingRow("Notifications", "Expiry reminders and cooking timers") { detail = "Notifications" }
-                    SettingRow("Community", "Account, recipe source and hidden content") { detail = "Community" }
-                    SettingRow("Companion server", if (state.selected.startsWith("server-"))
-                        "Refresh or change your server kitchen" else "Connect your self-hosted Sous Chef kitchen") {
-                        detail = "Companion server"
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Image(painterResource(R.drawable.sous_chef), null, Modifier.size(64.dp))
+                        Column {
+                            SectionTitle("Sous Chef")
+                            Text("Your kitchen, your data", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
-                    SettingRow("Intelligence and Lookups", "Recipe ideas, privacy and barcode lookups") { detail = "Intelligence and Lookups" }
-                    SettingRow("Shortcuts", "Open kitchen actions or pin them to your Home screen") { detail = "Shortcuts" }
+                    SectionTitle("Kitchen")
+                    val server by kitchen.serverStatus
+                    val open: (String) -> Unit = { detail = it }
+                    SettingLink(SettingPage.Storage, state.storageLabel(kitchen.currentHousehold, server), open)
+                    SettingLink(SettingPage.Household, state.householdOptions(), open)
+                    var blocked by remember { mutableStateOf(false) }
+                    LifecycleResumeEffect(prefs.remind) {
+                        blocked = !TimerAlerts.enabled(context) || (prefs.remind && !ExpiryAlerts.available(context))
+                        onPauseOrDispose {}
+                    }
+                    SettingLink(SettingPage.Notifications, if (blocked) "Needs attention · Check permissions"
+                        else "Expiry reminders and cooking timers", open)
+                    SettingLink(SettingPage.Server, if (state.selected.startsWith("server-"))
+                        "Refresh or change your server kitchen" else "Connect a self-hosted kitchen", open)
+                    SectionTitle("Features")
+                    SettingLink(SettingPage.Intelligence, "Recipe ideas, privacy and barcode lookups", open)
+                    val account by kitchen.community.state.collectAsState()
+                    SettingLink(SettingPage.Community, account.profile?.name ?:
+                        if (account.busy) "Checking account…" else "Not signed in", open)
+                    SettingLink(SettingPage.Shortcuts, "Open actions or pin them to your Home screen", open)
                     UndoSettings(kitchen.undo)
                     SectionTitle("About Sous Chef")
                     if (WhatsNew.features(BuildConfig.VERSION_NAME).isNotEmpty()) {

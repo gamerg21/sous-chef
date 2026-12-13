@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android adds Sync and Storage with kitchen and sync status, notification access warnings, Community account status and portable recipe backups. The Android document picker reads and writes the iOS and web JSON format. Import previews stay scoped to the selected kitchen, use fresh IDs and commit recipes and photos in one SQLite transaction. Confirmed copies follow existing offline sync rules.
+
 - Android owners can restore missing records from a retained offline kitchen to an existing or newly created private kitchen. The app checks the account before reading or creating the zone, retains record IDs and recipe links, and queues only reviewed batches. Repeated local imports use stable IDs across owner database revisions. Live iCloud recovery remains unverified.
 
 - Android owners can confirm removal of the current private kitchen through the verified Chrome connection. The phone preserves an editable offline copy before requesting removal and when owner sync confirms removal on another device. Recreated kitchens use separate databases. Chromium and Pixel fixtures covered account changes, concurrent updates, lost replies and offline recovery. Live removal remains unverified. The legacy Apple mirroring zone is untouched.

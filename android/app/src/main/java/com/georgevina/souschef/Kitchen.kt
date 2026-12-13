@@ -427,6 +427,81 @@ class Kitchen internal constructor(application: Application, private val compani
 
     fun removeRecipe(recipe: Recipe, onSuccess: () -> Unit) = deleting(onSuccess) { deleteRecipe(recipe) }
 
+    internal val backupReview = androidx.compose.runtime.mutableStateOf<RecipeBackupReview?>(null)
+    internal val backupStatus = androidx.compose.runtime.mutableStateOf<Pair<String, String>?>(null)
+
+    private var backupGeneration = 0
+
+    internal fun discardBackup() {
+        backupGeneration++
+        backupReview.value?.close()
+        backupReview.value = null
+    }
+
+    internal fun previewBackup(scope: String, open: () -> java.io.InputStream) =
+        backupFile(scope, "Reading recipes…", "Couldn’t read this file. Choose a Sous Chef JSON backup within the size limits.") {
+            RecipeBackup.review(scope, open(), getApplication<Application>().cacheDir) to null
+        }
+
+    internal fun exportBackup(scope: String, open: () -> java.io.OutputStream) =
+        backupFile(scope, "Exporting recipes…", "Export failed. Delete any incomplete file and choose a new location.") { rows ->
+            val omitted = RecipeBackup.write(rows, open(), store.photos::read)
+            null to ("Exported ${recipeCount(rows.size)}." + if (omitted == 0) "" else " Photos omitted: $omitted.")
+        }
+
+    // Serialize file access with kitchen switches. Returning from a system
+    // picker must never redirect a backup to a newly selected household.
+    private fun backupFile(scope: String, progress: String, failure: String,
+                           operation: (List<Recipe>) -> Pair<RecipeBackupReview?, String?>) {
+        val before = mutable.value
+        if (before.busy || before.error || before.placement == null || backupReview.value != null ||
+            before.backupScope != scope || store.backupScope != scope) return
+        mutable.value = before.copy(busy = true)
+        val generation = backupGeneration
+        backupStatus.value = scope to progress
+        viewModelScope.launch {
+            var pending: RecipeBackupReview? = null
+            try {
+                val message = withContext(Dispatchers.IO) {
+                    val (review, text) = operation(before.recipes)
+                    pending = review
+                    text
+                }
+                if (generation == backupGeneration) {
+                    backupReview.value = pending
+                    pending = null
+                }
+                backupStatus.value = message?.let { scope to it }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                backupStatus.value = scope to failure
+            } finally {
+                pending?.close()
+                mutable.value = before
+            }
+        }
+    }
+
+    internal fun importBackup(review: RecipeBackupReview) {
+        val before = mutable.value
+        if (review !== backupReview.value || review.count == 0 || before.error || before.busy ||
+            store.backupScope != review.scope || before.backupScope != review.scope) return
+        backupReview.value = null
+        backupStatus.value = review.scope to "Saving recipes…"
+        change({
+            backupStatus.value = review.scope to "Imported ${recipeCount(review.count)}."
+        }, onFailure = {
+            backupStatus.value = review.scope to "Couldn’t finish importing. Check your kitchen before trying again."
+        }) {
+            try {
+                review.use { it.applyTo(this) }
+            } catch (_: Exception) {
+                throw android.database.SQLException("Backup import failed")
+            }
+        }
+    }
+
     private fun change(onSuccess: () -> Unit = {}, sessionOnly: Boolean = false,
                        onFailure: (() -> Unit)? = null, operation: KitchenStore.() -> Unit) {
         val before = mutable.value
@@ -998,6 +1073,7 @@ class Kitchen internal constructor(application: Application, private val compani
     }
 
     override fun onCleared() {
+        discardBackup()
         connection?.close()
         store.close()
     }
