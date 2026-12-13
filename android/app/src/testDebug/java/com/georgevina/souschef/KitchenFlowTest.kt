@@ -1008,6 +1008,122 @@ class KitchenFlowTest {
         await("Your recipe book")
     }
 
+    @Test fun incomingHouseholdLinkWaitsForDraftSurvivesRotationAndNeverEntersRecipeInbox() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        ui.onNodeWithContentDescription("Add food").performClick()
+        ui.onAllNodes(hasSetTextAction())[0].performTextInput("Unsaved mango")
+        val code = "Test_Cook-19"
+        val link = "https://souschefkitchen.app/join#$code"
+        fun send(text: String) = dispatch(android.content.Intent(android.content.Intent.ACTION_SEND)
+            .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text))
+        send("Join my kitchen in Sous Chef. Open this on your iPhone, iPad or Mac: $link")
+        send(link)
+        send(link + "other")
+        ui.onNodeWithText("Household invitation").assertDoesNotExist()
+        ui.onNodeWithText("Unsaved mango").assertExists()
+        tap("Cancel")
+        await("Household invitation")
+        ui.activityRule.scenario.recreate()
+        await("Review in Chrome")
+        assertEquals(code, kitchen.invitation.value?.code)
+        ui.onNodeWithText(code, substring = true).assertDoesNotExist()
+        tap("Cancel")
+        ui.waitForIdle()
+        assertEquals(null, kitchen.invitation.value)
+        send(link + "?bad")
+        ui.onNodeWithText("Household invitation").assertDoesNotExist()
+        dispatch(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link)))
+        await("Household invitation")
+        tap("Cancel")
+        ui.waitForIdle()
+        assertEquals(null, kitchen.state.value.sharedRecipe)
+        assertEquals("local", kitchen.state.value.selected)
+        assertTrue(kitchen.incomingRecipes.isEmpty())
+        KitchenStore(ui.activity).use { assertEquals(null, it.nextImport()) }
+    }
+
+    @Test fun incomingJoinChoiceOffersReviewOnlyAndNeverCopiesWithoutConfirmation() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val own = Food(name = "Local apples")
+        val shared = Food(name = "Shared berries")
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        fun channel(review: Boolean) = object : HouseholdConnection {
+            override val reviewLocal = review
+            override fun open() = object : CloudGateway {
+                override val key = key
+                override fun snapshot() = mapOf(shared.id to CloudRecords.food(shared).copy(tag = "owner"))
+                override fun commit(operations: List<CloudOperation>) = error("No automatic copy")
+            }
+            override fun finish(success: Boolean) = Unit
+            override fun close() = Unit
+        }
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.runOnIdle { kitchen.save(own) }
+        ready()
+        ui.runOnIdle { kitchen.exchange(channel(false)) }
+        ready()
+        assertEquals(key, kitchen.currentHousehold)
+        assertEquals(null, kitchen.transferReview.value)
+        assertEquals(shared.id, kitchen.state.value.items.single().id)
+        ui.runOnIdle { kitchen.useLocal() }
+        ready()
+        assertEquals(own.id, kitchen.state.value.items.single().id)
+        ui.runOnIdle { kitchen.exchange(channel(true)) }
+        await("Bring my kitchen along?")
+        tap("Review items")
+        await("Local apples · 1 each")
+        tap("Start fresh with theirs")
+        ready()
+        assertEquals(0, kitchen.state.value.pending)
+        assertEquals(shared.id, kitchen.state.value.items.single().id)
+        KitchenStore(ui.activity).use { assertEquals(own.id, it.items().single().id) }
+    }
+
+    @Test fun incomingInvitationRequiresSwitchAndKeepsExistingHouseholdChanges() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val member = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val food = Food(name = "Member pears")
+        val channel = object : HouseholdConnection {
+            override fun open() = object : CloudGateway {
+                override val key = member
+                override fun snapshot() = mapOf(food.id to CloudRecords.food(food).copy(tag = "remote"))
+                override fun commit(operations: List<CloudOperation>) = error("Unexpected upload")
+            }
+            override fun finish(success: Boolean) = Unit
+            override fun close() = Unit
+        }
+        fun ready() = ui.waitUntil(10000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.runOnIdle { kitchen.exchange(channel) }
+        ready()
+        ui.runOnIdle { kitchen.save(food.copy(note = "Phone only")) }
+        ready()
+        assertEquals(1, kitchen.state.value.pending)
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Household")
+        val url = android.net.Uri.parse("https://souschefkitchen.app/join#Kitchen_123")
+        fun invite() = dispatch(android.content.Intent(android.content.Intent.ACTION_VIEW, url))
+        invite()
+        await("Household invitation")
+        ui.onNodeWithText("Review in Chrome").assertDoesNotExist()
+        tap("Cancel")
+        assertEquals(member, kitchen.currentHousehold)
+        assertEquals(1, kitchen.state.value.pending)
+        invite()
+        await("Household invitation")
+        ui.onNode(hasText("Switch to local kitchen") and hasAnyAncestor(isDialog())).performClick()
+        await("Review in Chrome")
+        assertEquals("local", kitchen.state.value.selected)
+        assertTrue(kitchen.state.value.items.isEmpty())
+        tap("Cancel")
+        KitchenStore(ui.activity, member).use {
+            assertEquals("Phone only", it.items().single().note)
+            assertEquals(1, CloudSync(it, Placement(ui.activity.assets)).pending())
+        }
+    }
+
     @Test fun incomingSharesWaitForEditsAndAreConsumedOnceInOrder() {
         await("What’s in your kitchen?")
         ui.onNodeWithContentDescription("Add food").performClick()

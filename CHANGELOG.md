@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android separates household invitations from recipe shares. A private link opens an in-memory review, waits for unfinished editors and goes to the verified Chrome session only after sign-in. Chrome checks the owner, kitchen title and account again before acceptance. Members can start fresh or request a local copy review. Existing offline edits remain in the original kitchen. Added browser SDK, Compose, protocol and isolated Pixel tests. Branded link verification and the hosted iCloud connection still require provisioning.
+
 - Android’s experimental CloudKit connection now merges household edits and retries once after a confirmed record version conflict. The browser rechecks the account, zone, pagination and test marker before further writes. Android rebuilds the outstanding batches and checks uncertain receipts separately. Added browser SDK, SQLite and isolated Pixel tests for concurrent edits, interrupted replies and repeated conflicts.
 
 - Android now checks the original companion server, account and kitchen when signing back in after a session expires. Reconnection can resume a paused cook and confirm an interrupted upload without sending later edits. Lost access preserves the offline copy, and a delayed sign-out error cannot erase a replacement session. Added SQLite, Compose and two-account Pixel tests.

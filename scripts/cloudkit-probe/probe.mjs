@@ -26,6 +26,10 @@ export async function inspect(container, code, isolated = false) {
 }
 
 export async function inspectKitchen(container, code, environment, zoneName) {
+  return (await resolveInvitation(container, code, environment, zoneName)).zone;
+}
+
+export async function resolveInvitation(container, code, environment, zoneName) {
   if (
     !["development", "production"].includes(environment) ||
     !(zoneName === "Kitchen" || (environment === "development" && zoneName === ownerTestZone.zoneName))
@@ -46,7 +50,17 @@ export async function inspectKitchen(container, code, environment, zoneName) {
   ) {
     throw new Error(environment === "development" ? "NOT_DEVELOPMENT_KITCHEN" : "INVALID_INVITE");
   }
-  return { zoneName: zone.zoneName, ownerRecordName: zone.ownerRecordName };
+  // Only show a title supplied by the resolved share, never an incoming
+  // message or URL. Keep the label separate from the database zone ID.
+  const field = info.share.fields?.["cloudkit.title"];
+  const title =
+    field?.type === "STRING" && typeof field.value === "string"
+      ? field.value
+          .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, " ")
+          .trim()
+          .slice(0, 120)
+      : "";
+  return { zone: { zoneName: zone.zoneName, ownerRecordName: zone.ownerRecordName }, title };
 }
 
 function sameZone(a, b) {

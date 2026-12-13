@@ -66,6 +66,21 @@ button.secondary {
   color: inherit;
   background: transparent;
 }
+fieldset {
+  min-width: 0;
+  margin: 1rem 0;
+  border: 1px solid currentColor;
+  border-radius: 1rem;
+}
+fieldset label {
+  cursor: pointer;
+  font-weight: 600;
+}
+fieldset small {
+  display: block;
+  font-weight: 400;
+  margin-left: 1.7rem;
+}
 button:disabled {
   opacity: 0.55;
 }
@@ -108,6 +123,8 @@ button.danger {
   margin: 1.5rem 0;
 }
 #management p,
+#kitchen,
+#title,
 #status {
   overflow-wrap: anywhere;
 }

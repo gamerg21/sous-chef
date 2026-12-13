@@ -76,5 +76,17 @@
                 <data android:mimeType="application/json"/>
             </intent-filter>
         </activity>
+        <activity-alias android:name=".HouseholdInvitation" android:targetActivity=".MainActivity"
+            android:enabled="${cloudTabEnabled}" android:exported="true">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https"/>
+                <data android:host="souschefkitchen.app"/>
+                <data android:path="/join"/>
+                <data android:path="/join/"/>
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

@@ -16,6 +16,21 @@ class KitchenFeatureDeviceTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val activity get() = ComponentName(app, MainActivity::class.java)
 
+    @Test fun installedInvitationFilterTargetsOnlyTheBrandedJoinPaths() {
+        val pm = app.packageManager
+        fun matching(url: String) = pm.queryIntentActivities(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+                .setPackage(app.packageName), PackageManager.MATCH_DEFAULT_ONLY)
+        for (path in listOf("join", "join/")) {
+            val info = matching("https://souschefkitchen.app/$path#Fixture_invite").single().activityInfo
+            assertEquals(activity.className, info.targetActivity)
+            assertTrue(info.enabled)
+        }
+        for (url in listOf("https://souschefkitchen.app/", "https://souschefkitchen.app/join/other",
+            "http://souschefkitchen.app/join", "https://www.icloud.com/share/Fixture_invite",
+            "https://souschefkitchen.app.invalid/join#Fixture_invite")) assertTrue(matching(url).isEmpty())
+    }
+
     @Test fun installedInventoryResolvesEachFeatureAndSearchInThisVariant() {
         val pm = app.packageManager
         val info = pm.getActivityInfo(activity, PackageManager.GET_META_DATA)

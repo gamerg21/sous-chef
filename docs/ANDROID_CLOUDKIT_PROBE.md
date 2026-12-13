@@ -28,9 +28,9 @@ this change. Release builds disable this connection by default.
 | Opt-in release | `https://icloud.souschefkitchen.app` | `com.georgevina.souschef` | Production `Kitchen` |
 
 An owner can open a private kitchen or [create one](#creating-a-personal-kitchen).
-A member pastes a private
-invitation in Chrome, checks it, then explicitly accepts or opens the
-already joined kitchen. Returning members sync the previously selected
+A member can [open a private invitation](#opening-an-invitation) in
+Android or paste it in Chrome, check it, then explicitly accept or open
+the already joined kitchen. Returning members sync the previously selected
 zone. Sync runs in the foreground. An account change switches to local
 storage and retains the previous offline kitchen. A confirmed shared-zone
 removal discards that shared cache, including unsent changes. Network
@@ -47,6 +47,54 @@ Each nonfinal fragment waits for a receipt. Each JSON message is limited
 to 8 MiB. Asset transfers retain the 1,500,000 byte per-photo limit.
 The browser contacts Apple directly. This path needs no loopback port,
 workstation or personal kitchen server.
+
+### Opening an invitation
+
+The Android share target accepts the branded HTTPS link, Apple’s
+`www.icloud.com/share/` link or the iOS invitation message ending in one
+of those links. The branded Android App Link filter covers only
+`https://souschefkitchen.app/join` and the trailing-slash form. The code
+comes from the URL fragment and must be 8–128 ASCII letters, digits,
+underscores or hyphens. Ambiguous links and malformed invitation codes are refused
+before it can reach the recipe inbox. A pending invitation lives in memory
+through rotation. Cancelling discards it. The sender’s message never names
+the kitchen in the review.
+
+The app opens the same fixed Chrome origin as a normal connection.
+The public launch message contains only protocol, environment and mode.
+After Apple sign-in the page requests the invitation on the verified port.
+Android checks the environment, zone and account before returning the code.
+The app then requires a fresh shared connection for that account.
+The browser resolves the invitation and shows the share’s title as plain
+text when available. A generic title covers missing names. Owner links
+are refused. The browser checks the owner, title and signed-in account
+again before acceptance. **I already joined** skips acceptance.
+
+**Start fresh with theirs** is selected by default. **Bring my kitchen
+along** requests a review of local items after opening the shared kitchen.
+Neither option copies anything automatically. A previous membership stays
+in place when returning to local storage. Reopening a known household can
+send its own existing offline changes. A different household cannot
+receive those changes.
+
+The branded domain needs its own Android association for direct taps.
+Merge the `delegate_permission/common.handle_all_urls` relation for the
+release package and its app signing certificate into
+`https://souschefkitchen.app/.well-known/assetlinks.json`. Preserve
+existing associations. The isolated Chrome hosts use the separate
+`common.use_as_origin` relation described below. Neither the branded
+domain nor the Chrome hosts were changed here. On the Pixel the installed
+debug filter resolved both paths in a package-scoped query, but the
+domain was unverified. The branded association URL returned HTTP 404
+on December 13, 2026. Neither proposed Chrome hostname resolved from
+the test Mac. Use Share to test delivery without changing Android link
+preferences. The Chrome host must still verify before connection.
+
+Browser tests exercised both choices, cancellation, reopening, an owner’s
+own link, a changed owner and a changed title using intercepted responses
+with Apple’s SDK. Device tests used a simulated tab for invitation handoff,
+photo transfer, an offline grocery edit and interrupted sync recovery.
+Live link handling and acceptance through the hosted flow remain unverified.
 
 ### Creating a personal kitchen
 
@@ -245,8 +293,9 @@ account and verify the owner’s pantry and recipes are unchanged.
 
 ### Bringing a local kitchen along
 
-The browser handles the invitation. When a new member cache first opens
-and there is local data, Android offers a separate review. **Start fresh
+The browser handles the invitation. When the member chooses to bring
+local data along, Android offers a separate review. Older connections
+without a choice offer that review when first opening a new member cache. **Start fresh
 with theirs** or Back dismisses it. This leaves membership in place.
 **Settings → Household → Bring my kitchen along** reopens the review for
 the active member. A pending change or an uncertain write must sync first.

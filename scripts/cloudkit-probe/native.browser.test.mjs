@@ -14,6 +14,18 @@ const { chromium, devices } = createRequire(import.meta.url)("playwright");
 test("a conflict through the Apple SDK requires a fresh snapshot and new upload", (t) =>
   transfer(t, "conflict"));
 
+for (const variant of [
+  "invite",
+  "invite-open",
+  "invite-cancel",
+  "invite-changed",
+  "invite-renamed",
+  "invite-own",
+])
+  test(variant + " handles a native invitation only on the verified message port", (t) =>
+    transfer(t, variant),
+  );
+
 for (const variant of ["usb", "development", "production"])
   test(variant + " passes the complete Apple SDK snapshot and tagged operations to Android", (t) =>
     transfer(t, variant),
@@ -64,7 +76,8 @@ async function transfer(
   removal = null,
 ) {
   const hosted = variant !== "usb";
-  const production = variant === "production";
+  const nativeInvite = variant.startsWith("invite");
+  const production = variant === "production" || variant === "invite-open";
   const environment = production ? "production" : "development";
   const origin = !hosted
     ? "https://localhost:8794"
@@ -263,6 +276,7 @@ async function transfer(
             },
             { done: true, success: true },
           ];
+  if (nativeInvite) commands.unshift({ invitation: "native_test_link" });
   if (variant === "conflict") {
     const retry = structuredClone(commands.slice(0, 6));
     retry[5].body.operations[0].record.recordChangeTag = "owner-edit";
@@ -433,6 +447,38 @@ async function transfer(
           json: { userRecordName: ownerAction ? "test-owner" : "test-guest" },
         });
       case "public/records/resolve":
+        if (
+          variant === "invite-own" ||
+          (variant === "invite-changed" && calls.filter((c) => c.path === path).length > 1)
+        )
+          return route.fulfill({
+            headers,
+            json: {
+              results: [
+                {
+                  ...share,
+                  zoneID: {
+                    ...zoneID,
+                    ownerRecordName: variant === "invite-own" ? "test-guest" : "other-owner",
+                  },
+                },
+              ],
+            },
+          });
+        if (nativeInvite && variant !== "invite-open") {
+          const renamed = variant === "invite-renamed" && calls.filter((c) => c.path === path).length > 1;
+          const fields = {
+            "cloudkit.title": {
+              type: "STRING",
+              value: renamed ? "New title" : "  Sam’s <b>kitchen</b>\u202e",
+            },
+          };
+          return route.fulfill({
+            headers,
+            json: { results: [{ ...share, share: { ...share.share, fields } }] },
+          });
+        }
+        return route.fulfill({ headers, json: { results: [share] } });
       case "public/records/accept":
         return route.fulfill({ headers, json: { results: [share] } });
       case "private/zones/lookup": {
@@ -671,7 +717,7 @@ async function transfer(
     if (hosted) {
       await page.goto(origin + "/");
       await page.evaluate(
-        ({ environment, commands, leaving, ownerAction, personal, exit, setup, removal }) => {
+        ({ environment, commands, leaving, ownerAction, personal, exit, setup, removal, nativeInvite }) => {
           const pair = (name) => {
             const bus = new MessageChannel();
             window.postMessage(
@@ -694,7 +740,9 @@ async function transfer(
                           ? "manage"
                           : leaving
                             ? "leave"
-                            : "connect",
+                            : nativeInvite
+                              ? "invite"
+                              : "connect",
               }),
               location.origin,
               [bus.port2],
@@ -721,12 +769,16 @@ async function transfer(
               if (last === "0") return peer.postMessage(["ok", index, part].join(":"));
               window.received.push(JSON.parse(atob(input)));
               input = "";
-              parts = btoa(JSON.stringify({ sequence: index + 1, ...commands[index] })).match(/.{1,32768}/g);
+              const reply =
+                nativeInvite && index === 0
+                  ? commands[0]
+                  : { sequence: index + (nativeInvite ? 0 : 1), ...commands[index] };
+              parts = btoa(JSON.stringify(reply)).match(/.{1,32768}/g);
               send(0);
             };
           };
         },
-        { environment, commands, leaving, ownerAction, personal, exit, setup, removal },
+        { environment, commands, leaving, ownerAction, personal, exit, setup, removal, nativeInvite },
       );
       await page.evaluate(
         () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
@@ -1066,18 +1118,85 @@ async function transfer(
       assert.ok(!JSON.stringify(messages).includes("share-v1"));
       return;
     }
-    await page.fill(hosted ? "#link" : "#invite", "https://souschefkitchen.app/join#test_fixture");
-    await page.click(hosted ? "#verify" : "#inspect");
-    await page.click("#join");
+    if (nativeInvite) {
+      if (variant !== "invite-own") {
+        await page.waitForSelector("#join");
+        assert.equal(await page.isVisible("#sync"), false);
+        assert.equal(await page.isVisible("#link"), false);
+        assert.equal(await page.isChecked("#fresh"), true);
+        if (variant === "invite") await page.check("#bring");
+        assert.equal(await page.inputValue("#link"), "");
+        assert.equal(
+          await page.textContent("#kitchen"),
+          variant === "invite-open" ? "Sous Chef kitchen" : "Sam’s <b>kitchen</b>",
+        );
+        assert.equal(await page.locator("#kitchen b").count(), 0);
+        await page.setViewportSize({ width: 320, height: 720 });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+        assert.equal(page.url(), origin + "/");
+        assert.doesNotMatch(await page.content(), /native_test_link/);
+        assert.equal(calls.filter((c) => c.path === "public/records/resolve").length, 1);
+        assert.ok(
+          JSON.stringify(calls.find((c) => c.path === "public/records/resolve").body).includes(
+            "native_test_link",
+          ),
+        );
+        assert.equal(
+          calls.some((c) => c.path === "public/records/accept" || c.path.startsWith("shared/")),
+          false,
+        );
+        await page.click(
+          variant === "invite-cancel" ? "#cancel" : variant === "invite-open" ? "#open" : "#join",
+        );
+      }
+      await page.waitForFunction(() => window.received.length >= 2);
+      const [request, answer] = await page.evaluate(() => window.received);
+      assert.deepEqual(request, {
+        sequence: 0,
+        invitation: true,
+        environment,
+        zone: zoneID.zoneName,
+        account: "test-guest",
+      });
+      if (variant !== "invite" && variant !== "invite-open") {
+        assert.equal(
+          answer.error,
+          variant === "invite-cancel"
+            ? "CANCELLED"
+            : variant === "invite-own"
+              ? "OWN_HOUSEHOLD"
+              : "INVALID_INVITATION",
+        );
+        assert.equal(
+          calls.some((c) => c.path === "public/records/accept" || c.path.startsWith("shared/")),
+          false,
+        );
+        assert.deepEqual(errors, []);
+        return;
+      }
+    } else {
+      await page.fill(hosted ? "#link" : "#invite", "https://souschefkitchen.app/join#test_fixture");
+      await page.click(hosted ? "#verify" : "#inspect");
+      await page.click("#join");
+    }
     await page
       .getByText(hosted ? /Kitchen synced/ : /Sync finished/)
       .first()
       .waitFor();
     if (hosted) messages.push(...(await page.evaluate(() => window.received)));
     assert.deepEqual(errors, []);
+    if (nativeInvite) {
+      messages.shift();
+      assert.equal(messages[0].reviewLocal, variant === "invite");
+      assert.doesNotMatch(JSON.stringify(messages), /native_test_link/);
+      assert.equal(calls.filter((c) => c.path === "public/records/resolve").length, 2);
+    }
     assert.equal(messages[0].environment, environment);
     assert.equal(messages[0].zone, zoneID.zoneName);
-    assert.equal(calls.filter((c) => c.path === "public/records/accept").length, 1);
+    assert.equal(
+      calls.filter((c) => c.path === "public/records/accept").length,
+      variant === "invite-open" ? 0 : 1,
+    );
     assert.equal(messages[0].account, "test-guest");
     assert.equal(messages[1].response.userRecordName, "test-guest");
     if (variant === "conflict") {

@@ -236,6 +236,7 @@ class Kitchen internal constructor(application: Application, private val compani
     constructor(application: Application) : this(application, CompanionServer(application))
 
     internal val requestedTimer = androidx.compose.runtime.mutableStateOf<TimerTarget?>(null)
+    internal val invitation = androidx.compose.runtime.mutableStateOf<KitchenInvitation?>(null)
     internal val navigation = androidx.compose.runtime.mutableStateOf<KitchenRequest?>(null)
 
     internal fun navigate(request: KitchenRequest) {
@@ -1092,10 +1093,11 @@ class Kitchen internal constructor(application: Application, private val compani
                     }
                     val history = if (store.source == key) store.deletions else DeletionHistory(key)
                     val app = getApplication<Application>()
+                    val reviewLocal = if (key?.shared == true) channel?.reviewLocal else null
                     offerCopy = recovery != null || previous == null && key != null &&
                         (before.items.isNotEmpty() || before.recipes.isNotEmpty() ||
                             before.meals.isNotEmpty() || before.outcomes.isNotEmpty()) &&
-                        (creating || !app.getDatabasePath(key.database).exists())
+                        (reviewLocal ?: (creating || !app.getDatabasePath(key.database).exists()))
                     val db = KitchenStore(app, key, history)
                     try {
                         if (creating) CloudSync(db, rules).createPersonal(requireNotNull(api))

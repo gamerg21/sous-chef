@@ -1,7 +1,7 @@
 import { manage, deliver } from "./manage.mjs";
 import { site } from "./site.mjs";
 import { openPort } from "./port.mjs";
-import { containerIdentifier, inspectKitchen, inviteCode } from "./probe.mjs";
+import { containerIdentifier, resolveInvitation, inviteCode } from "./probe.mjs";
 import { exchange } from "./native.mjs";
 
 const el = (id) => document.getElementById(id);
@@ -16,6 +16,7 @@ let working = false,
 function clearInvitation() {
   invitation = undefined;
   el("link").value = "";
+  el("kitchen").textContent = "Joining a household?";
   el("verified").hidden = true;
 }
 
@@ -59,6 +60,14 @@ function pair(event) {
   el("setup").hidden = el("cancel").hidden = false;
   const development = site.environment === "development";
   el("scope").textContent = development ? "Development" : "Household";
+  if (channel.mode === "invite") {
+    el("title").textContent = "Household invitation";
+    el("explain").textContent = "Use the invited Apple Account. You’ll review the invitation before joining.";
+    status(
+      development ? "Only an Android test kitchen can open." : "Only accept an invitation you recognize.",
+    );
+    return;
+  }
   if (channel.mode === "remove") {
     el("title").textContent = development ? "Remove test kitchen?" : "Remove kitchen from iCloud?";
     el("explain").textContent = "Sign in with the Apple Account that owns this kitchen.";
@@ -120,6 +129,7 @@ window.addEventListener("pagehide", () => {
 el("cancel").onclick = () => stop("Connection cancelled. Return to Sous Chef.", "CANCELLED");
 el("link").oninput = () => {
   invitation = undefined;
+  el("kitchen").textContent = "Joining a household?";
   el("verified").hidden = true;
 };
 
@@ -136,12 +146,11 @@ function action(id, handler) {
         clearInvitation();
         status("Couldn’t verify this invitation. Check the account, link and kitchen, then try again.");
       } else {
-        const code =
-          error?.message === "ACCOUNT_CHANGED"
-            ? "ACCOUNT_CHANGED"
-            : error?.message === "INVITATION_CHANGED"
-              ? "INVALID_INVITATION"
-              : "REQUEST_FAILED";
+        const code = ["ACCOUNT_CHANGED", "OWN_HOUSEHOLD", "INVALID_INVITATION"].includes(error?.message)
+          ? error.message
+          : error?.message === "INVITATION_CHANGED"
+            ? "INVALID_INVITATION"
+            : "REQUEST_FAILED";
         await stop(
           channel.mode === "leave"
             ? "Couldn’t verify the result. Return to Sous Chef and check Household."
@@ -226,6 +235,34 @@ action("connect", async () => {
     return;
   }
   el("actions").hidden = false;
+  if (channel.mode === "invite") {
+    el("sync").hidden = true;
+    el("paste").hidden = true;
+    status("Checking your invitation with Apple…");
+    const reply = await channel.post({
+      sequence: 0,
+      invitation: true,
+      environment: site.environment,
+      zone: site.zone,
+      account,
+    });
+    if (done) return;
+    const code = reply?.invitation;
+    if (typeof code !== "string" || !/^[A-Za-z0-9_-]{8,128}$/.test(code))
+      throw new Error("INVALID_INVITATION");
+    try {
+      await review(code);
+    } catch (error) {
+      if (["ACCOUNT_CHANGED", "OWN_HOUSEHOLD"].includes(error?.message)) throw error;
+      throw new Error("INVALID_INVITATION");
+    }
+    if (!done) {
+      el("title").textContent = "Join kitchen";
+      el("cancel").after(el("apple-sign-out-button"));
+      el("invitation").hidden = false;
+    }
+    return;
+  }
   el("invitation").hidden = channel.mode !== "connect";
   if (channel.mode === "guest" || channel.mode === "leave") {
     el("return-option").hidden = false;
@@ -284,7 +321,7 @@ action("connect", async () => {
   );
 });
 
-async function transfer(target) {
+async function transfer(target, reviewLocal) {
   await verifyAccount();
   el("actions").hidden = el("cancel").hidden = true;
   clearInvitation();
@@ -315,7 +352,13 @@ async function transfer(target) {
   const exit = await exchange(
     container,
     target,
-    (message) => post(reopen && message.sequence === 0 ? { ...message, reopen: true } : message),
+    (message) => {
+      if (message.sequence !== 0) return post(message);
+      if (reopen) return post({ ...message, reopen: true });
+      if (typeof reviewLocal === "boolean" && message.shared && !message.resume)
+        return post({ ...message, reviewLocal });
+      return post(message);
+    },
     site.environment,
     account,
     leaving,
@@ -381,9 +424,9 @@ action("leave", () => {
 
 async function inspect(code) {
   await verifyAccount();
-  const zone = await inspectKitchen(container, code, site.environment, site.zone);
-  if (zone.ownerRecordName === account) throw new Error("OWN_HOUSEHOLD");
-  return zone;
+  const resolved = await resolveInvitation(container, code, site.environment, site.zone);
+  if (resolved.zone.ownerRecordName === account) throw new Error("OWN_HOUSEHOLD");
+  return resolved;
 }
 
 action("verify", async () => {
@@ -391,18 +434,31 @@ action("verify", async () => {
   const code = inviteCode(el("link").value);
   clearInvitation();
   status("Checking the invitation with Apple…");
-  const zone = await inspect(code);
-  if (done || el("link").value) return;
-  invitation = { code, zone };
-  el("verified").hidden = false;
-  status("Sous Chef household verified. Only accept a link from someone you know.");
+  await review(code);
 });
 
+async function review(code) {
+  const { zone, title } = await inspect(code);
+  await verifyAccount();
+  if (done || el("link").value) return;
+  el("fresh").checked = true;
+  invitation = { code, zone, title };
+  el("kitchen").textContent = title || "Sous Chef kitchen";
+  el("verified").hidden = false;
+  status("Invitation verified. Only accept a link from someone you know.");
+}
+
 async function join(accept) {
-  if (!invitation || channel.mode !== "connect") throw new Error("INVALID_INVITATION");
+  if (!invitation || !["connect", "invite"].includes(channel.mode)) throw new Error("INVALID_INVITATION");
   const saved = invitation;
+  const reviewLocal = el("bring").checked;
+  el("bring").disabled = el("fresh").disabled = true;
   const fresh = await inspect(saved.code);
-  if (saved !== invitation || saved.zone.ownerRecordName !== fresh.ownerRecordName)
+  if (
+    saved !== invitation ||
+    saved.zone.ownerRecordName !== fresh.zone.ownerRecordName ||
+    saved.title !== fresh.title
+  )
     throw new Error("INVITATION_CHANGED");
   if (accept) {
     await verifyAccount();
@@ -417,7 +473,7 @@ async function join(accept) {
     )
       throw new Error("ACCEPT_FAILED");
   }
-  return transfer(fresh);
+  return transfer(fresh.zone, reviewLocal);
 }
 action("join", () => join(true));
 action("open", () => join(false));

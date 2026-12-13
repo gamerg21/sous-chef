@@ -40,9 +40,8 @@ internal class CloudAccount(private val transport: CloudTransport, private val z
     }
 
     private fun request(link: String): JSONObject {
-        val match = Regex("""https://(?:souschefkitchen\.app/join/?#|www\.icloud\.com/share/)([A-Za-z0-9_-]{8,128})""")
-            .matchEntire(link.trim()) ?: throw CloudFailure("INVALID_INVITATION")
-        return JSONObject().put("shortGUIDs", JSONArray().put(JSONObject().put("value", match.groupValues[1])))
+        val invitation = KitchenInvitation.parse(link) ?: throw CloudFailure("INVALID_INVITATION")
+        return JSONObject().put("shortGUIDs", JSONArray().put(JSONObject().put("value", invitation.code)))
     }
 
     fun inspect(link: String): HouseholdKey {

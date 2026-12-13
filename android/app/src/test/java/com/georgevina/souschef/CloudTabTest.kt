@@ -30,6 +30,61 @@ class CloudTabTest {
             .put("zone", site.zone).put("shared", shared).put("resume", resume)
             .apply { if (!resume) put("owner", if (shared) "owner" else "me") }
 
+    @Test fun invitationIsReleasedOnlyAfterSignInAndBindsTheGuestAccount() {
+        val invite = requireNotNull(KitchenInvitation.parse("https://souschefkitchen.app/join#caseSensitive_12"))
+        val request = JSONObject().put("sequence", 0).put("account", "me").put("invitation", true)
+            .put("environment", dev.environment).put("zone", dev.zone)
+        for ((first, second, error) in listOf(
+            Triple(JSONObject(request.toString()).put("environment", "production"), null, "INVALID_INVITATION"),
+            Triple(JSONObject(request.toString()).put("zone", "Kitchen"), null, "INVALID_INVITATION"),
+            Triple(hello(), null, "INVALID_INVITATION"),
+            Triple(request, hello().put("account", "another"), "ACCOUNT_CHANGED"),
+            Triple(request, hello(shared = false), "INVALID_INVITATION"),
+            Triple(request, hello(resume = true), "INVALID_INVITATION"),
+            Triple(request, JSONObject().put("sequence", 0).put("error", "CANCELLED"), "CANCELLED"),
+            Triple(request, hello(), null)
+        )) {
+            val sent = mutableListOf<String>()
+            val messages = TabMessages { sent.add(it) }
+            val channel = TabExchange(dev, null, messages, invitation = invite)
+            val start = channel.startMessage()
+            assertFalse(start.contains(invite.code))
+            assertEquals("invite", JSONObject(start).getString("mode"))
+            messages.accept(frame(0, first))
+            if (second != null) messages.accept(frame(1, second))
+            if (error != null) expect(error) { channel.open() } else assertEquals(guest, channel.open().key)
+            if (second == null) assertTrue(sent.isEmpty()) else {
+                val reply = JSONObject(String(Base64.getDecoder().decode(sent.single().substringAfterLast(':'))))
+                assertEquals(1, reply.length())
+                assertEquals(invite.code, reply.getString("invitation"))
+            }
+            channel.close()
+        }
+        assertThrows(IllegalArgumentException::class.java) { TabExchange(dev, guest, TabMessages {}, invitation = invite) }
+        assertThrows(IllegalArgumentException::class.java) {
+            TabExchange(dev, null, TabMessages {}, creating = true, invitation = invite)
+        }
+    }
+
+    @Test fun localReviewChoiceOnlyAppliesToANewSharedConnection() {
+        for (review in listOf(true, false)) {
+            val messages = TabMessages {}
+            messages.accept(frame(0, hello().put("reviewLocal", review)))
+            val channel = TabExchange(dev, null, messages)
+            assertEquals(guest, channel.open().key)
+            assertEquals(review, channel.reviewLocal)
+        }
+        val own = TabMessages {}
+        own.accept(frame(0, hello(shared = false).put("reviewLocal", true)))
+        expect("WRONG_HOUSEHOLD") { TabExchange(dev, null, own).open() }
+        val resume = TabMessages {}
+        resume.accept(frame(0, hello(resume = true).put("reviewLocal", false)))
+        expect("WRONG_HOUSEHOLD") { TabExchange(dev, guest, resume).open() }
+        val malformed = TabMessages {}
+        malformed.accept(frame(0, hello().put("reviewLocal", "true")))
+        expect("INVALID_INVITATION") { TabExchange(dev, null, malformed).open() }
+    }
+
     @Test fun largeMessagesInBothDirectionsRespectFrameSizeAndSequence() {
         lateinit var tab: TabMessages
         var frames = 0

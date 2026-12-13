@@ -925,6 +925,22 @@ The site is unprovisioned. An unsuccessful verification keeps the current
 kitchen open. Production sync is disabled by default. Use the USB option
 below for the separate development test.
 
+For a [household invitation](../docs/ANDROID_CLOUDKIT_PROBE.md#opening-an-invitation),
+share the branded invitation or Apple share link to **Sous Chef**. If
+Android has verified the branded site, tapping the Sous Chef link can
+open the same review. The invitation waits until you finish an open
+editor. Switch to the local kitchen if prompted. Your saved household
+and its offline edits stay on this phone. The companion server must be
+disconnected before joining.
+
+Choose **Review in Chrome** and sign in with the invited Apple Account.
+Check the kitchen name if available. **Start fresh with theirs** keeps
+your local items separate. **Bring my kitchen along** offers a review
+in Sous Chef after connecting. Only confirming that review queues copies.
+Choose **Accept and sync** or **I already joined**. Sync includes offline
+changes you previously made to that household. If you close the review,
+open the original link again. Invitations never go to the recipe inbox.
+
 The verified site also supports [owner setup](../docs/ANDROID_CLOUDKIT_PROBE.md#creating-a-personal-kitchen).
 Start from the local kitchen and choose **Create test kitchen**. Confirm
 in Chrome. If the connection drops, try **Connect with iCloud** first.

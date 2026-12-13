@@ -39,23 +39,36 @@
         <button id="sync">Open my own kitchen</button>
         <button id="leave" hidden>Leave household</button>
         <section id="invitation" hidden>
-          <h2>Joining a household?</h2>
-          <label for="link">Private invitation link</label>
-          <input
-            type="url"
-            id="link"
-            autocomplete="off"
-            spellcheck="false"
-            autocapitalize="none"
-            maxlength="320"
-            placeholder="Paste your invitation"
-          />
-          <button id="verify" class="secondary">Check invitation</button>
+          <h2 id="kitchen">Joining a household?</h2>
+          <div id="paste">
+            <label for="link">Private invitation link</label>
+            <input
+              type="url"
+              id="link"
+              autocomplete="off"
+              spellcheck="false"
+              autocapitalize="none"
+              maxlength="320"
+              placeholder="Paste your invitation"
+            />
+            <button id="verify" class="secondary">Check invitation</button>
+          </div>
           <div id="verified" hidden>
             <p>
-              Joining gives this Apple Account access to the shared kitchen. Changes will sync with household
-              members.
+              Everyone in the kitchen can see and edit its pantry, recipes, shopping list and meal plan. Any
+              edits you made offline to this shared kitchen will sync.
             </p>
+            <fieldset>
+              <legend>Your kitchen on this phone</legend>
+              <label
+                ><input id="fresh" type="radio" name="copy" checked /> Start fresh with theirs
+                <small>Keep your own items separate on this phone.</small>
+              </label>
+              <label
+                ><input id="bring" type="radio" name="copy" /> Bring my kitchen along
+                <small>Review and confirm what to copy in Sous Chef after joining.</small>
+              </label>
+            </fieldset>
             <button id="join">Accept and sync</button>
             <button id="open" class="secondary">I already joined</button>
           </div>

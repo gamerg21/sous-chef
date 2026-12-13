@@ -261,6 +261,9 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
             }
         }
     }
+    if (detail.isEmpty() || detail == "Household") {
+        InvitationReview(kitchen, state) { detail = "Household" }
+    }
     val listScroll = rememberScrollState()
     if (detail == "What’s new") {
         WhatsNewScreen(BuildConfig.VERSION_NAME, back)

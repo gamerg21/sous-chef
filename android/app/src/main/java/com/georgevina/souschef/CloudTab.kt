@@ -118,10 +118,13 @@ internal class TabExchange(
     override val creating: Boolean = false,
     override val removing: Boolean = false,
     override val restoring: Boolean = false,
+    private val invitation: KitchenInvitation? = null,
     private val disconnect: () -> Unit = {},
 ) : HouseholdConnection, CloudTransport {
     init {
         require(current == null || site.accepts(current))
+        require(invitation == null || current == null && !creating && !restoring && !leaving &&
+            !managing && !removing && !preview)
         require(!(creating || restoring) || current == null)
         require(!removing || current?.shared == false && !managing && !preview && !leaving)
         require(!leaving || current?.shared == true)
@@ -129,6 +132,8 @@ internal class TabExchange(
         require(!preview || current?.shared == false && !leaving && !managing)
     }
     override val environment = site.environment
+    override var reviewLocal: Boolean? = null
+        private set
     private var sequence = 0
     private var connected = false
     private var departure: CloudKitGateway? = null
@@ -144,6 +149,7 @@ internal class TabExchange(
             preview -> "personal"
             managing -> "manage"
             leaving -> "leave"
+            invitation != null -> "invite"
             current == null -> "connect"
             current.shared -> "guest"
             else -> "owner"
@@ -160,6 +166,17 @@ internal class TabExchange(
 
     override fun open(): CloudGateway {
         cloudCheck(!connected && personalRead == null, "INVALID_SESSION")
+        // The page requests the code over the verified port only after
+        // sign-in. The launch message contains no invitation or account.
+        val invitedAccount = invitation?.let {
+            val request = response(300)
+            cloudCheck(request.opt("invitation") == true && request.optString("environment") == environment &&
+                request.optString("zone") == site.zone && request.length() == 5, "INVALID_INVITATION")
+            val account = request.opt("account") as? String
+            cloudCheck(!account.isNullOrBlank() && account != "_defaultOwner", "MISSING_IDENTITY")
+            messages.send(JSONObject().put("invitation", it.code))
+            account
+        }
         val hello = response(300)
         cloudCheck(hello.getString("environment") == environment && hello.getString("zone") == site.zone,
             "WRONG_HOUSEHOLD")
@@ -171,8 +188,16 @@ internal class TabExchange(
         val account = hello.getString("account")
         cloudCheck(account.isNotBlank() && account != "_defaultOwner", "MISSING_IDENTITY")
         if (current != null) cloudCheck(current.account == account, "ACCOUNT_CHANGED")
+        if (invitedAccount != null) {
+            cloudCheck(account == invitedAccount, "ACCOUNT_CHANGED")
+            cloudCheck(hello.opt("shared") == true && hello.opt("resume") == false, "INVALID_INVITATION")
+        }
         val shared = hello.getBoolean("shared")
         val resume = hello.getBoolean("resume")
+        if (hello.has("reviewLocal")) {
+            cloudCheck(shared && !resume && current == null && !creating && !restoring, "WRONG_HOUSEHOLD")
+            reviewLocal = hello.opt("reviewLocal") as? Boolean ?: throw CloudFailure("INVALID_INVITATION")
+        }
         val key = if (current?.shared == true) {
             cloudCheck(shared && resume && !hello.has("owner"), "WRONG_HOUSEHOLD")
             current
@@ -233,7 +258,7 @@ internal class TabExchange(
 
 internal class CloudTab(context: Context, current: HouseholdKey?, leaving: Boolean = false,
                         managing: Boolean = false, preview: Boolean = false, creating: Boolean = false,
-                        removing: Boolean = false, restoring: Boolean = false) {
+                        removing: Boolean = false, restoring: Boolean = false, invitation: KitchenInvitation? = null) {
     private val app = context.applicationContext
     private val site = CloudSite.current
     private val origin = site.origin.toUri()
@@ -247,7 +272,7 @@ internal class CloudTab(context: Context, current: HouseholdKey?, leaving: Boole
         cloudCheck(session?.postMessage(data, null) == CustomTabsService.RESULT_SUCCESS, "CHANNEL_CLOSED")
     }
     private val exchange = TabExchange(site, current, messages, leaving, managing, preview, creating, removing,
-        restoring) { main.post { release() } }
+        restoring, invitation) { main.post { release() } }
     private val timeout = Runnable { if (!ready) messages.fail("SITE_UNAVAILABLE") }
 
     private fun release() {

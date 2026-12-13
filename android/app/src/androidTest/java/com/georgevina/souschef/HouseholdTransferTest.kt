@@ -151,11 +151,22 @@ class HouseholdTransferTest {
             lateinit var peer: TabMessages
             val phone = TabMessages { peer.accept(it) }
             peer = TabMessages { phone.accept(it) }
-            val channel = TabExchange(CloudSite.Development, if (first) null else key, phone)
+            val code = "Fixture_${newId()}"
+            val invite = if (!first) null else requireNotNull(KitchenInvitation.parse("https://souschefkitchen.app/join#$code"))
+            val channel = TabExchange(CloudSite.Development, if (first) null else key, phone, invitation = invite)
+            assertFalse(channel.startMessage().contains(code))
+            assertEquals(if (first) "invite" else "guest", JSONObject(channel.startMessage()).getString("mode"))
             val tab = worker.submit {
+                if (first) {
+                    peer.send(JSONObject().put("sequence", 0).put("invitation", true)
+                        .put("environment", key.environment).put("zone", key.zone).put("account", key.account))
+                    val response = peer.receive(8)
+                    assertEquals(1, response.length())
+                    assertTrue(response.getString("invitation") == code)
+                }
                 peer.send(JSONObject().put("sequence", 0).put("shared", true).put("resume", !first)
                     .put("environment", key.environment).put("zone", key.zone).put("account", key.account)
-                    .apply { if (first) put("owner", key.owner) })
+                    .apply { if (first) put("owner", key.owner).put("reviewLocal", true) })
                 while (true) {
                     val command = peer.receive(8)
                     if (command.optBoolean("done")) {
@@ -202,6 +213,7 @@ class HouseholdTransferTest {
             }
             try {
                 val api = channel.open()
+                assertEquals(if (first) true else null, channel.reviewLocal)
                 assertEquals(key, api.key)
                 KitchenStore(app, key).use { db ->
                     val sync = CloudSync(db, placement)

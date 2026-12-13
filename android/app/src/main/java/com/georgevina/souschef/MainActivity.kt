@@ -56,9 +56,20 @@ class MainActivity : ComponentActivity() {
 
     private fun receive(intent: Intent) {
         kitchen.setup.onLaunch(intent.action)
+        val text = intent.recipeInput()
+        if (KitchenInvitation.receive(intent, text) { invite ->
+            when {
+                invite == null -> showMessage("Open one complete Sous Chef invitation link.")
+                kitchen.state.value.syncing -> showMessage("Finish syncing, then open this invitation again.")
+                kitchen.invitation.value == null -> kitchen.invitation.value = invite
+                kitchen.invitation.value?.code != invite.code -> showMessage("Review the first invitation before opening another.")
+            }
+        }) {
+            if (this.intent === intent) setIntent(Intent(Intent.ACTION_MAIN))
+            return
+        }
         KitchenRequest.from(intent)?.let(kitchen::navigate)
         if (intent.action == Intent.ACTION_SEND) {
-            val text = intent.recipeInput()
             when {
                 kitchen.state.value.syncing -> showMessage("Finish switching kitchens, then share again.")
                 text == null -> showMessage("Share a recipe link or up to 50,000 characters of recipe text.")
@@ -333,6 +344,10 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                 openHousehold = false
             }
             return@MaterialTheme
+        }
+        InvitationReview(kitchen, state) {
+            openHousehold = true
+            showSettings = true
         }
         if (kitchen.setup.showHighlights && !state.error && state.session == null &&
             state.sharedRecipe == null && request == null && !state.syncing) {
