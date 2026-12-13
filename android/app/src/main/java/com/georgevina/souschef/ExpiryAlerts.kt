@@ -12,8 +12,7 @@ import java.time.temporal.ChronoUnit
 internal data class ExpiryNotice(val title: String, val body: String)
 
 internal fun expiryNotice(stock: List<Food>, day: LocalDate, window: Int): ExpiryNotice? {
-    val items = stock.filter { it.useSoon(day, window) && it.expires!! >= day.minusDays(1) }
-        .sortedWith(compareBy({ it.expires }, { it.name.lowercase() }))
+    val items = stock.expiring(day, window).filter { it.expires!! >= day.minusDays(1) }
     if (items.isEmpty()) return null
     val text = items.take(3).groupBy { ChronoUnit.DAYS.between(day, it.expires) }
         .entries.joinToString("; ") { (days, group) ->

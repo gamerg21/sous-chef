@@ -102,35 +102,8 @@ private fun ReadyCard(stats: RecipeStats, active: Boolean, toggle: () -> Unit) {
 private fun RecipeTile(modifier: Modifier, width: Dp, key: String, number: Int, caption: String, tint: Color,
                        filter: String, toggle: (String) -> Unit) {
     val active = filter == key
-    val ink = if (!active) tint else if (tint.luminance() > .18f) Color.Black else Color.White
-    InsightCard(modifier, active, { toggle(key) },
-        actionLabel = if (active) "Show all recipes" else "Filter recipes", tint = tint) {
-        // Decide before measuring the equal-height pair. A wrapping row can
-        // otherwise report only the icon's intrinsic height and lose its text.
-        val narrow = width < 180.dp
-        @Composable fun badge() {
-            CompositionLocalProvider(LocalContentColor provides ink) {
-                Box(Modifier.size(if (narrow) 34.dp else 44.dp)
-                    .background(if (active) tint else tint.copy(alpha = .14f), RoundedCornerShape(11.dp)),
-                    contentAlignment = Alignment.Center) {
-                    RecipeFilterIcon(key, Modifier.size(21.dp))
-                }
-            }
-        }
-        @Composable fun metric() {
-            Column {
-                Text(number.toString(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Text(caption, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (narrow) {
-            badge()
-            metric()
-        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            badge()
-            metric()
-        }
-    }
+    InsightTile(modifier, width, number, caption, tint, active, { toggle(key) },
+        if (active) "Show all recipes" else "Filter recipes") { RecipeFilterIcon(key, it) }
 }
 
 @Composable

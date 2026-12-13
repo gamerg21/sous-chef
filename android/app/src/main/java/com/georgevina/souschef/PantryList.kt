@@ -29,6 +29,7 @@ internal fun PantryList(
     visible: List<Food>, state: KitchenState, today: LocalDate, settings: PantrySettings, kitchen: Kitchen,
     ready: Boolean, layout: CookLayout, paired: Boolean, scroll: LazyListState, query: String, search: (String) -> Unit,
     place: Place?, soon: Boolean, filter: (Place?, Boolean) -> Unit, edit: (String) -> Unit,
+    strip: PantryStats?, seeAll: () -> Unit,
 ) {
     val split = layout != CookLayout.Single
     val searching = query.isNotBlank()
@@ -38,7 +39,7 @@ internal fun PantryList(
     val preview = remember(rows, searching, soon, today, settings.days) {
         if (searching || soon) emptyList() else rows.expiring(today, settings.days)
     }
-    val tally = if (!split && !searching && !soon && (!paired || place == null)) state.outcomes.tally(today) else null
+    val tally = if (!split && !searching && !soon && (strip == null || place == null)) state.outcomes.tally(today) else null
     val swipes = rememberRowSwipes(scroll, state.selected, ready, rows, paired, today, searching, soon)
     fun LazyListScope.foodRows(foods: List<Food>, section: String, showPlace: Boolean) {
         val columns = if (paired) 2 else 1
@@ -67,7 +68,7 @@ internal fun PantryList(
                 trailingIcon = if (query.isEmpty()) null else {
                     { IconButton({ search("") }) { Icon(Icons.Default.Close, "Clear search") } }
                 }, shape = RoundedCornerShape(18.dp))
-            PantryControls(visible, today, settings, place, soon, split, searching, filter)
+            PantryControls(visible, today, settings, place, soon, split, searching, filter, strip, seeAll)
         }
         if (rows.isEmpty() && !state.busy) item {
             when {
@@ -86,7 +87,9 @@ internal fun PantryList(
                 }
                 place != null -> InfoPanel("Nothing in the ${place.name.lowercase()}", "What you keep there shows up here.")
             }
-            if (visible.isNotEmpty()) TextButton({ search(""); filter(null, false) }) { Text("Show all") }
+            if (visible.isNotEmpty()) TextButton({ search(""); filter(null, false) }) {
+                Text(if (strip != null && (place != null || soon)) "Show everything" else "Show all")
+            }
         }
         // Separate keys keep the menu and swipe state of each appearance
         // independent. Both rows act on the same versioned food record.

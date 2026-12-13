@@ -232,6 +232,90 @@ class KitchenDisplayTest {
     }
 
     @Config(qualifiers = "w669dp-h1100dp-mdpi")
+    @Test fun mediumPantryWithoutDatesCountsOnlyStockAndDoesNotRateFreshness() {
+        val today = LocalDate.now()
+        val state = KitchenState(items = listOf(Food(name = "Tea"), Food(name = "Coffee"),
+            Food(name = "Gone", quantity = java.math.BigDecimal.ZERO, expires = today),
+            Food(name = "Cart", shopping = true, expires = today)))
+        val stats = PantryStats(state, today, 3)
+        ui.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
+                PantryGlanceStrip(stats, null, false) { _, _ -> }
+            }
+        }
+        ui.onNodeWithTag("glanceStock").assertTextContains("2")
+        ui.onNodeWithTag("glanceSoon").assertTextContains("0")
+        ui.onNodeWithTag("glanceFresh").assertTextContains("2").assertTextContains("without a date")
+        ui.onNodeWithText("0%").assertDoesNotExist()
+    }
+
+    @Config(qualifiers = "w669dp-h680dp-mdpi")
+    @Test fun mediumPantryReturnsToTheSameExpiryRowAfterCancel() {
+        display(2f)
+        ui.onNodeWithText("See all").performClick()
+        fun panel(label: String) = ui.onNode(hasText(label) and hasAnyAncestor(isDialog()))
+        val start = panel(beans.name).getUnclippedBoundsInRoot()
+        val before = panel(beans.name).performScrollTo().assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Scroll should move the expiry row", before.top < start.top)
+        panel(beans.name).performClick()
+        ui.onNodeWithText("Food name").assertExists()
+        ui.onNodeWithText("Cancel").performClick()
+        val after = panel(beans.name).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertEquals(before.top.value, after.top.value, 1f)
+    }
+
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    @Test fun narrowPantryMovesDatesBelowNamesAndKeepsTheFifthLotReachable() {
+        val today = LocalDate.now()
+        val foods = (1..6).map { Food(name = "Sourdough loaf $it", expires = today.plusDays(1)) }
+        val stats = PantryStats(KitchenState(items = foods), today, 3)
+        var tapped: Food? = null
+        ui.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
+                PantryInsights(stats, true, today, 3, CookLayout.Single, {}, null, false, { _, _ -> }, { tapped = it })
+            }
+        }
+        val title = "Sourdough loaf 5"
+        ui.onNodeWithText("Sourdough loaf 6").assertDoesNotExist()
+        ui.onNodeWithText(title).performScrollTo().assertTextContains("Tomorrow")
+        val name = ui.onNodeWithText(title, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val date = ui.onAllNodesWithText("Tomorrow", useUnmergedTree = true)[4].getUnclippedBoundsInRoot()
+        assertTrue(date.top >= name.bottom)
+        ui.onNodeWithText(title).performClick()
+        assertEquals(foods[4], tapped)
+        ui.onNodeWithText("Freezer · 0").performScrollTo().assertIsDisplayed()
+    }
+
+    @Config(qualifiers = "w669dp-h1100dp-mdpi")
+    @Test fun mediumPantrySummarySwitchesScopesAndKeepsSearchWhenCleared() {
+        display(1f)
+        val stock = ui.onNodeWithTag("glanceStock").assertTextContains("4")
+        val soon = ui.onNodeWithTag("glanceSoon").assertTextContains("2")
+        val ready = ui.onNodeWithTag("glanceReady").assertTextContains("1")
+        val fresh = ui.onNodeWithTag("glanceFresh").assertTextContains("0%")
+        val bounds = listOf(stock, soon, ready, fresh).map { it.assertIsDisplayed().getUnclippedBoundsInRoot() }
+        assertEquals(1, bounds.map { it.top }.distinct().size)
+        assertTrue(bounds.zipWithNext().all { (a,b) -> a.right < b.left })
+        soon.performClick().assertIsSelected()
+        ui.onNodeWithText("Showing what to use soon").assertIsDisplayed()
+        ui.onNodeWithTag("stock-${beans.id}").assertIsDisplayed()
+        ui.onNodeWithTag("soon-${beans.id}").assertDoesNotExist()
+        val fridge = ui.onNodeWithText("Fridge · 1").performClick().assertIsSelected()
+        soon.assertIsNotSelected()
+        ui.onNodeWithText("Showing Fridge").assertIsDisplayed()
+        ui.onNodeWithTag("pantrySearch").performTextReplacement("cannellini")
+        ui.onNodeWithText("No matches").assertExists()
+        ui.onNodeWithText("Show all").performClick()
+        fridge.assertIsNotSelected()
+        ui.onNodeWithTag("pantrySearch").assertTextContains("cannellini")
+        ui.onNodeWithTag("stock-${beans.id}").assertIsDisplayed()
+        ui.onNodeWithText("See all").performClick()
+        ui.onNode(isDialog()).assertIsDisplayed()
+        ui.onNodeWithText("Done").performClick()
+        ui.onNodeWithTag("pantrySearch").assertTextContains("cannellini")
+    }
+
+    @Config(qualifiers = "w669dp-h1100dp-mdpi")
     @Test fun mediumWindowPairsEachGroupAndProtectsCellsFromSwipes() {
         val kitchen = display(1f)
         val foods = kitchen.state.value.items

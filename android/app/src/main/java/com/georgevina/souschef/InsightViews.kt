@@ -1,6 +1,7 @@
 package com.georgevina.souschef
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -8,14 +9,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
@@ -67,7 +67,8 @@ internal fun GlancePanes(layout: CookLayout, show: Boolean, close: () -> Unit,
 }
 
 @Composable
-internal fun GlanceCards(layout: CookLayout, close: () -> Unit, top: (@Composable () -> Unit)? = null,
+internal fun GlanceCards(layout: CookLayout, close: () -> Unit, scroll: ScrollState = rememberScrollState(),
+                         top: (@Composable () -> Unit)? = null,
                          first: @Composable ColumnScope.() -> Unit, second: @Composable ColumnScope.() -> Unit) {
     val gap = Arrangement.spacedBy(12.dp)
     Column(Modifier.fillMaxSize(), verticalArrangement = gap) {
@@ -75,7 +76,7 @@ internal fun GlanceCards(layout: CookLayout, close: () -> Unit, top: (@Composabl
             Box(Modifier.weight(1f)) { SectionTitle("At a glance") }
             if (layout == CookLayout.Single) TextButton(close) { Text("Done") }
         }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 32.dp), verticalArrangement = gap) {
+        Column(Modifier.verticalScroll(scroll).padding(bottom = 32.dp), verticalArrangement = gap) {
             top?.invoke()
             if (layout == CookLayout.Stacked && LocalDensity.current.fontScale < 1.3f) {
                 Row(horizontalArrangement = gap) {
@@ -168,10 +169,37 @@ internal fun TilePair(first: @Composable (Modifier, Dp) -> Unit, second: @Compos
 }
 
 @Composable
-internal fun ToggleTitle(title: String, selected: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        if (selected) Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary)
+internal fun InsightTile(modifier: Modifier, width: Dp, number: Int, caption: String, tint: Color,
+                         active: Boolean = false, action: (() -> Unit)? = null, actionLabel: String? = null,
+                         checks: Int = 0, icon: @Composable (Modifier) -> Unit) {
+    val ink = if (!active) tint else if (tint.luminance() > .18f) Color.Black else Color.White
+    InsightCard(modifier, active, action, actionLabel, tint) {
+        // Decide before measuring the equal-height pair. A wrapping row can
+        // otherwise report only the icon's intrinsic height and lose its text.
+        val narrow = width < 180.dp
+        @Composable fun badge() {
+            CompositionLocalProvider(LocalContentColor provides ink) {
+                Box(Modifier.size(if (narrow) 34.dp else 44.dp)
+                    .background(if (active) tint else tint.copy(alpha = .14f), RoundedCornerShape(11.dp)),
+                    contentAlignment = Alignment.Center) {
+                    icon(Modifier.size(21.dp))
+                }
+            }
+        }
+        @Composable fun metric() {
+            Column {
+                Text(number.toString(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text(caption, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (narrow) {
+            badge()
+            metric()
+        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            badge()
+            metric()
+        }
+        AmountCheckNotice(checks)
     }
 }
 

@@ -19,6 +19,23 @@ class PantryTest {
         place = Place.Fridge, expires = today, createdAt = 50)
     private val empty = milk.copy(quantity = BigDecimal.ZERO, expires = null)
 
+    @Test fun remainingTimeUsesBothEndsOfTheWindowAndMarksOverdueLots() {
+        assertEquals(1f, daysLeftFraction(-2, 3), .001f)
+        assertEquals(.25f, daysLeftFraction(0, 3), .001f)
+        assertEquals(.5f, daysLeftFraction(1, 3), .001f)
+        assertEquals(1f, daysLeftFraction(3, 3), .001f)
+        assertEquals(.08f, daysLeftFraction(0, 30), .001f)
+    }
+
+    @Test fun expiryTiesUseNaturalOrderAcrossTheListPanelAndReminder() {
+        val batches = listOf(10, 3, 2, 12, 1, 9).map { Food(name = "Batch $it", expires = today) }
+        val foods = batches + empty + milk.asPurchase() + milk.copy(expires = today.plusDays(4))
+        val ordered = listOf(1, 2, 3, 9, 10, 12).map { "Batch $it" }
+        assertEquals(ordered, pantryRows(foods, "", null, true, PantrySort.Recent, today, 3).map { it.name })
+        assertEquals(ordered, PantryStats(KitchenState(items = foods), today, 3).expiring.map { it.name })
+        assertTrue(expiryNotice(foods, today, 3)!!.body.startsWith("Batch 1, Batch 2, and Batch 3 expire today"))
+    }
+
     @Test fun dateWindowSearchAndSortRespectStockAndLocalCalendarDays() {
         val cheese = milk.copy(name = "Cheese", createdAt = 10, expires = today.plusDays(3))
         val yogurt = milk.copy(name = "Yogurt", createdAt = 1, expires = today.minusDays(1))

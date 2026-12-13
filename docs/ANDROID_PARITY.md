@@ -923,6 +923,26 @@ requires a provisioned site and live verification.
   added one grocery without a quantity or the pantry note. After
   **Delete** and **Thrown away**, the same lot stayed Out. Refilling it
   and reopening SQLite showed 50 g and the separate grocery.
+- The [iOS Pantry strip](../ios/SousChef/Features/Pantry/PantryGlanceStrip.swift)
+  and [Android strip](../android/app/src/main/java/com/georgevina/souschef/PantryGlance.kt)
+  summarize the entire pantry even while the list is filtered. **Show all**
+  keeps the search term. **See all** opens the full dashboard. The
+  [Android panel](../android/app/src/main/java/com/georgevina/souschef/PantryInsights.kt)
+  follows the [iOS panel](../ios/SousChef/Features/Pantry/PantryInsightsPane.swift)
+  for location counts, freshness among dated stock, the first five expiry
+  rows, grouped categories and monthly outcomes. Android also offers
+  **Use soon** in the panel and on phones. Items sharing an expiry date
+  use natural name ordering in the list, panel, widget and reminder.
+- In the [isolated Pixel test](../android/README.md#isolated-pantry-check),
+  nine lots were in stock, seven had dates and six were due within three
+  days, including an overdue lot. Changing the window to one day showed
+  four lots and changed freshness from 14% to 43%. Two used items and one
+  discarded item gave 67% used. Editing the note on Milk batch 2 left
+  Milk batch 10, all other items, the recipe and all outcomes unchanged
+  after reopening SQLite. The test used in-app width and text scaling.
+  [Compose tests](../android/app/src/testDebug/java/com/georgevina/souschef/KitchenDisplayTest.kt)
+  also cover undated stock, a 320 dp screen with double text, search while
+  filtering and preserving the expiry row’s position after canceling an edit.
 - Android adapts the iOS unfolded Pantry to continuous portrait windows
   from 600 to under 700 dp. It needs room for two 250 dp cells scaled
   with text and keeps a single column at large text sizes. Paired cells

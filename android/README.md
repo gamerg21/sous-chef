@@ -231,14 +231,24 @@ Uninstalling deletes the local kitchen.
   item. Searching hides the preview. Type a name, brand or category
   with or without accents, then narrow the results by storage location.
   Clearing the text keeps your location selected.
-- On a medium-width portrait screen, Pantry can fit two foods side by
-  side within a section. For these cells use the menu or long press
+- On a medium-width portrait screen, **At a glance** shows stock,
+  food to use soon, recipes with all ingredients and the share of dated
+  food beyond the expiry window. If nothing has a date, the fourth
+  tile counts undated items. Tap **See all** to open the full panel.
+  Tap **to use soon** or a storage location to narrow the list.
+  **Show all** clears that filter and keeps your search text.
+  Leaving this layout clears **Use soon** and keeps a selected location.
+- On these screens, Pantry can fit two foods side by side within a
+  section. For these cells use the menu or long press
   to adjust stock, copy or delete. Swipes stay off while foods are
   paired. Larger text returns the list to a single column.
 - Tap the chart beside **Pantry** to see stock by location, freshness,
   food to use soon, categories and this month’s used and discarded totals.
   Select a location to filter the pantry. Tap an expiring food to edit it.
   The freshness percentage excludes items without an expiry date.
+  Orange rings show how much time remains in your chosen window. A full
+  red ring means the date has passed. The panel lists up to five items.
+  The full **Use soon** list includes all matching foods.
 - Choose **Add photo** while editing a recipe or pantry item. Take a photo
   with a camera app or select a single image with the system picker.
   Change or remove it before saving. The debug build also offers **Use test
@@ -1234,10 +1244,19 @@ search results and reopens the database to verify every item. On a
 portrait phone the test changes Compose density inside the fixture to
 exercise a 669 dp window, then restores the original width. A second
 test opens the empty pantry editor, cancels a drag and exercises the
-four swipe actions, the past-date prompt and a refill. Pass
-`-e capturePantry true` before the runner to keep synthetic screenshots
-in the debug app’s cache as
-`pantry-fixture-{home,storage,filtered,paired,swipe-list,swipe-stock}.png`.
+four swipe actions, the past-date prompt and a refill.
+
+A third test opens the summary at 669 dp, filters the list and edits one
+of two milk batches from **See all**. It checks the monthly totals,
+the change from three days to one day, double text size, the phone
+sheet and a simulated 820 dp layout. It reopens the disposable database
+and checks every batch, recipe and outcome.
+
+Pass `-e capturePantry true` before the runner to keep synthetic screenshots
+in the debug app’s cache as `pantry-fixture-*.png`. The new captures are
+`strip`, `location`, `dashboard`, `outcomes`, `strip-large`, `expiry-large`,
+`phone-panel` and `dashboard-wide`. The other tests capture `home`,
+`storage`, `filtered`, `paired`, `swipe-list` and `swipe-stock`.
 
 ### Isolated reminder check
 

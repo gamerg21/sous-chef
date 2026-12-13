@@ -85,14 +85,20 @@ internal val Place.symbol get() = when (this) {
 @Composable
 internal fun PantryControls(foods: List<Food>, today: LocalDate, settings: PantrySettings,
                             place: Place?, soon: Boolean, split: Boolean, searching: Boolean,
-                            filter: (Place?, Boolean) -> Unit) {
+                            filter: (Place?, Boolean) -> Unit, strip: PantryStats?, seeAll: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        val count = foods.count { it.useSoon(today, settings.days) }
-        FilterChip(soon, { filter(null, !soon) }, { Text("Use soon · $count") })
-        Spacer(Modifier.weight(1f))
+        if (strip != null) {
+            InsightHeading("At a glance") { Icon(painterResource(R.drawable.glance), null) }
+            Spacer(Modifier.weight(1f))
+            TextButton(seeAll) { Text("See all") }
+        } else {
+            val count = foods.count { it.useSoon(today, settings.days) }
+            FilterChip(soon, { filter(null, !soon) }, { Text("Use soon · $count") })
+            Spacer(Modifier.weight(1f))
+        }
         Box {
-            if (largeText()) IconButton({ menu = true }) {
+            if (largeText() || strip != null) IconButton({ menu = true }) {
                 Icon(painterResource(R.drawable.sort_dates), "Sort & dates")
             } else TextButton({ menu = true }) { Text("Sort & dates") }
             DropdownMenu(menu, { menu = false }) {
@@ -109,6 +115,10 @@ internal fun PantryControls(foods: List<Food>, today: LocalDate, settings: Pantr
                 }
             }
         }
+    }
+    if (strip != null) {
+        PantryGlanceStrip(strip, place, soon, filter)
+        return
     }
     if (searching) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

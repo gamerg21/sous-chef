@@ -1360,6 +1360,12 @@ class KitchenFlowTest {
         tap("Shopping")
         await("At a glance")
         quickAdd("frozen spinach", 1)
+        // The grocery count can arrive before the adjacent recipe projection.
+        // Check both panes and the cleared draft before typing the second row.
+        await("more recipes to cook")
+        ui.onNodeWithText("more recipes to cook").assertTextContains("0")
+        ui.onNodeWithContentDescription("Frozen, 1 item").assertIsDisplayed()
+        ui.onNode(hasSetTextAction()).assertTextContains("")
         quickAdd("Juice", 2)
         val frozen = ui.onNodeWithContentDescription("Frozen, 1 item")
         frozen.assertIsNotSelected().performClick()

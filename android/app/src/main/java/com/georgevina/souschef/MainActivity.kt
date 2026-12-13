@@ -7,6 +7,7 @@ import androidx.activity.viewModels
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -286,12 +287,26 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     var filter by rememberSaveable { mutableStateOf<Place?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     val pantryScroll = rememberLazyListState()
+    // Keep the sheet's position while the editor replaces the list, then
+    // start at the top the next time the sheet is opened.
+    val pantryPanelScroll = if (glance && page == Page.Pantry) rememberScrollState() else null
     var focusRecipeSearch by remember { mutableStateOf(false) }
     var recipeSearch by rememberSaveable { mutableStateOf<String?>(null) }
     fun narrowPantry(place: Place?, useSoon: Boolean) {
         filter = place
         soon = useSoon
         pantryScroll.requestScrollToItem(0)
+    }
+    val window = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    val width = window.width / density.density
+    val height = window.height / density.density
+    val wide = width >= 700 && height >= 500
+    val medium = fold == null && height >= width && width in 600f..<700f
+    var wasMedium by rememberSaveable { mutableStateOf(medium) }
+    LaunchedEffect(medium) {
+        if (wasMedium && !medium && soon) narrowPantry(null, false)
+        wasMedium = medium
     }
     val now = kitchenHour()
     val today = now.toLocalDate()
@@ -441,7 +456,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             if (state.placement != null) {
                 ReviewedFoodEditor(id, shopping, if (shopping) null else filter, state, today, kitchen,
                     dismiss = { editing = null }, bought = { editing = null; page = Page.Shopping }) { item ->
-                    if (!shopping) { query = ""; soon = false; if (filter != null) filter = item.place }
+                    if (!shopping && !glance) { query = ""; soon = false; if (filter != null) filter = item.place }
                     editing = null
                 }
                 return@MaterialTheme
@@ -479,11 +494,6 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                 }))
             return@MaterialTheme
         }
-        val window = LocalWindowInfo.current.containerSize
-        val density = LocalDensity.current
-        val width = window.width / density.density
-        val height = window.height / density.density
-        val wide = width >= 700 && height >= 500
         val scale = density.fontScale.coerceAtLeast(1f)
         val iconTabs = if (wide) scale > 1.25f else width < 340 * scale
         val compact = width < 360 * scale || height < 500
@@ -606,7 +616,8 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         if (page == Page.Pantry) IconButton({ editing = "scan" }, enabled = ready) {
                             Icon(painterResource(R.drawable.barcode), "Scan barcode")
                         }
-                        if ((page == Page.Pantry || page == Page.Recipes) && layout == CookLayout.Single) {
+                        val stripVisible = medium && page == Page.Pantry && visible.isNotEmpty() && !state.error
+                        if ((page == Page.Pantry || page == Page.Recipes) && layout == CookLayout.Single && !stripVisible) {
                             IconButton({ glance = true }, enabled = !state.error && state.placement != null) {
                                 Icon(painterResource(R.drawable.glance), "At a glance")
                             }
@@ -638,23 +649,27 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                                 { recipeId = null }, { writing = true }, { importing = it }) { recipeId = it.id }
                         }
                     } else {
+                        val windowDays = settings.days
+                        val stats by remember(state.items, state.outcomes, state.recipes, state.plans, today, windowDays) {
+                            lazy { PantryStats(state, today, windowDays) }
+                        }
                         GlancePanes(layout, glance, { glance = false }, insights = {
-                            PantryInsights(state, today, settings.days, layout, { glance = false }, filter, soon,
+                            PantryInsights(stats, ready, today, windowDays, layout, { glance = false }, filter, soon,
                                 filter = { place, useSoon ->
                                     narrowPantry(place, useSoon)
                                     glance = false
                                 }, edit = {
-                                    glance = false
+                                    // Return from a strip's item editor to the full summary.
+                                    if (!medium) glance = false
                                     editing = it.id
-                                })
+                                }, scroll = pantryPanelScroll ?: rememberScrollState())
                         }) {
                             // A continuous medium-width window is the Android equivalent of
                             // the unfolded list. The rail and insights panes keep their own space.
-                            val paired = layout == CookLayout.Single && fold == null && height >= width &&
-                                width in 600f..<700f &&
-                                width - 50f >= 500f * scale && !largeText()
+                            val paired = medium && width - 50f >= 500f * scale && !largeText()
                             PantryList(visible, state, today, settings, kitchen, ready, layout, paired, pantryScroll,
-                                query, { query = it }, filter, soon, ::narrowPantry, { editing = it })
+                                query, { query = it }, filter, soon, ::narrowPantry, { editing = it },
+                                if (medium) stats else null, { glance = true })
                         }
                     }
                 }

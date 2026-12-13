@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Pantry now shows the four iOS summary tiles on medium portrait screens, with mutually exclusive location and expiry filters and a full dashboard that keeps its scroll position through edits. Updated the freshness legend, time remaining rings, category bars and monthly outcomes. Shared natural batch ordering across expiry views and notifications. Added unit, Compose and offline Pixel checks for undated stock, filtering, batch selection, resizing, larger text and SQLite persistence. The tablet shopping test also checks the first aisle, projected recipe count and cleared input before the second quick entry.
+
 - Android’s recipe panel now adapts its filter tiles to available width and text size. Popular recipes have a weekly or monthly selector and expose rank, title and frequency together. Pantry, Recipes and Cook flag manual amount checks while keeping the iOS ingredient coverage counts. Added layout and Pixel checks for clipped labels, right-to-left text, filtering, meal rankings and changes to pantry measurements in an isolated SQLite kitchen.
 
 - Android Shopping now shares weekly meal calculations with Cook, counts unavailable planned recipes and flags quantities that need review. The trip panel adds full-width aisle controls and clears the filter when the layout narrows. Recipe projections include the cart and mark unresolved measurements. Added unit, Compose and offline Pixel tests for filtering, large text, grocery top-ups and SQLite persistence.

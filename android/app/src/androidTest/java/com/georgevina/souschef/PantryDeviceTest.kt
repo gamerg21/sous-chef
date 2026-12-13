@@ -25,6 +25,144 @@ import java.time.LocalDate
 class PantryDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun glanceStripAndPanelStayInSyncAcrossAStockEditAndResize() {
+        val host = ui.activity
+        val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val models = ViewModelStore()
+        val today = LocalDate.now()
+        val milk = Food(name = "Milk batch 2", category = "Dairy", place = Place.Fridge, expires = today)
+        val other = milk.copy(id = newId(), name = "Milk batch 10")
+        val basil = Food(name = "Fresh basil from the garden", category = "Produce", expires = today.plusDays(1))
+        val items = listOf(other, milk, basil,
+            Food(name = "Plain yogurt", category = "Dairy", place = Place.Fridge, expires = today.minusDays(2)),
+            Food(name = "Peas", category = "Frozen", place = Place.Freezer, expires = today.plusDays(2)),
+            Food(name = "Lemon", category = "Produce", expires = today.plusDays(3)),
+            Food(name = "Rye", category = "Bakery", place = Place.Freezer, expires = today.plusDays(8)),
+            Food(name = "Oats", category = "Grains & Rice"), Food(name = "Oil"),
+            Food(name = "Empty", expires = today, quantity = 0.toBigDecimal()),
+            Food(name = "Grocery", shopping = true, expires = today))
+        val recipes = listOf(Recipe(title = "Porridge", ingredients = listOf(Ingredient("Oats", 1.0, "each"))))
+        val history = listOf(PantryOutcome("Rice", false, today, today), PantryOutcome("Corn", false, today, today),
+            PantryOutcome("Olives", true, today, today.minusDays(1)),
+            PantryOutcome("Old", true, today.withDayOfMonth(1).minusDays(1), today.minusMonths(1)))
+        FixtureApplication(host.application, source).use { app ->
+            KitchenStore(app, source).use { db ->
+                items.forEach(db::save)
+                recipes.forEach(db::saveRecipe)
+                history.forEach(db::recordOutcome)
+            }
+            val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            var visible by mutableStateOf(true)
+            var width by mutableIntStateOf(669)
+            var scale by mutableFloatStateOf(1f)
+            fun ready() = ui.waitUntil(10_000) {
+                ui.waitForIdle()
+                val state = kitchen.state.value
+                !state.busy && !state.error && state.selected == source.database && state.placement != null
+            }
+            fun capture(name: String, panel: Boolean = false) {
+                if (InstrumentationRegistry.getArguments().getString("capturePantry") != "true") return
+                val bitmap = (if (panel) ui.onNode(isDialog()) else ui.onRoot()).captureToImage().asAndroidBitmap()
+                File(host.cacheDir, "pantry-fixture-$name.png").outputStream().use {
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            }
+            fun panel(text: String) = ui.onNode(hasText(text) and hasAnyAncestor(isDialog()))
+            val soon = ui.onNodeWithTag("glanceSoon")
+            val fridge = ui.onNodeWithText("Fridge · 3")
+            val saved = milk.copy(note = "Use this lot first")
+            try {
+                ui.setContent {
+                    val base = LocalDensity.current
+                    val density = if (width == 0) base else Density(LocalWindowInfo.current.containerSize.width / width.toFloat(), scale)
+                    CompositionLocalProvider(LocalContext provides context, LocalDensity provides density) {
+                        if (visible) SousChef(kitchen)
+                    }
+                }
+                ready()
+                ui.onNodeWithTag("glanceStock").assertTextContains("9")
+                soon.assertTextContains("6").assertIsNotSelected()
+                ui.onNodeWithTag("glanceReady").assertTextContains("1")
+                ui.onNodeWithTag("glanceFresh").assertTextContains("14%")
+                capture("strip")
+                soon.performTouchInput { click() }
+                ui.onNodeWithText("Showing what to use soon").assertIsDisplayed()
+                ui.onNodeWithTag("stock-${other.id}").assertIsDisplayed()
+                ui.onNodeWithTag("soon-${other.id}").assertDoesNotExist()
+                fridge.performClick().assertIsSelected()
+                soon.assertIsNotSelected()
+                ui.onNodeWithText("Showing Fridge").assertIsDisplayed()
+                ui.onNodeWithTag("soon-${basil.id}").assertDoesNotExist()
+                capture("location")
+                ui.onNodeWithText("Show all").performClick()
+                ui.onNodeWithText("See all").performClick()
+                panel("14% fresh").assertIsDisplayed()
+                panel("Past date").assertTextContains("1")
+                ui.onNode(hasText("Use soon") and hasText("5") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+                panel("No date").assertTextContains("2")
+                panel("Plain yogurt").assertTextContains("2d ago")
+                panel(basil.name).assertTextContains("Tomorrow")
+                panel("Peas").assertTextContains("2 days")
+                panel("Lemon").assertDoesNotExist()
+                val second = panel(milk.name).assertTextContains("Today").getUnclippedBoundsInRoot()
+                val tenth = panel(other.name).assertTextContains("Today").getUnclippedBoundsInRoot()
+                assertTrue(second.bottom <= tenth.top)
+                capture("dashboard", true)
+                panel("67% used up").performScrollTo().assertIsDisplayed()
+                panel("Everything else").assertTextContains("2")
+                panel("2 used").assertExists()
+                panel("1 thrown away").assertExists()
+                capture("outcomes", true)
+                panel(milk.name).performScrollTo().performClick()
+                ui.onNodeWithText("Notes").performScrollTo().performTextReplacement(saved.note)
+                ui.onNodeWithText("Save").performClick()
+                ready()
+                panel(milk.name).performScrollTo().assertIsDisplayed()
+                panel("Done").performClick()
+                ui.onNodeWithTag("soon-${milk.id}").assertTextContains(saved.note)
+                ui.runOnIdle { scale = 2f }
+                val third = ui.onNodeWithTag("glanceReady").getUnclippedBoundsInRoot()
+                assertTrue(third.top >= soon.getUnclippedBoundsInRoot().bottom)
+                capture("strip-large")
+                ui.onNodeWithText("See all").performClick()
+                panel(basil.name).performScrollTo().assertIsDisplayed()
+                capture("expiry-large", true)
+                panel("Done").performClick()
+                ui.runOnIdle { scale = 1f }
+                ui.onNodeWithContentDescription("Sort & dates").performClick()
+                ui.onNodeWithText("1 day").performClick()
+                soon.assertTextContains("4")
+                ui.onNodeWithTag("glanceFresh").assertTextContains("43%")
+                soon.performClick().assertIsSelected()
+                ui.runOnIdle { width = 0 }
+                ui.onNodeWithText("Use soon · 4").assertIsNotSelected()
+                ui.onNodeWithText("Showing what to use soon").assertDoesNotExist()
+                ui.onNodeWithContentDescription("At a glance").performClick()
+                panel("43% fresh").performScrollTo().assertIsDisplayed()
+                capture("phone-panel", true)
+                panel("Done").performClick()
+                ui.runOnIdle { width = 820 }
+                ui.onNodeWithText("43% fresh").assertIsDisplayed()
+                fridge.performClick().assertIsSelected()
+                ui.onNodeWithTag("soon-${basil.id}").assertDoesNotExist()
+                capture("dashboard-wide")
+                fridge.performClick().assertIsNotSelected()
+                ui.onNodeWithTag("soon-${basil.id}").assertExists()
+            } finally {
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+            KitchenStore(app, source).use { db ->
+                assertEquals(items.map { if (it == milk) saved else it }.toSet(), db.items().toSet())
+                assertEquals(history.toSet(), db.outcomes().toSet())
+                assertEquals(recipes, db.recipes())
+            }
+        }
+    }
+
     @Test fun partialSwipesAdjustListAndSettleTheOriginalLotOffline() {
         val host = ui.activity
         val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")

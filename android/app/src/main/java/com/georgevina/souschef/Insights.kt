@@ -21,8 +21,17 @@ internal fun List<PantryOutcome>.monthOutcomes(today: LocalDate): MonthOutcomes 
 private fun List<String>.frequencies() = groupingBy { it }.eachCount().toList()
     .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
 
-internal fun List<Food>.expiring(today: LocalDate, days: Int) = filter { it.useSoon(today, days) }
-    .sortedWith(compareBy<Food> { it.expires }.thenBy { it.name.lowercase() })
+internal fun List<Food>.expiring(today: LocalDate, days: Int): List<Food> {
+    val lots = filter { it.useSoon(today, days) }
+    if (lots.size < 2) return lots
+    val names = kitchenNameOrder()
+    return lots.sortedWith(compareBy<Food> { it.expires }.thenComparator { a, b -> names.compare(a.name, b.name) })
+}
+
+// The ring represents time remaining in the inclusive window. An overdue
+// lot gets a full red ring, separate from the orange countdown.
+internal fun daysLeftFraction(left: Long, window: Int) =
+    if (left < 0) 1f else ((left + 1f) / (window.coerceAtLeast(1) + 1f)).coerceIn(.08f, 1f)
 
 // The library counts ingredient coverage. The cooking screen still asks the
 // cook to check incompatible amounts before making an inventory deduction.
