@@ -88,7 +88,7 @@ class WeekPlannerDeviceTest {
                     val state by kitchen.state.collectAsState()
                     MaterialTheme(colorScheme = kitchenColors()) {
                         if (visible && state.placement != null)
-                            ShoppingInsights(ShoppingList(state.items), state, kitchen, day, null, CookLayout.Single, {}, {})
+                            ShoppingInsights(ShoppingList(state.items), state, kitchen, day, null, CookLayout.Single, false, {}, {})
                     }
                 }
                 ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }

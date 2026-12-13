@@ -1235,6 +1235,50 @@ class KitchenFlowTest {
         ui.onNodeWithText("Almost there").assertIsSelected()
     }
 
+    @Test fun shoppingRemovalCannotRetargetAfterHouseholdEditsOrRotation() {
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val bread = Food(name = "Bakery loaf", shopping = true)
+        val milk = Food(name = "Goat milk", shopping = true, checked = true)
+        fun save(row: Food) {
+            ui.runOnIdle { kitchen.save(row) }
+            ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        }
+        fun actions() = ui.onNodeWithContentDescription("Shopping actions").performClick()
+        save(bread)
+        save(milk)
+        tap("Shopping")
+        actions()
+        tap("Select items")
+        tap(bread.name)
+        tap("Delete (1)")
+        await("Delete 1 item?")
+        val changed = bread.copy(note = "Please get two")
+        save(changed)
+        await("Shopping list changed")
+        ui.onNodeWithText("Delete").assertDoesNotExist()
+        tap("Back to list")
+        tap("Done")
+        actions()
+        tap("Clear list")
+        await("Clear all 2 items from your list?")
+        ui.activityRule.scenario.recreate()
+        await("1 of 2 bought")
+        ui.onNodeWithText("Clear all 2 items from your list?").assertDoesNotExist()
+        // A change outside the scope of Clear checked must not invalidate it.
+        actions()
+        tap("Clear checked")
+        await("Remove 1 checked item?")
+        val revised = changed.copy(quantity = 2.toBigDecimal())
+        save(revised)
+        tap("Clear checked")
+        await("0 of 1 bought")
+        assertEquals(listOf(revised), kitchen.state.value.items)
+        actions()
+        tap("Clear list")
+        tap("Clear list")
+        await("What do you need?")
+    }
+
     @Test fun shoppingCartBulkDeleteUndoAndAisleFiltering() {
         enableUndo()
         tap("Shopping")
@@ -1296,6 +1340,13 @@ class KitchenFlowTest {
         ui.onNodeWithText("Juice").assertDoesNotExist()
         tap("Show all")
         await("Juice")
+        ui.onNodeWithContentDescription("Shopping actions").performClick()
+        tap("Select items")
+        ui.onNodeWithText("Frozen · 1").assertIsNotEnabled()
+        tap("Select All")
+        ui.onNodeWithText("Delete (2)").assertIsEnabled()
+        tap("Done")
+        ui.onNodeWithText("Frozen · 1").assertIsEnabled()
         ui.onNodeWithContentDescription("Shopping actions").performClick()
         tap("Clear list")
         tap("Clear list")

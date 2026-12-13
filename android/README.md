@@ -393,8 +393,12 @@ Uninstalling deletes the local kitchen.
   meal for actions or use **List → Edit meal** on phones.
 - In Shopping, enter a line such as **2 cups milk** and tap **Add**, or
   tap **+** for the full editor. Open items are grouped by aisle and
-  bought items move to the cart. **Shopping actions** lets you share the
-  unchecked list, select items, clear checked purchases or clear the list.
+  checked items move to the cart. Counts show as **3** instead of
+  **3 each** and common fractions use symbols such as **1½**. The editor
+  keeps the original quantity and unit. **Shopping actions** lets you
+  share the unchecked list, select items, clear checked purchases or
+  clear the list. If a grocery in a removal confirmation changes, tap
+  **Back to list** and check the latest items before trying again.
   Swipe left to remove one item. With undo enabled, restoring a batch
   brings back all missing rows with their original checkmarks.
 - Tap a grocery to edit it. Saving keeps another cook’s checkmark and
@@ -407,8 +411,9 @@ Uninstalling deletes the local kitchen.
   for this week and recipes the list helps you cook. Open it from the
   Shopping menu on a phone. Wide screens show it alongside the list.
 - Add purchases with quantities and storage locations. Check off the ones
-  you bought, then tap **Put away**. Review amounts, units, locations and
-  dates, then tap **Add to pantry**. The unit arrow lists common measures.
+  you bought, then tap **Put away** above the list, use the action at the
+  bottom of the cart or choose **Shopping actions → Put purchases away**.
+  Review amounts, units, locations and dates, then tap **Add to pantry**. The unit arrow lists common measures.
   You can also type a custom unit. Tap **Add expiry date** to choose a
   shortcut or open the calendar. **Clear** removes the date.
 - If a change arrives while you’re putting purchases away, tap **Review
@@ -1184,6 +1189,22 @@ adb shell am instrument -w -e class com.georgevina.souschef.CookDeviceTest \
 Add `-e captureCook true` before the runner to save the timer, review and
 confirmation screens as `cache/cook-fixture-*.png` in the debug app. These
 captures contain only the test recipe and use the device’s theme.
+
+### Isolated shopping trip check
+
+With both debug APKs installed, start on the unlocked launcher. Run
+
+```sh
+adb shell am instrument -w -e class com.georgevina.souschef.ShoppingTripDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The test uses seven sample groceries in a disposable offline kitchen.
+It simulates a second shopper adding an item and editing a checked item
+during removal confirmation. It then puts away the checked item at
+double text size, reopens SQLite and verifies the list and pantry.
+Add `-e captureShopping true` before the runner to save the synthetic
+screens in `cache/shopping-fixture-*.png` in the debug app.
 
 ### Isolated meal planner checks
 

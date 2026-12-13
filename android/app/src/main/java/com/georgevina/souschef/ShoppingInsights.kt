@@ -16,7 +16,8 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ShoppingInsights(list: ShoppingList, state: KitchenState, kitchen: Kitchen, today: LocalDate,
-                              aisle: String?, layout: CookLayout, close: () -> Unit, filter: (String) -> Unit) {
+                              aisle: String?, layout: CookLayout, selecting: Boolean,
+                              close: () -> Unit, filter: (String) -> Unit) {
     val start = MealPlanner.start(today)
     val shop = weekShoppingAction(kitchen, state.selected, start)
     val week = remember(start, state.items, state.meals, state.recipes) { kitchen.week(start, state) }
@@ -56,7 +57,7 @@ internal fun ShoppingInsights(list: ShoppingList, state: KitchenState, kitchen: 
             ToggleTitle("By aisle", false)
             val most = list.aisles.values.maxOf { it.size }
             list.aisles.forEach { (name, rows) ->
-                FilterChip(aisle == name, { filter(name) }, label = { Text("$name · ${rows.size}") })
+                FilterChip(aisle == name, { filter(name) }, enabled = !selecting, label = { Text("$name · ${rows.size}") })
                 LinearProgressIndicator(progress = { rows.size.toFloat() / most },
                     modifier = Modifier.fillMaxWidth().clearAndSetSemantics {})
             }

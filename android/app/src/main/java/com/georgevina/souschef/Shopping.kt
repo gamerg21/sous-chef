@@ -17,6 +17,10 @@ internal fun shoppingEntry(input: String, rules: Placement): Food {
         category = category, note = parsed?.note.orEmpty(), place = rules.suggest(name, category) ?: Place.Pantry)
 }
 
+// Format only at the display boundary. Purchases and sync retain the original decimal and unit.
+internal val Food.shoppingAmount: String
+    get() = Units.amount(if (unspecified) null else quantity.toDouble(), unit)
+
 internal class ShoppingList(items: List<Food>) {
     val all = items.filter { it.shopping }.sortedWith(compareBy<Food> { it.createdAt }.thenBy { it.id })
     val cart = all.filter { it.checked }
@@ -24,7 +28,7 @@ internal class ShoppingList(items: List<Food>) {
     val aisles = open.groupBy { it.category.ifBlank { "Other" } }.toSortedMap(
         compareBy<String> { categories.indexOf(it).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE }.thenBy { it })
 
-    fun share() = (listOf("Shopping list") + open.map { "☐ " + (it.amount + " " + it.name).trim() }).joinToString("\n")
+    fun share() = (listOf("Shopping list") + open.map { "☐ " + (it.shoppingAmount + " " + it.name).trim() }).joinToString("\n")
 }
 
 // Compare the confirmed rows again inside the write. Never clear a purchase

@@ -47,7 +47,11 @@ class ShoppingTest {
         assertEquals(listOf("Produce", "Dairy"), list.aisles.keys.toList())
         assertEquals(listOf(kale, onions), list.aisles["Produce"])
         assertEquals(listOf(soap), list.cart)
-        assertEquals("Shopping list\n☐ 2 l milk\n☐ Kale\n☐ 1.5 cups onions", list.share())
+        assertEquals("Shopping list\n☐ 2 l milk\n☐ Kale\n☐ 1½ cups onions", list.share())
+        val lemons = Food(name = "Lemons", shopping = true, quantity = 3.toBigDecimal())
+        assertEquals("3", lemons.shoppingAmount)
+        assertEquals("3 each", lemons.amount)
+        assertEquals("Shopping list\n☐ 3 Lemons", ShoppingList(listOf(lemons)).share())
     }
 
     @Test fun batchDeletionAndUndoRejectStaleChangesAtomically() {

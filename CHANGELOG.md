@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Shopping now keeps bulk removal confirmations tied to the groceries under review. Household changes prompt another review before removal. Grouped aisle rows and shared lists use the same quantity formatting as recipes. Checked items can move to the pantry from the cart or actions menu. Added Pixel and tablet tests for concurrent edits, large text, selection and offline checkout.
+
 - Android Recipes groups new recipes, imports, scans and ideas under **+**. The adaptive grid shows favorite badges and ingredient coverage. Offline search ignores accents in titles, tags and ingredients. Returning from a recipe restores the search, filter and position. Pixel and tablet tests cover filter changes, large text and offline persistence.
 
 - Android can connect to a local HTTP companion server after confirmation of the full address. HTTPS stays the default. The local transport checks every DNS result, isolates connection pools and binds HTTP consent to the encrypted session. Added a separate loopback HTTPS test package and server fixture. Pixel tests cover cancellation, secure cookies, photo sync and rejection of an unexpected certificate. No kitchen migration is required.

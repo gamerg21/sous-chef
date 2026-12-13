@@ -68,7 +68,9 @@ private val pantrySymbols = listOf(
     Regex("snack|chip|cookie|chocolate") to R.drawable.food_snack,
 )
 
-internal fun Food.pantrySymbol(): Int {
+internal fun Food.pantrySymbol() = categorySymbol(category, name)
+
+internal fun categorySymbol(category: String, name: String = ""): Int {
     val text = "$category $name".lowercase()
     return pantrySymbols.firstOrNull { it.first.containsMatchIn(text) }?.second ?: R.drawable.food_basket
 }
