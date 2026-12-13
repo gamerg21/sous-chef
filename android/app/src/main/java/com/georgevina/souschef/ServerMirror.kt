@@ -36,6 +36,23 @@ private fun JSONObject.positive(key: String) = finite(key)?.toInt()?.also { requ
 private fun serverUuid(type: String, id: String) =
     UUID.nameUUIDFromBytes("souschef-server/$type/$id".toByteArray()).toString().uppercase()
 
+// Compare the same six editable fields on download, older-server
+// preflight and atomic checkout. Keep server IDs and local dates out.
+internal fun CloudRecord.expectedGrocery(): JSONObject {
+    require(type == CloudType.ShoppingItem)
+    return JSONObject().put("name", string("name").trim()).put("unit", string("unit").trim())
+        .put("quantity", number("quantity") ?: JSONObject.NULL).put("checked", number("checked") == 1L)
+        .put("category", string("category")).put("note", string("note"))
+}
+
+internal fun CloudRecord.matchesGrocery(row: JSONObject): Boolean =
+    string("name").trim() == row.required("name", 4096).trim() &&
+        string("unit").trim() == row.stringOrEmpty("unit").trim() &&
+        number("quantity")?.toDouble() == row.finite("quantity") &&
+        (number("checked") == 1L) == row.getBoolean("checked") &&
+        string("category") == row.stringOrEmpty("category").ifBlank { "" } &&
+        string("note") == row.stringOrEmpty("note").ifBlank { "" }
+
 internal class ServerMirror(private val api: ServerReader, private val home: ServerHome) {
     private val key = api.session.key(home)
 
@@ -104,9 +121,9 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
         }
         for ((index, row) in rows("shoppingList:get", "items").withIndex()) with(row) {
             val qty = finite("quantity")
-            val food = Food(id = serverId("shopping", id()), name = required("name", 4096),
+            val food = Food(id = serverId("shopping", id()), name = required("name", 4096).trim(),
                 quantity = (qty ?: 1.0).toBigDecimal().stripTrailingZeros(), unspecified = qty == null,
-                unit = stringOrEmpty("unit"), shopping = true, checked = getBoolean("checked"),
+                unit = stringOrEmpty("unit").trim(), shopping = true, checked = getBoolean("checked"),
                 recipeId = stringOrEmpty("recipeId").takeIf { it.isNotBlank() }?.let { serverId("recipe", it) },
                 category = stringOrEmpty("category"), note = stringOrEmpty("note"),
                 source = stringOrEmpty("source").ifBlank { "manual" }, createdAt = now + index)
@@ -133,8 +150,17 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
             }
         }
         val absent = mutableSetOf<String>()
-        if (prune && api is ServerWriter) {
-            val candidates = base.values.filter { it.row.type != CloudType.PantryOutcome && it.row.id !in remote }
+        if (api is ServerWriter) {
+            // Refresh alone never prunes the offline copy. It can still
+            // invalidate a purchase decision if the owner removed the
+            // revised request. A partial list is not proof of removal.
+            val candidates = if (prune) {
+                base.values.filter { it.row.type != CloudType.PantryOutcome && it.row.id !in remote }
+            } else if (base.any { (id, old) -> old.row.type == CloudType.ShoppingItem && id !in remote }) {
+                val foods = store.items().associate { it.id to CloudRecords.food(it) }
+                store.readableDatabase.checkouts(base.mapValues { it.value.row }, foods)
+                    .filter { it.grocery !in remote }.map { base.getValue(it.grocery) }
+            } else emptyList()
             for (group in candidates.chunked(200)) {
                 val missing = api.absent(home, JSONArray(group.map {
                     JSONObject().put("kind", it.row.type.name).put("id", it.remoteId)
@@ -150,7 +176,11 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                 val food = store.items().associateBy { it.id }
                 val local = store.serverRows()
                 val reviewing = amountMarkers()
-                for (id in absent.sortedBy { base[it]?.row?.type == CloudType.Recipe }) {
+                val spent = mutableMapOf<String, CheckoutLink>()
+                val purchases = checkouts(base.mapValues { it.value.row }, local) { spent[it.grocery] = it }
+                    .associateBy { it.grocery }
+                markCheckoutReview(purchases.filterKeys { it in absent }.values.toList())
+                if (prune) for (id in absent.sortedBy { base[it]?.row?.type == CloudType.Recipe }) {
                     val old = base.getValue(id).row
                     if (old != local[id]) continue
                     if (old.type == CloudType.Recipe && store.meals().any { it.recipeId == id }) continue
@@ -168,6 +198,18 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                     if (before != null) for (field in listOf("createdAt", "updatedAt"))
                         before.fields[field]?.let { fields[field] = it }
                     val incoming = fields.toMutableMap()
+                    // A refresh can arrive between stocking and upload. Never
+                    // adopt a new baseline for a pending grocery deletion
+                    // without also retaining the decision in this transaction.
+                    val changedRequest = before != null && row.type == CloudType.ShoppingItem &&
+                        fields != before.fields
+                    purchases[id]?.let { link ->
+                        if (changedRequest || link.reviewing) markCheckoutReview(listOf(link), edited = true)
+                    }
+                    // If this lot was used up while offline, keep the newer
+                    // request. There is no longer any stock to review.
+                    val restore = spent[id]?.let { it.edited || changedRequest } == true
+                    if (restore) delete("sync_groups", "action=?", arrayOf(spent.getValue(id).action))
                     if (before != null && mine != null) {
                         val kept = (before.fields.keys + mine.fields.keys).filterTo(mutableSetOf()) {
                             before.fields[it] != mine.fields[it]
@@ -206,8 +248,8 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                             if (original == null) incoming.remove(field) else incoming[field] = original
                         }
                     }
-                    // Refresh must not resurrect a local deletion.
-                    if ((before == null || mine != null) && fields != mine?.fields) {
+                    // Preserve ordinary local deletions.
+                    if ((before == null || mine != null || restore) && fields != mine?.fields) {
                         val result = row.copy(fields = fields)
                         store.photos.attach(fields["photo"] as? String)
                         when (row.type) {

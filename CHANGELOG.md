@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android and the companion server now check for grocery edits during offline checkout. The optional `checkoutReview` capability rejects a stale batch before applying pantry changes. Older servers use a separate list check. Added SQLite, sync, large-text and two-account Pixel tests covering renewed requests, spent stock and recovery after lost replies.
+
 - Android pauses CloudKit uploads when another cook edits a grocery after an offline purchase. The review survives restart and keeps pantry stock under either choice. Reused the existing SQLite baseline and purchase links. Added tests for stale confirmations, later deletions, spent stock, lost replies and three paired Pixel and browser sessions with simulated CloudKit responses.
 
 - Android Community recipes now show half-star averages, tip dates, one adjustable rating control and a recipe-specific removal confirmation. Long tips keep the prefix that fits the API limit without splitting a grapheme. Added Compose checks and an isolated Pixel test for Android accessibility actions, pending posts, edits and removal.

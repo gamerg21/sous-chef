@@ -728,6 +728,167 @@ class ServerSyncTest {
         }
     }
 
+    @Test fun refreshBetweenPurchaseAndUploadPreservesAnEditedGrocery() {
+        val writer = Api()
+        var note = "Green"
+        val api = object : ServerWriter by writer {
+            override fun rows(home: ServerHome, operation: String, month: String?) =
+                if (operation != "shoppingList:get") writer.rows(home, operation, month)
+                else JSONObject().put("items", JSONArray().put(JSONObject().put("id", "tea")
+                    .put("name", "Tea").put("checked", true).put("note", note)))
+        }
+        val sync = ServerSync(api, home)
+        KitchenStore(app, key).use { db ->
+            sync.run(db, rules, false)
+            db.putAway()
+            note = "Decaf"
+            sync.run(db, rules, false)
+            val review = db.checkoutReviews().single()
+            assertEquals("Decaf", review.request?.string("note"))
+            assertEquals("Green", review.lot.note)
+            note = "Mint"
+            sync.run(db, rules, false)
+            assertThrows(android.database.SQLException::class.java) {
+                db.resolveCheckout(review, CheckoutChoice.RemoveRequest, rules)
+            }
+            db.resolveCheckout(db.checkoutReviews().single(), CheckoutChoice.KeepRequest, rules)
+            assertEquals("Mint", db.items().single { it.shopping }.note)
+            assertTrue(db.checkoutReviews().isEmpty())
+            assertTrue(writer.batches.isEmpty())
+        }
+    }
+
+    @Test fun refreshOnlyReplacesEditedReviewAfterConfirmedDeletionAndDoesNotPruneOtherRows() {
+        val writer = Api()
+        var visible = true
+        var deleted = false
+        val tea = JSONObject().put("id", "tea").put("name", "Tea").put("checked", true)
+        val api = object : ServerWriter by writer {
+            override fun rows(home: ServerHome, operation: String, month: String?) =
+                if (operation != "shoppingList:get") writer.rows(home, operation, month)
+                else JSONObject().put("items", JSONArray().apply { if (visible) put(tea) })
+
+            override fun absent(home: ServerHome, records: JSONArray): Set<String> {
+                assertEquals(1, records.length())
+                assertEquals("tea", records.getJSONObject(0).getString("id"))
+                return if (deleted) setOf("tea") else emptySet()
+            }
+        }
+        val sync = ServerSync(api, home)
+        KitchenStore(app, key).use { db ->
+            sync.run(db, rules, false)
+            db.putAway()
+            tea.put("note", "Decaf")
+            sync.run(db, rules, false)
+            val edited = db.checkoutReviews().single()
+            assertEquals("Decaf", edited.request?.string("note"))
+            visible = false
+            writer.hide = true
+            sync.run(db, rules, false)
+            assertEquals(edited, db.checkoutReviews().single())
+            deleted = true
+            sync.run(db, rules, false)
+            val removed = db.checkoutReviews().single()
+            assertNull(removed.request)
+            assertThrows(android.database.SQLException::class.java) {
+                db.resolveCheckout(edited, CheckoutChoice.KeepRequest, rules)
+            }
+            db.resolveCheckout(removed, CheckoutChoice.UseHousehold, rules)
+            assertEquals("Oats", db.items().single().name)
+            assertTrue(writer.batches.isEmpty())
+        }
+    }
+
+    @Test fun legacyPurchasesCheckEditsAndPartialListsWithoutSendingUnsupportedFields() {
+        for (guarded in listOf(true, false)) {
+            val target = home.copy(id = newId())
+            val writer = Api()
+            var hidden = false
+            val tea = JSONObject().put("id", "tea").put("name", "Tea").put("checked", true)
+            val api = object : ServerWriter by writer {
+                override fun homes() = listOf(target)
+                override fun rows(home: ServerHome, operation: String, month: String?): JSONObject = when (operation) {
+                    "companion:capabilities" -> JSONObject().put("version", 1).put("checkout", guarded)
+                    "shoppingList:get" -> JSONObject().put("items", JSONArray().apply { if (!hidden) put(tea) })
+                    else -> writer.rows(home, operation, month)
+                }
+            }
+            val sync = ServerSync(api, target)
+            KitchenStore(app, session.key(target)).use { db ->
+                sync.run(db, rules, false)
+                db.putAway()
+                hidden = true
+                assertTrue(assertThrows(ServerIssue::class.java) { sync.run(db, rules, true) }
+                    .explanation.contains("verify this grocery"))
+                assertTrue(db.checkoutReviews().isEmpty())
+                hidden = false
+                tea.put("quantity", 4).put("checked", false).put("unit", "box")
+                assertEquals(CHECKOUT_NOTICE, assertThrows(ServerIssue::class.java) {
+                    sync.run(db, rules, true)
+                }.explanation)
+                assertTrue(writer.batches.isEmpty())
+                val review = db.checkoutReviews().single()
+                assertEquals("4 box", CloudRecords.toFood(requireNotNull(review.request)).amount)
+                db.resolveCheckout(review, CheckoutChoice.RemoveRequest, rules)
+                writer.answer = { batch ->
+                    val op = batch.getJSONArray("changes").getJSONObject(0)
+                    assertEquals("tea", op.getString("remoteId"))
+                    assertFalse(op.has("expectedGrocery"))
+                    assertEquals(guarded, op.optBoolean("checkout"))
+                    hidden = true
+                    acknowledge(batch).put("householdId", target.id)
+                }
+                sync.run(db, rules, true)
+                assertEquals(1, writer.batches.size)
+                assertTrue(db.checkoutReviews().isEmpty())
+            }
+        }
+    }
+
+    @Test fun spentLotPreservesNewerRequestAcrossRefreshOrDirectUpload() {
+        for (waitForReview in listOf(false, true)) {
+            val writer = Api()
+            val target = home.copy(id = newId())
+            val tea = JSONObject().put("id", "tea").put("name", "Tea").put("checked", true)
+            val api = object : ServerWriter by writer {
+                override fun homes() = listOf(target)
+                override fun rows(home: ServerHome, operation: String, month: String?): JSONObject = when (operation) {
+                    "companion:capabilities" -> JSONObject().put("version", 1).put("checkout", true).put("checkoutReview", true)
+                    "shoppingList:get" -> JSONObject().put("items", JSONArray().put(tea))
+                    else -> writer.rows(home, operation, month)
+                }
+            }
+            val sync = ServerSync(api, target)
+            KitchenStore(app, session.key(target)).use { db ->
+                sync.run(db, rules, false)
+                db.putAway()
+                tea.put("note", "Decaf").put("checked", false)
+                if (waitForReview) {
+                    sync.run(db, rules, false)
+                    assertEquals(1, db.checkoutReviews().size)
+                }
+                db.remove(db.items().single { it.name == "Tea" })
+                if (!waitForReview) {
+                    writer.answer = { batch ->
+                        val op = batch.getJSONArray("changes").getJSONObject(0)
+                        assertTrue(op.has("expectedGrocery"))
+                        assertTrue(op.getJSONObject("expectedGrocery").isNull("quantity"))
+                        assertFalse(op.optBoolean("checkout"))
+                        reply(batch, false).put("householdId", target.id)
+                    }
+                    assertThrows(ServerIssue::class.java) { sync.run(db, rules, true) }
+                }
+                sync.run(db, rules, true)
+                assertEquals(if (waitForReview) 0 else 1, writer.batches.size)
+                assertTrue(db.checkoutReviews().isEmpty())
+                assertTrue(serverChanges(db.serverBase(), db.serverRows()).isEmpty())
+                val request = db.items().single { it.shopping }
+                assertFalse(request.checked)
+                assertEquals("Decaf", request.note)
+            }
+        }
+    }
+
     @Test fun missingGroceryOnOlderServerOrLostRejectionNeedsReviewBeforeAnotherUpload() {
         for (guarded in listOf(false, true)) {
             val target = home.copy(id = newId())
@@ -741,7 +902,7 @@ class ServerSyncTest {
                     return if (gone) setOf("tea") else emptySet()
                 }
                 override fun rows(home: ServerHome, operation: String, month: String?): JSONObject = when (operation) {
-                    "companion:capabilities" -> JSONObject().put("version", 1).put("checkout", guarded)
+                    "companion:capabilities" -> JSONObject().put("version", 1).put("checkout", guarded).put("checkoutReview", guarded)
                     "shoppingList:get" -> JSONObject().put("items", JSONArray().apply {
                         if (!gone) put(JSONObject().put("id", "tea").put("name", "Tea").put("checked", true))
                     })

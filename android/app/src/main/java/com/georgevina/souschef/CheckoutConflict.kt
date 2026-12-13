@@ -5,7 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.core.database.sqlite.transaction
 
 internal const val CHECKOUT_NOTICE =
-    "A grocery was removed on another device. Review purchases in Sync and Storage before syncing again."
+    "A grocery changed or was removed on another device. Review purchases in Sync and Storage before syncing again."
 
 internal class CheckoutConflict(edited: Boolean = false) :
     CloudFailure(if (edited) "CHECKOUT_EDITED" else "CHECKOUT_CONFLICT")
@@ -88,7 +88,7 @@ internal fun KitchenStore.resolveCheckout(review: CheckoutReview, choice: Checko
         return resolveCheckout(review, choice == CheckoutChoice.KeepExtra)
     writableDatabase.transaction {
         val request = review.request ?: throw SQLException("Purchase changed")
-        if (scopeId != review.scope || household == null || isDetached() ||
+        if (scopeId != review.scope || isDetached() || serverPending() != null ||
             rawQuery("SELECT 1 FROM cloud_attempt LIMIT 1", null).use { it.moveToFirst() } ||
             review !in checkoutReviews()) throw SQLException("Purchase changed")
         if (choice == CheckoutChoice.KeepRequest) {

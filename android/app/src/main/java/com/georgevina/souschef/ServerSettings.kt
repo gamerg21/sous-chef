@@ -33,6 +33,7 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: 
     var enable by remember(scope) { mutableStateOf(false) }
     val ready = server.loaded && !state.busy && !server.syncing && server.importReview == null
     val controls = ready && !state.error && state.serverCook == ServerCookState.None
+    val canSend = controls && !state.checkoutPending && !state.amountPending
     val canSwitch = controls && state.session?.keep != true
     val frame = if (embedded) Modifier.fillMaxWidth()
         else Modifier.imePadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)
@@ -69,6 +70,7 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: 
                     }
                 }
                 Text(when {
+                    state.checkoutPending -> "Pull down or refresh to check the shopping list. Review purchases in Sync and Storage before sending changes."
                     state.amountPending -> "Pull down or refresh to check household amounts without sending your edits."
                     state.session?.showing == false -> "While cooking is paused, pull down to download changes. Sync now also sends your edits and deletions."
                     server.background -> "Syncs after edits and periodically while you’re away. Pull down to sync now."
@@ -76,7 +78,7 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: 
                     else -> "Pull down or refresh to download changes. Sync now also sends your edits and deletions."
                 }, style = MaterialTheme.typography.bodyMedium)
             }
-            if (server.selected != null) Button({ sync = true }, Modifier.fillMaxWidth(), enabled = controls && !state.amountPending) { Text("Sync now") }
+            if (server.selected != null) Button({ sync = true }, Modifier.fillMaxWidth(), enabled = canSend) { Text("Sync now") }
             OutlinedButton({ send(ServerCommand.Refresh) }, Modifier.fillMaxWidth(), enabled = ready) { Text("Refresh from server") }
             if (!embedded && server.selected != null) OutlinedButton({ send(ServerCommand.ReviewImport) },
                 Modifier.fillMaxWidth(), enabled = canSwitch) { Text("Import local kitchen") }
@@ -113,7 +115,7 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: 
         title = { Text("Sync with ${server.selected.name}?") },
         text = { Text("Send offline changes, including photos and deletions, to this shared kitchen and download the latest changes. Other members can see each batch as it arrives, even if a later batch fails.") },
         confirmButton = {
-            TextButton({ sync = false; send(ServerCommand.Sync) }, enabled = controls && !state.amountPending) { Text("Send changes") }
+            TextButton({ sync = false; send(ServerCommand.Sync) }, enabled = canSend) { Text("Send changes") }
         }, dismissButton = { TextButton({ sync = false }) { Text("Cancel") } })
     if (disconnect) AlertDialog(onDismissRequest = { disconnect = false },
         title = { Text("Disconnect server?") },

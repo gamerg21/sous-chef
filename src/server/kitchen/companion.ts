@@ -22,6 +22,10 @@ const change = v.object({
   remoteId: v.optional(v.string()),
   deleted: v.optional(v.boolean()),
   checkout: v.optional(v.boolean()),
+  expectedGrocery: v.optional(v.object({
+    name: v.string(), quantity: v.union(v.number(), v.null()), unit: v.string(),
+    category: v.string(), note: v.string(), checked: v.boolean(),
+  })),
   fields: v.any(),
   expectedUnit: v.optional(v.string()),
   expectedAmount: v.optional(v.object({
@@ -50,7 +54,7 @@ export const capabilities = query({
   args: { householdId: v.id("households") },
   handler: async (ctx, { householdId }) => {
     await authorize(ctx, householdId);
-    return { version: 1, cooking: true, checkout: true, amountReview: true };
+    return { version: 1, cooking: true, checkout: true, checkoutReview: true, amountReview: true };
   },
 });
 
@@ -279,19 +283,33 @@ export const commit = mutation({
     // A normal delete is idempotent. A checkout can also create a pantry
     // lot or refill an empty one. If another device got there first, close
     // the whole sequence without applying any stock changes or cook.
-    let missingPurchase = false;
+    let purchaseChanged = false;
     let amountChanged = false;
     if (!settle) for (const op of changes) {
       if (op.expectedAmount) {
         if (importRevision) throw new Error("Invalid amount review");
         if (!await amountMatches(ctx, householdId, op)) amountChanged = true;
       }
-      if (!op.checkout) continue;
+      const expected = op.expectedGrocery;
+      if (!op.checkout && !expected) continue;
       if (op.kind !== "ShoppingItem" || !op.deleted || !op.remoteId || importRevision)
         throw new Error("Invalid purchase");
-      if (!await target(ctx, householdId, op.kind, op.remoteId)) missingPurchase = true;
+      const row = await target(ctx, householdId, op.kind, op.remoteId);
+      // A spent lot only needs to protect a newer request. An active
+      // purchase also requires the original grocery to still exist.
+      if (!row) {
+        if (op.checkout) purchaseChanged = true;
+      } else if (expected) {
+        if (!("shoppingListId" in row)) throw new Error("Invalid purchase");
+        // Compare all editable fields from shoppingList:get, including
+        // the difference between an unspecified amount and one item.
+        const text = (value?: string) => value?.trim() ? value : "";
+        if (row.name.trim() !== expected.name || (row.quantity ?? null) !== expected.quantity ||
+            (row.unit ?? "").trim() !== expected.unit || row.checked !== expected.checked ||
+            text(row.note) !== expected.note || text(row.category) !== expected.category) purchaseChanged = true;
+      }
     }
-    const applied = !settle && !missingPurchase && !amountChanged;
+    const applied = !settle && !purchaseChanged && !amountChanged;
     if (importRevision && !settle) await validateImport(ctx, householdId, importRevision, changes);
     const results: Result[] = [];
     const recipes = new Map<string, string>();

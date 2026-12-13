@@ -162,6 +162,141 @@ class ServerCheckoutDeviceTest {
         }
     }
 
+    @Test fun memberReviewsNewOwnerRequestsAfterOfflineCheckoutAndLostReplies() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val address = "http://127.0.0.1:18064"
+        val owner = fixtureClient(address, "owner-${newId()}@example.org", newId(), true, "Owner")
+        val member = fixtureClient(address, "member-${newId()}@example.org", newId(), true, "Member")
+        var file: String? = null
+        try {
+            val home = owner.homes().single()
+            fun args() = JSONObject().put("householdId", home.id)
+            owner.call("households:addMember", args().put("email", member.session.email))
+            val shared = member.homes().single { it.id == home.id }
+            val key = member.session.key(shared)
+            check(!app.getDatabasePath(key.database).exists())
+            file = key.database
+            val rules = Placement(app.assets)
+            val sync = ServerSync(member, shared)
+            assertTrue(member.rows(shared, "companion:capabilities").getBoolean("checkoutReview"))
+            fun add(name: String) = (owner.call("shoppingList:addItem", args().put("name", name)
+                .put("quantity", 1).put("unit", "box")) as JSONObject).id()
+            val tea = add("Tea")
+            val oats = add("Oats")
+            fun shopping() = owner.rows(home, "shoppingList:get").rows("items", 10) { it }
+            fun pantry() = owner.rows(home, "inventory:list").rows("items", 10) { it }
+            KitchenStore(app, key).use { db ->
+                sync.run(db, rules, false)
+                db.items().forEach { db.save(it.copy(checked = true)) }
+                db.putAway()
+                assertEquals(2, db.items().count { !it.shopping })
+            }
+            var attempts = 0
+            val competing = object : ServerWriter by member {
+                override fun commit(batch: JSONObject): JSONObject {
+                    val ops = batch.rows("changes", 4) { it }
+                    val request = ops.single { it.optString("remoteId") == tea }.getJSONObject("expectedGrocery")
+                    assertFalse(request.getBoolean("checked"))
+                    assertEquals("box", request.getString("unit"))
+                    when (++attempts) {
+                        1 -> {
+                            assertEquals(4, ops.size)
+                            assertEquals(1, request.getInt("quantity"))
+                            owner.call("shoppingList:updateItem", JSONObject().put("id", tea).put("quantity", 3))
+                            owner.call("shoppingList:updateItem", JSONObject().put("id", oats).put("note", "Steel cut"))
+                        }
+                        2 -> {
+                            assertEquals(4, ops.size)
+                            assertEquals(3, request.getInt("quantity"))
+                            owner.call("shoppingList:updateItem", JSONObject().put("id", tea).put("quantity", 4))
+                        }
+                        else -> error("Unexpected upload")
+                    }
+                    val result = member.commit(batch)
+                    assertFalse(result.getBoolean("applied"))
+                    if (attempts == 1) throw IOException("Lost checkout reply")
+                    return result
+                }
+            }
+            KitchenStore(app, key).use { db ->
+                val error = assertThrows(IOException::class.java) { ServerSync(competing, shared).run(db, rules, true) }
+                assertEquals("Lost checkout reply", error.message)
+                assertNotNull(db.readableDatabase.serverPending())
+                assertTrue(pantry().isEmpty())
+            }
+            // Settle the interrupted attempt on a download-only reconnect.
+            KitchenStore(app, key).use { db ->
+                sync.run(db, rules, false)
+                assertNull(db.readableDatabase.serverPending())
+                val reviews = db.checkoutReviews()
+                assertEquals(2, reviews.size)
+                assertEquals("Steel cut", reviews.single { it.name == "Oats" }.request?.string("note"))
+                assertEquals(3.0, reviews.single { it.name == "Tea" }.request?.number("quantity"))
+                for (review in reviews) db.resolveCheckout(review, CheckoutChoice.RemoveRequest, rules)
+                val error = assertThrows(ServerIssue::class.java) { ServerSync(competing, shared).run(db, rules, true) }
+                assertEquals(CHECKOUT_NOTICE, error.explanation)
+                assertTrue(pantry().isEmpty())
+                assertEquals(2, shopping().size)
+            }
+            KitchenStore(app, key).use { db ->
+                val review = db.checkoutReviews().single()
+                assertEquals(4.0, review.request?.number("quantity"))
+                db.resolveCheckout(review, CheckoutChoice.KeepRequest, rules)
+                val lost = object : ServerWriter by member {
+                    override fun commit(batch: JSONObject): JSONObject {
+                        val ops = batch.rows("changes", 3) { it }
+                        assertEquals(3, ops.size)
+                        assertEquals(oats, ops.single { it.optBoolean("checkout") }.getString("remoteId"))
+                        assertTrue(member.commit(batch).getBoolean("applied"))
+                        throw IOException("Lost success")
+                    }
+                }
+                assertEquals("Lost success", assertThrows(IOException::class.java) {
+                    ServerSync(lost, shared).run(db, rules, true)
+                }.message)
+            }
+            KitchenStore(app, key).use { db ->
+                repeat(2) { sync.run(db, rules, true) }
+                assertNull(db.readableDatabase.serverPending())
+                assertTrue(db.checkoutReviews().isEmpty())
+                assertTrue(serverChanges(db.serverBase(), db.serverRows()).isEmpty())
+                assertEquals("4 box", db.items().single { it.shopping }.amount)
+                assertEquals(tea, shopping().single().id())
+                assertEquals(4, shopping().single().getInt("quantity"))
+                val lots = pantry()
+                assertEquals(listOf("Oats", "Tea"), lots.map { it.getString("name") }.sorted())
+                assertTrue(lots.all { it.getInt("quantity") == 1 && it.getString("unit") == "box" })
+
+                // The owner can also remove a revised request while a
+                // decision is open. Refresh must invalidate that choice.
+                val rice = add("Rice")
+                sync.run(db, rules, false)
+                db.save(db.items().single { it.shopping && it.name == "Rice" }.copy(checked = true))
+                db.putAway()
+                owner.call("shoppingList:updateItem", JSONObject().put("id", rice).put("note", "Brown"))
+                sync.run(db, rules, false)
+                val edited = db.checkoutReviews().single()
+                assertEquals("Brown", edited.request?.string("note"))
+                owner.call("shoppingList:deleteItem", JSONObject().put("id", rice))
+                sync.run(db, rules, false)
+                val removed = db.checkoutReviews().single()
+                assertNull(removed.request)
+                assertThrows(android.database.SQLException::class.java) {
+                    db.resolveCheckout(edited, CheckoutChoice.KeepRequest, rules)
+                }
+                db.resolveCheckout(removed, CheckoutChoice.UseHousehold, rules)
+                sync.run(db, rules, true)
+                assertEquals(tea, shopping().single().id())
+                assertEquals(listOf("Oats", "Tea"), pantry().map { it.getString("name") }.sorted())
+            }
+        } finally {
+            file?.let { app.deleteDatabase(it) }
+            runCatching { member.signOut() }
+            runCatching { owner.signOut() }
+        }
+    }
+
     @Test fun independentMembersStockOneGroceryAndResolveALostRejection() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext

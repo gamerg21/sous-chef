@@ -105,12 +105,32 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
     private suspend fun uploads(store: KitchenStore, capabilities: JSONObject, rules: Placement, publish: ServerPublish,
                                 validate: () -> Unit = {}): SyncBatches<ServerChange> {
         val guarded = capabilities.optBoolean("checkout")
+        val review = guarded && capabilities.optBoolean("checkoutReview")
+        // The user may have finished a lot while its grocery was waiting
+        // for review. Restore the saved request before planning any delete.
+        if (store.readableDatabase.rawQuery("SELECT 1 FROM sync_groups WHERE action LIKE 'review:edited:%' LIMIT 1", null)
+                .use { it.moveToFirst() }) {
+            publish {
+                store.writableDatabase.transaction {
+                    val rows = store.serverBase().mapValues { it.value.row }
+                    checkouts(rows, store.serverRows()) { link ->
+                        if (link.edited) {
+                            store.save(CloudRecords.toFood(rows.getValue(link.grocery), placement = rules))
+                            delete("sync_groups", "action=?", arrayOf(link.action))
+                        }
+                    }
+                }
+            }
+        }
+        val legacyPurchases = mutableMapOf<String, CloudRecord>()
         val legacy = mutableListOf<Pair<ServerBase, Boolean>>()
         val (batches, purchases) = store.writableDatabase.transaction {
             validate()
             val base = store.serverBase()
             val local = store.serverRows()
-            val links = checkouts(base.mapValues { it.value.row }, local).associateBy { it.grocery }
+            val spent = mutableSetOf<String>()
+            val links = checkouts(base.mapValues { it.value.row }, local) { spent.add(it.grocery) }
+                .associateBy { it.grocery }
             if (links.values.any { it.reviewing }) throw ServerIssue(CHECKOUT_NOTICE)
             if (store.amountReviews().isNotEmpty()) throw ServerIssue(AMOUNT_NOTICE)
             val changes = serverChanges(base, local)
@@ -126,14 +146,37 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
                     .put("quantity", old.fields["quantity"] ?: JSONObject.NULL)
                     .put("unit", old.fields["unit"] ?: JSONObject.NULL))
             }
-            if (guarded) for (change in changes) {
-                if (change.op.getString("localId") in links) change.op.put("checkout", true)
+            for (change in changes) {
+                val id = change.op.getString("localId")
+                if (id !in links && id !in spent) continue
+                val old = base.getValue(id)
+                if (guarded && id in links) change.op.put("checkout", true)
+                if (review) change.op.put("expectedGrocery", old.row.expectedGrocery())
+                else legacyPurchases[old.remoteId] = old.row
             }
             store.planUploads(base, changes) to links.mapKeys { base.getValue(it.key).remoteId }
         }
         // Older v1 servers can confirm an earlier deletion but cannot test
         // the precondition atomically. Never send them an unknown field.
-        if (!guarded) checkMissing(store, purchases, publish)
+        if (legacyPurchases.isNotEmpty()) {
+            val groceries = api.rows(home, "shoppingList:get").rows("items", 20_000) { it }.associateBy { it.id() }
+            val missing = legacyPurchases.keys - groceries.keys
+            if (missing.isNotEmpty()) {
+                // Absence from a partial download alone is not a deletion.
+                val verified = absentGroceries(missing)
+                val reviews = verified.mapNotNull { purchases[it] }
+                if (reviews.isNotEmpty()) {
+                    publish { store.writableDatabase.transaction { markCheckoutReview(reviews) } }
+                    throw ServerIssue(CHECKOUT_NOTICE)
+                }
+                if (verified != missing) throw ServerIssue("Couldn’t verify this grocery. Refresh from server before syncing.")
+            }
+            if (legacyPurchases.any { (id, before) -> groceries[id]?.let { !before.matchesGrocery(it) } == true }) {
+                publish(ServerMirror(api, home).stage(store, rules, prune = false))
+                if (store.checkoutReviews().isNotEmpty()) throw ServerIssue(CHECKOUT_NOTICE)
+                throw ServerIssue("Shopping list refreshed. Sync again to send any remaining edits.")
+            }
+        }
         // Older servers reject unknown arguments. Check the affected lists
         // before sending any page, then refresh only on a mismatch. A race
         // between this read and the commit still needs server support.
@@ -155,15 +198,11 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
         return batches
     }
 
-    private suspend fun checkMissing(store: KitchenStore, purchases: Map<String, CheckoutLink>, publish: ServerPublish) {
-        val missing = purchases.keys.chunked(SYNC_BATCH_LIMIT).flatMap { group ->
+    private fun absentGroceries(ids: Set<String>) =
+        ids.chunked(SYNC_BATCH_LIMIT).flatMap { group ->
             api.absent(home, JSONArray(group.map { JSONObject().put("kind", "ShoppingItem").put("id", it) }))
                 .filter { it in group }
-        }.map { purchases.getValue(it) }
-        if (missing.isEmpty()) return
-        publish { store.writableDatabase.transaction { markCheckoutReview(missing) } }
-        throw ServerIssue(CHECKOUT_NOTICE)
-    }
+        }.toSet()
 
     private fun KitchenStore.planUploads(base: Map<String, ServerBase>, changes: List<ServerChange>): SyncBatches<ServerChange> {
         return try {
@@ -320,14 +359,22 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
                     }
                 }.toMap()
             }
-            checkMissing(store, purchases, publish)
+            val missing = absentGroceries(purchases.keys).map { purchases.getValue(it) }
+            if (missing.isNotEmpty()) {
+                publish { store.writableDatabase.transaction { markCheckoutReview(missing) } }
+                if (!refreshOnly) throw ServerIssue(CHECKOUT_NOTICE)
+            }
         }
         // Reconnection and manual refresh already pull the household next.
         // Let that pull create reviews so a conflict cannot cancel sign-in.
-        if (!applied && !refreshOnly && (0 until ops.length()).any { ops.getJSONObject(it).has("expectedAmount") }) {
+        if (!applied && !refreshOnly && (0 until ops.length()).any {
+                val op = ops.getJSONObject(it)
+                op.has("expectedAmount") || op.has("expectedGrocery")
+            }) {
             // A declined receipt is durable before the read. If that read
             // fails, the next attempt still carries the original precondition.
             publish(ServerMirror(api, home).stage(store, rules, prune = false))
+            if (store.checkoutReviews().isNotEmpty()) throw ServerIssue(CHECKOUT_NOTICE)
             if (store.amountReviews().isNotEmpty()) throw ServerIssue(AMOUNT_NOTICE)
         }
         if (!applied && !settle) throw ServerIssue("The server cancelled the interrupted sync. Try again.")

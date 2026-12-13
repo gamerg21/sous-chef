@@ -59,14 +59,28 @@ class SyncStorageFlowTest {
     }
 
     private fun launch(cloud: Boolean = false, kitchenScreen: Boolean = false, review: Boolean = false,
-                       settingsPage: String? = null, display: (KitchenState) -> KitchenState = { it }): Kitchen {
+                       purchase: Boolean = false, settingsPage: String? = null, display: (KitchenState) -> KitchenState = { it }): Kitchen {
         val app = ui.activity.application
         val active = if (cloud) HouseholdKey(newId(), newId(), TEST_ZONE, true, "development") else api.session.key(home)
         val secret = javax.crypto.KeyGenerator.getInstance("AES").generateKey()
         val vault = ServerVault(EncryptedAccountFile(app, newId()) { secret })
         if (!cloud) vault.save(api.session)
         KitchenStore(app, active).use { db ->
-            if (review) {
+            if (purchase) {
+                var note = "Green"
+                val owner = object : ServerWriter by api {
+                    override fun rows(home: ServerHome, operation: String, month: String?) =
+                        if (operation != "shoppingList:get") api.rows(home, operation, month)
+                        else JSONObject().put("items", JSONArray().put(JSONObject().put("id", "tea")
+                            .put("name", "Tea").put("checked", true).put("note", note)))
+                }
+                val mirror = ServerMirror(owner, home)
+                val rules = Placement(app.assets)
+                mirror.refresh(db, rules)
+                db.putAway()
+                note = "Decaf"
+                mirror.refresh(db, rules)
+            } else if (review) {
                 var changed = false
                 val owner = object : ServerWriter by api {
                     override fun rows(home: ServerHome, operation: String, month: String?) =
@@ -198,6 +212,26 @@ class SyncStorageFlowTest {
         val blocked = pick(lagging = false)
         visible("Wait for the kitchen to finish updating and try again.")
         assertEquals(0, blocked.size())
+        assertEquals(0, reads)
+    }
+
+    @Test fun reviewServerPurchaseAtDoubleTextSizeKeepsBothVersionsOffline() {
+        val kitchen = launch(purchase = true)
+        visible("Uploads are paused until you review the purchases below.")
+        visible("Sync now").assertIsNotEnabled()
+        visible("Refresh from server").assertIsEnabled()
+        visible("Green")
+        visible("Decaf")
+        visible("Remove as purchased").performClick()
+        ui.onNodeWithText("Cancel").performClick()
+        assertTrue(kitchen.state.value.checkoutPending)
+        visible("Keep on shopping list").performClick()
+        ui.onNodeWithText("Keep grocery").performClick()
+        ui.waitUntil(8_000) { ui.waitForIdle(); !kitchen.state.value.checkoutPending && !kitchen.state.value.busy }
+        visible("Sync now").assertIsEnabled()
+        val tea = kitchen.state.value.items.filter { it.name == "Tea" }
+        assertEquals("Green", tea.single { !it.shopping }.note)
+        assertEquals("Decaf", tea.single { it.shopping }.note)
         assertEquals(0, reads)
     }
 

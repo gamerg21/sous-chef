@@ -155,6 +155,7 @@ internal fun SyncStorage(kitchen: Kitchen, state: KitchenState, scroll: ScrollSt
             state.offline -> "This copy stays on this phone. Open Household to review your saved kitchens."
             companion -> when {
                 server.syncing -> "Syncing with your server…"
+                state.checkoutPending -> "Uploads are paused until you review the purchases below."
                 state.amountPending -> "Uploads are paused until you review the amounts below."
                 server.needsAttention -> "Check server sync before continuing."
                 server.loaded && server.host == null -> "Working from the offline copy on this phone."

@@ -129,6 +129,70 @@ test('guarded grocery measurements distinguish empty fields from a measured item
   expect(cleared.unit).toBeUndefined();
 });
 
+test('an edited grocery rejects the entire checkout and a lost receipt cannot replay stock', async () => {
+  const { client, batch, edit, remaining } = await setup();
+  const args = { householdId: batch.householdId };
+  const item = await client.mutation(api.shoppingList.addItem, { ...args, name: 'Tea' });
+  const expected = { name: 'Tea', quantity: null, unit: '', category: '', note: '', checked: false };
+  const remove = { kind: 'ShoppingItem' as const, localId: randomUUID(), fields: {}, deleted: true,
+    checkout: true, remoteId: item.id, expectedGrocery: expected };
+  const request = { ...batch, changes: [edit, remove] };
+  await client.mutation(api.shoppingList.updateItem, { id: item.id, note: 'Decaf' });
+  const rejected = await client.mutation(api.companion.commit, request);
+  expect(rejected).toMatchObject({ applied: false, results: [] });
+  expect((await client.query(api.companion.capabilities, args)).checkoutReview).toBe(true);
+  expect(await remaining()).toBe(500);
+  await client.mutation(api.shoppingList.updateItem, { id: item.id, note: null });
+  expect(await client.mutation(api.companion.commit, { ...request, settle: true })).toEqual(rejected);
+  expect(await client.mutation(api.companion.commit, request)).toEqual(rejected);
+  expect(await remaining()).toBe(500);
+  expect((await client.query(api.shoppingList.get, args)).items).toHaveLength(1);
+  expect((await client.mutation(api.companion.commit, { ...request, sequence: 2 })).applied).toBe(true);
+  expect(await remaining()).toBe(400);
+  expect((await client.query(api.shoppingList.get, args)).items).toHaveLength(0);
+});
+
+test('purchase preconditions cover all editable fields and stay scoped to the household', async () => {
+  const { client, batch, edit, other, remaining } = await setup();
+  const args = { householdId: batch.householdId };
+  const fields = { name: 'Tea', quantity: 2, unit: 'box', category: 'Drinks', note: 'Green' };
+  const row = await client.mutation(api.shoppingList.addItem, { ...args, ...fields });
+  const expected = { ...fields, checked: false };
+  const remove = { kind: 'ShoppingItem' as const, localId: randomUUID(), fields: {}, deleted: true,
+    checkout: true, remoteId: row.id, expectedGrocery: expected };
+  const commit = api.companion.commit;
+  await expect(client.mutation(commit, { ...batch, householdId: other, changes: [remove] })).rejects.toThrow(/Permission/);
+  await expect(client.mutation(commit, { ...batch, changes: [{ ...edit, expectedGrocery: expected }] }))
+    .rejects.toThrow(/purchase/);
+  await expect(client.mutation(commit, { ...batch, changes: [{ ...remove, deleted: false }] }))
+    .rejects.toThrow(/purchase/);
+  let sequence = 1;
+  for (const changed of [{ name: 'Coffee' }, { quantity: 1 }, { unit: 'bag' }, { category: '' },
+    { checked: true }, { note: 'Mint' }, { quantity: null }]) {
+    const request = { ...batch, sequence: sequence++, changes: [
+      { ...remove, expectedGrocery: { ...expected, ...changed } }, edit,
+    ] };
+    expect((await client.mutation(commit, request)).applied).toBe(false);
+    expect(await remaining()).toBe(500);
+  }
+  expect((await client.mutation(commit, { ...batch, sequence, changes: [remove, edit] })).applied).toBe(true);
+  expect(await remaining()).toBe(400);
+});
+
+test('spent stock protects a revised request but does not require an already cleared grocery', async () => {
+  const { client, batch, edit, remaining } = await setup();
+  const item = await client.mutation(api.shoppingList.addItem, { householdId: batch.householdId, name: 'Tea' });
+  const remove = { kind: 'ShoppingItem' as const, localId: randomUUID(), fields: {}, deleted: true, remoteId: item.id,
+    expectedGrocery: { name: 'Tea', quantity: null, unit: '', category: '', note: '', checked: false } };
+  const request = { ...batch, changes: [edit, remove] };
+  await client.mutation(api.shoppingList.updateItem, { id: item.id, checked: true });
+  expect((await client.mutation(api.companion.commit, request)).applied).toBe(false);
+  expect(await remaining()).toBe(500);
+  await client.mutation(api.shoppingList.deleteItem, { id: item.id });
+  expect((await client.mutation(api.companion.commit, { ...request, sequence: 2 })).applied).toBe(true);
+  expect(await remaining()).toBe(400);
+});
+
 test('two offline checkouts cannot add a second lot or replay a rejected refill', async () => {
   const { client, batch, edit, remaining } = await setup();
   const args = { householdId: batch.householdId };

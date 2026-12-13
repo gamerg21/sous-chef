@@ -103,6 +103,8 @@ internal fun SyncChanges(kitchen: Kitchen, state: KitchenState, server: Boolean)
                                     decisionMessage = when {
                                         !saved -> "Purchase changed. Review the current pantry and try again."
                                         overview.purchases.size > 1 -> "Choice saved. Review the next purchase."
+                                        overview.amounts.isNotEmpty() -> "Choice saved. Review the amounts next."
+                                        server && status.automatic -> "Choice saved on this device. Automatic sync will resume."
                                         choice == CheckoutChoice.KeepRequest -> "Grocery kept. Sync again to update the pantry."
                                         choice == CheckoutChoice.RemoveRequest -> "Removal queued. Sync again to update the household."
                                         choice == CheckoutChoice.KeepExtra -> "Extra batch kept. Sync again to update the pantry."

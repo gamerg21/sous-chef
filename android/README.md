@@ -443,13 +443,14 @@ Uninstalling deletes the local kitchen.
   to list**. The app moves all confirmed items in one SQLite transaction,
   refilling the newest matching empty entry first. Other purchases become
   separate lots. Unchecked rows stay on the list.
-- If someone changes an iCloud grocery after you put it away offline,
-  open **Review purchase**. Compare the updated request and your pantry
-  stock. Choose **Keep on shopping list** to restore the household entry
-  on this phone. Choose **Remove as purchased** only if your purchase
-  covers the updated request. Both choices keep your pantry stock.
-  Confirm and sync again. If someone edits the request again before
-  removal, you’ll see the new details before the app tries again.
+- If someone changes a grocery in your iCloud or companion server kitchen
+  after you put it away offline, open **Review purchase**. Compare the
+  updated request with your pantry stock. Choose **Keep on shopping list**
+  to restore the household entry on this phone. Choose **Remove as
+  purchased** only if your purchase covers the updated request. Both
+  choices keep your pantry stock.
+  Confirm and sync again, or let automatic server sync resume. A new
+  change detected before removal brings the request back for review.
 - If a shared grocery disappeared while you were offline, tap **Review
   purchase** at the top of the screen or go to **Settings → Sync and
   Storage**. Check the amount remaining on this phone. Choose **Use
@@ -704,11 +705,18 @@ before or with its meals and groceries. It deletes affected meals before
 or with their recipe. A cook or a purchase stays together with its pantry
 changes. If one such action cannot fit, sync stops before sending anything.
 
-The optional `checkout` capability checks the grocery inside the same
-transaction that updates the pantry. A missing grocery rejects the whole
-batch before any stock or cook is applied. Earlier v1 servers support a
-separate check before upload. Two uploads racing after that check can
-still duplicate stock. Update the server for the atomic check.
+The optional `checkout` capability checks that the grocery still exists
+in the transaction that updates the pantry. With `checkoutReview`, the
+server also compares the name, quantity, unit, category, note and checkmark
+with the request the phone last saw. A conflict rejects the entire batch,
+including any cook. Review the purchase in **Sync and Storage**. You can
+still refresh while uploads are paused. If you already used up the batch,
+the app keeps the updated request without asking you to review stock.
+
+For older servers the phone checks the shopping list before upload. An
+edit after that check can still be lost. Servers without `checkout` can
+also accept the same purchase twice if two devices sync together. Update
+the server and the app to protect against both cases.
 
 When two people change the same pantry or grocery amount, open **Sync and
 Storage** to compare the phone and household values. Choose which number
@@ -994,10 +1002,15 @@ reopens the offline copy and checks that the meal cannot deduct stock
 after removal. The reconnection test removes and restores a test member’s
 access after a lost reply. It checks the shared and personal kitchens before
 and after manual sync. The checkout test stocks the same grocery on two
-accounts, loses the second reply and checks both review choices. A second
-test changes rice and tea on the server during an upload, loses the
-rejection, reopens the offline kitchen and verifies both amount choices,
-notes and the grocery checkmark. A third test expires the session after
+accounts, loses the second reply and checks both review choices. Another
+test edits tea and oats during checkout, revises tea again after review
+and drops both a rejection and a successful reply. It checks that the
+owner sees the latest tea request and one pantry lot of each item.
+It then checks that refresh replaces the review when the owner deletes
+a revised request for rice. The amount test changes rice and tea during
+an upload, loses the rejection, reopens the offline kitchen and verifies
+both amount choices, notes and the grocery checkmark. A separate test
+expires the session after
 a lost rejection and checks that one sign-in restores the review without
 publishing a note. All five classes require the opt-in argument.
 
