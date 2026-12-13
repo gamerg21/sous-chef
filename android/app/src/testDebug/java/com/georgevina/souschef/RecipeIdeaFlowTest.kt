@@ -97,6 +97,13 @@ class RecipeIdeaFlowTest {
         ui.waitUntil(8_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
         return ui.onNodeWithText(label)
     }
+    // The provider card and the parent action can recompose in different
+    // frames, including when a discarded draft reopens the request.
+    private fun readySuggestion(): SemanticsNodeInteraction {
+        val ready = hasText("Suggest a recipe") and hasClickAction() and isEnabled()
+        ui.waitUntil(8_000) { ui.onAllNodes(ready).fetchSemanticsNodes().size == 1 }
+        return ui.onNode(ready).assertIsEnabled()
+    }
     private fun tap(label: String) = node(label).performClick()
 
     @Test fun localFailureAndSwitchingSourcesNeverSendPrivatePrompt() {
@@ -104,9 +111,9 @@ class RecipeIdeaFlowTest {
         device.answer = { _, _ -> throw ModelIssue("Fixture failure") }
         val kitchen = start()
         tap("Cook")
-        tap("Suggest a recipe")
+        readySuggestion().performClick()
         node("Anything in mind?").performTextReplacement("Private request")
-        tap("Suggest a recipe")
+        readySuggestion().performClick()
         node("Fixture failure").assertExists()
         assertTrue(requests.isEmpty())
         tap("Your server")
@@ -118,7 +125,7 @@ class RecipeIdeaFlowTest {
         tap("Your server")
         node("Server request").assertExists()
         node("Google AI · test-model").assertExists()
-        tap("Suggest a recipe")
+        readySuggestion().performClick()
         node("Review recipe").assertExists()
         assertEquals(listOf("Server request"), requests.toList())
         assertTrue(kitchen.state.value.recipes.isEmpty())
@@ -140,13 +147,13 @@ class RecipeIdeaFlowTest {
         val kitchen = start()
         try {
             tap("Cook")
-            tap("Suggest a recipe")
+            readySuggestion().performClick()
             node("Anything in mind?").performTextReplacement("Soup")
-            tap("Suggest a recipe")
+            readySuggestion().performClick()
             node("Still cooking").assertExists()
             tap("Stop")
             node("Soup").assertExists()
-            tap("Suggest a recipe")
+            readySuggestion().performClick()
             node("Rice bowl").assertExists()
             firstReply.complete(Unit)
             ui.waitForIdle()
@@ -160,18 +167,18 @@ class RecipeIdeaFlowTest {
     @Test fun keepsPromptThroughReviewAndOnlySavesAfterEdit() {
         val kitchen = start()
         tap("Cook")
-        tap("Suggest a recipe")
+        readySuggestion().performClick()
         node("Google AI · test-model").assertExists()
         node("+ Vegetarian").performScrollTo().performClick()
         assertTrue(requests.isEmpty())
-        tap("Suggest a recipe")
+        readySuggestion().performClick()
         node("Review recipe").assertExists()
         assertTrue(kitchen.state.value.recipes.isEmpty())
         tap("Cancel")
         tap("Discard recipe")
         node("Vegetarian").assertExists()
         node("Google AI · test-model").assertExists()
-        tap("Suggest a recipe")
+        readySuggestion().performClick()
         node("Recipe title").performTextReplacement("Rice bowl")
         tap("Save")
         ui.waitUntil(8_000) { ui.waitForIdle(); kitchen.state.value.recipes.size == 1 }
@@ -198,11 +205,11 @@ class RecipeIdeaFlowTest {
             ui.onNodeWithContentDescription("Kitchen assistant").performClick()
             node("Recipe ideas").performScrollTo().performClick()
             node("Google AI · test-model").assertExists()
-            tap("Suggest a recipe")
+            readySuggestion().performClick()
             ui.waitUntil(8_000) { requests.size == 1 }
             tap("Stop")
             node("Anything in mind?").performTextInput("New idea")
-            tap("Suggest a recipe")
+            readySuggestion().performClick()
             node("Bowl").assertExists()
             firstReply.complete(Unit)
             ui.waitForIdle()
@@ -224,10 +231,7 @@ class RecipeIdeaFlowTest {
         offline = false
         tap("Refresh details")
         node("Google AI · test-model").assertExists()
-        // The provider card and its parent action can recompose in different frames.
-        val ready = hasText("Suggest a recipe") and hasClickAction() and isEnabled()
-        ui.waitUntil(8_000) { ui.onAllNodes(ready).fetchSemanticsNodes().size == 1 }
-        node("Suggest a recipe").assertIsEnabled()
+        readySuggestion()
         node("Paste text").performScrollTo().performClick()
         node("Recipe text").assertExists()
         assertTrue(requests.isEmpty())

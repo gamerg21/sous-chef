@@ -209,7 +209,16 @@ Uninstalling deletes the local kitchen.
   for missing matches, amounts, labels or units that can't be converted.
 - Choose **Sort & dates** to sort by name, expiry or date added. Choose a
   window of 1, 2, 3, 5 or 7 days for **Use soon** and **Use it up**.
-  The default is three days. Search by name, brand or category.
+  The default is three days. **Use soon** appears above the storage
+  sections, with the earliest dates first. Tap the count to see just
+  those foods. Editing or swiping either appearance changes the same
+  item. Searching hides the preview. Type a name, brand or category
+  with or without accents, then narrow the results by storage location.
+  Clearing the text keeps your location selected.
+- On a medium-width portrait screen, Pantry can fit two foods side by
+  side within a section. For these cells use the menu or long press
+  to adjust stock, copy or delete. Swipes stay off while foods are
+  paired. Larger text returns the list to a single column.
 - Tap the chart beside **Pantry** to see stock by location, freshness,
   food to use soon, categories and this month’s used and discarded totals.
   Select a location to filter the pantry. Tap an expiring food to edit it.
@@ -973,6 +982,23 @@ data and debug web assets directly from the repository.
 The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. It uses the
 package `com.georgevina.souschef.debug`. The debug signing key is local to the
 build machine. Keep it for future updates that preserve the device database.
+
+### Isolated Pantry check
+
+With both debug APKs installed, run this from an unlocked phone’s launcher.
+
+```sh
+adb shell am instrument -w -e class com.georgevina.souschef.PantryDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The test creates a disposable six-item kitchen, swipes a **Use soon**
+row, checks its storage row, follows a reminder destination, filters
+search results and reopens the database to verify every item. On a
+portrait phone the test changes Compose density inside the fixture to
+exercise a 669 dp window, then restores the original width. Pass
+`-e capturePantry true` before the runner to keep synthetic screenshots
+in the debug app’s cache as `pantry-fixture-{home,storage,filtered,paired}.png`.
 
 ### Isolated reminder check
 

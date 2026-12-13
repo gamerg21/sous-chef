@@ -673,7 +673,7 @@ class KitchenFlowTest {
         tap("Pantry")
         await("Milk")
         ui.onNodeWithText("Freezer · 0").performScrollTo().performClick()
-        await("No matches")
+        await("Nothing in the freezer")
         tap("Show all")
         tap("Milk")
         ui.onNodeWithText("2").assertExists()
@@ -789,10 +789,10 @@ class KitchenFlowTest {
         val row = Food(name = "Avocados", expires = java.time.LocalDate.now().minusDays(1))
         ui.runOnIdle { kitchen.save(row) }
         await(row.name)
-        ui.onNodeWithText(row.name).performTouchInput { swipeLeft() }
+        ui.onNodeWithTag("soon-${row.id}").performTouchInput { swipeLeft() }
         await("What happened to Avocados?")
         tap("Cancel")
-        ui.onNodeWithText(row.name).performTouchInput { longClick() }
+        ui.onNodeWithTag("stock-${row.id}").performScrollTo().performTouchInput { longClick() }
         tap("Delete")
         tap("Thrown away")
         await("Out")

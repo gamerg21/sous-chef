@@ -26,8 +26,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.window.layout.FoldingFeature
 
 @Composable
-internal fun glanceLayout(pantry: Boolean = false): CookLayout {
-    val fold = separatingFold()
+internal fun glanceLayout(pantry: Boolean = false, fold: FoldingFeature? = separatingFold()): CookLayout {
     val across = fold?.orientation == FoldingFeature.Orientation.HORIZONTAL
     val width = LocalWindowInfo.current.containerSize.width / LocalDensity.current.density
     // Keep the insights sheet available instead of squeezing two large-text panes.

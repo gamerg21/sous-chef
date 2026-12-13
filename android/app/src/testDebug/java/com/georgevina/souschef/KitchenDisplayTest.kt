@@ -79,8 +79,10 @@ class KitchenDisplayTest {
         ui.onNode(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "1 to buy")).assertIsDisplayed()
         ui.onNodeWithContentDescription("Add food").assertIsDisplayed()
         ui.onNodeWithText("Freezer · 1").assertIsDisplayed()
-        ui.onNodeWithText(beans.name).performScrollTo()
-        assertPlacement(beans.name, beans.amount, stacked)
+        val preview = hasTestTag("soon-${beans.id}")
+        ui.onNodeWithTag("pantryList").performScrollToNode(preview)
+        ui.onNode(preview).performScrollTo().assertTextContains("Expires tomorrow")
+        assertPlacement(beans.name, beans.amount, stacked, preview)
         val heading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
         ui.onAllNodes(hasText("Pantry") and heading)[0].assertIsDisplayed()
         for (page in listOf("Shopping", "Recipes", "Cook", "Community")) {
@@ -112,9 +114,10 @@ class KitchenDisplayTest {
         assertTrue(!layouts.single().hasVisualOverflow)
     }
 
-    private fun assertPlacement(name: String, detail: String, stacked: Boolean) {
-        val title = ui.onAllNodesWithText(name, useUnmergedTree = true)[0].getUnclippedBoundsInRoot()
-        val label = ui.onNodeWithText(detail, useUnmergedTree = true)
+    private fun assertPlacement(name: String, detail: String, stacked: Boolean, row: SemanticsMatcher? = null) {
+        fun inRow(text: String) = if (row == null) hasText(text) else hasText(text) and hasAnyAncestor(row)
+        val title = ui.onAllNodes(inRow(name), useUnmergedTree = true)[0].getUnclippedBoundsInRoot()
+        val label = ui.onNode(inRow(detail), useUnmergedTree = true)
         val amount = label.getUnclippedBoundsInRoot()
         assertTrue("$name $title / $detail $amount",
             if (stacked) amount.top >= title.bottom && amount.left <= title.left else amount.left >= title.right)
@@ -175,13 +178,55 @@ class KitchenDisplayTest {
         ui.onNodeWithText("Safety").performScrollTo().assertIsDisplayed()
     }
 
+    @Config(qualifiers = "w669dp-h1100dp-mdpi")
+    @Test fun mediumWindowPairsEachGroupAndProtectsCellsFromSwipes() {
+        val kitchen = display(1f)
+        val foods = kitchen.state.value.items
+        val spinach = foods.single { it.name == "Baby spinach" }
+        val bread = foods.single { it.name == "Sourdough bread" }
+        fun cell(section: String, food: Food) = ui.onNodeWithTag("$section-${food.id}").assertIsDisplayed()
+        fun pair(section: String, a: Food, b: Food) {
+            val left = cell(section, a).getUnclippedBoundsInRoot()
+            val right = cell(section, b).getUnclippedBoundsInRoot()
+            assertEquals(left.top, right.top)
+            assertTrue(left.right < right.left)
+            assertTrue((left.right - left.left).value >= 250f)
+        }
+        pair("soon", spinach, beans)
+        pair("stock", beans, bread)
+        val single = cell("stock", spinach).getUnclippedBoundsInRoot()
+        val pairStart = cell("stock", beans).getUnclippedBoundsInRoot()
+        assertEquals(pairStart.right - pairStart.left, single.right - single.left)
+        cell("soon", beans).performTouchInput { swipeLeft() }
+        ui.waitForIdle()
+        cell("soon", beans).performTouchInput { longClick() }
+        ui.onNodeWithText("Use 50 g").performClick()
+        ui.waitUntil(8_000) { ui.waitForIdle(); kitchen.state.value.items.single { it.id == beans.id }.amount == "1150 g" }
+        cell("stock", beans).assertTextContains("1150 g")
+        cell("soon", beans).assertTextContains("1150 g")
+        assertEquals(spinach, kitchen.state.value.items.single { it.id == spinach.id })
+        assertEquals(bread, kitchen.state.value.items.single { it.id == bread.id })
+    }
+
+    @Config(qualifiers = "w669dp-h1100dp-mdpi")
+    @Test fun mediumWindowUsesSingleRowsAtLargeTextSizes() {
+        val kitchen = display(1.5f)
+        val spinach = kitchen.state.value.items.single { it.name == "Baby spinach" }
+        val first = ui.onNodeWithTag("soon-${spinach.id}").getUnclippedBoundsInRoot()
+        val second = ui.onNodeWithTag("soon-${beans.id}").getUnclippedBoundsInRoot()
+        assertEquals(first.left, second.left)
+        assertTrue(second.top > first.bottom)
+    }
+
     @Test fun locationSelectionScopesNewFoodAndTogglesOff() {
         display(2f)
         val freezer = ui.onNodeWithText("Freezer · 1")
         freezer.performClick().assertIsSelected()
         ui.onNodeWithText(beans.name).assertDoesNotExist()
         freezer.performClick().assertIsNotSelected()
-        ui.onNodeWithText(beans.name).assertExists()
+        ui.onNodeWithTag("pantryList").performScrollToNode(hasTestTag("stock-${beans.id}"))
+        ui.onNodeWithTag("stock-${beans.id}").assertTextContains(beans.name)
+        ui.onNodeWithTag("pantryList").performScrollToIndex(0)
         freezer.performClick()
         ui.onNodeWithContentDescription("Add food").performClick()
         ui.onNodeWithText("Freezer").assertIsSelected()
@@ -249,7 +294,12 @@ class KitchenDisplayTest {
     @Test fun accessibleActionsChangeOnlyTheSelectedFoodAndGrocery() {
         val kitchen = display(2f)
         fun action(name: String, label: String) {
-            val node = ui.onNodeWithText(name).performScrollTo().fetchSemanticsNode()
+            val target = if (name == beans.name) {
+                val match = hasTestTag("stock-${beans.id}") and hasText(name)
+                ui.onNodeWithTag("pantryList").performScrollToNode(match)
+                match
+            } else hasText(name)
+            val node = ui.onNode(target).performScrollTo().fetchSemanticsNode()
             val actions = node.config[SemanticsActions.CustomActions]
             ui.runOnIdle { assertTrue(actions.single { it.label == label }.action()) }
         }

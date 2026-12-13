@@ -51,15 +51,39 @@ internal class PantrySettings(context: Context, private val reschedule: () -> Un
     }
 }
 
+// Follow CategoryStyle's precedence when the category and name both match.
+private val pantrySymbols = listOf(
+    Regex("produce|apple|banana|lettuce|tomato|onion|carrot|fruit|vegetable|herb|lemon|potato") to R.drawable.food_produce,
+    Regex("dairy|milk|cheese|yogurt|butter|cream") to R.drawable.food_dairy,
+    Regex("egg") to R.drawable.food_egg,
+    Regex("meat|seafood|chicken|beef|pork|fish|salmon") to R.drawable.food_fish,
+    Regex("frozen|\\bice\\b") to R.drawable.widget_freezer,
+    Regex("bakery|bread|bagel|tortilla") to R.drawable.food_bread,
+    Regex("beverage|juice|coffee|tea|soda|water|wine|beer") to R.drawable.food_cup,
+    Regex("canned|can") to R.drawable.food_can,
+    Regex("grain|rice|oat|flour|cereal") to R.drawable.food_grain,
+    Regex("pasta|noodle|spaghetti") to R.drawable.cutlery,
+    Regex("spice|seasoning|salt|pepper") to R.drawable.food_leaf,
+    Regex("condiment|sauce|oil|vinegar|ketchup") to R.drawable.food_bottle,
+    Regex("snack|chip|cookie|chocolate") to R.drawable.food_snack,
+)
+
+internal fun Food.pantrySymbol(): Int {
+    val text = "$category $name".lowercase()
+    return pantrySymbols.firstOrNull { it.first.containsMatchIn(text) }?.second ?: R.drawable.food_basket
+}
+
 internal val Place.symbol get() = when (this) {
     Place.Pantry -> R.drawable.pantry
     Place.Fridge -> R.drawable.widget_fridge
     Place.Freezer -> R.drawable.widget_freezer
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun PantryControls(foods: List<Food>, today: LocalDate, tally: String?, settings: PantrySettings,
-                            place: Place?, soon: Boolean, split: Boolean, filter: (Place?, Boolean) -> Unit) {
+internal fun PantryControls(foods: List<Food>, today: LocalDate, settings: PantrySettings,
+                            place: Place?, soon: Boolean, split: Boolean, searching: Boolean,
+                            filter: (Place?, Boolean) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         val count = foods.count { it.useSoon(today, settings.days) }
@@ -83,6 +107,15 @@ internal fun PantryControls(foods: List<Food>, today: LocalDate, tally: String?,
                 }
             }
         }
+    }
+    if (searching) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(place == null && !soon, { filter(null, false) }, { Text("All") })
+            Place.entries.forEach { where ->
+                FilterChip(place == where, { filter(where.takeUnless { it == place }, false) }, { Text(where.name) })
+            }
+        }
+        return
     }
     if (split) return
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -119,7 +152,6 @@ internal fun PantryControls(foods: List<Food>, today: LocalDate, tally: String?,
             Place.entries.forEach { location(it, Modifier.weight(1f)) }
         }
     }
-    if (tally != null) Text(tally, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
 }
 
 @Composable

@@ -33,6 +33,28 @@ class PantryTest {
         assertTrue(pantryRows(all, "", Place.Freezer, false, PantrySort.Name, today, 1).isEmpty())
     }
 
+    @Test fun searchMatchesAccentsAndUsesNaturalOrderWithinEachPlace() {
+        val two = Food(name = "Café 2", brand = "Côte", category = "Épicerie")
+        val ten = Food(name = "Café 10")
+        val cold = Food(name = "Café 1", place = Place.Fridge)
+        val all = listOf(ten, cold, two, two.asPurchase())
+        fun search(value: String) = pantryRows(all, value, null, false, PantrySort.Name, today, 3)
+        assertEquals(listOf(two, ten, cold), search(" CAFE "))
+        assertEquals(listOf(two), search("cote"))
+        assertEquals(listOf(two), search("epicerie"))
+        assertEquals(listOf(two, ten, cold), search("Café"))
+    }
+
+    @Test fun relativeDatesUseTheSameFiveDayCutoffAsExpiryLabel() {
+        fun describe(days: Long) = pantryExpiry(today.plusDays(days), days)
+        assertEquals("Expired 2d ago", describe(-2))
+        assertEquals("Expires today", describe(0))
+        assertEquals("Expires tomorrow", describe(1))
+        assertEquals("2 days left", describe(2))
+        assertEquals("5 days left", describe(5))
+        assertEquals("Feb 7", describe(6))
+    }
+
     @Test fun emptyingDatedFoodCountsOnceAndRequiresAPastDateDecision() {
         KitchenStore(app).use { db ->
             db.save(milk)
@@ -149,6 +171,14 @@ class PantryTest {
             assertEquals("3 bags", db.items().single { it.name == "Oats" }.amount)
             assertEquals("4 jar", db.items().single { it.name == "Jam" }.amount)
         }
+    }
+
+    @Test fun categorySymbolsRespectPrecedenceAndWholeWordIce() {
+        assertEquals(R.drawable.food_dairy, Food(name = "Eggs", category = "Dairy").pantrySymbol())
+        assertEquals(R.drawable.food_grain, Food(name = "Rice").pantrySymbol())
+        assertEquals(R.drawable.food_leaf, Food(name = "Spices").pantrySymbol())
+        assertEquals(R.drawable.widget_freezer, Food(name = "Ice cubes").pantrySymbol())
+        assertEquals(R.drawable.food_basket, Food(name = "Mystery").pantrySymbol())
     }
 
     @Test fun storageChoicesMatchTheIosCatalogAndFixedDayExpiryShortcuts() {

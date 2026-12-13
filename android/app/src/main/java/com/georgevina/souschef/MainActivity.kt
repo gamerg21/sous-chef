@@ -8,11 +8,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -30,8 +28,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -39,8 +35,6 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
 
 class MainActivity : ComponentActivity() {
     // Keep the kitchen and setup preferences on this application's storage.
@@ -220,11 +214,18 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     var showCloudSync by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var initialSettingsPage by rememberSaveable { mutableStateOf("") }
-    val layout = glanceLayout(page == Page.Pantry)
+    val fold = separatingFold()
+    val layout = glanceLayout(page == Page.Pantry, fold)
     var glance by rememberSaveable { mutableStateOf(false) }
     var soon by rememberSaveable { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf<Place?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
+    val pantryScroll = rememberLazyListState()
+    fun narrowPantry(place: Place?, useSoon: Boolean) {
+        filter = place
+        soon = useSoon
+        pantryScroll.requestScrollToItem(0)
+    }
     var today by remember { mutableStateOf(LocalDate.now()) }
     LifecycleResumeEffect(Unit) {
         today = LocalDate.now()
@@ -325,6 +326,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                 query = ""
                 filter = null
                 soon = target == KitchenLink.UseSoon
+                if (target == KitchenLink.Pantry || soon) pantryScroll.requestScrollToItem(0)
                 useItUp = target == KitchenLink.UseItUp
                 glance = false
                 planning = target == KitchenLink.Plan && layout == CookLayout.Single
@@ -555,61 +557,20 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         GlancePanes(layout, glance, { glance = false }, insights = {
                             PantryInsights(state, today, settings.days, layout, { glance = false }, filter, soon,
                                 filter = { place, useSoon ->
-                                    filter = place
-                                    soon = useSoon
+                                    narrowPantry(place, useSoon)
                                     glance = false
                                 }, edit = {
                                     glance = false
                                     editing = it.id
                                 })
                         }) {
-                            key(page) {
-                                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    contentPadding = PaddingValues(bottom = 24.dp)) {
-                                    if (visible.isNotEmpty()) item {
-                                        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
-                                            placeholder = { Text(if (largeText()) "Find food" else "Search your pantry") }, singleLine = true,
-                                            leadingIcon = { Icon(Icons.Default.Search, null) },
-                                            shape = RoundedCornerShape(18.dp))
-                                        PantryControls(visible, today, state.outcomes.tally(today), settings,
-                                            filter, soon, layout != CookLayout.Single) { place, useSoon ->
-                                            filter = place
-                                            soon = useSoon
-                                        }
-                                    }
-                                    val rows = pantryRows(visible, query, filter, soon, settings.sort, today, settings.days)
-                                    if (rows.isEmpty() && !state.busy) item {
-                                        val noMatches = visible.isNotEmpty()
-                                        val title = when {
-                                            noMatches -> "No matches"
-                                            else -> "What’s in your kitchen?"
-                                        }
-                                        val hint = when {
-                                            noMatches -> "Try another name or storage location."
-                                            else -> "Add your first food to track how much you have and when to use it."
-                                        }
-                                        InfoPanel(title, hint)
-                                        if (!noMatches) OutlinedButton({ editing = "scan" }, enabled = ready) {
-                                            Icon(painterResource(R.drawable.barcode), null)
-                                            Text("Scan a barcode", Modifier.padding(start = 8.dp))
-                                        }
-                                        if (noMatches) TextButton(onClick = { query = ""; filter = null; soon = false }) { Text("Show all") }
-                                    }
-                                    val groups = rows.groupBy {
-                                        when {
-                                            soon -> "Use soon"
-                                            it.out -> "Out of stock"
-                                            else -> it.place.name
-                                        }
-                                    }
-                                    for ((heading, foods) in groups) {
-                                        if (heading.isNotEmpty()) item { SectionTitle(heading) }
-                                        items(foods, key = { it.id }) { item ->
-                                            PantryRow(state.selected, item, today, ready, kitchen) { editing = item.id }
-                                        }
-                                    }
-                                }
-                            }
+                            // A continuous medium-width window is the Android equivalent of
+                            // the unfolded list. The rail and insights panes keep their own space.
+                            val paired = layout == CookLayout.Single && fold == null && height >= width &&
+                                width in 600f..<700f &&
+                                width - 50f >= 500f * scale && !largeText()
+                            PantryList(visible, state, today, settings, kitchen, ready, layout, paired, pantryScroll,
+                                query, { query = it }, filter, soon, ::narrowPantry, { editing = it })
                         }
                     }
                 }
@@ -666,73 +627,5 @@ internal fun InfoPanel(title: String, hint: String) {
             fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         Text(hint, color = colors.onPrimaryContainer)
-    }
-}
-
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-private fun PantryRow(scope: String, item: Food, today: LocalDate, ready: Boolean, kitchen: Kitchen, edit: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    var menu by remember { mutableStateOf(false) }
-    var askedVersion by rememberSaveable(item.id) { mutableStateOf<String?>(null) }
-    fun askOutcome() { askedVersion = item.foodVersion(scope) }
-    val step = if (normalizeName(item.unit) in setOf("g", "ml")) "50" else "1"
-    fun use() {
-        val next = item.adjust(false)
-        if (next.out && item.past(today)) askOutcome() else kitchen.adjustStock(scope, item, next)
-    }
-    fun remove() {
-        if (item.past(today)) askOutcome() else kitchen.delete(item, scope)
-    }
-    if (askedVersion != null && askedVersion == item.foodVersion(scope)) OutcomePrompt(item.name, { askedVersion = null }) { wasted ->
-        askedVersion = null
-        kitchen.adjustStock(scope, item, item.copy(quantity = java.math.BigDecimal.ZERO), wasted)
-    }
-    SwipeActions(ready, ::remove, if (item.out) "Add $step ${item.unit}" else "Use $step ${item.unit}",
-        { if (item.out) kitchen.adjustStock(scope, item, item.adjust(true)) else use() }) {
-        Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-            val large = largeText()
-            Row(Modifier.combinedClickable(enabled = ready, onClickLabel = "Edit food", onClick = edit,
-                onLongClickLabel = "Adjust ${item.name}", onLongClick = { menu = true })
-                .semantics {
-                    if (ready) customActions = buildList {
-                        if (!item.out) add(CustomAccessibilityAction("Use $step ${item.unit}") { use(); true })
-                        add(CustomAccessibilityAction("Add $step ${item.unit}") { kitchen.adjustStock(scope, item, item.adjust(true)); true })
-                        add(CustomAccessibilityAction("Copy to shopping list") { kitchen.copyToList(scope, item); true })
-                        add(CustomAccessibilityAction("Delete") { remove(); true })
-                    }
-                }.padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
-                verticalAlignment = if (large) Alignment.Top else Alignment.CenterVertically) {
-                if (item.photo != null) {
-                    KitchenPhoto(item.photo, 200, Modifier.padding(end = 10.dp).size(if (large) 36.dp else 48.dp))
-                } else if (!large) {
-                    Surface(Modifier.padding(end = 10.dp).size(36.dp), shape = androidx.compose.foundation.shape.CircleShape,
-                        color = if (item.out) colors.surfaceVariant else colors.primaryContainer) {
-                        Icon(painterResource(item.place.symbol), null, Modifier.padding(8.dp),
-                            tint = if (item.out) colors.onSurfaceVariant else colors.primary)
-                    }
-                }
-                TrailingDetailRow(Modifier.weight(1f), leading = {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        val description = listOf(item.brand, item.category).filter(String::isNotBlank).joinToString(" · ")
-                        if (description.isNotEmpty()) Text(description, style = MaterialTheme.typography.bodySmall)
-                        if (item.note.isNotBlank()) Text(item.note, style = MaterialTheme.typography.bodySmall)
-                        val days = item.expires?.takeUnless { item.out }?.let { ChronoUnit.DAYS.between(today, it) }
-                        val expiry = when (days) {
-                            null -> ""
-                            0L -> " · Expires today"
-                            1L -> " · Expires tomorrow"
-                            else -> if (days < 0) " · Expired" else " · Use by " + item.expires?.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))
-                        }
-                        Text(item.place.name + expiry, style = MaterialTheme.typography.bodySmall,
-                            color = if (days != null && days <= 1) colors.error else colors.onSurfaceVariant)
-                    }
-                }, trailing = {
-                    Text(if (item.out) "Out" else item.amount, color = colors.primary, fontWeight = FontWeight.SemiBold)
-                })
-                StockActions(scope, item, today, ready, kitchen, step, menu, { menu = it }, ::use, ::remove)
-            }
-        }
     }
 }

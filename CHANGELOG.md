@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Pantry now shows food to use soon above the storage sections, with separate swipe state for both appearances of a lot. Added category icons, relative expiry labels, natural numeric name sorting, accent-insensitive search and location filters during search. Reminder links return to the top of the list. Medium portrait windows show pairs of items when two readable cells fit. Added layout, sorting and isolated Pixel checks, including a single stock deduction verified after reopening the database. Recipe suggestion tests now wait for the submit action to be enabled after provider review.
+
 - Android delays duplicate grocery cleanup until CloudKit confirms the upload. Version checks now cover both the surviving grocery and the removed entries so a concurrent check-off or rename can be reconsidered on retry. The existing SQLite journal preserves later offline changes across lost receipts. Tests cover both creation orders, simulated Apple SDK conflicts and isolated Pixel checks with a simulated owner and a 101-pair shopping list.
 
 - Cooking timer alarms on Android now read the active recipe and its deadlines together without upgrading a kitchen in the background. Failed reads retry within the ten-minute late delivery window. Added coverage for older kitchens, overlapping timers and switching kitchens during a retry. An isolated Pixel check verified that Stop silences one of two simultaneous alerts and Open resumes the recipe with both timers done.

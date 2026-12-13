@@ -55,16 +55,31 @@ internal fun KitchenStore.saveEdit(item: Food, wasted: Boolean? = null, today: L
 
 internal fun pantryRows(items: List<Food>, query: String, place: Place?, soon: Boolean,
                         sort: PantrySort, today: LocalDate, days: Int): List<Food> {
-    val search = query.trim()
+    val search = foldDiacritics(query.trim())
     val matches = items.filter { food ->
         !food.shopping && (place == null || food.place == place) && (!soon || food.useSoon(today, days)) &&
-            (search.isEmpty() || listOf(food.name, food.brand, food.category).any { it.contains(search, true) })
+            (search.isEmpty() || listOf(food.name, food.brand, food.category).any {
+                foldDiacritics(it).contains(search, ignoreCase = true)
+            })
+    }
+    // Match localizedStandardCompare, including "Batch 2" before "Batch 10".
+    val names = android.icu.text.Collator.getInstance().apply {
+        strength = android.icu.text.Collator.SECONDARY
+        if (this is android.icu.text.RuleBasedCollator) setNumericCollation(true)
     }
     return matches.sortedWith(compareBy<Food> { it.out }
         .thenBy { if (soon || it.out) 0 else it.place.ordinal }
         .thenBy { if (!it.out && (soon || sort == PantrySort.Expiry)) it.expires ?: LocalDate.MAX else LocalDate.MAX }
         .thenByDescending { if (!soon && sort == PantrySort.Recent) it.createdAt else 0L }
-        .thenBy { it.name.lowercase() })
+        .thenComparator { a, b -> names.compare(a.name, b.name) })
+}
+
+internal fun pantryExpiry(date: LocalDate, days: Long): String = when {
+    days < 0 -> "Expired ${-days}d ago"
+    days == 0L -> "Expires today"
+    days == 1L -> "Expires tomorrow"
+    days <= 5L -> "$days days left"
+    else -> date.format(java.time.format.DateTimeFormatter.ofPattern("MMM d"))
 }
 
 internal fun List<PantryOutcome>.tally(today: LocalDate): String? {
