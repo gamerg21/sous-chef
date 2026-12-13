@@ -614,7 +614,8 @@ class Kitchen internal constructor(application: Application, private val compani
         val before = mutable.value
         val rules = before.placement ?: return
         val key = store.household ?: return
-        if (before.busy || before.error || !key.shared || key.database != before.selected ||
+        if (before.busy || before.error || key.database != before.selected ||
+            (!key.shared && expected?.personal != null) ||
             expected !== transferReview.value || (expected != null && expected.destination != key)) return
         mutable.value = before.copy(busy = true)
         viewModelScope.launch {
@@ -642,6 +643,7 @@ class Kitchen internal constructor(application: Application, private val compani
                         after.pending == 0 -> "Matching items were already in the household."
                         expected != null && expected.remaining > 0 ->
                             "Batch copied. Sync, then review the next batch from the same source in Household."
+                        !key.shared -> "Items copied on this phone. Sync to save them in iCloud."
                         else -> "Kitchen copied on this phone. Sync to share the changes with your household."
                     }
                     mutable.value = after.copy(householdNotice = message)
@@ -761,6 +763,12 @@ class Kitchen internal constructor(application: Application, private val compani
             channel?.close()
             return
         }
+        val creating = channel?.creating == true
+        if (creating && (before.error || before.selected != "local" || store.source != null ||
+                previewing != null || managing != null || leaving != null)) {
+            channel?.close()
+            return
+        }
         if (previewing != null && (channel == null || !previewing.shared || managing != null || leaving != null ||
                 before.error || store.household != previewing || before.selected != previewing.database ||
                 before.pending != 0 || before.awaitingReceipt || transferReview.value != null)) {
@@ -823,13 +831,14 @@ class Kitchen internal constructor(application: Application, private val compani
                     }
                     val history = if (previous == key) store.deletions else DeletionHistory(key)
                     val app = getApplication<Application>()
-                    offerCopy = previous == null && key?.shared == true &&
+                    offerCopy = previous == null && key != null &&
                         (before.items.isNotEmpty() || before.recipes.isNotEmpty() ||
                             before.meals.isNotEmpty() || before.outcomes.isNotEmpty()) &&
-                        !app.getDatabasePath(key.database).exists()
+                        (creating || !app.getDatabasePath(key.database).exists())
                     val db = KitchenStore(app, key, history)
                     try {
-                        if (api != null) CloudSync(db, rules).sync(api)
+                        if (creating) CloudSync(db, rules).createPersonal(requireNotNull(api))
+                        else if (api != null) CloudSync(db, rules).sync(api)
                         val state = load(db, rules)
                         selection.select(key)
                         store.close()
@@ -867,6 +876,9 @@ class Kitchen internal constructor(application: Application, private val compani
                     // A fetch can succeed before a send fails. Refresh native rows and pending counts.
                     withContext(Dispatchers.IO) {
                         val message = when {
+                            creating && code !in setOf("PREVIOUS_KITCHEN", "KITCHEN_EXISTS", "SITE_UNAVAILABLE",
+                                "BROWSER_UNAVAILABLE", "TEST_MARKER_REQUIRED", "USER_DELETED_ZONE") ->
+                                syncMessage(CloudFailure("SETUP_UNCONFIRMED"))
                             previewing != null && code == "CANCELLED" -> "Personal kitchen preview cancelled."
                             managing != null && code == "CANCELLED" -> "Household review cancelled."
                             else -> syncMessage(e)

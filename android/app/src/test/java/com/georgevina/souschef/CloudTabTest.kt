@@ -140,6 +140,66 @@ class CloudTabTest {
         }
     }
 
+    @Test fun setupNeedsExplicitPrivateHandshakeAndOneVerifiedReceiptBeforeRead() {
+        for (shared in listOf(false, true)) {
+            val messages = TabMessages { error("No request") }
+            messages.accept(frame(0, hello(prod, shared).put("creating", shared)))
+            expect("WRONG_HOUSEHOLD") { TabExchange(prod, null, messages, creating = true).open() }
+        }
+        for (scenario in listOf("ok", "account", "zone", "lost", "exists", "changed")) {
+            lateinit var input: TabMessages
+            val paths = mutableListOf<String>()
+            input = TabMessages { raw ->
+                val command = JSONObject(String(Base64.getDecoder().decode(raw.substringAfterLast(':'))))
+                val i = command.getInt("sequence")
+                val path = command.getString("path")
+                val body = command.getJSONObject("body")
+                paths += path
+                val envelope = JSONObject().put("sequence", i)
+                val id = JSONObject().put("zoneName", "Kitchen")
+                when (path) {
+                    "public/users/caller" -> envelope.put("response", JSONObject().put("userRecordName",
+                        if (i > 2 && scenario == "changed") "different" else "me"))
+                    "private/household/create" -> {
+                        assertEquals(JSONObject().put("zoneID", id).toString(), body.toString())
+                        if (scenario == "exists") envelope.put("error", "KITCHEN_EXISTS")
+                        else envelope.put("response", JSONObject().put("created", scenario != "lost")
+                            .put("account", if (scenario == "account") "them" else "me")
+                            .put("zoneID", if (scenario == "zone") id.put("ownerRecordName", "other") else id))
+                    }
+                    "private/changes/zone" -> {
+                        assertFalse(body.has("includePeople"))
+                        envelope.put("response", JSONObject().put("zones", JSONArray().put(JSONObject()
+                            .put("zoneID", id).put("moreComing", false).put("records", JSONArray()))))
+                    }
+                    else -> error("Unexpected path $path")
+                }
+                input.accept(frame(i, envelope))
+            }
+            val tab = TabExchange(prod, null, input, creating = true)
+            assertEquals("create", JSONObject(tab.startMessage()).getString("mode"))
+            input.accept(frame(0, hello(prod, false).put("creating", true)))
+            val gateway = tab.open()
+            expect("WRONG_HOUSEHOLD") { gateway.snapshot() }
+            when (scenario) {
+                "account", "lost" -> expect("SETUP_UNCONFIRMED") { gateway.createPersonal() }
+                "zone" -> expect("UNEXPECTED_ZONE") { gateway.createPersonal() }
+                "exists" -> expect("KITCHEN_EXISTS") { gateway.createPersonal() }
+                else -> {
+                    gateway.createPersonal()
+                    if (scenario == "changed") expect("ACCOUNT_CHANGED") { gateway.snapshot() }
+                    else assertTrue(gateway.snapshot().isEmpty())
+                }
+            }
+            expect("WRONG_HOUSEHOLD") { gateway.createPersonal() }
+            expect("INVALID_REQUEST") { tab.request("private/records/modify", JSONObject()) }
+            expect("SNAPSHOT_REQUIRED") { gateway.uploadPhoto("anything", byteArrayOf()) }
+            assertEquals(1, paths.count { it == "private/household/create" })
+            assertEquals(scenario == "ok", "private/changes/zone" in paths)
+            tab.close()
+        }
+    }
+
     @Test fun managingAccessRequiresTheRightOwnerAndCannotUseASyncOrLeaveChannel() {
         val owner = guest.copy(owner = guest.account, shared = false)
         for (key in listOf(null, guest)) {

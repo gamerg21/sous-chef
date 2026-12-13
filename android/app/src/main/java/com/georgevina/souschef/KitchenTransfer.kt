@@ -94,9 +94,9 @@ internal class KitchenTransfer private constructor(
     private val sync = CloudSync(target, rules)
 
     init {
-        require(key.shared && local?.source == null)
+        require(local?.source == null)
         require((local != null) xor (personal != null))
-        require(personal == null || personal.key == key.personalKey())
+        require(personal == null || key.shared && personal.key == key.personalKey())
     }
 
     companion object {

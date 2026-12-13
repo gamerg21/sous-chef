@@ -59,6 +59,12 @@ function pair(event) {
   el("setup").hidden = el("cancel").hidden = false;
   const development = site.environment === "development";
   el("scope").textContent = development ? "Development" : "Household";
+  if (channel.mode === "create") {
+    el("title").textContent = development ? "Create a test kitchen" : "Create your iCloud kitchen";
+    el("explain").textContent = "Sign in as the owner. Your local items stay on your phone.";
+    status("You’ll confirm before anything is created.");
+    return;
+  }
   if (channel.mode === "personal") {
     el("title").textContent = "Preview your personal kitchen";
     el("explain").textContent =
@@ -223,6 +229,16 @@ action("connect", async () => {
     );
     return;
   }
+  if (channel.mode === "create") {
+    const test = site.environment === "development";
+    el("sync").textContent = test ? "Create test kitchen" : "Create empty kitchen";
+    status(
+      test
+        ? "Create a separate Android test kitchen with a single test item. Existing kitchens stay unchanged."
+        : "Start a kitchen for this Apple Account across your devices. If one exists, setup will stop.",
+    );
+    return;
+  }
   if (channel.mode === "personal") {
     el("sync").textContent = "Preview my iCloud kitchen";
     status("Send a snapshot to this phone for review. Nothing will be shared with the household yet.");
@@ -243,11 +259,14 @@ async function transfer(target) {
   clearTimeout(timeout);
   const leaving = channel.mode === "leave";
   const personal = channel.mode === "personal";
-  const action = personal
-    ? "Preparing preview"
-    : leaving
-      ? "Leaving the household"
-      : "Syncing with this phone";
+  const creating = channel.mode === "create";
+  const action = creating
+    ? "Creating your kitchen"
+    : personal
+      ? "Preparing preview"
+      : leaving
+        ? "Leaving the household"
+        : "Syncing with this phone";
   status(action + ". Keep this tab open.");
   const reopen = (leaving || channel.mode === "guest") && el("reopen").checked;
   async function post(message) {
@@ -267,6 +286,7 @@ async function transfer(target) {
     account,
     leaving,
     personal,
+    creating ? () => !done : undefined,
   );
   if (exit && reopen) {
     const reason = exit === "left" ? "You left the household." : "Shared kitchen access ended.";
@@ -296,12 +316,19 @@ async function transfer(target) {
     }
     return;
   }
-  const result = personal ? "Preview ready" : leaving ? "You left the household" : "Kitchen synced";
+  const result = creating
+    ? "Kitchen created"
+    : personal
+      ? "Preview ready"
+      : leaving
+        ? "You left the household"
+        : "Kitchen synced";
   await stop(result + ". Return to Sous Chef.");
 }
 
 action("sync", () => {
-  if (!["connect", "guest", "owner", "personal"].includes(channel.mode)) throw new Error("INVALID_SESSION");
+  if (!["connect", "guest", "owner", "personal", "create"].includes(channel.mode))
+    throw new Error("INVALID_SESSION");
   return transfer(channel.mode === "guest" ? "resume" : null);
 });
 action("leave", () => {

@@ -129,7 +129,7 @@ class KitchenTransferTest {
         }
     }
 
-    @Test fun rejectsWrongMemberOwnerCloudSourceAndStaleReview() {
+    @Test fun rejectsWrongDestinationCloudSourceAndStaleReview() {
         kitchens { local, member, transfer ->
             local.saveRecipe(localRecipe)
             val review = transfer.review()
@@ -141,7 +141,11 @@ class KitchenTransferTest {
                 assertTrue(different.recipes().isEmpty())
             }
             KitchenStore(app, key.copy(owner = key.account, shared = false)).use { owner ->
-                assertThrows(IllegalArgumentException::class.java) { KitchenTransfer(local, owner, rules) }
+                val toOwner = KitchenTransfer(local, owner, rules)
+                assertThrows(CloudFailure::class.java) { toOwner.confirm(review) }
+                assertNotEquals(review.recipes.single().id, toOwner.review().recipes.single().id)
+                assertTrue(owner.recipes().isEmpty())
+                assertThrows(IllegalArgumentException::class.java) { KitchenTransfer(member, owner, rules) }
             }
             local.saveRecipe(localRecipe.copy(notes = "Changed"))
             assertEquals("REVIEW_CHANGED", assertThrows(CloudFailure::class.java) { transfer.confirm(review) }.code)

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android adds explicit owner setup through the verified Chrome connection. Only a confirmed missing private zone can be created. Owners can review local copies before a separate sync. The original stays on the phone. Chromium and Pixel tests cover interrupted setup, account changes, existing data and upload recovery with simulated Apple responses. Hosted verification is pending and production sync remains off by default.
+
 - Android cooking notifications show multiple live clocks, finish time and completed timers. Finished alerts offer Stop and Open, scoped to a single kitchen and deadline. Delivery history avoids replay on a kitchen switch or update. Optional repeating sound defaults off and times out after five minutes. The Pixel rendered the platform templates with isolated data. Live delivery and sound remain unverified.
 
 - Android adds 17 actions under Settings → Shortcuts, optional Home screen pin requests and matching assistant links. Fixed App Actions target each build’s package. Search checks saved recipes, pantry items and unchecked groceries locally. Deferred requests stay scoped to the active kitchen and grocery writes still require review. Pixel tests verify installed routing with isolated data. Live voice and launcher confirmation remain unverified.

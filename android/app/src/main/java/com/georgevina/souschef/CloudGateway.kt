@@ -72,6 +72,7 @@ internal class CloudKitGateway(
     private val transport: CloudTransport,
     private val leaving: Boolean = false,
     private val managing: Boolean = false,
+    private val creating: Boolean = false,
 ) : CloudGateway {
     private val scope = if (key.shared) "shared" else "private"
     private fun zoneId() = JSONObject().put("zoneName", key.zone).apply {
@@ -159,8 +160,21 @@ internal class CloudKitGateway(
         return action
     }
 
+    private var setupSent = false
+    private var created = false
+
+    override fun createPersonal() {
+        cloudCheck(creating && !key.shared && !leaving && !managing && !setupSent, "WRONG_HOUSEHOLD")
+        setupSent = true
+        verifyCaller()
+        val reply = transport.request("private/household/create", JSONObject().put("zoneID", zoneId())).checked()
+        cloudCheck(reply.opt("created") == true && reply.optString("account") == key.account, "SETUP_UNCONFIRMED")
+        checkZone(reply.getJSONObject("zoneID"))
+        created = true
+    }
+
     override fun snapshot(): Map<String, CloudRecord> {
-        cloudCheck(!leaving && !managing, "WRONG_HOUSEHOLD")
+        cloudCheck(!leaving && !managing && (!creating || created), "WRONG_HOUSEHOLD")
         verified = false
         people = null
         committed.clear()
@@ -219,14 +233,14 @@ internal class CloudKitGateway(
     }
 
     override fun uploadPhoto(digest: String, bytes: ByteArray) {
-        cloudCheck(verified, "SNAPSHOT_REQUIRED")
+        cloudCheck(verified && !creating, "SNAPSHOT_REQUIRED")
         val body = JSONObject().put("digest", digest).put("data", Base64.getEncoder().encodeToString(bytes))
         val reply = transport.request("$scope/photos/stage", body).checked()
         cloudCheck(reply.getString("digest") == digest, "PHOTO_MISMATCH")
     }
 
     override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
-        cloudCheck(verified && operations.isNotEmpty() && operations.size <= SYNC_BATCH_LIMIT, "SNAPSHOT_REQUIRED")
+        cloudCheck(!creating && verified && operations.isNotEmpty() && operations.size <= SYNC_BATCH_LIMIT, "SNAPSHOT_REQUIRED")
         verified = false
         cloudCheck(operations.all { committed.add(it.record.id) }, "RECORD_COLLISION")
         verifyCaller()

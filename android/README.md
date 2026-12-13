@@ -672,6 +672,16 @@ The site is unprovisioned. An unsuccessful verification keeps the current
 kitchen open. Production sync is disabled by default. Use the USB option
 below for the separate development test.
 
+The verified site also supports [owner setup](../docs/ANDROID_CLOUDKIT_PROBE.md#creating-a-personal-kitchen).
+Start from the local kitchen and choose **Create test kitchen**. Confirm
+in Chrome. If the connection drops, try **Connect with iCloud** first.
+Only a newly created, empty development zone can receive a test marker.
+
+Owners can choose **Keep separate** or **Copy to iCloud** after connecting.
+**Settings → Household → Review local kitchen** opens the review again.
+The original stays on the phone. The next manual sync sends confirmed
+copies to iCloud where other members of that kitchen can see them.
+
 Android sends independent edits in batches of up to 200 records. A failed
 connection leaves confirmed batches in place. Sync again to check the
 last request and send the remaining changes. A linked group too large for

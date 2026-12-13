@@ -30,6 +30,7 @@ internal interface CloudGateway {
     val people: List<HouseholdPerson>? get() = null
     // Return the whole zone or throw. Partial pages must never become deletions.
     fun snapshot(): Map<String, CloudRecord>
+    fun createPersonal(): Unit = throw CloudFailure("WRONG_HOUSEHOLD")
     fun manage(): String = throw CloudFailure("WRONG_HOUSEHOLD")
     fun leave(): Unit = throw CloudFailure("WRONG_HOUSEHOLD")
     fun downloadPhoto(digest: String): ByteArray = throw CloudFailure("PHOTO_UNAVAILABLE")
@@ -140,6 +141,19 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
     // upload still lacks a receipt. A sync must reconcile that write first.
     fun awaitingReceipt() = database.rawQuery("SELECT 1 FROM cloud_attempt LIMIT 1", null)
         .use { it.moveToFirst() }
+
+    fun createPersonal(gateway: CloudGateway) {
+        cloudCheck(!gateway.key.shared && gateway.key == store.household, "WRONG_HOUSEHOLD")
+        // A failed initial connection may have initialized SQLite. Only a
+        // pristine cache may be used to open a newly created zone.
+        val tables = listOf("food", "recipes", "meals", "outcomes", "cloud_base", "cloud_attempt",
+            "household_imports", "cook", "recipe_inbox", "photos", "community_links", "sync_groups")
+        cloudCheck(tables.none { table ->
+            database.rawQuery("SELECT 1 FROM $table LIMIT 1", null).use { it.moveToFirst() }
+        }, "PREVIOUS_KITCHEN")
+        gateway.createPersonal()
+        cloudCheck(restorePersonal(gateway), "SETUP_UNCONFIRMED")
+    }
 
     fun leave(gateway: CloudGateway) {
         cloudCheck(gateway.key.shared && store.household == gateway.key, "WRONG_HOUSEHOLD")

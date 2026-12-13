@@ -57,6 +57,7 @@ internal class KitchenSelection(context: Context) {
 }
 
 internal interface HouseholdConnection : AutoCloseable {
+    val creating: Boolean get() = false
     fun open(): CloudGateway
     // Only a verified, confirmed departure can negotiate this optional second read.
     fun openPersonalAfterExit(): CloudGateway? = null
@@ -84,6 +85,10 @@ internal fun syncMessage(error: Throwable): String = when ((error as? CloudFailu
     "BROWSER_UNAVAILABLE" -> "Chrome is required to connect to iCloud on this phone."
     "CHANNEL_CLOSED", "INVALID_FRAME" -> "The browser connection was interrupted. Open Household and retry sync."
     "TIMEOUT" -> "The connection timed out. Start again from Household."
+    "KITCHEN_EXISTS" -> "You already have a kitchen. Choose Connect with iCloud to open it."
+    "PREVIOUS_KITCHEN" -> "This phone already has a copy for that account. Choose Connect with iCloud to keep your edits."
+    "SETUP_UNCONFIRMED" -> "Setup interrupted. Your local kitchen is safe. Try Connect with iCloud before creating again."
+    "USER_DELETED_ZONE" -> "This kitchen was removed from iCloud. Your local copy is still here."
     "ZONE_NOT_FOUND" -> "This Apple Account has no matching kitchen. Check the account or use a household invitation."
     "CANCELLED" -> "Sync cancelled."
     else -> "Couldn’t finish syncing. Your local changes are saved. Retry from Household."

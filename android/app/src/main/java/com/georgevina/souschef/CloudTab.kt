@@ -115,10 +115,12 @@ internal class TabExchange(
     private val leaving: Boolean = false,
     private val managing: Boolean = false,
     private val preview: Boolean = false,
+    override val creating: Boolean = false,
     private val disconnect: () -> Unit = {},
 ) : HouseholdConnection, CloudTransport {
     init {
         require(current == null || site.accepts(current))
+        require(!creating || current == null)
         require(!leaving || current?.shared == true)
         require(!managing || current?.shared == false)
         require(!preview || current?.shared == false && !leaving && !managing)
@@ -133,6 +135,7 @@ internal class TabExchange(
         .put("protocol", "souschef.cloudkit.1")
         .put("environment", environment)
         .put("mode", when {
+            creating -> "create"
             preview -> "personal"
             managing -> "manage"
             leaving -> "leave"
@@ -156,7 +159,8 @@ internal class TabExchange(
         cloudCheck(hello.getString("environment") == environment && hello.getString("zone") == site.zone,
             "WRONG_HOUSEHOLD")
         cloudCheck(hello.optBoolean("leaving") == leaving && hello.optBoolean("managing") == managing &&
-            hello.optBoolean("personal") == preview && (!hello.has("reopen") || current?.shared == true),
+            hello.optBoolean("personal") == preview && hello.optBoolean("creating") == creating &&
+            (!hello.has("reopen") || current?.shared == true),
             "WRONG_HOUSEHOLD")
         val account = hello.getString("account")
         cloudCheck(account.isNotBlank() && account != "_defaultOwner", "MISSING_IDENTITY")
@@ -167,12 +171,12 @@ internal class TabExchange(
             cloudCheck(shared && resume && !hello.has("owner"), "WRONG_HOUSEHOLD")
             current
         } else {
-            cloudCheck(!resume && (current == null || !shared), "WRONG_HOUSEHOLD")
+            cloudCheck(!resume && (current == null && !creating || !shared), "WRONG_HOUSEHOLD")
             val owner = hello.getString("owner")
             cloudCheck(owner.isNotBlank() && owner != "_defaultOwner" && shared == (owner != account), "WRONG_HOUSEHOLD")
             HouseholdKey(account, owner, site.zone, shared, environment)
         }
-        return CloudKitGateway(key, this, leaving, managing).also {
+        return CloudKitGateway(key, this, leaving, managing, creating).also {
             if (current?.shared == true && hello.opt("reopen") == true) departure = it
         }
     }
@@ -191,6 +195,11 @@ internal class TabExchange(
 
     override fun request(path: String, body: JSONObject): JSONObject {
         cloudCheck(connected && personalRead == null, "INVALID_SESSION")
+        if (creating) {
+            cloudCheck(path in setOf("public/users/caller", "private/household/create", "private/changes/zone"),
+                "INVALID_REQUEST")
+            body.remove("includePeople")
+        }
         if (preview) {
             cloudCheck(path == "public/users/caller" || path == "private/changes/zone" ||
                 path == "private/photos/read", "INVALID_REQUEST")
@@ -215,7 +224,7 @@ internal class TabExchange(
 }
 
 internal class CloudTab(context: Context, current: HouseholdKey?, leaving: Boolean = false,
-                        managing: Boolean = false, preview: Boolean = false) {
+                        managing: Boolean = false, preview: Boolean = false, creating: Boolean = false) {
     private val app = context.applicationContext
     private val site = CloudSite.current
     private val origin = site.origin.toUri()
@@ -228,7 +237,7 @@ internal class CloudTab(context: Context, current: HouseholdKey?, leaving: Boole
     private val messages = TabMessages { data ->
         cloudCheck(session?.postMessage(data, null) == CustomTabsService.RESULT_SUCCESS, "CHANNEL_CLOSED")
     }
-    private val exchange = TabExchange(site, current, messages, leaving, managing, preview) { main.post { release() } }
+    private val exchange = TabExchange(site, current, messages, leaving, managing, preview, creating) { main.post { release() } }
     private val timeout = Runnable { if (!ready) messages.fail("SITE_UNAVAILABLE") }
 
     private fun release() {

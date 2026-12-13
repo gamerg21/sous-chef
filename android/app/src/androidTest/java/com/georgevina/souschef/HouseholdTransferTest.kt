@@ -20,9 +20,14 @@ import org.junit.runner.RunWith
 // The simulated tab runs on a separate thread to exercise frame backpressure.
 @RunWith(AndroidJUnit4::class)
 class HouseholdTransferTest {
-    @Test fun bringKitchenKeepsOriginalCopiesPhotoOnceAndRecoversLostReply() {
+    @Test fun bringKitchenKeepsOriginalCopiesPhotoOnceAndRecoversLostReply() = copyLocal(shared = true)
+
+    @Test fun ownerKeepsLocalOriginalAndRecoversPhotoAndMealAfterLostReply() = copyLocal(shared = false)
+
+    private fun copyLocal(shared: Boolean) {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
-        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val account = newId()
+        val key = HouseholdKey(account, if (shared) newId() else account, TEST_ZONE, shared, "development")
         val name = "fixture-${newId()}.db"
         val isolated = object : ContextWrapper(app) {
             override fun getDatabasePath(db: String) = app.getDatabasePath(name)
@@ -483,6 +488,82 @@ class HouseholdTransferTest {
             }
         } finally {
             app.deleteDatabase(member.database)
+        }
+    }
+
+    @Test fun newOwnerSetupVerifiesTheMarkerAndRefusesToOverwriteAfterRestart() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val account = newId()
+        val key = HouseholdKey(account, account, TEST_ZONE, false, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        val rules = Placement(app.assets)
+        val marker = CloudRecords.food(Food(name = TEST_MARKER)).copy(tag = "m")
+        val worker = Executors.newSingleThreadExecutor()
+        lateinit var browser: TabMessages
+        val phone = TabMessages { browser.accept(it) }
+        browser = TabMessages { phone.accept(it) }
+        val session = TabExchange(CloudSite.Development, null, phone, creating = true)
+        val tab = worker.submit {
+            try {
+                browser.send(JSONObject().put("sequence", 0).put("environment", key.environment)
+                    .put("zone", key.zone).put("account", key.account).put("creating", true)
+                    .put("shared", false).put("resume", false).put("owner", key.owner))
+                val zone = JSONObject().put("zoneName", key.zone)
+                for (step in 1..4) {
+                    val request = browser.receive(10)
+                    val body = request.getJSONObject("body")
+                    val path = request.getString("path")
+                    assertEquals(step, request.getInt("sequence"))
+                    val response = when (step) {
+                        2 -> {
+                            assertEquals("private/household/create", path)
+                            assertEquals(JSONObject().put("zoneID", zone).toString(), body.toString())
+                            JSONObject().put("zoneID", zone).put("account", account).put("created", true)
+                        }
+                        4 -> {
+                            assertEquals("private/changes/zone", path)
+                            assertFalse(body.has("includePeople"))
+                            assertEquals(zone.toString(), body.getJSONArray("zones").getJSONObject(0)
+                                .getJSONObject("zoneID").toString())
+                            JSONObject().put("zones", JSONArray().put(JSONObject().put("zoneID", zone)
+                                .put("records", JSONArray().put(marker.wire())).put("moreComing", false)))
+                        }
+                        else -> {
+                            assertEquals("public/users/caller", path)
+                            JSONObject().put("userRecordName", account)
+                        }
+                    }
+                    browser.send(JSONObject().put("sequence", step).put("response", response))
+                }
+                val ack = browser.receive(10)
+                assertTrue(ack.getBoolean("done") && ack.getBoolean("success"))
+            } catch (failure: Throwable) {
+                phone.fail("INVALID_RESPONSE")
+                throw failure
+            }
+        }
+        try {
+            val api = session.open()
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                sync.createPersonal(api)
+                assertEquals(0, sync.pending())
+                db.save(Food(name = "Offline test pears"))
+            }
+            session.finish(true)
+            tab.get(12, TimeUnit.SECONDS)
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                val error = assertThrows(CloudFailure::class.java) { sync.createPersonal(api) }
+                assertEquals("PREVIOUS_KITCHEN", error.code)
+                assertEquals(setOf(TEST_MARKER, "Offline test pears"), db.items().map { it.name }.toSet())
+                assertEquals(1, sync.pending())
+            }
+        } finally {
+            session.close()
+            browser.fail("CANCELLED")
+            worker.shutdownNow()
+            app.deleteDatabase(key.database)
         }
     }
 

@@ -496,3 +496,56 @@ test("personal preview rejects another scope or a changed identity before forwar
   assert.deepEqual(messages[1], { sequence: 1, error: "ACCOUNT_CHANGED" });
   assert.equal(JSON.stringify(messages).includes(item.recordName), false);
 });
+
+test("owner setup refuses unscoped failures, altered targets, cancellation and uncertain receipts", async () => {
+  const target = { zoneName: "SousChefAndroidTest" };
+  for (const [scenario, reason] of Object.entries({
+    malformed: "INVALID_REQUEST",
+    unscoped: "UNEXPECTED_ZONE",
+    wrong: "UNEXPECTED_ZONE",
+    cancel: "CANCELLED",
+    permission: "PERMISSION_FAILURE",
+    lost: "SETUP_UNCONFIRMED",
+    foreign: "UNEXPECTED_ZONE",
+    partial: "SETUP_UNCONFIRMED",
+  })) {
+    let lookups = 0;
+    let saves = 0;
+    const fake = {
+      fetchCurrentUserIdentity: async () => ({ userRecordName: "me" }),
+      privateCloudDatabase: {
+        fetchRecordZones: async () => {
+          lookups++;
+          const code = scenario === "permission" ? "PERMISSION_FAILURE" : "ZONE_NOT_FOUND";
+          const zoneID =
+            scenario === "wrong" ? { zoneName: "Kitchen" } : scenario === "unscoped" ? undefined : target;
+          return { errors: [{ serverErrorCode: code, zoneID }], zones: [] };
+        },
+        saveRecordZones: async () => {
+          saves++;
+          if (scenario === "lost") return { zones: [] };
+          const zoneID = scenario === "foreign" ? { ...target, ownerRecordName: "other" } : target;
+          return { zones: [{ zoneID }] };
+        },
+        fetchRecordZoneChanges: async () => ({ zones: [{ zoneID: target, records: [], moreComing: true }] }),
+      },
+    };
+    const responses = [];
+    const setup = { path: "private/household/create", body: { zoneID: target } };
+    if (scenario === "malformed") setup.body.items = [item];
+    const post = async (message) => {
+      responses.push(message);
+      return message.sequence === 2
+        ? { done: true, success: false }
+        : { ...setup, sequence: message.sequence + 1 };
+    };
+    await assert.rejects(
+      exchange(fake, null, post, "development", "me", false, false, () => scenario !== "cancel" || !lookups),
+      /CHECK_PHONE/,
+    );
+    assert.equal(responses[1].error, reason, scenario);
+    assert.equal(responses[2].error, "INVALID_REQUEST", scenario);
+    assert.equal(lookups, scenario === "malformed" ? 0 : 1);
+    assert.equal(saves, ["lost", "foreign", "partial"].includes(scenario) ? 1 : 0);
+  }
+});

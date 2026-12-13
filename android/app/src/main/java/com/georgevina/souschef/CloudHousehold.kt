@@ -62,7 +62,7 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
     val ready = !state.busy && state.placement != null && !state.error
     if (current == null) {
         InfoPanel("Local kitchen", if (BuildConfig.CLOUD_TAB)
-            "This kitchen stays on your phone. Connecting opens a separate copy of your iCloud kitchen. You can choose to copy local items after joining a household."
+            "This kitchen stays on your phone. Connecting opens a separate copy of your iCloud kitchen. You can choose to copy local items after connecting."
             else "Your kitchen is stored on this phone and works offline.")
     } else {
         InfoPanel(if (development) "Development household" else "iCloud household",
@@ -90,6 +90,21 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
         }, enabled = ready, modifier = Modifier.fillMaxWidth()) {
             Text(if (current == null) "Connect with iCloud" else "Sync with iCloud")
         }
+        if (current == null) {
+            var asking by rememberSaveable { mutableStateOf(false) }
+            val label = if (development) "Create test kitchen" else "Create iCloud kitchen"
+            OutlinedButton({ asking = true }, enabled = ready, modifier = Modifier.fillMaxWidth()) { Text(label) }
+            if (asking) AlertDialog(onDismissRequest = { asking = false },
+                title = { Text("$label?") },
+                text = { Text("Confirm your account in Chrome to start a kitchen in iCloud. " +
+                    "If you already have one, use Connect with iCloud. " +
+                    "Your local items stay here until you review, copy and sync them.") },
+                confirmButton = { TextButton({
+                    asking = false
+                    kitchen.exchange(CloudTab(context, null, creating = true).start())
+                }, enabled = ready) { Text("Continue in Chrome") } },
+                dismissButton = { TextButton({ asking = false }) { Text("Cancel") } })
+        }
     } else Text("iCloud connection is unavailable in this build.")
     if (current != null) {
         if (!current.shared && BuildConfig.CLOUD_TAB && CloudSite.current.accepts(current)) {
@@ -97,23 +112,21 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
                 kitchen.exchange(CloudTab(context, current, managing = true).start(), managing = current)
             }
         }
-        if (current.shared) {
-            val canCopy = ready && state.pending == 0 && !state.awaitingReceipt
-            OutlinedButton({ kitchen.transferKitchen() }, enabled = canCopy) {
-                Text("Bring my kitchen along")
-            }
-            Text("Review items from this phone’s local kitchen.", style = MaterialTheme.typography.bodySmall)
-            if (BuildConfig.CLOUD_TAB && CloudSite.current.accepts(current)) {
-                OutlinedButton({
-                    val tab = CloudTab(context, current.personalKey(), preview = true)
-                    kitchen.exchange(tab.start(), previewing = current)
-                }, enabled = canCopy) { Text("Preview my iCloud kitchen") }
-                Text("Use the same Apple Account in Chrome to read your personal kitchen. " +
-                    "You’ll review the copy here before sharing anything.", style = MaterialTheme.typography.bodySmall)
-            }
-            if (state.pending != 0 || state.awaitingReceipt)
-                Text("Sync before copying more items.", style = MaterialTheme.typography.bodySmall)
+        val canCopy = ready && state.pending == 0 && !state.awaitingReceipt
+        OutlinedButton({ kitchen.transferKitchen() }, enabled = canCopy) {
+            Text(if (current.shared) "Bring my kitchen along" else "Review local kitchen")
         }
+        Text("Review items from this phone’s local kitchen.", style = MaterialTheme.typography.bodySmall)
+        if (current.shared && BuildConfig.CLOUD_TAB && CloudSite.current.accepts(current)) {
+            OutlinedButton({
+                val tab = CloudTab(context, current.personalKey(), preview = true)
+                kitchen.exchange(tab.start(), previewing = current)
+            }, enabled = canCopy) { Text("Preview my iCloud kitchen") }
+            Text("Use the same Apple Account in Chrome to read your personal kitchen. " +
+                "You’ll review the copy here before sharing anything.", style = MaterialTheme.typography.bodySmall)
+        }
+        if (state.pending != 0 || state.awaitingReceipt)
+            Text("Sync before copying more items.", style = MaterialTheme.typography.bodySmall)
         OutlinedButton({ kitchen.useLocal() }, enabled = ready) { Text("Switch to local kitchen") }
         Text("Switching keeps pending changes on this phone. Reconnect with the same account and household to sync them.",
             style = MaterialTheme.typography.bodySmall)
@@ -177,6 +190,7 @@ internal fun BringKitchen(review: KitchenTransferReview, state: KitchenState, jo
     AlertDialog(onDismissRequest = { if (!state.busy) dismiss() },
         title = { Text(when {
             review.personal != null -> "Copy personal iCloud items?"
+            !review.destination.shared -> "Copy local items to iCloud?"
             joining -> "Bring my kitchen along?"
             else -> "Copy local items?"
         }) },
@@ -187,6 +201,9 @@ internal fun BringKitchen(review: KitchenTransferReview, state: KitchenState, jo
                     Text("This snapshot includes only items saved in your personal iCloud kitchen when you opened the preview. " +
                         "Unsynced edits stay separate. The original kitchen won’t change.")
                     Text("Copies go to $destination. All members will see them the next time you sync.")
+                } else if (!review.destination.shared) {
+                    Text("Your originals stay on this phone. The next sync sends copies to $destination in iCloud. " +
+                        "Anyone sharing that kitchen can see and edit them.")
                 } else Text("Your local kitchen stays on this phone. Copies go to $destination and are shared with all members the next time you sync.")
                 if (review.total > 0) {
                     val pantry = review.items.count { !it.shopping }
@@ -214,12 +231,21 @@ internal fun BringKitchen(review: KitchenTransferReview, state: KitchenState, jo
         },
         confirmButton = {
             if (review.total > 0) TextButton(copy, enabled = !state.busy) {
-                Text(if (review.remaining > 0) "Copy this batch" else "Copy to household")
+                Text(when {
+                    review.remaining > 0 -> "Copy this batch"
+                    !review.destination.shared -> "Copy to iCloud"
+                    else -> "Copy to household"
+                })
             }
         },
         dismissButton = {
             TextButton(dismiss, enabled = !state.busy) {
-                Text(if (review.total == 0) "Close" else if (joining) "Start fresh with theirs" else "Cancel")
+                Text(when {
+                    review.total == 0 -> "Close"
+                    !joining -> "Cancel"
+                    !review.destination.shared -> "Keep separate"
+                    else -> "Start fresh with theirs"
+                })
             }
         })
 }

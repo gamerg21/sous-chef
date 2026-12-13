@@ -27,7 +27,8 @@ this change. Release builds disable this connection by default.
 | Debug | `https://icloud-dev.souschefkitchen.app` | `com.georgevina.souschef.debug` | Development `SousChefAndroidTest` with pantry marker |
 | Opt-in release | `https://icloud.souschefkitchen.app` | `com.georgevina.souschef` | Production `Kitchen` |
 
-An owner opens an existing private kitchen. A member pastes a private
+An owner can open a private kitchen or [create one](#creating-a-personal-kitchen).
+A member pastes a private
 invitation in Chrome, checks it, then explicitly accepts or opens the
 already joined kitchen. Returning members sync the previously selected
 zone. Sync runs in the foreground. An account change switches to local
@@ -46,6 +47,41 @@ Each nonfinal fragment waits for a receipt. Each JSON message is limited
 to 8 MiB. Asset transfers retain the 1,500,000 byte per-photo limit.
 The browser contacts Apple directly. This path needs no loopback port,
 workstation or personal kitchen server.
+
+### Creating a personal kitchen
+
+Start in the **Local kitchen** view of **Settings → Household**. Choose
+**Create test kitchen** in debug or **Create iCloud kitchen** in an enabled
+release. Confirm in Chrome after signing in as the owner. **Connect with
+iCloud** remains the way to open an existing kitchen.
+
+1. The phone checks its cache for that account and zone. An empty database
+   from a failed first connection is safe to retry. A saved kitchen,
+   offline edit or pending receipt blocks setup.
+2. Chrome looks up the fixed private zone. Only a single matching
+   `ZONE_NOT_FOUND` allows creation. Account changes, deleted zones,
+   ambiguous replies and existing zones stop setup. Chrome checks the
+   account again before each write.
+3. Production starts empty. Debug adds one pantry marker only after a
+   successful zone creation and an empty first read. The phone verifies
+   the snapshot before switching kitchens. This session cannot upload
+   user records or photos, invite anyone or edit a share.
+4. Review local items on the phone. **Keep separate** leaves both copies
+   unchanged. **Copy to iCloud** stages the batch locally. The next manual
+   sync makes those copies visible to anyone sharing the kitchen. Reopen
+   **Review local kitchen** to copy later or continue a larger batch.
+
+After an interruption, try **Connect with iCloud** before starting over.
+An unmarked development zone needs inspection by its owner. Setup will
+never add the marker to an existing zone.
+
+Chromium ran the Apple SDK against intercepted responses for both sites.
+It checked the zone creation request, the development marker, existing and
+deleted zones, an account change and a concurrent item appearing before
+the marker write. Pixel tests used a simulated tab and isolated databases
+to check setup, restart, offline edits and copying linked records with a
+photo after an interrupted sync. Live creation still needs the verified
+site and a disposable account with no Android test zone.
 
 ### People in a household
 

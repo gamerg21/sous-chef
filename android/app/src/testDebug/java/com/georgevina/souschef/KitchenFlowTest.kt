@@ -3,6 +3,7 @@ package com.georgevina.souschef
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -1146,6 +1147,64 @@ class KitchenFlowTest {
         ready()
         assertEquals(null, kitchen.state.value.people)
         ui.onNodeWithText("Waiting to join · bea@example.org").assertDoesNotExist()
+    }
+
+    @Test fun ownerSetupKeepsOriginalUntilReviewedAndCannotReplaceAnOfflineCopy() {
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val own = Food(name = "Local dates")
+        val account = newId()
+        val key = HouseholdKey(account, account, TEST_ZONE, false, "development")
+        var attempts = 0
+        val channel = object : HouseholdConnection {
+            override val creating = true
+            override fun open() = object : CloudGateway {
+                override val key = key
+                override fun createPersonal() {
+                    attempts++
+                    if (attempts == 1) throw CloudFailure("TIMEOUT")
+                }
+                override fun snapshot() = emptyMap<String, CloudRecord>()
+                override fun commit(operations: List<CloudOperation>) = error("Unexpected upload")
+            }
+            override fun finish(success: Boolean) = Unit
+            override fun close() = Unit
+        }
+        fun ready() = ui.waitUntil(10000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.runOnIdle { kitchen.save(own) }
+        ready()
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Household")
+        ui.onNodeWithText("Create test kitchen").performScrollTo().performClick()
+        await("Create test kitchen?")
+        tap("Cancel")
+        ui.runOnIdle { kitchen.exchange(channel) }
+        ready()
+        assertEquals("local", kitchen.state.value.selected)
+        assertTrue(kitchen.state.value.syncStatus!!.contains("Setup interrupted"))
+        ui.runOnIdle { kitchen.exchange(channel) }
+        await("Copy local items to iCloud?")
+        tap("Keep separate")
+        assertEquals(key.database, kitchen.state.value.selected)
+        assertTrue(kitchen.state.value.items.isEmpty())
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Household")
+        ui.onNodeWithText("Review local kitchen").performScrollTo().performClick()
+        tap("Review items")
+        await("Local dates · 1 each")
+        tap("Copy to iCloud")
+        await("Household update")
+        tap("OK")
+        ready()
+        assertEquals(1, kitchen.state.value.pending)
+        ui.onNodeWithText("Review local kitchen").assertIsNotEnabled()
+        ui.onNodeWithText("Switch to local kitchen").performScrollTo().performClick()
+        ready()
+        ui.runOnIdle { kitchen.exchange(channel) }
+        ready()
+        assertEquals(2, attempts)
+        assertTrue(kitchen.state.value.syncStatus!!.contains("already has a copy"))
+        assertEquals(listOf(own), kitchen.state.value.items)
+        KitchenStore(ui.activity, key).use { assertEquals(own.name, it.items().single().name) }
     }
 
     @Test fun bringLocalReviewCanBeDeclinedReopenedAndConfirmedOffline() {

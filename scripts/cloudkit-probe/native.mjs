@@ -176,6 +176,7 @@ export async function exchange(
   expectedAccount,
   leaving = false,
   personal = false,
+  setupActive,
 ) {
   if (!["production", "development"].includes(environment)) throw new Error("INVALID_ENVIRONMENT");
   const production = environment === "production";
@@ -183,6 +184,9 @@ export async function exchange(
   const identity = await container.fetchCurrentUserIdentity();
   const account = identity.userRecordName;
   if (expectedAccount && account !== expectedAccount) throw new Error("ACCOUNT_CHANGED");
+  const creating = typeof setupActive === "function";
+  if (creating && (zone !== null || leaving || personal || !expectedAccount))
+    throw new Error("INVALID_SESSION");
   const resume = zone === "resume";
   const shared = !!zone;
   if (personal && (zone !== null || leaving || !expectedAccount)) throw new Error("INVALID_SESSION");
@@ -232,6 +236,68 @@ export async function exchange(
     const user = await container.fetchCurrentUserIdentity();
     if (user?.userRecordName !== account) throw new Error("ACCOUNT_CHANGED");
     return { userRecordName: account };
+  }
+  let setupRequested = false;
+  let created = false;
+  async function setupCheck() {
+    await checkCaller();
+    if (!setupActive()) throw new Error("CANCELLED");
+  }
+  async function createPersonal(body) {
+    if (
+      setupRequested ||
+      Object.keys(body).length !== 1 ||
+      body.zoneID?.zoneName !== zoneName ||
+      Object.keys(body.zoneID).length !== 1
+    )
+      throw new Error("INVALID_REQUEST");
+    setupRequested = true;
+    const zoneID = { zoneName };
+    await setupCheck();
+    const lookup = await db.fetchRecordZones([zoneID]);
+    // Only an explicit, scoped missing-zone response permits a create.
+    // A timeout, permission error or deleted zone is never sufficient.
+    if (lookup.zones?.length) {
+      check(lookup);
+      verify(lookup.zones[0].zoneID);
+      throw new Error("KITCHEN_EXISTS");
+    }
+    const missing = lookup.errors?.[0];
+    if (lookup.errors?.length !== 1 || missing.serverErrorCode !== "ZONE_NOT_FOUND") {
+      check(lookup);
+      throw new Error("SETUP_UNCONFIRMED");
+    }
+    verify(missing.zoneID);
+    await setupCheck();
+    const saved = check(await db.saveRecordZones([{ zoneID }]));
+    if (saved.zones?.length !== 1) throw new Error("SETUP_UNCONFIRMED");
+    verify(check(saved.zones[0]).zoneID);
+    await setupCheck();
+    if (!production) {
+      // Never add a marker to an existing, unverified or nonempty kitchen.
+      const page = await readPage({ zoneID });
+      if (page.moreComing !== false || page.records?.length !== 0) throw new Error("SETUP_UNCONFIRMED");
+      const now = Date.now();
+      const item = {
+        recordName: crypto.randomUUID().toUpperCase(),
+        recordType: "PantryItem",
+        fields: {
+          name: { type: "STRING", value: marker },
+          quantity: { type: "DOUBLE", value: 1 },
+          unit: { type: "STRING", value: "each" },
+          locationRaw: { type: "STRING", value: "pantry" },
+          createdAt: { type: "TIMESTAMP", value: now },
+          updatedAt: { type: "TIMESTAMP", value: now },
+        },
+      };
+      await setupCheck();
+      const result = check(await db.newRecordsBatch({ zoneID, atomic: true }).create(item).commit());
+      if (result.records?.length !== 1 || check(result.records[0]).recordName !== item.recordName)
+        throw new Error("SETUP_UNCONFIRMED");
+      await setupCheck();
+    }
+    created = true;
+    return { created, account, zoneID };
   }
   // A participant exits by deleting only the zone-wide share from their
   // shared database. The owner’s private database is never a valid target.
@@ -364,6 +430,10 @@ export async function exchange(
   async function execute(path, body) {
     if (removed) throw new Error("INVALID_REQUEST");
     if (path === "public/users/caller") return checkCaller();
+    if (creating) {
+      if (path === "private/household/create") return createPersonal(body);
+      if (!created || path !== "private/changes/zone") throw new Error("INVALID_REQUEST");
+    }
     if (leaving) {
       if (path !== "shared/household/leave") throw new Error("INVALID_REQUEST");
       return leave(body);
@@ -373,6 +443,7 @@ export async function exchange(
       const request = body.zones[0];
       verify(request.zoneID);
       const page = await readPage(request);
+      if (creating) await setupCheck();
       if (personal) await checkCaller();
       // Only a failed zone read can end membership. A record or asset
       // error inside a successful page must never discard the local cache.
@@ -385,7 +456,7 @@ export async function exchange(
         marked = true;
       complete = page.moreComing === false;
       const people =
-        !personal && complete && marked && body.includePeople === true
+        !personal && !creating && complete && marked && body.includePeople === true
           ? await readPeople(request.zoneID)
           : undefined;
       return {
@@ -446,6 +517,7 @@ export async function exchange(
     resume,
     ...(leaving ? { leaving: true } : {}),
     ...(personal ? { personal: true } : {}),
+    ...(creating ? { creating: true } : {}),
   });
   let sequence = 0;
   while (!next.done) {
@@ -462,7 +534,12 @@ export async function exchange(
     }
     next = await post(answer);
   }
-  if (!next.success || (leaving && !left) || (personal && (!complete || !marked)))
+  if (
+    !next.success ||
+    (leaving && !left) ||
+    (creating && !created) ||
+    ((personal || creating) && (!complete || !marked))
+  )
     throw new Error("CHECK_PHONE");
   // The app can acknowledge a verified exit and request another handshake.
   // Never carry a shared zone, asset map or permissions into the next read.
