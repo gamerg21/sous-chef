@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Android Cook centers the recipe title and keeps the step count between navigation arrows, with a labeled Next button at larger text sizes. Added a small-screen navigation check.
+
+- Android Cook now keeps an earlier countdown visible when a recipe edit changes a suggested cooking time. Timers with the same label show their duration in the strip, folding layout and system notifications. Preserved stored labels, deadlines and alert targets. Added Compose, notification and Pixel tests for a household reorder, serving change and independent cancellation.
+
 - Android Cook tracks muted timer deadlines so restoring notification access skips completed timers and keeps live countdowns. Switching kitchens now replaces active and finished timer notices during selection. Added regression coverage for different kitchens, interrupted delivery and permission changes, plus silent, offline Pixel checks across process exits.
 
 - Android Pantry now reveals Use and Add or To list and Delete on a partial swipe. Kept full-swipe shortcuts, past-date review and Undo. Added an empty-pantry shortcut, a name-based shopping action with a transactional stale-item check and tests for canceled gestures, offline edits, right-to-left layouts, large text and paired cards.

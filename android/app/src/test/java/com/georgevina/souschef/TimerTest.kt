@@ -300,6 +300,25 @@ class TimerTest {
         KitchenSelection(app).select(null)
     }
 
+    @Test fun editedDurationDistinguishesBothAlertsWithoutChangingTheirTargets() {
+        val manager = allow()
+        val later = CookTimer(timer.label, 300, now)
+        val saved = CookSession(recipe.id, 1.0, showing = false).add(timer).add(later)
+        KitchenStore(app).use { db ->
+            db.saveRecipe(recipe.copy(steps = listOf(RecipeStep("Heat for 5 minutes"))))
+            db.updateSession(saved)
+        }
+        fun titles() = manager.activeNotifications.associate { it.tag to it.notification.extras.getString(Notification.EXTRA_TITLE) }
+        TimerAlerts.refresh(app, now)
+        assertTrue(titles().values.single()!!.startsWith("Step 1 (2 min)"))
+        TimerAlerts.refresh(app, timer.ends)
+        assertEquals("Step 1 (2 min) done", titles()[tag(timer)])
+        assertTrue(titles().values.any { it!!.startsWith("Step 1 (5 min)") })
+        TimerAlerts.refresh(app, later.ends)
+        assertEquals("Step 1 (5 min) done", titles()[tag(later)])
+        KitchenStore(app).use { assertEquals(saved, it.cookSession()) }
+    }
+
     @Test fun systemCountdownReschedulesAndAlertsOnlyOncePerDeadlineAndOnlyInSelectedKitchen() {
         val manager = app.getSystemService(NotificationManager::class.java)!!
         val alarm = shadowOf(app.getSystemService(AlarmManager::class.java)!!)

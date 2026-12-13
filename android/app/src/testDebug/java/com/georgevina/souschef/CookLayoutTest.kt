@@ -101,6 +101,38 @@ class CookLayoutTest {
         assertEquals(before, kitchen.state.value.session)
     }
 
+    @Config(sdk = [34], qualifiers = "w320dp-h640dp")
+    @Test fun smallPhoneKeepsTheStepBetweenBothControlsWhileTheInstructionsScroll() {
+        val kitchen = display(CookLayout.Single)
+        val back = ui.onNodeWithContentDescription("Back")
+        val next = ui.onNodeWithContentDescription("Next")
+        val counter = ui.onNodeWithText("Step 1 of 2")
+        val center = counter.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center
+        val left = back.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val right = next.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(center.x > left.right && center.x < right.left)
+        assertTrue(center.y in left.top..left.bottom && center.y in right.top..right.bottom)
+        next.performClick()
+        ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.session?.page == 2 }
+        ui.onNodeWithText("Step 2 of 2").assertIsDisplayed()
+        back.performClick()
+        ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.session?.page == 1 }
+        counter.assertIsDisplayed()
+    }
+
+    @Test fun editedStepShowsTheEarlierTimerUntilDismissedEvenOnTheFold() {
+        val earlier = CookTimer("Step 1", 120, System.currentTimeMillis() - 130_000)
+        val current = CookTimer("Step 1", 300)
+        val kitchen = display(CookLayout.Stacked, listOf(earlier, current))
+        ui.onNodeWithText("Earlier 2-minute timer done").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Timer running ·", substring = true).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Step 1 (5 min)").assertExists()
+        ui.onNodeWithContentDescription("Remove Step 1 (2 min) timer").performScrollTo().performClick()
+        ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.session?.timers == listOf(current) }
+        ui.onNodeWithText("Earlier 2-minute timer done").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Remove Step 1 timer").assertExists()
+    }
+
     @Test fun wideCookingShowsGatheringAndSwipeableStepsTogether() {
         val kitchen = display(cookLayout(820f, false))
         ui.onNodeWithContentDescription("Ask Sous Chef").assertDoesNotExist()

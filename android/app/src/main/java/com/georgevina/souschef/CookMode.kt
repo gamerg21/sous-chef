@@ -10,7 +10,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -23,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -30,6 +32,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -287,15 +290,18 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
     }
     // At accessibility sizes put the title in the scrolling page, so a
     // long name cannot push the instructions and timer controls off screen.
-    val pageHeading = largeText() && layout == CookLayout.Single
+    val expandedText = largeText()
+    val pageHeading = expandedText && layout == CookLayout.Single
+    val arrows = !expandedText && page < last
+    val place = session.copy(page = page).place(recipe.steps.size)
     val header: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(::close, enabled = !state.busy) { Icon(Icons.Default.Close, "Close") }
-            if (pageHeading) Text(session.copy(page = page).place(recipe.steps.size),
+            FilledTonalIconButton(::close, enabled = !state.busy) { Icon(Icons.Default.Close, "Close") }
+            if (pageHeading) Text(place,
                 Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
             else Text(recipe.title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium,
-                maxLines = 2, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Serif)
+                maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             RecipeChatButton(recipe, state.selected, compact = true)
             if (session.added == null && !pending) Box {
                 var menu by remember { mutableStateOf(false) }
@@ -306,7 +312,6 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
                 }
             }
         }
-        LinearProgressIndicator(progress = { (page + 1f) / (last + 1) }, modifier = Modifier.fillMaxWidth())
         if (state.error) Text("Couldn’t update the kitchen. Close and reload before retrying.",
             color = MaterialTheme.colorScheme.error)
     }
@@ -317,14 +322,20 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (pageHeading) Text(recipe.title, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif)
-                else Text(session.copy(page = number).place(recipe.steps.size),
+                else if (!expandedText && number < last) {
+                    // The fixed counter below already announces the current step.
+                    Text(session.copy(page = number).place(recipe.steps.size).uppercase(),
+                        Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.5.sp,
+                        fontWeight = FontWeight.Bold)
+                } else Text(session.copy(page = number).place(recipe.steps.size),
                     color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 when (number) {
                     0 -> Gather(recipe, session, null, !ready, kitchen)
                     last -> FinishPage(session, plan, !ready, kitchen, state, mealChanged)
                     else -> {
                         val step = recipe.steps[number - 1]
-                        Text(step.text, style = MaterialTheme.typography.headlineMedium)
+                        Text(step.text, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium)
                         StepTimers(session, number, step.text, kitchen, !ready, clock)
                         if ((side || stacked) && number < recipe.steps.size) {
                             SectionTitle("Up next")
@@ -349,9 +360,17 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            OutlinedIconButton({ scope.launch { pager.animateScrollToPage(pager.settledPage - 1) } },
-                enabled = ready && page > first) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-            Button(onClick = {
+            FilledTonalIconButton({ scope.launch { pager.animateScrollToPage(pager.settledPage - 1) } },
+                modifier = Modifier.size(if (expandedText) 48.dp else 72.dp, 52.dp),
+                enabled = ready && page > first) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Back") }
+            if (arrows) {
+                Text(place, Modifier.weight(1f).semantics { heading() }, textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                FilledIconButton({ scope.launch { pager.animateScrollToPage(pager.settledPage + 1) } },
+                    modifier = Modifier.size(72.dp, 52.dp), enabled = ready) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next")
+                }
+            } else Button(onClick = {
                 when {
                     page < last -> scope.launch { pager.animateScrollToPage(pager.settledPage + 1) }
                     checking -> kitchen.server(ServerCommand.CheckCook)

@@ -143,7 +143,9 @@ internal object TimerAlerts {
             if (!row.moveToFirst()) return@use null
             val timers = CookTimer.decode(row.getString(1))
             if (timers.isEmpty()) return@use null
-            Schedule(scope, row.getString(0), org.json.JSONObject(row.getString(2)).getString("title"), timers.ordered(now))
+            val labels = timers.displayLabels()
+            val display = timers.map { it.copy(label = labels.getValue(it.id)) }
+            Schedule(scope, row.getString(0), org.json.JSONObject(row.getString(2)).getString("title"), display.ordered(now))
         }
     }
 

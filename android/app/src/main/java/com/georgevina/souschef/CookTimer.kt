@@ -67,6 +67,22 @@ data class CookTimer(
     }
 }
 
+// Step numbers and custom names can repeat. Keep the raw label for step
+// matching and give the strip, board and notifications the same captions.
+internal fun List<CookTimer>.displayLabels(): Map<String, String> {
+    val counts = groupingBy { it.label }.eachCount()
+    return associate { timer ->
+        val seconds = timer.seconds
+        val duration = when {
+            seconds % 3600 == 0 -> "${seconds / 3600} hr"
+            seconds % 60 == 0 -> "${seconds / 60} min"
+            seconds < 60 -> "$seconds sec"
+            else -> CookTimer.clock(seconds)
+        }
+        timer.id to if (counts[timer.label] == 1) timer.label else "${timer.label} ($duration)"
+    }
+}
+
 internal fun List<CookTimer>.ordered(now: Long) = sortedWith(compareBy<CookTimer> { it.ends <= now }
     .thenBy { if (it.ends <= now) -it.ends else it.ends })
 

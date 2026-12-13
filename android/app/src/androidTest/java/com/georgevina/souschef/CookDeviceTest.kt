@@ -1,6 +1,8 @@
 package com.georgevina.souschef
 
+import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +25,10 @@ import org.junit.runner.RunWith
 class CookDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    private fun nextStep() {
+        ui.onNode(hasContentDescription("Next") or hasText("Next")).assertIsDisplayed().assertIsEnabled().performClick()
+    }
+
     private val model = object : DeviceModel {
         override suspend fun status() = ModelStatus.Unavailable
         override suspend fun download(progress: (Long) -> Unit) = error("Unexpected download")
@@ -31,6 +37,117 @@ class CookDeviceTest {
 
     @Test fun plannedCookPausesReopensOfflineAndUpdatesStockOnce() = cook(ownerFinished = false)
     @Test fun ownerFinishedDuringPauseMovesTimersAndBlocksSecondDeduction() = cook(ownerFinished = true)
+
+    @Test fun syncWhilePausedMovesTheTimerButDoesNotRetimeIt() {
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val rice = Ingredient("Rice", 100.0, "g")
+        val simmer = RecipeStep("Simmer for 5 minutes.")
+        val recipe = Recipe(title = "Lemon rice", servings = 2, ingredients = listOf(rice),
+            steps = listOf(simmer, RecipeStep("Season the rice.")))
+        val meal = PlannedMeal(recipe.id, LocalDate.now(), servings = 4)
+        fun snapshot(dish: Recipe, plan: PlannedMeal) = listOf(CloudRecords.recipe(dish), CloudRecords.meal(plan))
+            .associate { it.id to it.copy(tag = newId()) }
+        var rows = snapshot(recipe, meal)
+        val gateway = object : CloudGateway {
+            override val key = key
+            override fun snapshot() = rows
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> =
+                error("Local timers and checkmarks must stay on this phone")
+        }
+        val host = ui.activity
+        FixtureApplication(host.application, key).use { app ->
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            context.intelligenceSettings().edit().putBoolean("enabled", false).apply()
+            KitchenStore(app, key).use { db ->
+                assertEquals(0, CloudSync(db, Placement(app.assets)).sync(gateway))
+            }
+            KitchenSelection(app).select(key)
+            val models = ViewModelStore()
+            val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
+            var visible by mutableStateOf(true)
+            fun ready() = ui.waitUntil(12_000) {
+                ui.waitForIdle()
+                val state = kitchen.state.value
+                check(!state.error)
+                !state.busy && state.placement != null
+            }
+            fun tap(text: String) {
+                ui.onNodeWithText(text).assertIsEnabled().performClick()
+                ready()
+            }
+            fun session() = requireNotNull(kitchen.state.value.session)
+            fun pause() {
+                ui.onNodeWithContentDescription("Close").performClick()
+                ready()
+            }
+            val revised = simmer.copy(text = "Simmer for 8 minutes.")
+            val remaining: CookTimer
+            try {
+                ui.setContent {
+                    CompositionLocalProvider(LocalContext provides context, LocalDeviceModel provides model,
+                        LocalCloudConnection provides { _, requested ->
+                            assertEquals(key, requested)
+                            object : HouseholdConnection {
+                                override fun open() = gateway
+                                override fun finish(success: Boolean) { assertTrue(success) }
+                                override fun close() {}
+                            }
+                        }) { if (visible) SousChef(kitchen) }
+                }
+                ready()
+                ui.onNode(hasText("Cook") and hasClickAction()).performClick()
+                tap("Cook meal")
+                tap("200 g Rice")
+                nextStep()
+                ready()
+                tap("Start 5-minute timer")
+                val original = session().timers.single()
+                pause()
+                ui.onNodeWithText("Resume · Step 1 of 2").assertIsDisplayed()
+                rows = snapshot(recipe.copy(steps = listOf(recipe.steps.last(), revised), updatedAt = recipe.updatedAt + 1),
+                    meal.copy(servings = 6, updatedAt = meal.updatedAt + 1))
+                ui.onNodeWithContentDescription("Household sync").performClick()
+                ui.onNodeWithText("Sync with iCloud").performScrollTo().performClick()
+                ui.waitUntil(12_000) { ui.onAllNodesWithText("Test kitchen synced.").fetchSemanticsNodes().isNotEmpty() }
+                tap("Close")
+                tap("Resume · Step 2 of 2")
+                assertEquals(setOf(rice.id), session().gathered)
+                assertEquals(3.0, session().scale, 0.0)
+                assertEquals(original.copy(label = "Step 2"), session().timers.single())
+                ui.onNodeWithText(revised.text).assertIsDisplayed()
+                val earlier = ui.onNodeWithText("Earlier 5-minute timer running", substring = true)
+                earlier.assertIsDisplayed()
+                tap("Start 8-minute timer")
+                earlier.assertIsDisplayed()
+                ui.onNodeWithText("Step 2 (5 min) ·", substring = true).assertIsDisplayed()
+                ui.onNodeWithText("Step 2 (8 min) ·", substring = true).assertExists()
+                if (InstrumentationRegistry.getArguments().getString("captureCook") == "true") {
+                    val image = ui.onRoot().captureToImage().asAndroidBitmap()
+                    File(host.cacheDir, "cook-fixture-edited.png").outputStream().use {
+                        check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                }
+                remaining = session().timers.single { it.seconds == 480 }
+                ui.onNodeWithContentDescription("Cancel Step 2 5-minute timer").performClick()
+                ready()
+                earlier.assertDoesNotExist()
+                assertEquals(listOf(remaining), session().timers)
+                pause()
+            } finally {
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+            KitchenStore(app, key).use { db ->
+                val saved = requireNotNull(db.cookSession())
+                assertFalse(saved.showing)
+                assertEquals(2, saved.page)
+                assertEquals(listOf(remaining), saved.timers)
+                assertEquals(0, CloudSync(db, Placement(app.assets)).pending())
+            }
+        }
+    }
 
     @Test fun mealChangesDuringSwitchRequireNewReviewAndNeverClearTheWrongTimers() {
         val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
@@ -230,7 +347,7 @@ class CookDeviceTest {
                 assertEquals(2.0, state().session!!.scale, 0.0)
                 tap("200 g Rice")
                 ready()
-                tap("Next")
+                nextStep()
                 ready(1)
                 tap("Start 5-minute timer")
                 ready()
@@ -262,7 +379,7 @@ class CookDeviceTest {
                     ui.onNodeWithText(recipe.steps.first().text).assertIsDisplayed()
                     ui.onNodeWithText("Timer running ·", substring = true).assertIsDisplayed()
                     ui.onNodeWithText("Step 2 running ·", substring = true).performScrollTo().assertIsDisplayed()
-                    tap("Next")
+                    nextStep()
                     ready(3)
                     ui.onNodeWithText("The planned meal changed").assertIsDisplayed()
                     ui.onNodeWithText("Update my pantry").assertDoesNotExist()
@@ -282,10 +399,10 @@ class CookDeviceTest {
                 tap(resume)
                 ready(1)
                 ui.onNodeWithText("Timer running ·", substring = true).assertIsDisplayed()
-                tap("Next")
+                nextStep()
                 ready(2)
                 ui.onNodeWithText("Step 1 running ·", substring = true).assertDoesNotExist()
-                tap("Next")
+                nextStep()
                 ready(3)
                 capture("review")
                 for (label in listOf("Enjoy your meal", "This will use", "−200 g", "500 g → 300 g",

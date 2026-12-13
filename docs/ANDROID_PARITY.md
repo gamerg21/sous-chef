@@ -236,8 +236,28 @@ requires a provisioned site and live verification.
   used simulated CloudKit responses. It moved a timed step, dropped a
   removed ingredient and changed the planned servings. Marking the meal
   cooked left 500 g in stock and queued no writes. A lost-reply test
-  covered an offline note and a simultaneous household reorder. Physical
-  screen interaction and live Apple delivery remain unverified for this flow.
+  covered an offline note and a simultaneous household reorder.
+- Compared the running, paused and resumed screens from the
+  [iOS resume tests](../ios/SousChefUITests/ResumeCookingTests.swift)
+  on an iPhone 17 Pro simulator in dark mode with
+  [Android Cook](../android/app/src/main/java/com/georgevina/souschef/CookMode.kt).
+  All four iOS tests passed with in-memory sample recipes. Android uses
+  a centered title, a small step heading and a fixed counter between
+  two directional buttons. At larger text sizes the forward control reads
+  **Next**. Android keeps its cooking options menu and a labeled final
+  action for the pantry review.
+- In [iOS Cook](../ios/SousChef/Features/Cook/CookModeView.swift) a suggested
+  timer matches the step number and duration. [Android](../android/app/src/main/java/com/georgevina/souschef/TimerViews.kt)
+  also shows the earlier countdown inline if the same step’s suggested
+  time changes. Both the timer strip and notifications include the duration
+  for repeated names. The [Pixel check](../android/app/src/androidTest/java/com/georgevina/souschef/CookDeviceTest.kt)
+  started a planned meal in Cook, checked off rice and paused a five-minute
+  simmer. **Sync with iCloud** received simulated changes to the step order,
+  duration and serving count. Resume opened step two with the original
+  deadline, the checkmark and six servings. Starting the new eight-minute
+  timer and canceling the earlier one left only the new timer in the
+  reopened database. No cooking progress was uploaded. Live Apple delivery
+  remains unverified for this flow.
 - [Household sync](ANDROID_CLOUDKIT_PROBE.md#checking-a-connected-kitchen)
   provides foreground refresh on Android. iOS can use the native CloudKit
   sync engine on activation. The Android Apple session stays in Chrome,

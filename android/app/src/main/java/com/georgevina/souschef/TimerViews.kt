@@ -53,6 +53,7 @@ internal fun TimerStrip(session: CookSession, kitchen: Kitchen, busy: Boolean, c
                         showOptions: Boolean = true) {
     if (session.timers.isEmpty()) return
     val now by clock
+    val labels = remember(session.timers) { session.timers.displayLabels() }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (board) {
             for (timer in session.timers.ordered(now)) {
@@ -61,9 +62,9 @@ internal fun TimerStrip(session: CookSession, kitchen: Kitchen, busy: Boolean, c
                     MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(timer.label, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                            Text(labels.getValue(timer.id), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                             IconButton({ kitchen.progress(session, session.copy(timers = session.timers - timer)) }, enabled = !busy) {
-                                Icon(Icons.Default.Close, "Remove " + timer.label + " timer")
+                                Icon(Icons.Default.Close, "Remove " + labels.getValue(timer.id) + " timer")
                             }
                         }
                         Text(if (left == 0) "Done" else CookTimer.clock(left),
@@ -80,7 +81,7 @@ internal fun TimerStrip(session: CookSession, kitchen: Kitchen, busy: Boolean, c
                     Surface(shape = MaterialTheme.shapes.extraLarge,
                         color = if (done) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(timer.label + " · " + if (done) "Done" else CookTimer.clock(left),
+                            Text(labels.getValue(timer.id) + " · " + if (done) "Done" else CookTimer.clock(left),
                                 Modifier.padding(start = 14.dp).semantics { if (done) liveRegion = LiveRegionMode.Polite },
                                 fontWeight = FontWeight.SemiBold)
                             IconButton({ kitchen.progress(session, session.copy(timers = session.timers - timer)) }, enabled = !busy) {
@@ -97,9 +98,8 @@ internal fun TimerStrip(session: CookSession, kitchen: Kitchen, busy: Boolean, c
 }
 
 @Composable
-private fun InlineTimer(timer: CookTimer, clock: State<Long>) {
+private fun InlineTimer(timer: CookTimer, clock: State<Long>, name: String = timer.label) {
     val left = timer.remaining(clock.value)
-    val name = if (timer.customStep == null) "Timer" else timer.label
     Surface(shape = MaterialTheme.shapes.extraLarge, color = if (left > 0)
         MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -122,7 +122,7 @@ internal fun StepTimers(session: CookSession, step: Int, text: String, kitchen: 
         val timer = session.timers.find { it.label == label && it.seconds == seconds && it.customStep == null }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.weight(1f, fill = false)) {
-                if (timer != null) InlineTimer(timer, clock)
+                if (timer != null) InlineTimer(timer, clock, "Timer")
                 else OutlinedButton({ kitchen.progress(session, session.add(CookTimer(label, seconds))) }, enabled = !busy) {
                     Text("Start ${CookTimer.describe(seconds)} timer")
                 }
@@ -132,7 +132,14 @@ internal fun StepTimers(session: CookSession, step: Int, text: String, kitchen: 
             }
         }
     }
-    for (timer in session.timers) if (timer.customStep == step - 1) InlineTimer(timer, clock)
+    for (timer in session.timers) {
+        if (timer.customStep == step - 1) InlineTimer(timer, clock)
+        // An edit can change or remove a suggested time while the original
+        // countdown is running. It still belongs to this step.
+        if (timer.customStep == null && timer.label == label && timer.seconds !in durations) {
+            InlineTimer(timer, clock, "Earlier ${CookTimer.describe(timer.seconds)} timer")
+        }
+    }
     if (!compact) TextButton({ custom = true }, enabled = !busy) { Text("Add a custom timer") }
     if (custom) CustomTimer(step, { custom = false }) {
         custom = false

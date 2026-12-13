@@ -349,8 +349,9 @@ Uninstalling deletes the local kitchen.
 - Check off ingredients, close and resume a recipe, then review stock
   changes before marking it cooked. A session with progress
   stays available for 12 hours after the last change or timer deadline,
-  whichever comes later. Swipe between steps or use the back arrow and
-  **Next**. The top close button sets the cook aside. To clear it and stop
+  whichever comes later. Swipe between steps or use the arrows on
+  either side of the step number. At larger text sizes, tap **Next** to
+  advance. The top close button sets the cook aside. To clear it and stop
   its timers, choose **Cooking options → End cooking** and confirm. Tap
   **Update my pantry** once to deduct stock. The review shows how much
   you’ll use and what will remain. You can add missing ingredients to
@@ -369,8 +370,12 @@ Uninstalling deletes the local kitchen.
   Deleting the pantry entry yourself still removes the entire lot.
 - Tap a time in a recipe step to start a countdown. It appears in the
   step and in the timer strip. If someone moves that step, the timer
-  follows it. Removing the step leaves the timer in the strip. Use **+**
-  or **Add a custom timer** to name a timer and set its length. A full
+  follows it. Changing the time in the instructions leaves the original
+  countdown running. Look for **Earlier** in that step. Start the new
+  timer separately if you need both. Timers with the same name show
+  their lengths in the strip, on the board and in notifications.
+  Removing the step leaves its timer in the strip.
+- Use **+** or **Add a custom timer** to name a timer and set its length. A full
   turn adds an hour. The dial starts at five minutes and supports up
   to twelve hours. **Clear** resets the dial and the shortcuts add seconds
   or minutes. The dial reads out the duration in words. At larger text
@@ -1426,22 +1431,23 @@ contain only test data.
 ### Isolated cooking checks
 
 On an unlocked test phone with both debug APKs installed, run the cooking
-checks from the launcher. Three open Cook with a disposable database and
-simulated household records. Two exercise scaled portions, timer resumption
-and pantry updates. The third changes the displayed meal time and serving
-count while a switch is under review, then checks the saved session and
-unchanged pantry. The fourth opens the timer at double text size, adjusts
-the duration and verifies a saved name containing an emoji. The device
-clock, font settings, alerts, shortcuts, widgets and active kitchen stay
-separate.
+checks from the launcher. Four use disposable kitchens. Two exercise
+scaled portions, timer resumption and pantry updates. One syncs a moved
+step with a different cooking time through the household button using
+simulated CloudKit replies. It starts both timers, cancels the earlier one
+and checks the saved session. Another changes the planned meal time and
+serving count during a switch and checks the unchanged pantry. The fifth
+opens the timer at double text size, adjusts the duration and verifies a
+saved name containing an emoji. The device clock, font settings, alerts,
+shortcuts, widgets and active kitchen stay separate.
 
 ```sh
 adb shell am instrument -w -e class com.georgevina.souschef.CookDeviceTest \
   com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-Add `-e captureCook true` before the runner to save the timer, review,
-confirmation and enlarged dial screens as `cache/cook-fixture-*.png` in
+Add `-e captureCook true` before the runner to save the timer, edited step,
+review, confirmation and enlarged dial screens as `cache/cook-fixture-*.png` in
 the debug app. These captures contain only fixture data and use the
 device’s theme.
 
