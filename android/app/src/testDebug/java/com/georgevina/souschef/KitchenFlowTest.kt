@@ -931,6 +931,59 @@ class KitchenFlowTest {
         assertEquals(moved.copy(note = "Fresh herbs", updatedAt = result.updatedAt), result)
     }
 
+    @Test fun favoritePreservesAnotherCooksTimestampAndCannotRecreateADeletedRecipe() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val dish = Recipe(title = "Toast")
+        ui.runOnIdle { kitchen.saveRecipe(dish) }
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ready()
+        tap("Recipes")
+        tap(dish.title)
+        val cooked = dish.copy(title = "Rye toast", notes = "Extra crisp", lastCookedAt = System.currentTimeMillis())
+        KitchenStore(ui.activity.application).use { it.saveRecipe(cooked) }
+        ui.onNodeWithContentDescription("Favorite Toast").performClick()
+        ready()
+        val latest = kitchen.state.value.recipes.single()
+        assertEquals(cooked.copy(favorited = true, updatedAt = latest.updatedAt), latest)
+        ui.runOnIdle { kitchen.favorite("other", latest.id, false) }
+        ready()
+        assertEquals(latest, kitchen.state.value.recipes.single())
+        KitchenStore(ui.activity.application).use { it.removeRecipe(dish.id) }
+        ui.onNodeWithContentDescription("Unfavorite Rye toast").performClick()
+        tap("OK")
+        await("Your recipe book")
+        assertTrue(!kitchen.state.value.error && kitchen.state.value.recipes.isEmpty())
+    }
+
+    @Test fun cookingReviewReloadsAnotherSessionAndDoesNotReviveADeletedRecipe() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val recipe = Recipe(title = "Toast", steps = listOf(RecipeStep("Toast the bread.")))
+        ui.runOnIdle { kitchen.saveRecipe(recipe) }
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ready()
+        ui.runOnIdle { kitchen.session(CookSession(recipe.id, 1.0, page = 2)) }
+        ready()
+        await("Update my pantry")
+        val timer = CookTimer("Rest", 900)
+        val newer = kitchen.state.value.session!!.copy(page = 1).add(timer)
+        KitchenStore(ui.activity.application).use { it.updateSession(newer) }
+        tap("Update my pantry")
+        tap("OK")
+        await("Toast the bread.")
+        ready()
+        assertEquals(newer, kitchen.state.value.session)
+        assertEquals(null, kitchen.state.value.recipes.single().lastCookedAt)
+        assertTrue(!kitchen.state.value.error)
+        KitchenStore(ui.activity.application).use { it.removeRecipe(recipe.id) }
+        ui.onNodeWithContentDescription("Close").performClick()
+        tap("OK")
+        await("What’s in your kitchen?")
+        assertTrue(!kitchen.state.value.error && kitchen.state.value.recipes.isEmpty())
+        assertEquals(null, kitchen.state.value.session)
+    }
+
     @Test fun plannedMealFromRecipeRequiresAFutureOrCurrentDayAndAnExistingRecipe() {
         await("What’s in your kitchen?")
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }

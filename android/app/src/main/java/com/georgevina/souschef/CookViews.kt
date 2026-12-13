@@ -119,7 +119,7 @@ private fun CookSuggestion(row: Suggestion, state: KitchenState, kitchen: Kitche
     val recipe = row.recipe
     val start = recipeCookingAction(recipe, 1.0, state, kitchen)
     val shop = if (row.plan.missing.isEmpty() || state.busy) null
-        else recipeShoppingAction(recipe, 1.0, row.plan, kitchen)
+        else recipeShoppingAction(recipe, 1.0, row.plan, kitchen, state.selected)
     val label = if (state.session?.recipeId == recipe.id) "Resume cooking" else "Cook"
     SwipeActions(!state.busy, shop, start?.let { label }, { start?.invoke() }, trailingLabel = "Add to list") {
         Surface(onClick = { open(recipe) }, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()

@@ -69,7 +69,7 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
                 }
                 val intro: @Composable () -> Unit = {
                     RecipeHeader(recipe, state, kitchen, layout)
-                    RecipeReadiness(recipe, plan, scale, kitchen, state.busy) { planning = true }
+                    RecipeReadiness(recipe, plan, scale, kitchen, state) { planning = true }
                 }
                 val directions: @Composable () -> Unit = {
                     RecipeDirections(recipe, plan, portions, scale) { portions = it }
@@ -133,7 +133,7 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
     }
     if (deleting) ConfirmRemoval("Delete ${recipe.title}?", "Delete", { deleting = false }) {
         deleting = false
-        kitchen.removeRecipe(recipe, close)
+        kitchen.removeRecipe(recipe, state.selected, close)
     }
 }
 
@@ -149,7 +149,7 @@ private fun DetailToolbar(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
         IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to recipes") }
         Spacer(Modifier.weight(1f))
         if (expand != null) IconButton(expand) { Icon(painterResource(R.drawable.expand_recipe), "Expand recipe") }
-        Favorite(recipe, !state.busy) { kitchen.saveRecipe(it) }
+        Favorite(recipe, state, kitchen)
         IconButton({
             val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(Intent.EXTRA_SUBJECT, recipe.title).putExtra(Intent.EXTRA_TEXT, recipe.shareText())
@@ -202,9 +202,10 @@ private fun RecipeHeader(recipe: Recipe, state: KitchenState, kitchen: Kitchen, 
 }
 
 @Composable
-private fun RecipeReadiness(recipe: Recipe, plan: CookingPlan, scale: Double, kitchen: Kitchen, busy: Boolean,
+private fun RecipeReadiness(recipe: Recipe, plan: CookingPlan, scale: Double, kitchen: Kitchen, state: KitchenState,
                             schedule: () -> Unit) {
-    val shop = recipeShoppingAction(recipe, scale, plan, kitchen)
+    val busy = state.busy
+    val shop = recipeShoppingAction(recipe, scale, plan, kitchen, state.selected)
     val colors = MaterialTheme.colorScheme
     val total = recipe.ingredients.size
     val have = total - plan.missing.size
@@ -312,10 +313,10 @@ private fun RecipeExtras(recipe: Recipe, state: KitchenState, publish: () -> Uni
 }
 
 @Composable
-internal fun recipeShoppingAction(recipe: Recipe, scale: Double, plan: CookingPlan, kitchen: Kitchen): () -> Unit {
+internal fun recipeShoppingAction(recipe: Recipe, scale: Double, plan: CookingPlan, kitchen: Kitchen, scope: String): () -> Unit {
     val context = LocalContext.current
     return {
-        kitchen.applyPlan(recipe, scale, plan, cook = false, addMissing = true) { count ->
+        kitchen.applyPlan(scope, recipe, scale, plan) { count ->
             val message = when (count) {
                 0 -> "Already on your list"
                 1 -> "Updated 1 shopping item"
@@ -331,7 +332,7 @@ internal fun recipeCookingAction(recipe: Recipe, scale: Double, state: KitchenSt
     val session = state.session
     val resume = session?.recipeId == recipe.id
     var replace by rememberSaveable(recipe.id, session?.recipeId) { mutableStateOf(false) }
-    fun start() = kitchen.session(CookSession(recipe.id, scale))
+    fun start() = kitchen.session(CookSession(recipe.id, scale), state)
     if (state.busy || (!resume && state.serverCook != ServerCookState.None)) return null
     if (replace) ConfirmRemoval("End the current cook and start ${recipe.title}?", "Start over", { replace = false }) {
         replace = false
@@ -339,7 +340,7 @@ internal fun recipeCookingAction(recipe: Recipe, scale: Double, state: KitchenSt
     }
     return {
         when {
-            resume -> kitchen.session(requireNotNull(session).copy(showing = true))
+            resume -> kitchen.session(requireNotNull(session).copy(showing = true), state)
             session?.keep == true -> replace = true
             else -> start()
         }

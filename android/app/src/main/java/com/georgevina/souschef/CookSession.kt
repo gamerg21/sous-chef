@@ -2,6 +2,7 @@ package com.georgevina.souschef
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import androidx.core.database.sqlite.transaction
 import org.json.JSONArray
 
 data class CookSession(
@@ -124,6 +125,30 @@ internal fun KitchenStore.cookSession(now: Long = System.currentTimeMillis()) = 
         List(ids.length()) { ids.getString(it) }.toSet(), cursor.getInt(4) == 1,
         cursor.getInt(5) == 1, cursor.getLong(6), cursor.getString(7),
         CookTimer.decode(cursor.getString(8)), if (cursor.isNull(9)) null else cursor.getInt(9), cursor.getString(10)).takeIf { it.active(now) }
+}
+
+// Compare and write under one lock. A late pager, timer or close callback
+// cannot overwrite a different cook or revive one that already finished.
+internal fun KitchenStore.saveCookProgress(reviewed: KitchenState, next: CookSession?) {
+    writableDatabase.transaction {
+        val previous = reviewed.session
+        val now = System.currentTimeMillis()
+        val current = cookSession(now)
+        if (reviewed.selected != scopeId || current != previous?.takeIf { it.active(now) } ||
+            previous != null && current == null && next != null) throw StalePlan()
+        if (next != null) {
+            // Even if the session stayed on the same page, a step or its
+            // ingredients may have changed underneath the next timer tap.
+            val recipe = reviewed.recipes.find { it.id == next.recipeId } ?: throw StalePlan()
+            if (storedRecipe(next.recipeId) != recipe) throw StalePlan()
+            if (next.mealId != null && next.mealId != current?.mealId) {
+                val meal = reviewed.meals.find { it.id == next.mealId } ?: throw StalePlan()
+                if (meal.recipeId != recipe.id || meal.cookedAt != null || meal.scale(recipe) != next.scale ||
+                    meals().none { it == meal }) throw StalePlan()
+            }
+        }
+        updateSession(next?.copy(touchedAt = now))
+    }
 }
 
 internal fun KitchenStore.updateSession(next: CookSession?) {

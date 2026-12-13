@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
                     state.session?.takeIf { !state.error && it.active(System.currentTimeMillis()) &&
                         target.matches(state.selected, it) }?.let { session ->
                         TimerAlerts.silence(application, target.address)
-                        if (!session.showing) kitchen.session(session.copy(showing = true))
+                        if (!session.showing) kitchen.session(session.copy(showing = true), state)
                     }
                 }
             }
@@ -337,7 +337,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                 }
                 when (target) {
                     KitchenLink.Cooking -> state.session?.takeIf { it.active(System.currentTimeMillis()) }
-                        ?.let { kitchen.session(it.copy(showing = true)) }
+                        ?.let { kitchen.session(it.copy(showing = true), state) }
                     KitchenLink.Assistant -> {
                         assistantSearch = request.search
                         assistant = request.feature ?: KitchenFeature.ADD_GROCERIES

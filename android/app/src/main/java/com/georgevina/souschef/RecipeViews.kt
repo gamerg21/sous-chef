@@ -41,8 +41,8 @@ internal fun ConfirmRemoval(title: String, action: String, dismiss: () -> Unit, 
 }
 
 @Composable
-internal fun Favorite(recipe: Recipe, enabled: Boolean, save: (Recipe) -> Unit) {
-    IconButton(onClick = { save(recipe.copy(favorited = !recipe.favorited)) }, enabled = enabled) {
+internal fun Favorite(recipe: Recipe, state: KitchenState, kitchen: Kitchen) {
+    IconButton(onClick = { kitchen.favorite(state.selected, recipe.id, !recipe.favorited) }, enabled = !state.busy) {
         Icon(if (recipe.favorited) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
             if (recipe.favorited) "Unfavorite ${recipe.title}" else "Favorite ${recipe.title}",
             tint = MaterialTheme.colorScheme.primary)
@@ -135,7 +135,7 @@ private fun RecipeGrid(state: KitchenState, kitchen: Kitchen, query: String, sea
                         RecipeImage(recipe, Modifier.fillMaxWidth().height(120.dp))
                         Box(Modifier.align(Alignment.TopEnd).padding(6.dp)
                             .background(MaterialTheme.colorScheme.surface.copy(alpha = .9f), CircleShape)) {
-                            Favorite(recipe, !state.busy) { kitchen.saveRecipe(it) }
+                            Favorite(recipe, state, kitchen)
                         }
                     }
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -165,12 +165,12 @@ private fun RecipeGrid(state: KitchenState, kitchen: Kitchen, query: String, sea
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text(if (recipe.favorited) "Unfavorite" else "Favorite") }, {
                         menu = false
-                        kitchen.saveRecipe(recipe.copy(favorited = !recipe.favorited))
+                        kitchen.favorite(state.selected, recipe.id, !recipe.favorited)
                     })
                     val plan = state.plans.getValue(recipe.id)
                     DropdownMenuItem({ Text("Add missing to list") }, {
                         menu = false
-                        kitchen.applyPlan(recipe, 1.0, plan, cook = false, addMissing = true) { count ->
+                        kitchen.applyPlan(state.selected, recipe, 1.0, plan) { count ->
                             val text = if (count == 0) "Already on your list" else "Shopping list updated"
                             android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
                         }
@@ -181,7 +181,7 @@ private fun RecipeGrid(state: KitchenState, kitchen: Kitchen, query: String, sea
                     }, enabled = !state.busy)
                     DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, {
                         menu = false
-                        kitchen.removeRecipe(recipe) {}
+                        kitchen.removeRecipe(recipe, state.selected) {}
                     })
                 }
             }

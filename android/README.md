@@ -293,6 +293,12 @@ Uninstalling deletes the local kitchen.
   shopping. **Check by hand** lists amounts the app couldn’t match.
   **Finish** ends the session and any timers. **Finish without updating**
   leaves stock unchanged.
+- For planned meals, check the date, slot and notes on the finish screen.
+  If your kitchen changes before the offline update, Sous Chef refreshes
+  the preview. Check the new amounts before tapping **Update my pantry**
+  again. Deleting a planned meal keeps any active timers running, but
+  prevents the paused cook from deducting stock. Use **Undo** to restore
+  the plan, or finish without updating.
 - Tap a time in a recipe step to start a countdown. It appears in the
   step and in the timer strip. If someone moves that step, the timer
   follows it. Removing the step leaves the timer in the strip. Use **+**

@@ -88,7 +88,7 @@ private fun Gather(recipe: Recipe, session: CookSession, step: RecipeStep?, busy
         Surface(shape = MaterialTheme.shapes.medium,
             color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
             CheckRow(line.id in session.gathered, line.line(session.scale), !busy) { checked ->
-                kitchen.session(session.copy(gathered = if (checked) session.gathered + line.id else session.gathered - line.id))
+                kitchen.progress(session, session.copy(gathered = if (checked) session.gathered + line.id else session.gathered - line.id))
             }
         }
     }
@@ -136,6 +136,10 @@ private fun FinishPage(session: CookSession, plan: CookingPlan, busy: Boolean, k
         return
     }
     val added = session.added
+    if (added == null) state.cookReview(session).meal?.let { meal ->
+        Text("${meal.day.label()} · ${meal.slot}", fontWeight = FontWeight.SemiBold)
+        if (meal.note.isNotBlank()) Text(meal.note)
+    }
     Text("Enjoy your meal", Modifier.semantics { heading() }, fontFamily = FontFamily.Serif,
         style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
     if (added != null) {
@@ -176,7 +180,7 @@ private fun FinishPage(session: CookSession, plan: CookingPlan, busy: Boolean, k
         ReviewGroup(if (plan.missing.isNotEmpty()) "You didn’t have" else "Shopping list") {
             plan.missing.forEach { Text(it.line()) }
             Row(Modifier.fillMaxWidth().toggleable(session.addMissing, !busy, Role.Switch) {
-                kitchen.session(session.copy(addMissing = it))
+                kitchen.session(session.copy(addMissing = it), state)
             }.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Add missing items to shopping", Modifier.weight(1f))
@@ -187,7 +191,7 @@ private fun FinishPage(session: CookSession, plan: CookingPlan, busy: Boolean, k
     if (plan.checks.isNotEmpty()) ReviewGroup("Check by hand") {
         plan.checks.forEach { Text(it) }
     }
-    TextButton({ kitchen.session(null) }, enabled = !busy) { Text("Finish without updating") }
+    TextButton({ kitchen.session(null, state) }, enabled = !busy) { Text("Finish without updating") }
 }
 
 @Composable
@@ -211,7 +215,7 @@ internal fun CookMode(session: CookSession, recipe: Recipe, state: KitchenState,
                     else -> fold.bounds.width().toDp()
                 }
             }
-            key(recipe.id, layout, recipe.steps.size) {
+            key(recipe.id, session.mealId, layout, recipe.steps.map { it.id }) {
                 CookPages(session, recipe, state, kitchen, layout, hinge)
             }
         }
@@ -246,12 +250,16 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
         it.id == session.mealId && it.recipeId == recipe.id && it.cookedAt == null && it.scale(recipe) == session.scale
     }
     val ready = !state.busy && !pager.isScrollInProgress && session.page == page
-    LaunchedEffect(page, state.busy) {
-        if (!state.busy && !state.error && session.page != page) kitchen.session(session.copy(page = page))
+    LaunchedEffect(page, state.busy, state.householdNotice) {
+        if (state.busy || state.error || session.page == page) return@LaunchedEffect
+        // A conflict can restore a newer step with the same recipe and meal.
+        // Move the pager to it before allowing another progress write.
+        if (state.householdNotice != null) pager.scrollToPage(session.page.coerceIn(first, last) - first)
+        else kitchen.session(session.copy(page = page), state)
     }
     fun cookLocally() {
         choosing = false
-        kitchen.applyPlan(recipe, session.scale, plan, true, session.addMissing) {}
+        kitchen.applyPlan(state.selected, recipe, session.scale, plan, state.cookReview(session)) {}
     }
     if (choosing && state.serverName != null && !pending && !mealChanged) {
         AlertDialog(onDismissRequest = { choosing = false },
@@ -269,13 +277,13 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
             })
     }
     fun close() {
-        if (!state.busy) kitchen.session(session.copy(page = page, showing = false))
+        if (!state.busy) kitchen.session(session.copy(page = page, showing = false), state)
     }
     BackHandler { close() }
     if (ending) ConfirmRemoval(if (session.timers.isEmpty()) "End cooking without updating the pantry?"
         else "End cooking and stop all timers without updating the pantry?", "End cooking", { ending = false }) {
         ending = false
-        kitchen.session(null)
+        kitchen.session(null, state)
     }
     // At accessibility sizes put the title in the scrolling page, so a
     // long name cannot push the instructions and timer controls off screen.
@@ -347,7 +355,7 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
                 when {
                     page < last -> scope.launch { pager.animateScrollToPage(pager.settledPage + 1) }
                     checking -> kitchen.server(ServerCommand.CheckCook)
-                    session.added != null || mealChanged -> kitchen.session(null)
+                    session.added != null || mealChanged -> kitchen.session(null, state)
                     state.serverName == null -> cookLocally()
                     else -> choosing = true
                 }

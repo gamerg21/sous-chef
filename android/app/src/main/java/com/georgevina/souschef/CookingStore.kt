@@ -39,17 +39,33 @@ private fun KitchenStore.addShortages(recipe: Recipe, plan: CookingPlan, placeme
     return changes
 }
 
+internal data class CookReview(val kitchen: String, val session: CookSession, val meal: PlannedMeal?)
+
+internal fun KitchenState.cookReview(current: CookSession) =
+    CookReview(selected, current, meals.find { it.id == current.mealId })
+
 // Re-read inside the transaction. If another change invalidated the preview,
 // never deduct from a different lot or overwrite an edited recipe.
 internal fun KitchenStore.applyPlan(recipe: Recipe, scale: Double, preview: CookingPlan, cook: Boolean,
-                                   addMissing: Boolean, placement: Placement, keepResult: Boolean = false): Int = writableDatabase.transaction {
-    val current = recipes().firstOrNull { it.id == recipe.id }
+                                   addMissing: Boolean, placement: Placement, keepResult: Boolean = false,
+                                   expected: CookReview? = null): Int = writableDatabase.transaction {
+    val current = storedRecipe(recipe.id)
     if (current != recipe || planner.plan(recipe.ingredients, items(), scale) != preview)
         throw StalePlan()
-    val session = if (cook) cookSession()?.takeIf { it.recipeId == recipe.id } else null
-    if (session?.added != null || (keepResult && session == null)) throw StalePlan()
+    val session = if (cook) cookSession() else null
+    // The same dish and servings can be scheduled twice. Only the session
+    // behind this particular finish screen may spend stock for its meal.
+    if (expected != null && (expected.kitchen != scopeId || expected.session != session ||
+            !session.showing || session.addMissing != addMissing)) throw StalePlan()
+    if (keepResult && session == null) throw StalePlan()
+    if (session != null && (session.recipeId != recipe.id || session.added != null || session.scale != scale))
+        throw StalePlan()
     val linked = mutableListOf<String>()
-    val mealId = session?.mealId
+    val planned = session?.mealId?.let { id ->
+        meals().find { it.id == id && it.recipeId == recipe.id && it.cookedAt == null &&
+            it.scale(recipe) == scale } ?: throw StalePlan()
+    }
+    if (expected != null && expected.meal != planned) throw StalePlan()
     if (cook) {
         if (serverCookState() != ServerCookState.None || session?.serverToken != null) throw StalePlan()
         linked.add(recipe.id)
@@ -68,9 +84,7 @@ internal fun KitchenStore.applyPlan(recipe: Recipe, scale: Double, preview: Cook
             } else save(food.copy(quantity = remaining.toBigDecimal().stripTrailingZeros()))
         }
         val now = System.currentTimeMillis()
-        mealId?.let { id ->
-            val meal = meals().find { it.id == id && it.recipeId == recipe.id } ?: throw StalePlan()
-            if (meal.cookedAt != null || meal.scale(recipe) != scale) throw StalePlan()
+        planned?.let { meal ->
             linked.add(meal.id)
             saveMeal(meal.copy(cookedAt = now, updatedAt = now))
         }
@@ -79,7 +93,7 @@ internal fun KitchenStore.applyPlan(recipe: Recipe, scale: Double, preview: Cook
     }
     val added = when {
         !addMissing -> 0
-        mealId == null -> addShortages(recipe, preview, placement, linked)
+        planned == null -> addShortages(recipe, preview, placement, linked)
         else -> {
             // A weekly shop already covers these amounts, even on non-recipe rows.
             val gap = MealPlanner.gap(MealPlanner.combine(preview.missing), items(), placement)

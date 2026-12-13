@@ -208,9 +208,9 @@ internal fun CookPlanner(state: KitchenState, today: LocalDate, days: Int, kitch
         val scale = meal.scale(recipe)
         when {
             current != null && current.recipeId == recipe.id && (current.mealId == null || current.mealId == meal.id) ->
-                kitchen.session(current.copy(showing = true, mealId = meal.id, scale = scale))
+                kitchen.session(current.copy(showing = true, mealId = meal.id, scale = scale), state)
             current?.keep == true && replacing == null -> replacing = meal.id
-            else -> kitchen.session(CookSession(recipe.id, scale, mealId = meal.id))
+            else -> kitchen.session(CookSession(recipe.id, scale, mealId = meal.id), state)
         }
     }
     val drag = remember(first, layout, grid, state.selected) { PlanDrag() }

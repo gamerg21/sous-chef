@@ -336,15 +336,31 @@ class Kitchen internal constructor(
     internal fun preview(recipe: Recipe, scale: Double, items: List<Food>) =
         store.planner.plan(recipe.ingredients, items, scale)
 
-    internal fun applyPlan(recipe: Recipe, scale: Double, preview: CookingPlan, cook: Boolean,
-                           addMissing: Boolean, done: (Int) -> Unit) {
-        val rules = mutable.value.placement ?: return
+    internal fun applyPlan(scope: String, recipe: Recipe, scale: Double, preview: CookingPlan,
+                           finishing: CookReview? = null, done: (Int) -> Unit) {
+        val rules = state.value.placement ?: return
+        if (!inKitchen(scope) || finishing != null && state.value.session != finishing.session) return
         var changes = 0
-        change({ done(changes) }) { changes = this.applyPlan(recipe, scale, preview, cook, addMissing, rules, keepResult = cook) }
+        val message = if (finishing == null) "The recipe or pantry changed. Review the latest shopping needs."
+            else "The kitchen changed while you were cooking. Review the latest meal and ingredients. This attempt didn’t deduct anything."
+        change({ done(changes) }, staleMessage = message) {
+            changes = this.applyPlan(recipe, scale, preview, cook = finishing != null,
+                addMissing = finishing?.session?.addMissing ?: true, placement = rules, keepResult = finishing != null, expected = finishing)
+        }
     }
 
-    fun session(next: CookSession?) = change(sessionOnly = true) {
-        updateSession(next?.copy(touchedAt = System.currentTimeMillis()))
+    fun session(next: CookSession?, reviewed: KitchenState = state.value) {
+        if (!inKitchen(reviewed.selected) || state.value.session != reviewed.session) return
+        change(sessionOnly = true, staleMessage = "Cooking changed. Check your current recipe, meal and timers.") {
+            saveCookProgress(reviewed, next)
+        }
+    }
+
+    internal fun progress(expected: CookSession, next: CookSession) {
+        val current = state.value
+        // Use the exact UI snapshot, even when a different kitchen happens
+        // to have an equal restored session.
+        if (current.session === expected) session(next, current)
     }
 
     // New plans and edits have different preconditions. A deleted meal
@@ -423,11 +439,6 @@ class Kitchen internal constructor(
     fun save(item: Food, wasted: Boolean? = null, done: () -> Unit = {}) = change(done) {
         saveEdit(item, wasted)
     }
-    private fun deleting(done: () -> Unit = {}, operation: KitchenStore.() -> Unit) = change({
-        mutable.value.deletion?.let(undo::announce)
-        done()
-    }, operation = operation)
-
     private fun foodChange(scope: String, photo: String? = null, done: () -> Unit = {},
                            changed: (() -> Unit)? = null, write: KitchenStore.() -> Unit) {
         if (scope != mutable.value.selected || scope != store.scopeId) return
@@ -520,7 +531,19 @@ class Kitchen internal constructor(
         }
     }
 
-    fun saveRecipe(recipe: Recipe, onSuccess: () -> Unit = {}) = change(onSuccess) {
+    internal fun favorite(scope: String, recipeId: String, selected: Boolean) {
+        if (!inKitchen(scope)) return
+        change(staleMessage = "This recipe was removed. Check the latest recipe list.") {
+            writableDatabase.transaction {
+                val latest = storedRecipe(recipeId) ?: throw StalePlan()
+                if (latest.favorited != selected)
+                    this@change.saveRecipe(latest.copy(favorited = selected, updatedAt = System.currentTimeMillis()))
+            }
+        }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun saveRecipe(recipe: Recipe, onSuccess: () -> Unit = {}) = change(onSuccess) {
         writableDatabase.transaction {
             photos.attach(recipe.photo)
             this@change.saveRecipe(recipe.copy(updatedAt = System.currentTimeMillis()))
@@ -667,7 +690,15 @@ class Kitchen internal constructor(
         }) { saved = resolveShare(input) }
     }
 
-    fun removeRecipe(recipe: Recipe, onSuccess: () -> Unit) = deleting(onSuccess) { deleteRecipe(recipe) }
+    fun removeRecipe(recipe: Recipe, scope: String = state.value.selected, onSuccess: () -> Unit) {
+        if (!inKitchen(scope)) return
+        change({
+            mutable.value.deletion?.let(undo::announce)
+            onSuccess()
+        }, staleMessage = "The recipe changed. Review the latest version before deleting it.") {
+            deleteRecipe(recipe)
+        }
+    }
 
     internal val backupReview = androidx.compose.runtime.mutableStateOf<RecipeBackupReview?>(null)
     internal val backupStatus = androidx.compose.runtime.mutableStateOf<Pair<String, String>?>(null)
@@ -745,17 +776,27 @@ class Kitchen internal constructor(
     }
 
     private fun change(onSuccess: () -> Unit = {}, sessionOnly: Boolean = false,
-                       onFailure: (() -> Unit)? = null, operation: KitchenStore.() -> Unit) {
+                       onFailure: (() -> Unit)? = null, staleMessage: String? = null,
+                       operation: KitchenStore.() -> Unit) {
         val before = mutable.value
         if (before.busy) return
         mutable.value = before.copy(busy = true)
         viewModelScope.launch {
+            var stale = false
             try {
                 mutable.value = withContext(Dispatchers.IO) {
                     val rules = before.placement ?: Placement(getApplication<Application>().assets)
-                    store.operation()
-                    val after = if (sessionOnly && !before.error) before.copy(session = store.cookSession())
-                        else load(store, rules)
+                    try {
+                        store.operation()
+                    } catch (conflict: StalePlan) {
+                        if (staleMessage == null) throw conflict
+                        stale = true
+                    }
+                    val after = when {
+                        stale -> load(store, rules).copy(householdNotice = staleMessage)
+                        sessionOnly && !before.error -> before.copy(session = store.cookSession())
+                        else -> load(store, rules)
+                    }
                     if (before.placement == null || before.session?.timers != after.session?.timers ||
                         (after.session?.timers?.isNotEmpty() == true && before.recipes != after.recipes))
                         effects.timers()
@@ -767,11 +808,11 @@ class Kitchen internal constructor(
                     after
                 }
                 val saved = mutable.value
-                if (saved.serverName != null && before.placement != null &&
+                if (!stale && saved.serverName != null && before.placement != null &&
                     (before.items != saved.items || before.recipes != saved.recipes ||
                         before.meals != saved.meals || before.outcomes != saved.outcomes))
                     autoSync.edited(saved.selected)
-                onSuccess()
+                if (!stale) onSuccess()
             } catch (_: org.json.JSONException) {
                 mutable.value = before.copy(busy = false, error = onFailure == null)
                 onFailure?.invoke()

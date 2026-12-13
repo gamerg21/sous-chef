@@ -66,6 +66,102 @@ class CookingTest {
         }
     }
 
+    @Test fun replacingAnIdenticalMealOrChangingTheReviewCannotSpendStock() {
+        val rice = Food(name = "Rice", quantity = 300.toBigDecimal(), unit = "g")
+        val recipe = Recipe(title = "Rice bowl", ingredients = listOf(Ingredient("Rice", 100.0, "g"), Ingredient("Egg")))
+        val meal = PlannedMeal(recipe.id, LocalDate.now())
+        val second = meal.copy(id = newId(), slot = MealSlot.Lunch)
+        val cook = CookSession(recipe.id, 1.0, page = 1, mealId = meal.id)
+        val review = CookReview("local", cook, meal)
+        KitchenStore(context).use { store ->
+            store.save(rice)
+            store.saveRecipe(recipe)
+            store.saveMeal(meal)
+            store.saveMeal(second)
+            val preview = planner.plan(recipe.ingredients, store.items())
+            fun finish(expected: CookReview) = store.applyPlan(recipe, 1.0, preview, true, true, placement, true, expected)
+            fun rejected(expected: CookReview = review) {
+                assertThrows(StalePlan::class.java) { finish(expected) }
+                assertEquals(listOf(rice), store.items())
+                assertNull(store.storedRecipe(recipe.id)?.lastCookedAt)
+                assertTrue(store.meals().all { it.cookedAt == null })
+            }
+            store.updateSession(cook)
+            rejected(review.copy(kitchen = "another"))
+            store.updateSession(cook.copy(mealId = second.id))
+            rejected()
+            store.updateSession(cook.copy(addMissing = false))
+            rejected()
+            store.updateSession(cook.copy(showing = false, page = 2))
+            rejected()
+            store.updateSession(cook)
+            val moved = meal.copy(day = meal.day.plusDays(2))
+            store.saveMeal(moved)
+            rejected()
+            assertEquals(1, finish(review.copy(meal = moved)))
+            assertEquals("200 g", store.items().single { !it.shopping }.amount)
+            assertNull(store.meals().single { it.id == second.id }.cookedAt)
+            assertNotNull(store.meals().single { it.id == meal.id }.cookedAt)
+            assertEquals(1, store.cookSession()?.added)
+        }
+    }
+
+    @Test fun staleTimersCloseAndResumeCannotReplaceOrReviveAnotherCook() {
+        val recipe = Recipe(title = "Toast")
+        val meal = PlannedMeal(recipe.id, LocalDate.now())
+        val original = CookSession(recipe.id, 1.0, page = 2)
+        val state = KitchenState(recipes = listOf(recipe), meals = listOf(meal), session = original)
+        val timer = CookTimer("Rest", 600)
+        val timed = original.add(timer)
+        KitchenStore(context).use { db ->
+            db.saveRecipe(recipe)
+            db.saveMeal(meal)
+            db.updateSession(timed)
+            assertThrows(StalePlan::class.java) { db.saveCookProgress(state, null) }
+            assertThrows(StalePlan::class.java) { db.saveCookProgress(state, original.copy(page = 1)) }
+            assertEquals(timed, db.cookSession())
+            assertThrows(StalePlan::class.java) {
+                db.saveCookProgress(state.copy(session = timed, selected = "other"), null)
+            }
+            db.updateSession(null)
+            assertThrows(StalePlan::class.java) { db.saveCookProgress(state, timed) }
+            assertNull(db.cookSession())
+            db.saveMeal(meal.copy(cookedAt = System.currentTimeMillis()))
+            assertThrows(StalePlan::class.java) {
+                db.saveCookProgress(state.copy(session = null), original.copy(mealId = meal.id))
+            }
+            db.removeRecipe(recipe.id)
+            assertThrows(StalePlan::class.java) { db.saveCookProgress(state.copy(session = null), original) }
+            assertNull(db.cookSession())
+        }
+    }
+
+    @Test fun deletingThePlanBlocksUnplannedDeductionAndUndoKeepsTimers() {
+        val rice = Food(name = "Rice", quantity = 300.toBigDecimal(), unit = "g")
+        val recipe = Recipe(title = "Rice bowl", ingredients = listOf(Ingredient("Rice", 100.0, "g")))
+        val meal = PlannedMeal(recipe.id, LocalDate.now())
+        val progress = CookSession(recipe.id, 1.0, mealId = meal.id, showing = false, timers = listOf(CookTimer("Rest", 300)))
+        KitchenStore(context).use { db ->
+            db.save(rice)
+            db.saveRecipe(recipe)
+            db.saveMeal(meal)
+            db.updateSession(progress)
+            db.deleteMeal(meal)
+            assertEquals(progress, db.cookSession())
+            val preview = planner.plan(recipe.ingredients, db.items())
+            assertThrows(StalePlan::class.java) { db.applyPlan(recipe, 1.0, preview, true, false, placement) }
+            assertEquals(rice, db.items().single())
+            db.deletions.undo(db, db.deletions.latest!!)
+            assertEquals(meal, db.meals().single())
+            assertEquals(progress, db.cookSession())
+            val restored = progress.copy(showing = true)
+            db.updateSession(restored)
+            db.applyPlan(recipe, 1.0, preview, true, true, placement, true, CookReview("local", restored, meal))
+            assertEquals("200 g", db.items().single().amount)
+            assertEquals(progress.timers, db.cookSession()?.timers)
+        }
+    }
+
     @Test fun staleAndFailedCooksCannotPartiallyDeductOrMarkCooked() {
         KitchenStore(context).use { store ->
             val rice = Food(name = "Rice", unit = "cup")

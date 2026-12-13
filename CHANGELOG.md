@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android cooking now checks the active session, meal, recipe and deduction preview inside SQLite. A stale action reloads the kitchen for review, preserving newer timers and avoiding deductions against a different meal. The finish screen shows the scheduled day, slot and notes. Deleting a meal keeps its cook linked for Undo. Favorite actions patch the latest recipe without replacing another cook’s edits. Added transaction, Compose and isolated Pixel tests with simulated household updates and a lost receipt.
+
 - Android Community keeps the selected filter visible when text size changes. An isolated Pixel test checks the grid at normal and double text size, guest sign-in prompt, local pantry ranking and saving a single copy. Community and label reading tests now resume callbacks through the Compose test clock to avoid worker-thread UI changes during teardown.
 
 - Android queues incoming recipe links in the receiving kitchen while meal edits, publication dialogs or Settings are open. Sharing a saved page opens its offline copy. Matching keeps distinct dish parameters and ignores common tracking tags. Added single web URI handling, queue and kitchen isolation checks, activity recreation tests and a Pixel workflow with a simulated household.

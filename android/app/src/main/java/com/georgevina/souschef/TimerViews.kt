@@ -62,7 +62,7 @@ internal fun TimerStrip(session: CookSession, kitchen: Kitchen, busy: Boolean, c
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(timer.label, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                            IconButton({ kitchen.session(session.copy(timers = session.timers - timer)) }, enabled = !busy) {
+                            IconButton({ kitchen.progress(session, session.copy(timers = session.timers - timer)) }, enabled = !busy) {
                                 Icon(Icons.Default.Close, "Remove " + timer.label + " timer")
                             }
                         }
@@ -83,7 +83,7 @@ internal fun TimerStrip(session: CookSession, kitchen: Kitchen, busy: Boolean, c
                             Text(timer.label + " · " + if (done) "Done" else CookTimer.clock(left),
                                 Modifier.padding(start = 14.dp).semantics { if (done) liveRegion = LiveRegionMode.Polite },
                                 fontWeight = FontWeight.SemiBold)
-                            IconButton({ kitchen.session(session.copy(timers = session.timers - timer)) }, enabled = !busy) {
+                            IconButton({ kitchen.progress(session, session.copy(timers = session.timers - timer)) }, enabled = !busy) {
                                 Icon(Icons.Default.Close, (if (done) "Dismiss " else "Cancel ") + timer.label +
                                     " " + CookTimer.describe(timer.seconds) + " timer")
                             }
@@ -123,7 +123,7 @@ internal fun StepTimers(session: CookSession, step: Int, text: String, kitchen: 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.weight(1f, fill = false)) {
                 if (timer != null) InlineTimer(timer, clock)
-                else OutlinedButton({ kitchen.session(session.add(CookTimer(label, seconds))) }, enabled = !busy) {
+                else OutlinedButton({ kitchen.progress(session, session.add(CookTimer(label, seconds))) }, enabled = !busy) {
                     Text("Start ${CookTimer.describe(seconds)} timer")
                 }
             }
@@ -136,7 +136,7 @@ internal fun StepTimers(session: CookSession, step: Int, text: String, kitchen: 
     if (!compact) TextButton({ custom = true }, enabled = !busy) { Text("Add a custom timer") }
     if (custom) CustomTimer(step, { custom = false }) {
         custom = false
-        kitchen.session(session.add(it))
+        kitchen.progress(session, session.add(it))
     }
 }
 
@@ -151,9 +151,9 @@ internal fun ResumeBar(state: KitchenState, kitchen: Kitchen) {
     if (end) ConfirmRemoval("Stop cooking ${recipe.title}? Your place will be cleared and all timers will stop.",
         "Stop cooking", { end = false }) {
         end = false
-        kitchen.session(null)
+        kitchen.session(null, state)
     }
-    Surface(onClick = { kitchen.session(session.copy(showing = true)) }, enabled = !state.busy,
+    Surface(onClick = { kitchen.session(session.copy(showing = true), state) }, enabled = !state.busy,
         color = MaterialTheme.colorScheme.primaryContainer) {
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -1,6 +1,5 @@
 package com.georgevina.souschef
 
-import android.database.SQLException
 import androidx.core.database.sqlite.transaction
 
 data class DeleteNotice(val name: String, val token: String = newId())
@@ -59,13 +58,15 @@ internal fun KitchenStore.deleteFood(rows: List<Food>, name: String? = null) {
 internal fun KitchenStore.deleteMeal(meal: PlannedMeal) = deletions.delete(this) {
     if (meals().find { it.id == meal.id } != meal) throw MealChanged()
     writableDatabase.delete("meals", "id = ?", arrayOf(meal.id))
-    writableDatabase.execSQL("UPDATE cook SET mealId = NULL WHERE mealId = ?", arrayOf(meal.id))
+    // Keep the session linked, just as for a remote deletion. Without
+    // its meal ID a resumed cook could spend stock as an unplanned meal.
+    // Undo can restore the same ID while the original timer keeps running.
     DeletedRows(DeleteNotice("the planned meal"), meals = listOf(meal),
         missingRecipe = recipes().none { it.id == meal.recipeId })
 }
 
 internal fun KitchenStore.deleteRecipe(recipe: Recipe) = deletions.delete(this) {
-    if (recipes().find { it.id == recipe.id } != recipe) throw SQLException("Recipe changed")
+    if (storedRecipe(recipe.id) != recipe) throw StalePlan()
     val linked = meals().filter { it.recipeId == recipe.id }
     val publication = communityCopies().values.firstOrNull { it.recipe == recipe.id }
     removeRecipe(recipe.id)
