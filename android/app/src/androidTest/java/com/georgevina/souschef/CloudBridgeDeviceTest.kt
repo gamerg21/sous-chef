@@ -187,6 +187,37 @@ class CloudBridgeDeviceTest {
                     assertTrue(db.recipes().isEmpty())
                     assertEquals(0, CloudSync(db, rules).sync(api))
                     verify(db, "300 g")
+                    db.putAway()
+                }
+            }
+            // The owner increases the request after we stock it. A second
+            // edit races the confirmed delete in the next browser session.
+            for (boxes in listOf(3, 4)) {
+                exchange(endpoint, interrupted = true) { api ->
+                    KitchenStore(fixture, key).use { db ->
+                        val sync = CloudSync(db, rules)
+                        val issue = assertThrows(CheckoutConflict::class.java) { sync.sync(api) }
+                        assertEquals("CHECKOUT_EDITED", issue.code)
+                        assertFalse(sync.awaitingReceipt())
+                        assertEquals(2, sync.pending())
+                    }
+                }
+                KitchenStore(fixture, key).use { db ->
+                    val review = db.checkoutReviews().single()
+                    assertEquals("1 each", review.lot.amount)
+                    assertEquals("$boxes box", CloudRecords.toFood(requireNotNull(review.request)).amount)
+                    db.resolveCheckout(review, if (boxes == 3) CheckoutChoice.RemoveRequest else CheckoutChoice.KeepRequest, rules)
+                }
+            }
+            exchange(endpoint) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals(1, sync.sync(api))
+                    assertEquals("4 box", db.items().single { it.shopping }.amount)
+                    assertEquals("1 each", db.items().single { !it.shopping && it.name == "Oats" }.amount)
+                    assertTrue(db.checkoutReviews().isEmpty())
+                    assertEquals(0, sync.pending())
+                    assertArrayEquals(bytes, db.photos.read(requireNotNull(recipe.photo)))
                 }
             }
         }

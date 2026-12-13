@@ -513,10 +513,12 @@ class Kitchen internal constructor(
         }, onFailure = { done(false) }) { resolveAmount(review, keepMine) }
     }
 
-    internal fun decideCheckout(review: CheckoutReview, separate: Boolean, done: (Boolean) -> Unit) {
+    internal fun decideCheckout(review: CheckoutReview, choice: CheckoutChoice, done: (Boolean) -> Unit) {
         val before = mutable.value
-        if (before.busy || before.selected != review.scope || serverStatus.value.syncing ||
-            before.awaitingReceipt || before.serverCook != ServerCookState.None || before.error) {
+        val rules = before.placement
+        if (rules == null || before.busy || before.offline || !before.checkoutPending ||
+            before.selected != review.scope || serverStatus.value.syncing || before.awaitingReceipt ||
+            before.serverCook != ServerCookState.None || before.error) {
             done(false)
             return
         }
@@ -524,7 +526,7 @@ class Kitchen internal constructor(
             if (!mutable.value.checkoutPending && serverStatus.value.message == CHECKOUT_NOTICE)
                 serverStatus.value = serverStatus.value.copy(message = null, needsAttention = false)
             done(true)
-        }, onFailure = { done(false) }) { resolveCheckout(review, separate) }
+        }, onFailure = { done(false) }) { resolveCheckout(review, choice, rules) }
     }
 
     internal fun putAway(review: List<Purchase>, done: () -> Unit) {

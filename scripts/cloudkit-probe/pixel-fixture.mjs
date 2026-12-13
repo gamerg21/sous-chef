@@ -43,7 +43,7 @@ async function relay(page, origin, socket, first, interrupted) {
 }
 
 const text = (value) => ({ type: "STRING", value });
-const grams = (value) => ({ type: "DOUBLE", value });
+const quantity = (value) => ({ type: "DOUBLE", value });
 
 function item(recordType, name, fields) {
   return {
@@ -56,7 +56,7 @@ function item(recordType, name, fields) {
 
 export async function pixelSessions(port, transfer) {
   assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
-  const rice = item("PantryItem", "Rice", { quantity: grams(500), unit: text("g") });
+  const rice = item("PantryItem", "Rice", { quantity: quantity(500), unit: text("g") });
   const oats = item("ShoppingItem", "Oats", { checked: { type: "INT64", value: 0 } });
   const guard = item("PantryItem", marker, {});
   const rows = new Map([rice, oats].map((row) => [row.recordName, row]));
@@ -77,6 +77,9 @@ export async function pixelSessions(port, transfer) {
       "photo-switch",
       "photo-refresh",
       "restore",
+      "checkout-review",
+      "checkout-race",
+      "checkout-keep",
     ]) {
       const {
         value: [socket],
@@ -90,8 +93,18 @@ export async function pixelSessions(port, transfer) {
         recipe.recordChangeTag = "new-photo";
         jpeg = Buffer.concat([jpeg.subarray(0, 2), Buffer.from([255, 254, 0, 4, 65, 66]), jpeg.subarray(2)]);
       }
+      const checkout = phase.startsWith("checkout-");
+      const race = phase === "checkout-race";
+      const reviewing = race || phase === "checkout-review";
+      if (phase === "checkout-review") {
+        const request = rows.get(oats.recordName);
+        request.recordChangeTag = "three";
+        request.fields.quantity = quantity(3);
+        request.fields.unit = text("box");
+        request.fields.checked.value = 0;
+      }
       const stockOnly = phase === "receipt-switch" || phase === "confirm";
-      const writing = interrupted || phase === "recover" || stockOnly;
+      const writing = interrupted || phase === "recover" || stockOnly || race || phase === "checkout-keep";
       let pages = 0,
         writes = 0,
         downloads = 0,
@@ -99,7 +112,8 @@ export async function pixelSessions(port, transfer) {
       try {
         await transfer({
           first: phase === "join",
-          run: (page, origin) => relay(page, origin, socket, phase === "join", interrupted || changed),
+          run: (page, origin) =>
+            relay(page, origin, socket, phase === "join", interrupted || changed || reviewing),
           switched: () =>
             (phase === "page-switch" && pages > 0) ||
             (phase === "receipt-switch" && writes > 0) ||
@@ -120,7 +134,7 @@ export async function pixelSessions(port, transfer) {
           snapshot(body, zoneID) {
             const [request] = body.zones;
             assert.deepEqual(request.zoneID, zoneID);
-            const first = pages++ === 0;
+            const first = pages++ % 2 === 0;
             assert.equal(request.syncToken, first ? undefined : "next");
             return {
               zones: [
@@ -135,9 +149,40 @@ export async function pixelSessions(port, transfer) {
           },
           modify(body, zoneID, photo) {
             assert.ok(writing && ++writes === 1 && pages === 2);
-            assert.equal(uploads, stockOnly ? 0 : 1);
+            assert.equal(uploads, stockOnly || checkout ? 0 : 1);
             assert.deepEqual(body.zoneID, zoneID);
             assert.equal(body.atomic, true);
+            if (checkout) {
+              const purchase = body.operations.find((op) => op.operationType === "create").record;
+              assert.equal(purchase.recordType, "PantryItem");
+              assert.equal(purchase.fields.name.value, "Oats");
+              assert.equal(purchase.fields.quantity.value, 1);
+              assert.ok(!rows.has(purchase.recordName));
+              const request = rows.get(oats.recordName);
+              if (race) {
+                assert.equal(body.operations.length, 2);
+                const removal = body.operations.find((op) => op.operationType === "delete").record;
+                assert.equal(removal.recordName, oats.recordName);
+                assert.equal(removal.recordChangeTag, "three");
+                request.fields.quantity = quantity(4);
+                request.recordChangeTag = "four";
+                return {
+                  records: [
+                    { recordName: purchase.recordName, serverErrorCode: "ATOMIC_ERROR" },
+                    {
+                      recordName: oats.recordName,
+                      serverErrorCode: "CONFLICT",
+                      serverRecord: { ...request, zoneID },
+                    },
+                  ],
+                };
+              }
+              assert.equal(body.operations.length, 1);
+              assert.equal(request.fields.quantity.value, 4);
+              const saved = { ...purchase, recordChangeTag: "stocked" };
+              rows.set(saved.recordName, saved);
+              return { records: [saved] };
+            }
             if (stockOnly) {
               // The first write succeeds immediately before the caller changes.
               // Only the next 25 g deduction belongs in the subsequent update.
@@ -181,7 +226,7 @@ export async function pixelSessions(port, transfer) {
               // No write receipt. Another cook changes just the rice before
               // the next pull. Oats remain at v1, proving this batch missed.
               rice.recordChangeTag = "owner";
-              rice.fields.quantity = grams(450);
+              rice.fields.quantity = quantity(450);
               rice.fields.notes = text("Owner edit");
               return { records: [] };
             }
@@ -189,9 +234,9 @@ export async function pixelSessions(port, transfer) {
             return { records: saved };
           },
         });
-        assert.equal(pages, phase === "page-switch" ? 1 : 2);
+        assert.equal(pages, phase === "page-switch" ? 1 : race ? 4 : 2);
         assert.equal(writes, Number(writing));
-        assert.equal(uploads, Number(writing && !stockOnly));
+        assert.equal(uploads, Number(writing && !stockOnly && !checkout));
         // Always verify write receipts. No GET for unchanged photos on
         // either subsequent stock update, even across a database reopen.
         const fetch = ["recover", "photo-switch", "photo-refresh", "restore"].includes(phase);

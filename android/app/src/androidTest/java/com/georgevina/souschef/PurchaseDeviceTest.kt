@@ -94,6 +94,106 @@ class PurchaseDeviceTest {
         assertFalse(host.getDatabasePath(key.database).exists())
     }
 
+    @Test fun updatedRequestsSurviveReopenAndOnlyTheApprovedOneIsRemoved() {
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val host = ui.activity
+        val tea = Food(name = "Tea", shopping = true, checked = true, unit = "box")
+        val jam = Food(name = "Jam", shopping = true, checked = true, unit = "jar")
+        val changedTea = tea.copy(name = "Black tea", quantity = 3.toBigDecimal(), note = "Decaf", checked = false)
+        val changedJam = jam.copy(note = "Apricot")
+        val rows = mutableMapOf<String, CloudRecord>()
+        fun put(line: Food) { rows[line.id] = CloudRecords.food(line).copy(tag = newId()) }
+        put(tea)
+        put(jam)
+        var calls = 0
+        val gateway = object : CloudGateway {
+            override val key = key
+            override fun snapshot() = rows.toMap()
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                assertEquals(1, ++calls)
+                assertEquals(listOf(jam.id), operations.filter { it.kind == "delete" }.map { it.record.id })
+                assertEquals(2, operations.count { it.kind == "create" })
+                for (op in operations) {
+                    assertEquals(rows[op.record.id]?.tag, op.record.tag)
+                    if (op.kind == "delete") rows.remove(op.record.id)
+                    else rows[op.record.id] = op.record.copy(tag = newId())
+                }
+                return rows.toMap()
+            }
+        }
+        FixtureApplication(host.application, key).use { app ->
+            val rules = Placement(app.assets)
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                sync.sync(gateway)
+                db.putAway()
+                put(changedTea)
+                put(changedJam)
+                val problem = assertThrows(CheckoutConflict::class.java) { sync.sync(gateway) }
+                assertEquals("CHECKOUT_EDITED", problem.code)
+                assertEquals(2, db.checkoutReviews().size)
+            }
+            KitchenSelection(app).select(key)
+            val models = ViewModelStore()
+            val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
+            var visible by mutableStateOf(true)
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            fun await(text: String) = ui.waitUntil(10_000) {
+                ui.waitForIdle()
+                ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+            }
+            fun tap(text: String) = ui.onNodeWithText(text).performScrollTo().assertIsDisplayed().performClick()
+            try {
+                ui.setContent {
+                    CompositionLocalProvider(LocalContext provides context) { if (visible) SousChef(kitchen) }
+                }
+                await("Review purchase")
+                ui.onNodeWithText("Review purchase").assertIsDisplayed().performClick()
+                await("Review purchases (2)")
+                ui.onNodeWithText("Apricot").performScrollTo().assertIsDisplayed()
+                tap("Remove as purchased")
+                ui.onNodeWithText("Cancel").performClick()
+                assertEquals(4, kitchen.state.value.pending)
+                tap("Remove as purchased")
+                ui.onNodeWithText("Confirm removal").performClick()
+                await("Black tea · 3 box")
+                ui.onNodeWithText("Tea · 1 box · Pantry").assertExists()
+                ui.onNodeWithText("Decaf").performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("Still needed").assertExists()
+                ui.onNodeWithText("Remove as purchased").performScrollTo().assertIsDisplayed()
+                if (InstrumentationRegistry.getArguments().getString("captureCart") == "true") {
+                    val image = ui.onRoot().captureToImage().asAndroidBitmap()
+                    File(host.cacheDir, "updated-request-fixture.png").outputStream().use {
+                        check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                }
+                tap("Keep on shopping list")
+                ui.onNodeWithText("Keep grocery").performClick()
+                await("Grocery kept. Sync again to update the pantry.")
+                assertFalse(kitchen.state.value.checkoutPending)
+                assertEquals(3, kitchen.state.value.pending)
+                assertEquals("Decaf", kitchen.state.value.items.single { it.shopping }.note)
+                assertEquals(0, calls)
+            } finally {
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                assertEquals(3, sync.sync(gateway))
+                assertEquals(0, sync.sync(gateway))
+                assertEquals(1, calls)
+                assertEquals(3, rows.size)
+                assertEquals("Decaf", rows.getValue(tea.id).string("note"))
+                assertEquals(setOf("Tea", "Jam"), db.items().filterNot { it.shopping }.map { it.name }.toSet())
+                assertEquals(0, sync.pending())
+            }
+        }
+        assertFalse(host.getDatabasePath(key.database).exists())
+    }
+
     @Test fun ownerEditDuringCheckoutThenLostReceiptKeepsOneRefillAndOneNewBatch() {
         val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         val host = ui.activity

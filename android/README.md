@@ -443,6 +443,13 @@ Uninstalling deletes the local kitchen.
   to list**. The app moves all confirmed items in one SQLite transaction,
   refilling the newest matching empty entry first. Other purchases become
   separate lots. Unchecked rows stay on the list.
+- If someone changes an iCloud grocery after you put it away offline,
+  open **Review purchase**. Compare the updated request and your pantry
+  stock. Choose **Keep on shopping list** to restore the household entry
+  on this phone. Choose **Remove as purchased** only if your purchase
+  covers the updated request. Both choices keep your pantry stock.
+  Confirm and sync again. If someone edits the request again before
+  removal, you’ll see the new details before the app tries again.
 - If a shared grocery disappeared while you were offline, tap **Review
   purchase** at the top of the screen or go to **Settings → Sync and
   Storage**. Check the amount remaining on this phone. Choose **Use
@@ -1427,8 +1434,11 @@ These tests use disposable SQLite kitchens and an in-memory CloudKit
 gateway. They cover both choices for conflicting grocery notes,
 keeping independent edits, changing a checked quantity through a second connection,
 stocking two items offline, a lost upload response and reopening a competing
-checkout. Add `-e captureCart true` before the runner to save the synthetic
-reviews to `cache/purchase-fixture.png` and `cache/conflict-fixture.png` in
+checkout. A second review reopens two edited household requests,
+cancels a removal, then removes one request and keeps the other. Both
+pantry items survive. Add `-e captureCart true` before the runner to save
+the synthetic reviews to `cache/purchase-fixture.png`,
+`cache/conflict-fixture.png` and `cache/updated-request-fixture.png` in
 the debug app. Add `-e captureGrocery true` to save the item review at
 normal and double text sizes to `cache/grocery-fixture.png` and
 `cache/grocery-large-fixture.png`. These checks change the test screen’s

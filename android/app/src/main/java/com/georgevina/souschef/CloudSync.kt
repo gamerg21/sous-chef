@@ -464,10 +464,28 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         val local = local()
         // Resolve a lost response first. Our own confirmed deletion is no
         // longer in before, so it cannot be mistaken for another checkout.
-        val conflicts = checkouts(before, local).filter { it.reviewing || it.grocery !in remote }
-        if (conflicts.isNotEmpty()) {
-            markCheckoutReview(conflicts)
-            return@transaction Result.failure(CheckoutConflict())
+        // A checkout must not take a fresh tag from a newer shopping
+        // request and silently delete it. Remember exactly what the user
+        // will review, without advancing any unrelated baselines.
+        val spent = mutableSetOf<String>()
+        val links = checkouts(before, local) { link ->
+            if (link.edited || remote[link.grocery]?.fields != before[link.grocery]?.fields)
+                spent.add(link.grocery)
+        }
+        val (removed, present) = links.partition { it.grocery !in remote }
+        val edited = present.filter {
+            it.reviewing || remote.getValue(it.grocery).fields != before.getValue(it.grocery).fields
+        }
+        if (removed.isNotEmpty() || edited.isNotEmpty()) {
+            for (link in edited) {
+                val request = remote.getValue(link.grocery)
+                cloudCheck(request.type == CloudType.ShoppingItem, "RECORD_TYPE_CHANGED")
+                cloudCheck(request.number("quantity")?.toDouble()?.let { it > 0 } != false)
+                saveBase(request)
+            }
+            markCheckoutReview(removed)
+            markCheckoutReview(edited, edited = true)
+            return@transaction Result.failure(CheckoutConflict(edited.isNotEmpty()))
         }
         val foods = store.items().associateBy { it.id }
         val result = mutableMapOf<String, CloudRecord>()
@@ -478,7 +496,11 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         var touchedShopping = false
         for (id in ids) {
             val server = remote[id]
-            val merged = CloudMerge.reconcile(before[id], local[id], server, id in consumed, id in reviewing) {
+            // With no purchase left to review, preserve the newer request.
+            val merged = if (id in spent) {
+                cloudCheck(server == null || server.type == CloudType.ShoppingItem, "RECORD_TYPE_CHANGED")
+                server
+            } else CloudMerge.reconcile(before[id], local[id], server, id in consumed, id in reviewing) {
                 held.add(id)
             }
             // Keep the marker across rejected deletes and quantity updates.

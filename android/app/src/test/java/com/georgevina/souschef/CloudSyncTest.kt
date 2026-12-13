@@ -836,6 +836,150 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun newerGroceryRequestSurvivesOfflinePurchase() {
+        val line = Food(name = "Tea", shopping = true, checked = true, unit = "box")
+        val changed = line.copy(name = "Black tea", quantity = 3.toBigDecimal(), note = "Decaf", checked = false)
+        remote.set(CloudRecords.food(line))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.putAway()
+            remote.set(CloudRecords.food(changed))
+            assertThrows(CheckoutConflict::class.java) { sync.sync(remote) }
+            assertEquals(0, remote.requests)
+            assertEquals("Decaf", remote.rows.getValue(line.id).string("note"))
+            assertEquals("Tea", db.items().single().name)
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            val choice = db.syncOverview(placement)!!.purchases.single()
+            assertEquals(remote.rows[line.id], choice.request)
+            assertThrows(android.database.SQLException::class.java) { db.resolveCheckout(choice, false) }
+            assertThrows(android.database.SQLException::class.java) {
+                db.resolveCheckout(choice.copy(scope = "local"), CheckoutChoice.RemoveRequest, placement)
+            }
+            db.save(choice.lot.copy(note = "Breakfast"))
+            assertThrows(android.database.SQLException::class.java) {
+                db.resolveCheckout(choice, CheckoutChoice.RemoveRequest, placement)
+            }
+            val current = db.checkoutReviews().single()
+            db.resolveCheckout(current, CheckoutChoice.KeepRequest, placement)
+            assertEquals("Decaf", db.items().single { it.shopping }.note)
+            assertEquals(1, sync.pending())
+            assertThrows(android.database.SQLException::class.java) {
+                db.resolveCheckout(current, CheckoutChoice.RemoveRequest, placement)
+            }
+            remote.set(CloudRecords.food(changed.copy(note = "One decaf")))
+            assertEquals(1, sync.sync(remote))
+            assertEquals("One decaf", db.items().single { it.shopping }.note)
+            assertEquals("Breakfast", db.items().single { !it.shopping }.note)
+            assertEquals(2, remote.rows.size)
+            assertEquals(0, sync.sync(remote))
+            assertEquals(1, remote.requests)
+        }
+    }
+
+    @Test fun confirmedPurchaseRechecksEditsOnConflictAndRecoversOneAtomicWrite() {
+        val line = Food(name = "Tea", shopping = true, checked = true, unit = "box")
+        val empty = Food(name = "Tea", unit = "box", quantity = java.math.BigDecimal.ZERO)
+        remote.set(CloudRecords.food(line))
+        remote.set(CloudRecords.food(empty))
+        val latest = line.copy(unit = "bags", quantity = 12.toBigDecimal())
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.putAway()
+            remote.set(CloudRecords.food(line.copy(note = "Decaf")))
+            assertThrows(CheckoutConflict::class.java) { sync.sync(remote) }
+            val older = db.checkoutReviews().single()
+            remote.set(CloudRecords.food(line.copy(note = "Mint")))
+            assertThrows(CheckoutConflict::class.java) { sync.sync(remote) }
+            assertThrows(android.database.SQLException::class.java) {
+                db.resolveCheckout(older, CheckoutChoice.RemoveRequest, placement)
+            }
+            val review = db.checkoutReviews().single()
+            db.resolveCheckout(review, CheckoutChoice.RemoveRequest, placement)
+            assertEquals(2, sync.pending())
+            val race = object : CloudGateway by remote {
+                override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                    assertEquals(setOf(empty.id, line.id), operations.map { it.record.id }.toSet())
+                    assertEquals(review.request?.tag, operations.single { it.kind == "delete" }.record.tag)
+                    remote.set(CloudRecords.food(latest))
+                    throw CloudWriteConflict()
+                }
+            }
+            assertThrows(CheckoutConflict::class.java) { sync.sync(race) }
+            assertFalse(sync.awaitingReceipt())
+            assertEquals(0, remote.requests)
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            val review = db.checkoutReviews().single()
+            assertEquals(remote.rows[line.id], review.request)
+            db.resolveCheckout(review, CheckoutChoice.RemoveRequest, placement)
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            assertTrue(sync.awaitingReceipt())
+        }
+        KitchenStore(app, key).use { db ->
+            remote.interrupted = false
+            val sync = CloudSync(db, placement)
+            assertEquals(0, sync.sync(remote))
+            assertFalse(sync.awaitingReceipt())
+            assertTrue(db.checkoutReviews().isEmpty())
+            assertEquals(1, remote.requests)
+            assertEquals(empty.id, remote.rows.values.single().id)
+            assertEquals("1 box", db.items().single().amount)
+        }
+    }
+
+    @Test fun editedRequestDisappearingBeforeConfirmationRequiresADuplicateDecision() {
+        val line = Food(name = "Tea", shopping = true, checked = true)
+        remote.set(CloudRecords.food(line))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.putAway()
+            remote.set(CloudRecords.food(line.copy(unspecified = true, unit = "")))
+            assertThrows(CheckoutConflict::class.java) { sync.sync(remote) }
+            val edited = db.checkoutReviews().single()
+            assertTrue(CloudRecords.toFood(requireNotNull(edited.request)).unspecified)
+            remote.rows.clear()
+            assertThrows(CheckoutConflict::class.java) { sync.sync(remote) }
+            val removed = db.checkoutReviews().single()
+            assertNull(removed.request)
+            assertThrows(android.database.SQLException::class.java) {
+                db.resolveCheckout(edited, CheckoutChoice.RemoveRequest, placement)
+            }
+            db.resolveCheckout(removed, CheckoutChoice.UseHousehold, placement)
+            assertEquals(0, sync.sync(remote))
+            assertTrue(db.items().isEmpty())
+            assertEquals(0, remote.requests)
+        }
+    }
+
+    @Test fun spentLotCannotEraseAnEditedRequestAndNewTagsAloneNeedNoReview() {
+        val line = Food(name = "Tea", shopping = true, checked = true)
+        val unchanged = Food(name = "Coffee", shopping = true, checked = true)
+        remote.set(CloudRecords.food(line))
+        remote.set(CloudRecords.food(unchanged))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.putAway()
+            remote.set(CloudRecords.food(line.copy(checked = false, note = "Extra")))
+            remote.set(CloudRecords.food(unchanged))
+            assertThrows(CheckoutConflict::class.java) { sync.sync(remote) }
+            db.remove(db.checkoutReviews().single().lot)
+            assertEquals(2, sync.sync(remote))
+            assertTrue(db.checkoutReviews().isEmpty())
+            assertEquals("Extra", db.items().single { it.shopping }.note)
+            assertEquals("Coffee", db.items().single { !it.shopping }.name)
+            assertEquals("Extra", remote.rows.getValue(line.id).string("note"))
+            assertEquals(0, sync.pending())
+        }
+    }
+
     @Test fun twoOfflineCheckoutsAndAServerRaceRequireAnExplicitChoiceForOnlyTheLinkedLot() {
         val line = Food(name = "Tea", shopping = true, checked = true)
         val other = Food(name = "Tea", quantity = 9.toBigDecimal())

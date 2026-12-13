@@ -616,6 +616,23 @@ transaction as its receipt, preserves later edits and removes only
 unchanged duplicates. Ordinary receipts from earlier builds still decode.
 No schema migration or CloudKit record change is required for the journal.
 
+A queued purchase links the original grocery and the pantry item. After
+recovering an interrupted write, Android checks for changes to the
+grocery before adopting its latest tag for a deletion. A change to the
+shopping fields pauses the upload. The new version goes into `cloud_base`
+and a `review:edited:` marker in `sync_groups` preserves the pair. A tag
+change alone does not force a decision. The review checks the kitchen,
+the local stock and the saved grocery version again at confirmation.
+
+Keeping the request restores the household row on the phone. Removing
+it keeps the pantry update and the tagged grocery deletion
+in one batch. A later change triggers a new comparison. If the grocery
+disappears, Android checks for a competing purchase instead. When all
+the linked stock has already been used, Android retains a changed request
+without asking the user to review stock that no longer exists. An older
+queue with no purchase link cannot distinguish checkout from an ordinary
+deletion.
+
 Cooking records the affected pantry IDs in the same SQLite transaction
 as the meal, shopping changes and dated outcomes. Empty lots disappear
 offline. For a matching ID, creation time, normalized name and unit, the
@@ -898,7 +915,7 @@ attached to the browser host, run this from the repository root in Bash.
 )
 ```
 
-Check both the Android result and all nine browser phases.
+Check both the Android result and all twelve browser phases.
 
 1. **Join** reads two pages. Offline, the Pixel uses 100 g of 500 g of
    rice, checks off oats and saves a recipe with a generated JPEG.
@@ -919,7 +936,15 @@ Check both the Android result and all nine browser phases.
    verifies its new bytes without sending a write.
 9. **Restore** downloads the recipe photo once into an empty cache,
    compares the new JPEG byte for byte and verifies 300 g of rice with
-   no pending writes.
+   no pending writes. The Pixel puts the oats away offline.
+10. **Checkout review** changes the request to three boxes and unchecks
+    it. The Pixel pauses before sending any write and reopens the review
+    from SQLite. The test approves removal.
+11. **Checkout race** verifies the submitted change tag, changes the
+    request to four boxes and rejects the whole batch. Android reads
+    both pages again and pauses for a second decision.
+12. **Checkout keep** retains the four-box request and uploads only the
+    single pantry item. These three sessions reuse the cached JPEG.
 
 The iOS reference points are [invitation links](../ios/SousChef/Cloud/HouseholdInvites.swift),
 [zone sharing](../ios/SousChef/Cloud/HouseholdSharing.swift) and

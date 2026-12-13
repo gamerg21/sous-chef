@@ -97,12 +97,15 @@ internal fun SyncChanges(kitchen: Kitchen, state: KitchenState, server: Boolean)
                     }
                     overview.purchases.firstOrNull()?.let { review ->
                         key(review) {
-                            PurchaseDecision(review, overview.purchases.size) { separate ->
-                                kitchen.decideCheckout(review, separate) { saved ->
+                            PurchaseDecision(review, overview.purchases.size) { choice ->
+                                kitchen.decideCheckout(review, choice) { saved ->
                                     revision++
                                     decisionMessage = when {
                                         !saved -> "Purchase changed. Review the current pantry and try again."
-                                        separate -> "Extra batch kept. Sync again to update the pantry."
+                                        overview.purchases.size > 1 -> "Choice saved. Review the next purchase."
+                                        choice == CheckoutChoice.KeepRequest -> "Grocery kept. Sync again to update the pantry."
+                                        choice == CheckoutChoice.RemoveRequest -> "Removal queued. Sync again to update the household."
+                                        choice == CheckoutChoice.KeepExtra -> "Extra batch kept. Sync again to update the pantry."
                                         else -> "Local batch discarded. Sync again to get the latest pantry."
                                     }
                                 }
@@ -153,7 +156,12 @@ private fun AmountDecision(review: AmountReview, count: Int, confirm: (Boolean) 
 }
 
 @Composable
-private fun PurchaseDecision(review: CheckoutReview, count: Int, confirm: (Boolean) -> Unit) {
+private fun PurchaseDecision(review: CheckoutReview, count: Int, confirm: (CheckoutChoice) -> Unit) {
+    val request = review.request
+    if (request != null) {
+        EditedPurchase(review.lot, CloudRecords.toFood(request), count, confirm)
+        return
+    }
     val lot = review.lot
     var separate by remember { mutableStateOf<Boolean?>(null) }
     Card(Modifier.fillMaxWidth()) {
@@ -179,9 +187,55 @@ private fun PurchaseDecision(review: CheckoutReview, count: Int, confirm: (Boole
                     " Sync again to get the latest pantry.", Modifier.verticalScroll(rememberScrollState()))
             },
             confirmButton = {
-                TextButton({ separate = null; confirm(keep) }) { Text(if (keep) "Keep extra batch" else "Discard local batch") }
+                TextButton({
+                    separate = null
+                    confirm(if (keep) CheckoutChoice.KeepExtra else CheckoutChoice.UseHousehold)
+                }) { Text(if (keep) "Keep extra batch" else "Discard local batch") }
             },
             dismissButton = { TextButton({ separate = null }) { Text("Cancel") } })
+    }
+}
+
+@Composable
+private fun EditedPurchase(lot: Food, request: Food, count: Int, confirm: (CheckoutChoice) -> Unit) {
+    var choice by remember { mutableStateOf<CheckoutChoice?>(null) }
+    val amount = when {
+        !request.unspecified -> request.amount
+        request.unit.isBlank() -> "No amount"
+        else -> "No quantity (${request.unit})"
+    }
+    val description = "${request.name} · $amount"
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (count == 1) "Review purchase" else "Review purchases ($count)",
+                style = MaterialTheme.typography.titleMedium)
+            Text("Someone changed this grocery while you were putting it away. Did your purchase cover the updated request?")
+            Text("In your pantry", style = MaterialTheme.typography.titleSmall)
+            Text("${lot.name} · ${lot.amount} · ${lot.place.name}")
+            if (lot.note.isNotBlank()) Text(lot.note)
+            Text("Household shopping list", style = MaterialTheme.typography.titleSmall)
+            Text(description)
+            Text(listOf(if (request.checked) "In the cart" else "Still needed", request.category)
+                .filter { it.isNotBlank() }.joinToString(" · "))
+            if (request.note.isNotBlank()) Text(request.note)
+            Text("Either choice keeps your pantry stock.")
+            Button({ choice = CheckoutChoice.KeepRequest }, Modifier.fillMaxWidth()) { Text("Keep on shopping list") }
+            OutlinedButton({ choice = CheckoutChoice.RemoveRequest }, Modifier.fillMaxWidth()) { Text("Remove as purchased") }
+        }
+    }
+    choice?.let { selected ->
+        val keep = selected == CheckoutChoice.KeepRequest
+        AlertDialog(onDismissRequest = { choice = null },
+            title = { Text(if (keep) "Keep this grocery?" else "Remove this grocery?") },
+            text = {
+                Text(if (keep) "Keep $description on the household shopping list and restore it on this phone."
+                    else "The next sync will remove $description from Shopping for everyone. Your pantry amount stays at ${lot.amount}.",
+                    Modifier.verticalScroll(rememberScrollState()))
+            },
+            confirmButton = {
+                TextButton({ choice = null; confirm(selected) }) { Text(if (keep) "Keep grocery" else "Confirm removal") }
+            },
+            dismissButton = { TextButton({ choice = null }) { Text("Cancel") } })
     }
 }
 
