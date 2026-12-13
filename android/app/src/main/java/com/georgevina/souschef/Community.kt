@@ -92,11 +92,12 @@ internal class CommunityConfig(context: Context, preferences: String = "communit
 
 internal data class PublicCook(val id: String, val name: String, val bio: String = "",
                                val recipes: Int = 0, val followers: Int = 0, val follows: Int = 0,
-                               val followed: Boolean = false, val own: Boolean = false)
+                               val followed: Boolean = false, val own: Boolean = false, val hasViewer: Boolean = false)
 internal data class Publication(val id: String, val revision: Int, val author: PublicCook, val title: String,
     val description: String, val tags: List<String>, val ingredients: List<String>, val photo: String,
     val likes: Int, val saves: Int, val made: Int, val minutes: Int?, val rating: Double?, val liked: Boolean = false,
-    val shareUrl: String? = null, val saved: Boolean = false, val pantry: CommunityMatch? = null)
+    val shareUrl: String? = null, val saved: Boolean = false, val pantry: CommunityMatch? = null,
+    val hasLike: Boolean = false)
 internal data class PublicTip(val author: PublicCook, val rating: Int, val text: String, val id: String = "")
 internal data class PublishedRecipe(val origin: String, val listing: Publication, val recipe: Recipe,
                                     val image: ByteArray?, val tips: List<PublicTip>, val viewer: RecipeViewer? = null,
@@ -127,13 +128,14 @@ internal fun <T> JSONObject.rows(key: String, limit: Int, decode: (JSONObject) -
 }
 internal fun JSONObject.cook() = PublicCook(id(), required("name"), text("bio"), optInt("recipeCount"),
     optInt("followerCount"), optInt("followingCount"), optJSONObject("viewer")?.optBoolean("following") == true,
-    optJSONObject("viewer")?.optBoolean("own") == true)
+    optJSONObject("viewer")?.optBoolean("own") == true, optJSONObject("viewer")?.opt("following") is Boolean)
 internal fun JSONObject.listing() = Publication(id(), getInt("revision"), getJSONObject("author").cook(),
     required("title", 500), text("description", 10000), strings("tags"), strings("ingredientNames"), text("photoUrl"),
     optInt("likeCount"), optInt("saveCount"), optInt("madeCount"), number("totalTimeMinutes")?.roundToInt(),
     optDouble("rating").takeIf { it in 1.0..5.0 },
-    optJSONObject("viewer")?.optBoolean("liked") ?: optBoolean("liked"),
-    optString("shareUrl").takeIf { it.startsWith("https://") && RecipeWeb.link(it) != null }, optBoolean("saved"))
+    (optJSONObject("viewer")?.opt("liked") as? Boolean) ?: optBoolean("liked"),
+    optString("shareUrl").takeIf { it.startsWith("https://") && RecipeWeb.link(it) != null }, optBoolean("saved"),
+    hasLike = optJSONObject("viewer")?.opt("liked") is Boolean || opt("liked") is Boolean)
 
 // A v1 companion flattens the snapshot and repeats the inline data URI
 // in photoUrl. Never treat that URI as a remote image or retain it per row.

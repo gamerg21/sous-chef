@@ -70,7 +70,8 @@ internal class ServerCommunity(
     private suspend fun verify(viewer: String?) {
         val status = account()
         if (status.legacy || !status.configured || status.profile?.id != viewer || (status.connected && status.profile == null))
-            throw CommunityProblem("The server’s Community account changed or is unavailable. Refresh before trying again.")
+            throw CommunityProblem("The server’s Community account changed or is unavailable. Refresh before trying again.",
+                needsConnection = viewer != null && status.configured && !status.legacy && !status.connected)
     }
 
     suspend fun legacyFeed(feed: Feed): JSONObject {

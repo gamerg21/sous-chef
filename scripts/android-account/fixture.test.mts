@@ -24,7 +24,10 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
       ingredients: [{ name: 'Pears' }], steps: [{ text: 'Simmer.' }] },
   });
   const recipe = '/api/v2/recipes/' + id;
-  const reads = ['/api/v2/recipes?limit=20&sort=new', recipe + '?photo=inline', recipe + '/tips?limit=50'];
+  const profile = '/api/v2/cooks/' + author;
+  const byCook = '/api/v2/recipes?limit=20&sort=new&author=' + author;
+  const reads = ['/api/v2/recipes?limit=20&sort=new', recipe + '?photo=inline', recipe + '/tips?limit=50',
+    profile, byCook];
   const writes = ['/api/v2/me', '/api/v2/me/profile', '/api/v1/account/delete', '/api/v2/follow',
     '/api/v2/feed/following', '/api/v2/like', '/api/v2/made', '/api/v2/made/delete',
     '/api/v1/publish', '/api/v1/unpublish', '/api/v2/me/recipes', '/api/v2/mod/reports'];
@@ -157,9 +160,10 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
     });
     expect(calls).toEqual(['auth:signIn', 'hub:issueToken', 'auth:signOut', '/api/v2/me',
       '/api/v2/me/profile', '/api/v2/me', 'auth:signIn', 'hub:issueToken', 'auth:signOut',
-      '/api/v2/me', reads[0], '/api/v2/follow', '/api/v2/feed/following', '/api/v2/like', reads[1],
+      '/api/v2/me', reads[0], profile, byCook, '/api/v2/follow', profile,
+      '/api/v2/feed/following', '/api/v2/like', reads[1],
       '/api/v2/made', reads[2], '/api/v2/made', reads[1], 'guest report', 'guest report', '/api/v2/made/delete', '/api/v2/like',
-      '/api/v2/follow', '/api/v2/feed/following', '/api/v2/save', '/api/v2/save', revisions, revisions,
+      '/api/v2/follow', profile, '/api/v2/feed/following', '/api/v2/save', '/api/v2/save', revisions, revisions,
       reads[1], 'signed report', '/api/v2/mod/reports', '/api/v1/publish', '/api/v2/me/recipes', reads[0],
       '/api/v1/publish', '/api/v2/me/recipes', reads[0], '/api/v1/unpublish', '/api/v2/me/recipes',
       reads[0], '/api/v1/account/delete']);

@@ -46,27 +46,64 @@ internal fun rememberAction(): CommunityAction {
 }
 
 @Composable
-internal fun LikeButton(social: CommunitySocial, row: Publication, changed: (Publication) -> Unit) {
-    val action = rememberAction()
-    Column {
-        TextButton({ action.run { changed(social.like(row)) } }, enabled = !action.busy) {
-            Icon(if (row.liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null)
-            Spacer(Modifier.width(6.dp))
+internal fun LikeButton(actions: CommunityReactions, original: Publication, compact: Boolean = false) {
+    val row = actions.listing(original)
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    TextButton({
+        if (actions.like(row) != null) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+    }, enabled = !actions.liking(row.id), contentPadding = PaddingValues(horizontal = if (compact) 4.dp else 12.dp),
+        modifier = Modifier.heightIn(min = 48.dp).semantics {
+            selected = row.liked
+            contentDescription = if (row.liked) "Unlike ${row.title}" else "Like ${row.title}"
+            stateDescription = if (row.likes == 1) "1 like" else "${row.likes} likes"
+        }) {
+        Icon(if (row.liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null,
+            Modifier.size(if (compact) 18.dp else 22.dp),
+            tint = if (row.liked) MaterialTheme.colorScheme.error else LocalContentColor.current)
+        Spacer(Modifier.width(5.dp))
+        if (!compact) {
             Text(if (row.liked) "Unlike" else "Like")
+            Spacer(Modifier.width(6.dp))
         }
-        action.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Text(row.likes.toString(), style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge)
     }
 }
 
 @Composable
-internal fun FollowButton(social: CommunitySocial, cook: PublicCook, changed: (PublicCook) -> Unit) {
-    if (cook.own || cook.id == social.viewer) return
-    val action = rememberAction()
-    Column {
-        OutlinedButton({ action.run { changed(social.follow(cook, !cook.followed)) } }, enabled = !action.busy) {
-            Text(if (cook.followed) "Unfollow" else "Follow")
-        }
-        action.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+internal fun FollowButton(actions: CommunityReactions, original: PublicCook, fromProfile: Boolean = false) {
+    if (original.own || original.id == actions.viewer) return
+    val cook = actions.profile(original)
+    OutlinedButton({ actions.follow(cook, fromProfile) }, enabled = !actions.following(cook.id),
+        modifier = Modifier.semantics {
+            selected = cook.followed
+            contentDescription = if (cook.followed) "Unfollow ${cook.name}" else "Follow ${cook.name}"
+        }) {
+        Text(if (cook.followed) "Unfollow" else "Follow")
+    }
+}
+
+@Composable
+internal fun ReactionMessages(actions: CommunityReactions, kitchen: Kitchen, server: ServerCommunity?) {
+    var login by rememberSaveable { mutableStateOf(false) }
+    if (login && server == null && actions.viewer == null) AccountDialog(kitchen.community) { login = false }
+    if (actions.prompt) AlertDialog(onDismissRequest = { actions.prompt = false },
+        title = { Text(if (server == null) "Join in with a Community account" else "Connect on your server") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (server == null) Text("Sign in to like recipes, follow cooks and share how a recipe turned out. You can browse and save recipes as a guest.")
+                else {
+                    Text("Open Community on your kitchen server’s website and choose Connect. Then return here and refresh your account.")
+                    Text(server.host, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        },
+        confirmButton = { TextButton({ actions.prompt = false; login = server == null }) {
+            Text(if (server == null) "Continue to sign in" else "OK")
+        } },
+        dismissButton = { TextButton({ actions.prompt = false }) { Text("Not now") } })
+    actions.notice?.let { message ->
+        AlertDialog(onDismissRequest = { actions.notice = null }, title = { Text("Community") },
+            text = { Text(message) }, confirmButton = { TextButton({ actions.notice = null }) { Text("OK") } })
     }
 }
 

@@ -8,8 +8,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,20 +49,42 @@ internal fun CommunityPhoto(url: String, bytes: ByteArray?, modifier: Modifier, 
     }
 }
 
+internal fun communityTime(minutes: Int): String = when {
+    minutes < 60 -> "$minutes min"
+    minutes % 60 == 0 -> "${minutes / 60} hr"
+    else -> "${minutes / 60} hr ${minutes % 60} min"
+}
+
+internal fun communityRating(value: Double): String = java.text.NumberFormat.getNumberInstance().apply {
+    maximumFractionDigits = 1
+}.format(value)
+
+internal fun Publication.cardSummary(legacy: Boolean, saved: Boolean, showPantry: Boolean) = buildList {
+    add(title)
+    add("by ${author.name}")
+    minutes?.let { add(communityTime(it)) }
+    if (!legacy) rating?.let { add("rated ${communityRating(it)} out of 5") }
+    if (saved) add("saved to your recipes")
+    pantry?.takeIf { showPantry && it.total > 0 }?.let {
+        add(if (it.ready) "You have everything" else "You have ${it.have} of ${it.total}")
+        it.missingText(3)?.let(::add)
+    }
+}.joinToString(", ")
+
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun PublicationCard(row: Publication, legacy: Boolean, saved: Boolean, showPantry: Boolean,
-                             social: CommunitySocial?, updated: (Publication) -> Unit,
+                             actions: CommunityReactions,
                              report: () -> Unit, hide: () -> Unit, block: () -> Unit, select: () -> Unit) {
     val scale = LocalDensity.current.fontScale.coerceIn(1f, 1.66f)
     val primary = MaterialTheme.colorScheme.primary
     var menu by remember { mutableStateOf(false) }
-    val own = row.author.own || social?.viewer == row.author.id
-    val action = rememberAction()
+    val own = row.author.own || actions.viewer == row.author.id
+    val summary = remember(row, legacy, saved, showPantry) { row.cardSummary(legacy, saved, showPantry) }
     Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface) {
         Column {
-            Column(Modifier.combinedClickable(onClick = select,
+            Column(Modifier.semantics { contentDescription = summary }.combinedClickable(onClick = select,
                 onLongClickLabel = "Recipe actions", onLongClick = if (own) null else ({ menu = true }))) {
                 Box {
                     CommunityPhoto(row.photo, null, Modifier.fillMaxWidth().height(120.dp * scale), 720)
@@ -93,23 +114,15 @@ internal fun PublicationCard(row: Publication, legacy: Boolean, saved: Boolean, 
                 if (row.author.id.isNotBlank()) DropdownMenuItem({ Text("Block ${row.author.name}") },
                     { menu = false; block() })
             }
-            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.minutes?.let { Text("$it min", Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelMedium) }
-                if (!legacy) {
-                    row.rating?.let { Text("★ $it", Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelMedium) }
-                    if (social != null) {
-                        TextButton({ action.run { updated(social.like(row)) } }, enabled = !action.busy,
-                            contentPadding = PaddingValues(horizontal = 4.dp), modifier = Modifier.semantics {
-                                contentDescription = if (row.liked) "Unlike ${row.title}" else "Like ${row.title}"
-                            }) {
-                            Icon(if (row.liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null, Modifier.size(18.dp))
-                            Text(" ${row.likes}", style = MaterialTheme.typography.labelMedium)
+            TrailingDetailRow(Modifier.padding(start = 10.dp, end = 4.dp, bottom = if (legacy) 10.dp else 4.dp),
+                minimumLeadingWidth = 78.dp, leading = {
+                    FlowRow(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.minutes?.let { Text(communityTime(it), style = MaterialTheme.typography.labelMedium) }
+                        if (!legacy) row.rating?.let {
+                            Text("★ ${communityRating(it)}", style = MaterialTheme.typography.labelMedium)
                         }
-                    } else Text("♥ ${row.likes}", Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelMedium)
-                }
-            }
-            action.error?.let { Text(it, Modifier.padding(10.dp), color = MaterialTheme.colorScheme.error) }
+                    }
+                }, trailing = { if (!legacy) LikeButton(actions, row, compact = true) })
         }
     }
 }

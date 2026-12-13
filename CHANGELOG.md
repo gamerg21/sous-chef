@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Community adds public cook statistics, a profile block menu and unblock action, guest prompts for likes, follows and ratings, and a combined accessibility description for recipe cards. Likes and follows update immediately across cards, details and profiles. Requests ignore duplicate taps and stale reads and restore the previous state on failure. Account changes clear pending display state and rebuild the grid. Expanded direct and companion Pixel checks with disposable accounts.
+
 - Android Community now ranks recipes by the ingredients on hand and lists missing ingredients. Direct browsing ranks up to 100 recipes locally and responds to offline stock changes. Companion kitchens use the selected server kitchen’s matches. The adaptive grid supports pull to refresh, quick likes and long-press safety actions. Added Compose, SQLite and isolated Pixel coverage.
 
 - Excluded the Android project from Next.js standalone output tracing so local web builds no longer package APKs, compiled classes or test output.

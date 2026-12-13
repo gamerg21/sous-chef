@@ -11,7 +11,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class CommunityProblem(val reason: String) : IOException(reason)
+internal class CommunityProblem(val reason: String, val needsConnection: Boolean = false) : IOException(reason)
 internal class ConnectionExpired : IOException()
 internal class CommunityReply(val status: Int, val data: JSONObject)
 

@@ -15,7 +15,7 @@ requires a provisioned site and live verification.
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, saved timers, expanded countdowns, Stop and Open alerts, stock preview, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, unlocked Pixel cooking UI |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | Live model and physical folding layout checks |
-| Community | Guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Public cook statistics and actions, guest social prompts, immediate like feedback, unlocked Pixel grid review, Apple-only accounts, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
+| Community | Guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email accounts, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Unlocked Pixel grid and TalkBack review, Apple-only accounts, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and batched uploads, field merges, photo transfer, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
 | Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Unlocked Pixel gesture and lifecycle verification, HTTP home servers and live HTTPS device verification |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
@@ -604,11 +604,33 @@ requires a provisioned site and live verification.
   only the tag, page size and sort order. The Pixel ran these tests with
   its display asleep. Visual review used Compose renders.
 - The [iOS cook profile](../ios/SousChef/Features/Community/CookProfileView.swift)
-  also shows the number of people a cook follows and includes a block
-  menu in the profile header. Android currently shows recipe and follower
-  totals and offers blocking on cards and details. Guest prompts on
-  individual likes and follows, immediate like feedback and the combined
-  screen reader description of the card still need work.
+  and [Android profile](../android/app/src/main/java/com/georgevina/souschef/CommunityCook.kt)
+  show a bio and counts for recipes, followers and cooks followed. Android
+  stacks the counts at larger text sizes. A cook can block another cook
+  from the profile menu and unblock from the same screen. Back returns
+  through recipes and profiles to the original feed and filters.
+- [Android social state](../android/app/src/main/java/com/georgevina/souschef/CommunityReactions.kt)
+  is scoped to the current Community screen, account and kitchen.
+  Cards, profiles and recipes share immediate changes. Concurrent taps
+  on the same action are ignored. A failed request restores the prior
+  state, and older reads cannot replace a pending or more recent write.
+  A fresh response with viewer data reconciles the counts. Switching
+  accounts cancels pending UI work. A request already received by the
+  service can still complete for the original account.
+- Guests can choose Like, Follow or I made this. Direct browsing offers
+  Community sign-in. Companion browsing describes the server connection.
+  Neither path replays the original action on sign-in. Cards group
+  recipe facts into a screen reader description with a separate heart.
+  Compose renders at standard and doubled text size and interaction
+  tests cover nested navigation, account changes, rollback, missing
+  profiles, confirmation, unblock and the two guest paths. Physical
+  TalkBack, vibration and unlocked screen checks remain open.
+- In the isolated Pixel test, requesting a cook’s profile before, during
+  and after following returned follower counts of zero, one and zero.
+  The test also fetched the author’s recipes. The service checked the
+  ordered requests including one write per like and follow despite
+  duplicate taps. Companion tests checked a linked profile and social
+  writes against an in-memory kitchen server.
 - Like the [iOS client](../ios/SousChef/Server/CommunityClient.swift),
   [Android](../android/app/src/main/java/com/georgevina/souschef/ServerCommunity.kt)
   prefers the companion when viewing a server kitchen. The v2 account

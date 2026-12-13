@@ -172,30 +172,54 @@ internal fun CommunityScreen(state: KitchenState, kitchen: Kitchen, open: (Strin
     }
 }
 
+// Keep the original feed alive while viewing a cook, including local
+// pantry results, pagination and the last successfully loaded cursor.
+private class BrowserFeed {
+    val rows = mutableStateOf<List<Publication>>(emptyList())
+    val cursor = mutableStateOf<String?>(null)
+    val more = mutableStateOf<String?>(null)
+    val busy = mutableStateOf(true)
+    val failed = mutableStateOf(false)
+    val stalled = mutableStateOf(false)
+    val pages = mutableSetOf<String>()
+    val retry = mutableIntStateOf(0)
+    var request: Pair<String?, Int>? = null
+
+    fun update(row: Publication) {
+        rows.value = rows.value.map {
+            if (it.id != row.id) it else it.copy(made = row.made, rating = row.rating, saved = row.saved)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: CommunityClient,
                               config: CommunityConfig, share: ShareEvent? = null, open: (String) -> Unit) {
     val legacy by client.compatibility.collectAsStateWithLifecycle()
-    var selected by rememberSaveable { mutableStateOf("") }
-    var author by rememberSaveable { mutableStateOf("") }
+    var routes by rememberSaveable(stateSaver = CommunityRoutes.saver) { mutableStateOf(CommunityRoutes()) }
+    val selected = routes.recipe
+    val author = routes.cook
+    val actions = key(client, state.selected, legacy) {
+        val scope = rememberCoroutineScope()
+        remember(scope) { CommunityReactions(client.social.takeUnless { legacy }, scope) }
+    }
+    key(client.origin, actions.viewer) { ReactionMessages(actions, kitchen, client.server) }
     var sort by rememberSaveable(client.social?.viewer) { mutableStateOf("new") }
     var search by rememberSaveable { mutableStateOf("") }
     var draft by rememberSaveable { mutableStateOf("") }
     var tag by rememberSaveable { mutableStateOf("") }
     var filters by remember { mutableIntStateOf(0) }
     var tags by remember { mutableStateOf<List<Pair<String, Int>>>(emptyList()) }
-    var retry by remember { mutableIntStateOf(0) }
     val filterScope = rememberCoroutineScope()
     var localOnly by remember { mutableStateOf(false) }
     val blocked = remember(filters) { config.hidden(true, client.origin) }
     val hidden = remember(filters) { config.hidden(false, client.origin) }
     val focus = LocalFocusManager.current
-    fun reset() { author = ""; search = ""; draft = ""; tag = "" }
+    fun reset() { search = ""; draft = ""; tag = "" }
     fun submit() {
         focus.clearFocus()
         search = draft.trim()
-        author = ""
     }
     LaunchedEffect(draft) {
         if (draft.isNotEmpty()) delay(450)
@@ -205,22 +229,29 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
     val following = !legacy && sort == "following" && search.isEmpty() && author.isEmpty()
     val needsSignIn = following && social == null
     val pantry = !legacy && sort == "pantry" && search.isEmpty() && author.isEmpty()
-    val query = when {
+    val rootQuery = when {
         search.isNotEmpty() -> Feed(search = search)
-        following -> Feed("following")
-        author.isNotEmpty() -> Feed(if (sort == "following" || sort == "pantry") "new" else sort, author = author)
+        !legacy && sort == "following" -> Feed("following")
         else -> Feed(if (legacy) "new" else sort, tag = if (legacy) "" else tag)
     }
-    var rows by remember(client, query) { mutableStateOf<List<Publication>>(emptyList()) }
-    var cursor by remember(client, query) { mutableStateOf<String?>(null) }
-    var more by remember(client, query) { mutableStateOf<String?>(null) }
-    var busy by remember(client, query) { mutableStateOf(true) }
-    var failed by remember(client, query) { mutableStateOf(false) }
+    val query = if (author.isEmpty()) rootQuery else Feed(author = author)
+    val root = remember(client, rootQuery) { BrowserFeed() }
+    val feed = if (author.isEmpty()) root else remember(client, author) { BrowserFeed() }
+    var retry by feed.retry
+    var rows by feed.rows
+    var cursor by feed.cursor
+    var more by feed.more
+    var busy by feed.busy
+    var failed by feed.failed
     var profile by remember(client, author) { mutableStateOf<PublicCook?>(null) }
+    var profileError by remember(client, author) { mutableStateOf<String?>(null) }
+    val blockedName = blocked[author]
     fun update(row: Publication) {
-        rows = rows.map { if (it.id == row.id) row else it }
+        root.update(row)
+        if (root !== feed) feed.update(row)
     }
-    val list = key(query) { rememberLazyGridState() }
+    val rootList = key(actions.viewer, rootQuery) { rememberLazyGridState() }
+    val list = if (author.isEmpty()) rootList else key(actions.viewer, author) { rememberLazyGridState() }
     val sortScroll = rememberScrollState()
     val tagScroll = rememberScrollState()
 
@@ -228,67 +259,94 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
     LaunchedEffect(share) {
         if (share != null && share.operation != observed) {
             observed = share.operation
-            if (share.visibility == null && selected == share.id) selected = ""
-            if (share.visibility != ShareVisibility.Public) rows = rows.filterNot { it.id == share.id }
+            if (share.visibility == null) routes = routes.removeRecipe(share.id)
+            if (share.visibility != ShareVisibility.Public) {
+                rows = rows.filterNot { it.id == share.id }
+                root.rows.value = root.rows.value.filterNot { it.id == share.id }
+            }
+            root.cursor.value = null
+            if (root !== feed) root.retry.intValue++
             cursor = null
             retry++
         }
     }
-    LaunchedEffect(client, retry, legacy) {
+    LaunchedEffect(client, root.retry.intValue, legacy) {
         if (legacy) return@LaunchedEffect
         try { tags = withContext(Dispatchers.IO) { client.tags() } }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* Tags are optional. */ }
     }
-    LaunchedEffect(client, author, retry, legacy) {
-        if (!legacy && author.isNotEmpty()) {
-            try { profile = withContext(Dispatchers.IO) { client.cook(author) } }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { /* Still show this cook's recipes. */ }
+    LaunchedEffect(client, author, retry, legacy, blockedName) {
+        if (!legacy && author.isNotEmpty() && blockedName == null) {
+            profileError = null
+            val version = actions.readVersion
+            try {
+                val loaded = withContext(Dispatchers.IO) { client.cook(author) }
+                actions.reconcile(loaded, version)
+                profile = loaded
+            } catch (e: CancellationException) { throw e }
+            catch (_: MissingJsonEndpoint) { profileError = "Cook not found" }
+            catch (_: Exception) { profileError = "Couldn’t load this cook" }
         }
     }
-    var stalled by remember(client, query) { mutableStateOf(false) }
-    val loaded = remember(client, query, retry) { mutableSetOf<String>() }
-    LaunchedEffect(client, query, cursor, retry, needsSignIn) {
-        if (needsSignIn) {
+    var stalled by feed.stalled
+    val loaded = feed.pages
+    LaunchedEffect(client, feed, cursor, retry, needsSignIn, blockedName) {
+        if (needsSignIn || blockedName != null) {
             busy = false
             return@LaunchedEffect
         }
+        if (!busy && feed.request == (cursor to retry)) return@LaunchedEffect
+        if (cursor == null) loaded.clear()
+        val position = cursor
+        val request = position to retry
+        val version = actions.readVersion
         busy = true
         failed = false
         try {
-            val seen = if (cursor == null) emptySet() else rows.mapTo(mutableSetOf()) { it.id }
+            val seen = if (position == null) emptySet() else rows.mapTo(mutableSetOf()) { it.id }
             val page = withContext(Dispatchers.IO) {
-                client.visiblePage(query, cursor, seen, blocked.keys, hidden.keys)
+                client.visiblePage(query, position, seen, blocked.keys, hidden.keys)
             }
-            rows = (if (cursor == null) page.rows else rows + page.rows).distinctBy { it.id }
-            cursor?.let(loaded::add)
+            if (request != (cursor to retry)) return@LaunchedEffect
+            actions.reconcile(page.rows, version, following)
+            feed.request = request
+            rows = (if (position == null) page.rows else rows + page.rows).distinctBy { it.id }
+            position?.let(loaded::add)
             stalled = page.rows.isEmpty()
             more = page.cursor?.takeUnless { it in loaded }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
         finally { busy = false }
     }
-    BackHandler(selected.isNotEmpty() || author.isNotEmpty() || search.isNotEmpty() || tag.isNotEmpty()) {
-        if (selected.isNotEmpty()) selected = "" else reset()
+    BackHandler(routes.active || search.isNotEmpty() || tag.isNotEmpty()) {
+        if (routes.active) routes = routes.back() else reset()
     }
+    var changingBlock by remember(client) { mutableStateOf(false) }
     fun hide(cooks: Boolean, id: String, label: String, reported: Boolean) {
         config.hide(cooks, id, label, client.origin)
         client.server?.takeUnless { client.legacy }?.let { server ->
             if (reported) config.serverFilter(server.origin, cooks, id, label)
             else filterScope.launch {
+                if (cooks) changingBlock = true
                 try {
                     server.hide(cooks, id, label, true)
                     config.serverFilter(server.origin, cooks, id, label)
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { localOnly = true }
+                finally { if (cooks) changingBlock = false }
             }
         }
         filters++
-        if (cooks && author == id) reset()
-        selected = ""
+        if (cooks) {
+            // Drop recipe routes that could reveal a newly blocked author.
+            routes = if (author == id) CommunityRoutes().openCook(id) else CommunityRoutes()
+        } else routes = routes.removeRecipe(id)
     }
-    val candidates = remember(rows, blocked, hidden) { rows.filterNot { it.author.id in blocked || it.id in hidden } }
+    val candidates = rows.filterNot {
+        it.author.id in blocked || it.id in hidden || following && actions.unfollowed(it.author.id) ||
+            author.isNotEmpty() && it.author.id != author
+    }
     val visible = if (legacy || pantry && client.server == null) key(client, query, legacy) {
         val ranked by produceState(emptyList<Publication>(), candidates, state.items) {
             value = withContext(Dispatchers.Default) {
@@ -302,10 +360,8 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
         key(client, selected) {
             CommunityDetail(selected, state, kitchen, client, blocked, open,
                 publicationChange = share?.takeIf { it.id == selected && it.visibility != null }?.operation,
-                updated = ::update, followed = { cook ->
-                    if (author == cook.id) profile = cook
-                    if (following && !cook.followed) rows = rows.filterNot { it.author.id == cook.id }
-                }, back = { selected = "" }, byCook = { reset(); author = it; selected = "" },
+                actions = actions, updated = ::update, back = { routes = routes.back() },
+                byCook = { routes = routes.openCook(it) },
                 hide = ::hide)
         }
         return
@@ -329,7 +385,35 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
         }
     }
     if (localOnly) Text("Hidden on this device. Couldn’t confirm the change on the server.")
-    if (search.isEmpty() && !legacy && client.server != null) {
+    if (author.isNotEmpty()) {
+        TextButton({ routes = routes.back() }) { Text(if (routes.back().recipe.isEmpty()) "Back to recipes" else "Back to recipe") }
+        if (blockedName != null) {
+            val unblock = rememberAction()
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                InfoPanel("You blocked $blockedName", "Their recipes and tips are hidden for you.")
+                Button({ unblock.run {
+                    client.server?.let {
+                        it.hide(true, author, blockedName, false)
+                        config.serverFilter(client.origin, true, author, null)
+                    } ?: config.hide(true, author, null, client.origin)
+                    filters++
+                    cursor = null
+                    retry++
+                } }, enabled = !changingBlock && !unblock.busy) { Text("Unblock") }
+                unblock.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+            return
+        }
+        if (profile == null) {
+            if (profileError == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else Column(Modifier.verticalScroll(rememberScrollState())) {
+                InfoPanel(requireNotNull(profileError), if (profileError == "Cook not found")
+                    "This cook may have left the community." else "Check your connection and try again.")
+                TextButton({ cursor = null; retry++ }) { Text("Try again") }
+            }
+            return
+        }
+    } else if (search.isEmpty() && !legacy && client.server != null) {
         LaunchedEffect(client) { kitchen.serverUpdates.check() }
         key(filters) { CommunityUpdatesBanner(kitchen.serverUpdates, state, config) }
     } else if (search.isEmpty() && !legacy && state.copies.isNotEmpty()) {
@@ -337,82 +421,81 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
     }
     val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
-    PullToRefreshBox(isRefreshing = busy && cursor == null && rows.isNotEmpty(), onRefresh = {
-        if (!busy && !needsSignIn) { cursor = null; retry++ }
-    }, modifier = Modifier.fillMaxSize()) {
-        LazyVerticalGrid(GridCells.Adaptive(160.dp * scale), state = list,
-            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(bottom = 24.dp)) {
-            item(span = full) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (author.isEmpty()) {
-                        OutlinedTextField(draft, { if (it.length <= 150) draft = it }, Modifier.fillMaxWidth(),
-                            singleLine = true, placeholder = { Text("Search public recipes") },
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { submit() }),
-                            trailingIcon = { IconButton({ submit() }) { Icon(Icons.Default.Search, "Search community") } },
-                            shape = MaterialTheme.shapes.large)
-                    } else {
-                        profile?.let {
-                            SectionTitle(it.name)
-                            if (it.bio.isNotBlank()) Text(it.bio)
-                            Text("${it.recipes} recipes · ${it.followers} followers")
-                            if (social != null) FollowButton(social, it) { changed -> profile = changed }
+    // Rebuild lazy item content across identities even when the response
+    // has exactly the same rows. Keep search and selection outside the grid.
+    key(client.origin, actions.viewer, state.selected, legacy) {
+        PullToRefreshBox(isRefreshing = busy && cursor == null && rows.isNotEmpty(), onRefresh = {
+            if (!busy && !needsSignIn) { cursor = null; retry++ }
+        }, modifier = Modifier.fillMaxSize()) {
+            LazyVerticalGrid(GridCells.Adaptive(160.dp * scale), state = list,
+                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(bottom = 24.dp)) {
+                item(span = full) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (author.isEmpty()) {
+                            OutlinedTextField(draft, { if (it.length <= 150) draft = it }, Modifier.fillMaxWidth(),
+                                singleLine = true, placeholder = { Text("Search public recipes") },
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { submit() }),
+                                trailingIcon = { IconButton({ submit() }) { Icon(Icons.Default.Search, "Search community") } },
+                                shape = MaterialTheme.shapes.large)
+                        } else {
+                            profile?.let { cook -> CookProfile(cook, actions) { blocking = cook } }
                         }
-                    }
-                    if (author.isNotEmpty() || search.isNotEmpty() || tag.isNotEmpty()) {
-                        TextButton({ reset() }) { Text("All recipes") }
-                    }
-                    if (!legacy && search.isEmpty()) {
-                        Row(Modifier.horizontalScroll(sortScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for ((value, title) in listOf("new" to "New", "hot" to "Trending", "top" to "Top"))
-                                FeedChip(value == query.sort, title) { sort = value }
-                            if (author.isEmpty()) {
+                        if (author.isEmpty() && (search.isNotEmpty() || tag.isNotEmpty())) {
+                            TextButton({ reset() }) { Text("All recipes") }
+                        }
+                        if (!legacy && search.isEmpty() && author.isEmpty()) {
+                            Row(Modifier.horizontalScroll(sortScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                for ((value, title) in listOf("new" to "New", "hot" to "Trending", "top" to "Top"))
+                                    FeedChip(value == query.sort, title) { sort = value }
                                 FeedChip(pantry, "From your pantry") { sort = "pantry" }
                                 FeedChip(following, "Following") { sort = "following" }
                             }
-                        }
-                        if (!following && author.isEmpty() && tags.isNotEmpty()) Row(Modifier.horizontalScroll(tagScroll),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            tags.forEach { (name, count) ->
-                                FeedChip(tag == name, "$name · $count") {
-                                    tag = if (name == tag) "" else name
-                                    draft = ""
+                            if (!following && tags.isNotEmpty()) Row(Modifier.horizontalScroll(tagScroll),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                tags.forEach { (name, count) ->
+                                    FeedChip(tag == name, "$name · $count") {
+                                        tag = if (name == tag) "" else name
+                                        draft = ""
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            items(visible, key = { it.id }) { row ->
-                val saved = state.copies.containsKey(client.origin to row.id) || client.server != null && row.saved
-                PublicationCard(row, legacy, saved, pantry || legacy, social, ::update,
-                    report = { reporting = row }, hide = { hide(false, row.id, row.title, false) },
-                    block = { blocking = row.author }) { selected = row.id }
-                if (!busy && !failed && !stalled && more != null && row.id == visible.lastOrNull()?.id)
-                    LaunchedEffect(more) { cursor = more }
-            }
-            if (busy) item(span = full) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            else if (failed) item(span = full) { CommunityError { retry++ } }
-            else if (needsSignIn) item(span = full) {
-                Column {
-                    InfoPanel("Follow your favorite cooks", if (client.server == null)
-                        "Sign in to follow cooks and see their newest recipes here."
-                        else "Connect your Community account on your kitchen server’s website to follow cooks.")
-                    if (client.server == null) {
-                        var login by rememberSaveable { mutableStateOf(false) }
-                        Button({ login = true }) { Text("Sign in to follow") }
-                        if (login) AccountDialog(kitchen.community) { login = false }
+                items(visible, key = { it.id }) { row ->
+                    val saved = state.copies.containsKey(client.origin to row.id) || client.server != null && row.saved
+                    PublicationCard(row, legacy, saved, pantry || legacy, actions,
+                        report = { reporting = row }, hide = { hide(false, row.id, row.title, false) },
+                        block = { blocking = row.author }) { routes = routes.openRecipe(row.id) }
+                    if (!busy && !failed && !stalled && more != null && row.id == visible.lastOrNull()?.id)
+                        LaunchedEffect(more) { cursor = more }
+                }
+                if (busy) item(span = full) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                else if (failed) item(span = full) { CommunityError { retry++ } }
+                else if (needsSignIn) item(span = full) {
+                    Column {
+                        InfoPanel("Follow your favorite cooks", if (client.server == null)
+                            "Sign in to follow cooks and see their newest recipes here."
+                            else "Connect your Community account on your kitchen server’s website to follow cooks.")
+                        if (client.server == null) {
+                            var login by rememberSaveable { mutableStateOf(false) }
+                            Button({ login = true }) { Text("Sign in to follow") }
+                            if (login) AccountDialog(kitchen.community) { login = false }
+                        }
                     }
-                }
-            } else {
-                if (visible.isEmpty() && candidates.isEmpty()) item(span = full) {
-                    if (following) InfoPanel("No recipes yet", "Follow a cook to see their public recipes here.")
-                    else InfoPanel("No recipes found", "Try a different search or check hidden recipes in Settings.")
-                }
-                item(span = full) {
-                    if (more != null) OutlinedButton({ cursor = more }) { Text("Load more") }
-                    else TextButton({ cursor = null; retry++ }) { Text("Refresh recipes") }
+                } else {
+                    if (visible.isEmpty() && candidates.isEmpty()) item(span = full) {
+                        if (author.isNotEmpty()) Text(if (author == social?.viewer || profile?.own == true)
+                            "You haven’t shared any public recipes yet." else "No public recipes yet.")
+                        else if (following) InfoPanel("No recipes yet", "Follow a cook to see their public recipes here.")
+                        else InfoPanel("No recipes found", "Try a different search or check hidden recipes in Settings.")
+                    }
+                    item(span = full) {
+                        if (more != null) OutlinedButton({ cursor = more }) { Text("Load more") }
+                        else TextButton({ cursor = null; retry++ }) { Text("Refresh recipes") }
+                    }
                 }
             }
         }
@@ -447,7 +530,7 @@ private fun CommunityError(retry: () -> Unit) {
 @Composable
 private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, client: CommunityClient,
                             blocked: Map<String, String>, open: (String) -> Unit, back: () -> Unit,
-                            publicationChange: String?, updated: (Publication) -> Unit, followed: (PublicCook) -> Unit,
+                            publicationChange: String?, updated: (Publication) -> Unit, actions: CommunityReactions,
                             byCook: (String) -> Unit, hide: (Boolean, String, String, Boolean) -> Unit) {
     var retry by remember { mutableIntStateOf(0) }
     var result by remember { mutableStateOf<PublishedRecipe?>(null) }
@@ -458,7 +541,11 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
         failed = false
         try {
             if (result == null || publicationChange != loadedChange) {
-                result = withContext(Dispatchers.IO) { client.detail(id) }.also { require(it.listing.author.id !in blocked) }
+                val version = actions.readVersion
+                val loaded = withContext(Dispatchers.IO) { client.detail(id) }
+                require(loaded.listing.author.id !in blocked)
+                actions.reconcile(listOf(loaded.listing), version)
+                result = loaded
                 loadedChange = publicationChange
                 filtered = false
             } else {
@@ -509,7 +596,7 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
         val cook = data.listing.author
         val social = client.social.takeUnless { data.legacy }
         val viewer = data.viewer
-        val own = viewer?.own == true || social?.viewer == cook.id
+        val own = viewer?.own == true || cook.own || social?.viewer == cook.id
         val config = kitchen.communityConfig
         var report by remember { mutableStateOf<ReportTarget?>(null) }
         var blocking by remember { mutableStateOf<PublicCook?>(null) }
@@ -546,22 +633,15 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
                 else TextButton({ byCook(cook.id) }) { Text("By " + cook.name) }
                 CommunityShareLink(data.listing)
             }
-            Text(listOfNotNull(recipe.servings?.let { "Serves $it" }, recipe.totalTimeMinutes?.let { "$it min" }).joinToString(" · "), color = MaterialTheme.colorScheme.primary)
-            if (!client.legacy) Text("${data.listing.likes} likes · ${data.listing.made} made" +
-                (data.listing.rating?.let { " · ★ $it" } ?: ""))
-            if (social != null && viewer != null) {
+            Text(listOfNotNull(recipe.servings?.let { "Serves $it" }, recipe.totalTimeMinutes?.let(::communityTime))
+                .joinToString(" · "), color = MaterialTheme.colorScheme.primary)
+            if (!data.legacy) {
+                val listing = actions.listing(data.listing)
+                val likes = if (listing.likes == 1) "1 like" else "${listing.likes} likes"
+                Text("$likes · ${listing.made} made" + (listing.rating?.let { " · ★ ${communityRating(it)}" } ?: ""))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    LikeButton(social, data.listing) { row ->
-                        result?.let { latest ->
-                            val listing = latest.listing.copy(likes = row.likes, liked = row.liked)
-                            result = latest.copy(listing = listing)
-                            updated(listing)
-                        }
-                    }
-                    if (!own) FollowButton(social, cook.copy(followed = viewer.following)) { changed ->
-                        result = result?.let { it.copy(viewer = it.viewer?.copy(following = changed.followed)) }
-                        followed(changed)
-                    }
+                    LikeButton(actions, listing)
+                    if (!own) FollowButton(actions, cook.copy(followed = viewer?.following ?: cook.followed))
                 }
             }
             if (recipe.summary.isNotEmpty()) Text(recipe.summary)
@@ -571,6 +651,9 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
             recipe.steps.forEachIndexed { i, step -> Text("${i + 1}. ${step.text}") }
             recipe.publicSourceUrl()?.let { link ->
                 CommunityResource(RecipeWeb.link(link)?.host ?: link, link)
+            }
+            if (!data.legacy && social == null && !own) {
+                OutlinedButton({ actions.prompt = true }) { Text("I made this") }
             }
             if (social != null) RatingCard(social, data) { changed ->
                 result?.let { latest ->

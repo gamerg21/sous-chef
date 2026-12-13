@@ -99,7 +99,18 @@ Uninstalling deletes the local kitchen.
   service address before entering credentials. Sign-in requires the
   standard paired Convex site and cloud addresses. An Apple-only iOS
   Community account has no Android sign-in route yet.
-- Signed-in cooks can like recipes, follow cooks and browse **Following**.
+- Tap a cook’s name on a recipe or tip to see their profile, public
+  recipes and counts. Use the profile menu to block that cook. **Unblock**
+  is available on the blocked profile and in Community settings. Back
+  returns to the recipe and your previous search or filters.
+- Tap the heart on a card or recipe, **Follow** on a profile or recipe,
+  or **I made this** on another cook’s recipe. Guests can cancel and
+  keep browsing. Direct mode offers Community sign-in. Companion mode
+  explains how to connect on your kitchen server. After connecting,
+  tap the action again to confirm your choice.
+- Likes and follows update immediately. If a request fails, the previous
+  state returns. Refresh before retrying if the connection was interrupted.
+  See recipes from the cooks you follow in **Following**.
   Open another cook’s recipe and tap **I made this** to post one to five
   stars and an optional public tip. Edit or remove it from the same page.
   These actions require a connection. The app never queues posts offline.
@@ -838,8 +849,9 @@ the fixture is ready. Use a single connected test device.
 
 Check all four device tests and the fixture result. The test APK
 routes requests to the isolated service and uses a unique Android
-Keystore alias and preferences file. The test checks sign-in, social
-actions, publishing an unlisted recipe with a photo, updating the same
+Keystore alias and preferences file. The test checks sign-in, cook profile
+counts before and after following and unfollowing, author-scoped browsing,
+duplicate taps, publishing an unlisted recipe with a photo, updating the same
 publication to public, taking it down, reopening and account deletion.
 The service checks the posted fields and photo cleanup. A disposable
 kitchen also saves a second cook’s recipe, skips one revision, applies
