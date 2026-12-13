@@ -952,6 +952,92 @@ test("initial reads reject skipped, missing or repeated continuation tokens", as
   }
 });
 
+test("deferred photos stay bound to one surviving version and signed-in caller", async (t) => {
+  const ref = { recordName: id, recordChangeTag: "1", recordType: "Recipe" };
+  const url = "https://fixture.icloud-content.com/private/image";
+  const image = { ...ref, fields: { photo: { type: "ASSET", value: { downloadURL: url } } } };
+  const download = { path: "shared/photos/read", body: ref };
+  const page = { ...fetchZone, body: { ...fetchZone.body, deferPhotos: true } };
+  let reads = 0;
+  let user;
+  t.mock.method(globalThis, "fetch", async (location) => {
+    assert.equal(String(location), url);
+    reads++;
+    if (user === "switch") user = "other";
+    return new Response(new Uint8Array([1, 2, 3]));
+  });
+  for (const mode of ["cached", "read", "deleted", "switch", "invalid-url"]) {
+    const api = container([fixture, image], []);
+    const commands = [page];
+    const replies = [];
+    reads = 0;
+    user = mode === "switch" ? "switch" : "guest";
+    api.fetchCurrentUserIdentity = async () => ({
+      userRecordName: user === "other" ? "other" : "guest",
+    });
+    if (mode === "invalid-url") {
+      const invalid = structuredClone(image);
+      invalid.fields.photo.value.downloadURL = "https://untrusted.example/image";
+      api.sharedCloudDatabase = container([fixture, invalid], []).sharedCloudDatabase;
+    } else if (mode === "deleted") {
+      let first = true;
+      api.sharedCloudDatabase.fetchRecordZoneChanges = async () => {
+        const records = first ? [fixture, image] : [{ ...ref, deleted: true }];
+        const moreComing = first;
+        first = false;
+        return { zones: [{ zoneID, records, moreComing, syncToken: "next" }] };
+      };
+      commands.push(
+        download,
+        { ...page, body: { deferPhotos: true, zones: [{ zoneID, syncToken: "next" }] } },
+        download,
+      );
+    } else if (mode === "read") {
+      commands.push(
+        { ...download, body: { ...ref, recordChangeTag: "wrong" } },
+        { ...download, body: { ...ref, recordType: "PantryItem" } },
+        download,
+        download,
+      );
+    } else if (mode === "switch") commands.push(download);
+    const run = exchange(
+      api,
+      zoneID,
+      async (message) => {
+        replies.push(message);
+        if (!commands.length) return { done: true, success: true };
+        return { ...commands.shift(), sequence: message.sequence + 1 };
+      },
+      "development",
+      "guest",
+    );
+    if (mode === "switch") await assert.rejects(run, /CHECK_PHONE/);
+    else await run;
+    assert.ok(!JSON.stringify(replies).includes(url));
+    assert.equal(reads, Number(mode === "read" || mode === "switch"), mode);
+    if (mode === "invalid-url") {
+      assert.equal(replies[1].error, "INVALID_PHOTO_URL");
+      continue;
+    }
+    const row = replies[1].response.zones[0].records[1];
+    assert.equal(row.deferredPhoto, true);
+    assert.deepEqual(row.fields, {});
+    if (mode === "read") {
+      assert.equal(replies[2].error, "PHOTO_UNAVAILABLE");
+      assert.equal(replies[3].error, "PHOTO_UNAVAILABLE");
+      assert.deepEqual(replies[4].response, {
+        ...ref,
+        digest: "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81",
+        data: "AQID",
+      });
+      assert.equal(replies[5].error, "PHOTO_UNAVAILABLE");
+    } else if (mode === "deleted") {
+      assert.equal(replies[2].error, "INVALID_REQUEST");
+      assert.equal(replies[4].error, "PHOTO_UNAVAILABLE");
+    } else if (mode === "switch") assert.deepEqual(replies[2], { sequence: 2, error: "ACCOUNT_CHANGED" });
+  }
+});
+
 test("photo requests stop at an identity switch, including after an asynchronous read", async () => {
   for (const action of ["stage", "read", "during-read"]) {
     const api = container([fixture], []);

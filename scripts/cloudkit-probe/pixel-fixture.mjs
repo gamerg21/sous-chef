@@ -74,6 +74,8 @@ export async function pixelSessions(port, transfer) {
       "recover",
       "receipt-switch",
       "confirm",
+      "photo-switch",
+      "photo-refresh",
       "restore",
     ]) {
       const {
@@ -81,19 +83,31 @@ export async function pixelSessions(port, transfer) {
       } = await connections.next();
       socket.setTimeout(30000, () => socket.destroy());
       const interrupted = phase === "interrupt";
-      const changed = phase === "page-switch" || phase === "receipt-switch";
+      const changed = phase.endsWith("-switch");
+      if (phase === "photo-switch") {
+        // Preserve the pixels but change the bytes and server version.
+        const recipe = [...rows.values()].find((row) => row.recordType === "Recipe");
+        recipe.recordChangeTag = "new-photo";
+        jpeg = Buffer.concat([jpeg.subarray(0, 2), Buffer.from([255, 254, 0, 4, 65, 66]), jpeg.subarray(2)]);
+      }
       const stockOnly = phase === "receipt-switch" || phase === "confirm";
       const writing = interrupted || phase === "recover" || stockOnly;
       let pages = 0,
         writes = 0,
+        downloads = 0,
         uploads = 0;
       try {
         await transfer({
           first: phase === "join",
           run: (page, origin) => relay(page, origin, socket, phase === "join", interrupted || changed),
           switched: () =>
-            (phase === "page-switch" && pages > 0) || (phase === "receipt-switch" && writes > 0),
-          photo: () => jpeg,
+            (phase === "page-switch" && pages > 0) ||
+            (phase === "receipt-switch" && writes > 0) ||
+            (phase === "photo-switch" && downloads > 0),
+          photo: () => {
+            downloads++;
+            return jpeg;
+          },
           upload(data) {
             uploads++;
             const start = data.indexOf(Buffer.from([255, 216]));
@@ -178,7 +192,11 @@ export async function pixelSessions(port, transfer) {
         assert.equal(pages, phase === "page-switch" ? 1 : 2);
         assert.equal(writes, Number(writing));
         assert.equal(uploads, Number(writing && !stockOnly));
-        console.log("Verified", phase);
+        // Always verify write receipts. No GET for unchanged photos on
+        // either subsequent stock update, even across a database reopen.
+        const fetch = ["recover", "photo-switch", "photo-refresh", "restore"].includes(phase);
+        assert.equal(downloads, Number(fetch), phase);
+        console.log("Verified", phase, "photo downloads", downloads);
         socket.end("complete\n");
       } catch (error) {
         socket.destroy();

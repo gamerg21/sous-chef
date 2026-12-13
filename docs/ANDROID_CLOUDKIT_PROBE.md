@@ -682,15 +682,33 @@ photo-bearing requests against simulated Apple responses.
 
 Unattended sync, permanent sign-in and production access remain outstanding.
 
-For recipe and pantry photos the browser downloads the asset and passes a
-SHA-256 digest with each record. Android requests missing images one at a
-time and validates each digest and image before merging. On upload it sends
-changed images to the paired browser, which hands blobs to Apple's SDK for
-the atomic record batch. A null photo clears the asset. Unchanged images
-are omitted from patches. Signed URLs stay in the browser. The development
-bridge permits 1.5 MB per photo and 24 MB of staged uploads per atomic request.
-An unreadable image or oversized transfer stops the sync. Each fresh
-snapshot still downloads photos in Chrome, even for cached records.
+### Offline household photos
+
+During a normal sync the browser holds signed photo URLs until the final
+page. Android checks each surviving pantry item or recipe against that
+kitchen’s last accepted record. It reuses the local photo only when the
+record ID, type and [CloudKit change tag](https://developer.apple.com/documentation/cloudkit/ckrecord/recordchangetag)
+match, that version has a confirmed digest and the saved bytes still
+match the digest. Android stores this confirmation in the local baseline
+JSON only. Older baselines need one download to confirm the photo. A lost
+write receipt may leave the uploaded fields paired with a newer tag while
+a purchase awaits review. Android only confirms the digest if it matches
+the version actually observed on the server. This preserves offline photo
+edits. The phone sends no list of local photo identifiers to Chrome.
+
+A new record version (even a text edit), missing bytes or a fresh restore
+requires a download. Android requests one version at a time. The browser
+checks the account before and after the download. Android verifies the
+returned record, version, digest and image before merging. A mismatch,
+interruption or oversized transfer stops the sync. The previous kitchen
+and pending edits remain available offline.
+
+Older bridges and reconnected owners with a retained offline copy still
+use the immediate download path. Setup, removal and write receipts also
+verify assets immediately. Signed URLs stay in the browser. On upload the phone sends only changed photos to the browser,
+which hands blobs to Apple’s SDK for the atomic batch. A null photo clears
+the asset. The limits are 1.5 MB per photo and 24 MB of staged uploads per
+atomic request.
 
 **Verification boundary.** The physical Pixel imported a simulated test
 pantry and shopping item via the browser handoff, retained an offline check
@@ -880,7 +898,7 @@ attached to the browser host, run this from the repository root in Bash.
 )
 ```
 
-Check both the Android result and all seven browser phases.
+Check both the Android result and all nine browser phases.
 
 1. **Join** reads two pages. Offline, the Pixel uses 100 g of 500 g of
    rice, checks off oats and saves a recipe with a generated JPEG.
@@ -894,8 +912,14 @@ Check both the Android result and all seven browser phases.
    25 g deduction. The phone keeps its unconfirmed write across a restart.
 6. **Confirm** reconnects with the original account. Another offline 25 g
    deduction updates the confirmed 325 g to 300 g in one write.
-7. **Restore** downloads the recipe into an empty cache, compares the
-   JPEG byte for byte and verifies 300 g of rice with no pending writes.
+   Both stock updates make zero photo downloads.
+7. **Photo switch** changes the recipe’s version and JPEG bytes, then
+   changes the account during the download. The old photo stays intact.
+8. **Photo refresh** reconnects, downloads the changed JPEG once and
+   verifies its new bytes without sending a write.
+9. **Restore** downloads the recipe photo once into an empty cache,
+   compares the new JPEG byte for byte and verifies 300 g of rice with
+   no pending writes.
 
 The iOS reference points are [invitation links](../ios/SousChef/Cloud/HouseholdInvites.swift),
 [zone sharing](../ios/SousChef/Cloud/HouseholdSharing.swift) and

@@ -54,20 +54,47 @@ async function readImage(url) {
 function photoBridge() {
   const urls = new Map(),
     cache = new Map(),
-    staged = new Map();
+    staged = new Map(),
+    deferred = new Map();
   let total = 0;
+  function location(asset) {
+    if (typeof asset.downloadURL !== "string") throw new Error("PHOTO_UNAVAILABLE");
+    const url = new URL(asset.downloadURL.replace("${f}", "photo.jpg"));
+    if (
+      url.protocol !== "https:" ||
+      url.port ||
+      url.username ||
+      url.password ||
+      ![".icloud-content.com", ".icloud.com", ".apple-cloudkit.com"].some((s) => url.hostname.endsWith(s))
+    )
+      throw new Error("INVALID_PHOTO_URL");
+    return url;
+  }
+  function encode(bytes) {
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 16384)
+      binary += String.fromCharCode(...bytes.subarray(i, i + 16384));
+    return { data: btoa(binary) };
+  }
   return {
+    forget(name) {
+      deferred.delete(name);
+    },
+    defer({ recordName, recordType, recordChangeTag }, asset) {
+      if (!recordName || typeof recordChangeTag !== "string" || !recordChangeTag.trim())
+        throw new Error("INVALID_RESPONSE");
+      deferred.set(recordName, { recordType, recordChangeTag, url: location(asset) });
+    },
+    async resolve({ recordName, recordType, recordChangeTag }) {
+      const entry = deferred.get(recordName);
+      if (!entry || entry.recordType !== recordType || entry.recordChangeTag !== recordChangeTag)
+        throw new Error("PHOTO_UNAVAILABLE");
+      const bytes = await readImage(entry.url);
+      deferred.delete(recordName);
+      return { recordName, recordType, recordChangeTag, digest: await digest(bytes), ...encode(bytes) };
+    },
     async project(asset) {
-      if (typeof asset.downloadURL !== "string") throw new Error("PHOTO_UNAVAILABLE");
-      const url = new URL(asset.downloadURL.replace("${f}", "photo.jpg"));
-      if (
-        url.protocol !== "https:" ||
-        url.port ||
-        url.username ||
-        url.password ||
-        ![".icloud-content.com", ".icloud.com", ".apple-cloudkit.com"].some((s) => url.hostname.endsWith(s))
-      )
-        throw new Error("INVALID_PHOTO_URL");
+      const url = location(asset);
       const bytes = await readImage(url);
       const key = await digest(bytes);
       urls.set(key, url);
@@ -79,10 +106,7 @@ function photoBridge() {
       if (!urls.has(key)) throw new Error("PHOTO_UNAVAILABLE");
       const bytes = cache.get(key) ?? (await readImage(urls.get(key)));
       if ((await digest(bytes)) !== key) throw new Error("PHOTO_MISMATCH");
-      let binary = "";
-      for (let i = 0; i < bytes.length; i += 16384)
-        binary += String.fromCharCode(...bytes.subarray(i, i + 16384));
-      return { data: btoa(binary) };
+      return encode(bytes);
     },
     async stage(key, data) {
       if (typeof data !== "string" || data.length > 2_000_000) throw new Error("PHOTO_TOO_LARGE");
@@ -109,17 +133,33 @@ function photoBridge() {
   };
 }
 
-async function project(record, photos) {
+async function project(record, photos, deferPhotos) {
   check(record);
   const { recordName, recordType, recordChangeTag, deleted, zoneID } = record;
   const fields = {};
+  let deferredPhoto = false;
+  // A later change or tombstone supersedes any earlier page, including
+  // its private asset URL. Write receipts still require a fresh digest.
+  photos.forget(recordName);
   for (const [key, field] of Object.entries(record.fields ?? {})) {
     if (key === "photo" && ["Recipe", "PantryItem"].includes(recordType) && field.value != null) {
-      fields.photo = await photos.project(field.value);
+      if (field.type !== "ASSET") throw new Error("INVALID_RESPONSE");
+      if (deferPhotos && !deleted) {
+        photos.defer(record, field.value);
+        deferredPhoto = true;
+      } else if (!deleted) fields.photo = await photos.project(field.value);
     } else if (key !== "photo" && field.type !== "ASSET" && field.type !== "ASSET_LIST")
       fields[key] = { type: field.type, value: field.value };
   }
-  return { recordName, recordType, recordChangeTag, deleted, zoneID, fields };
+  return {
+    recordName,
+    recordType,
+    recordChangeTag,
+    deleted,
+    zoneID,
+    fields,
+    ...(deferredPhoto && { deferredPhoto }),
+  };
 }
 
 // Share records contain lookup information, opaque identifiers and a share
@@ -239,11 +279,11 @@ export async function exchange(
   let nextToken;
   const cursors = new Set();
   let interrupted = false;
-  async function projectAll(rows) {
+  async function projectAll(rows, deferPhotos = false) {
     const projected = [];
     for (const row of rows) {
       if (row.zoneID) verify(row.zoneID);
-      projected.push(await project(row, photos));
+      projected.push(await project(row, photos, deferPhotos));
     }
     return projected;
   }
@@ -556,7 +596,8 @@ export async function exchange(
       const visible = removing
         ? page.records.filter((row) => row.recordType !== "cloudkit.share")
         : page.records;
-      const records = await projectAll(visible).catch((error) => {
+      const deferPhotos = !removing && !creating && body.deferPhotos === true;
+      const records = await projectAll(visible, deferPhotos).catch((error) => {
         if (["ZONE_NOT_FOUND", "USER_DELETED_ZONE"].includes(error.serverErrorCode || error.ckErrorCode))
           throw new Error("INCOMPLETE_SNAPSHOT");
         throw error;
@@ -589,7 +630,7 @@ export async function exchange(
     }
     if (complete && marked && path === scope + "/photos/read") {
       await checkCaller();
-      const image = await photos.read(body.digest);
+      const image = body.recordName === undefined ? await photos.read(body.digest) : await photos.resolve(body);
       await checkCaller();
       return image;
     }

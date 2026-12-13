@@ -73,9 +73,9 @@ class CloudBridgeDeviceTest {
         val random = Random(42)
         val pixels = IntArray(400 * 400) { random.nextInt() or 0xff000000.toInt() }
         val bitmap = Bitmap.createBitmap(pixels, 400, 400, Bitmap.Config.ARGB_8888)
-        val bytes = try { PhotoCodec.encode(bitmap) } finally { bitmap.recycle() }
+        var bytes = try { PhotoCodec.encode(bitmap) } finally { bitmap.recycle() }
         assertTrue(bytes.size > 32768)
-        val recipe = Recipe(title = "Café 🍚", photo = photoDigest(bytes),
+        var recipe = Recipe(title = "Café 🍚", photo = photoDigest(bytes),
             ingredients = listOf(Ingredient("Rice", 50.0, "g", mappingLabel = "Rice")),
             steps = listOf(RecipeStep("Mix.")))
 
@@ -157,6 +157,25 @@ class CloudBridgeDeviceTest {
                     val sync = CloudSync(db, rules)
                     assertTrue(sync.awaitingReceipt())
                     assertEquals(1, sync.sync(api))
+                    verify(db, "300 g")
+                }
+            }
+            // The same recipe has a new version. An identity change during
+            // its download must leave the previous offline photo intact.
+            exchange(endpoint, interrupted = true) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals("ACCOUNT_CHANGED", assertThrows(CloudFailure::class.java) { sync.sync(api) }.code)
+                    verify(db, "300 g")
+                }
+            }
+            // The fixture adds a two-byte JPEG comment after the SOI.
+            bytes = bytes.copyOfRange(0, 2) + byteArrayOf(0xff.toByte(), 0xfe.toByte(), 0, 4, 65, 66) +
+                bytes.copyOfRange(2, bytes.size)
+            recipe = recipe.copy(photo = photoDigest(bytes))
+            exchange(endpoint) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    assertEquals(0, CloudSync(db, rules).sync(api))
                     verify(db, "300 g")
                 }
             }

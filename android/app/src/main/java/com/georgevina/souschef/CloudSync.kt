@@ -43,6 +43,64 @@ internal interface CloudGateway {
     fun commit(operations: List<CloudOperation>): Map<String, CloudRecord>
 }
 
+internal interface PhotoSnapshotGateway : CloudGateway {
+    fun snapshotForSync(cache: CloudPhotoCache): Map<String, CloudRecord>
+}
+
+private fun CloudGateway.pull(cache: CloudPhotoCache) =
+    if (this is PhotoSnapshotGateway) snapshotForSync(cache) else snapshot()
+
+// A single snapshot of one household. Never send local photo identities
+// to the browser to discover cache hits. A local edit can have a different
+// photo from the last accepted CloudKit version.
+internal class CloudPhotoCache(private val store: KitchenStore) {
+    val key = requireNotNull(store.household)
+    private val checked = mutableSetOf<String>()
+    private val unverified = mutableSetOf<String>()
+
+    fun needsConfirmation(id: String) = id in unverified
+
+    private fun present(digest: String): Boolean {
+        if (digest in checked) return true
+        val bytes = store.photos.read(digest) ?: return false
+        cloudCheck(photoDigest(bytes) == digest, "PHOTO_MISMATCH")
+        checked.add(digest)
+        return true
+    }
+
+    fun known(row: CloudRecord): String? {
+        if (row.tag.isNullOrBlank()) return null
+        val saved = store.writableDatabase.rawQuery(
+            "SELECT fields FROM cloud_base WHERE id=? AND type=? AND tag=?",
+            arrayOf(row.id, row.type.name, row.tag)
+        ).use { cursor ->
+            if (cursor.moveToFirst()) JSONObject(cursor.getString(0)) else null
+        } ?: return null
+        val version = CloudRecords.fromCache(saved)
+        if (version.id != row.id || version.type != row.type || version.tag != row.tag) return null
+        // Older baselines and recovered writes can contain the sent fields
+        // with a later server tag. Require a confirmed photo for this tag.
+        val digest = version.fields["photo"] as? String
+        if (digest == null || saved.opt("verifiedPhoto") != digest) {
+            unverified.add(row.id)
+            return null
+        }
+        return digest.takeIf(::present)
+    }
+
+    fun ensure(digest: String, fetch: () -> ByteArray) {
+        if (!present(digest)) receive(digest, fetch())
+    }
+
+    fun receive(digest: String, bytes: ByteArray) {
+        cloudCheck(photoDigest(bytes) == digest, "PHOTO_MISMATCH")
+        if (present(digest)) return
+        PhotoCodec.decode(bytes, 200).recycle()
+        store.photos.stage(bytes)
+        checked.add(digest)
+    }
+}
+
 internal object CloudMerge {
     fun reconcile(
         base: CloudRecord?, local: CloudRecord?, remote: CloudRecord?, consumed: Boolean = false,
@@ -263,13 +321,16 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         gateway.leave()
     }
 
-    private fun saveBase(record: CloudRecord) {
+    private fun saveBase(record: CloudRecord, observed: CloudRecord = record) {
         cloudCheck(!record.tag.isNullOrEmpty(), "MISSING_CHANGE_TAG")
         database.replaceOrThrow("cloud_base", null, ContentValues().apply {
             put("id", record.id)
             put("type", record.type.name)
             put("tag", record.tag)
-            put("fields", record.cached().toString())
+            put("fields", record.cached().apply {
+                val photo = record.fields["photo"] as? String
+                if (photo != null && observed.fields["photo"] == photo) put("verifiedPhoto", photo)
+            }.toString())
         })
     }
 
@@ -371,9 +432,10 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
                     // A different checkout can pause this pull before the
                     // normal merge persists the baselines. Remember exactly
                     // what landed, leaving later remote edits to the merge.
-                    val confirmed = sent.copy(tag = remote.getValue(id).tag)
+                    val observed = remote.getValue(id)
+                    val confirmed = sent.copy(tag = observed.tag)
                     before[id] = confirmed
-                    saveBase(confirmed)
+                    saveBase(confirmed, observed)
                 }
             }
         } else {
@@ -393,6 +455,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
 
     private fun reconcile(
         snapshot: Map<String, CloudRecord>,
+        photos: CloudPhotoCache,
         restoring: Boolean = false,
     ): Plan = database.transaction {
         val before = baseline().toMutableMap()
@@ -424,7 +487,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             if (merged != null) result[id] = merged
             if (server?.type == CloudType.ShoppingItem && server != before[id]) touchedShopping = true
             if (server == null) delete("cloud_base", "id = ?", arrayOf(id))
-            else if (server != before[id]) saveBase(server)
+            else if (server != before[id] || photos.needsConfirmation(id)) saveBase(server)
         }
         // Commit the normal field merge now. Duplicate cleanup below stays
         // provisional until its own page succeeds.
@@ -495,15 +558,11 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         } catch (_: SyncGroupTooLarge) { throw CloudFailure("BATCH_TOO_LARGE") }
     }.getOrThrow()
 
-    private fun downloadPhotos(gateway: CloudGateway, remote: Map<String, CloudRecord>) {
+    private fun downloadPhotos(gateway: CloudGateway, remote: Map<String, CloudRecord>, cache: CloudPhotoCache) {
         // Validate all missing bytes before merging any records. Images staged
         // during an interrupted snapshot are unreferenced and expire automatically.
         for (key in remote.values.mapNotNull { it.fields["photo"] as? String }.distinct()) {
-            if (store.photos.read(key) != null) continue
-            val bytes = gateway.downloadPhoto(key)
-            cloudCheck(photoDigest(bytes) == key, "PHOTO_MISMATCH")
-            PhotoCodec.decode(bytes, 200).recycle()
-            store.photos.stage(bytes)
+            cache.ensure(key) { gateway.downloadPhoto(key) }
         }
     }
 
@@ -513,12 +572,13 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
     fun restorePersonal(gateway: CloudGateway): Boolean {
         requireActive()
         cloudCheck(store.household == gateway.key && !gateway.key.shared, "WRONG_HOUSEHOLD")
-        val remote = gateway.snapshot()
+        val cache = CloudPhotoCache(store)
+        val remote = if (awaitingReceipt() || pending() != 0) gateway.snapshot() else gateway.pull(cache)
         if (awaitingReceipt() || pending() != 0) return false
-        downloadPhotos(gateway, remote)
+        downloadPhotos(gateway, remote, cache)
         return database.transaction {
             if (awaitingReceipt() || pending() != 0) return@transaction false
-            val batches = reconcile(remote, restoring = true).batches
+            val batches = reconcile(remote, cache, restoring = true).batches
             cloudCheck(batches.pages.isEmpty() && pending() == 0, "INVALID_RESPONSE")
             confirm(batches)
             true
@@ -531,9 +591,10 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         var sent = 0
         var retried = false
         while (true) {
-            val remote = gateway.snapshot()
-            downloadPhotos(gateway, remote)
-            val (batches, groceries) = reconcile(remote)
+            val cache = CloudPhotoCache(store)
+            val remote = gateway.pull(cache)
+            downloadPhotos(gateway, remote, cache)
+            val (batches, groceries) = reconcile(remote, cache)
             try {
                 for (changes in batches.pages) {
                     val page = changes.mapNotNull { change ->

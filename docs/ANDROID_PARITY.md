@@ -26,7 +26,10 @@ requires a provisioned site and live verification.
 - The [paired Pixel and browser test](ANDROID_CLOUDKIT_PROBE.md#paired-pixel-and-browser-check)
   verified a development invitation, two-page reads, offline edits, a
   missing write receipt, concurrent owner changes and a clean restore
-  with the original photo. The Pixel ran the native sync engine while
+  with a changed recipe photo. Two stock updates skipped the unchanged
+  photo. An account switch during download preserved the old image.
+  A retry and a fresh restore each fetched the new version once.
+  The Pixel ran the native sync engine while
   Chromium ran the built page and Apple SDK. The test used a loopback
   relay and simulated Apple responses. Hosted Chrome and live iCloud
   participation still require separate verification.
@@ -725,6 +728,14 @@ requires a provisioned site and live verification.
   simulated tab and verified a generated recipe photo, offline shopping
   addition, database reopen and lost receipt recovery. The initial download
   preserves existing duplicate groceries without writing to the household.
+- [iOS photo mapping](../ios/SousChef/Cloud/CloudRecordMapping.swift)
+  reads pantry and recipe assets and omits unchanged images from updates.
+  Android still checks the full zone at each manual sync. Its
+  [offline photo check](ANDROID_CLOUDKIT_PROBE.md#offline-household-photos)
+  avoids downloading unchanged record versions again.
+  [Android tests](../android/app/src/test/java/com/georgevina/souschef/PhotosTest.kt)
+  cover older caches, missing bytes, another household, deleted records
+  and a lost write followed by a photo replacement during checkout review.
 - [iOS](../ios/SousChef/Cloud/CloudSync+Engine.swift) merges a changed
   server record and requeues the save. [Android](../android/app/src/main/java/com/georgevina/souschef/CloudSync.kt)
   refreshes the household and retries once per foreground exchange after

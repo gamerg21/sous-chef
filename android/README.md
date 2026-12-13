@@ -1711,6 +1711,12 @@ the account changes or the personal kitchen is unavailable.
 For native test records, follow [Native debug sync over USB](../docs/ANDROID_CLOUDKIT_PROBE.md#native-debug-sync-over-usb)
 and use **Settings → Household → Connect test household**. The one-use listener on
 the phone exchanges test kitchen records with the paired browser.
+Sync reuses verified [offline photos](../docs/ANDROID_CLOUDKIT_PROBE.md#offline-household-photos)
+for unchanged recipes and pantry items. The first sync after upgrading
+verifies older photos once. Changed records and fresh restores also
+download photos again. An interrupted download leaves the
+previous kitchen available offline.
+
 After a shopping update from another device, matching unchecked items
 combine by name and unit. The oldest item keeps the largest amount and
 the earliest filled category and note. Checked items stay separate.

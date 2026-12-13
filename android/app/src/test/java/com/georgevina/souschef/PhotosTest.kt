@@ -142,6 +142,152 @@ class PhotosTest {
         }
     }
 
+    private inner class DeferredBridge(val key: HouseholdKey = guest) : CloudTransport {
+        override val environment = "development"
+        private val marker = CloudRecords.food(Food(name = TEST_MARKER)).copy(tag = "guard").wire()
+        var recipe = Recipe(title = "Lunch")
+        var version = "v1"
+        var bytes = image(Color.BLUE)
+        var downloads = 0
+        var reply: JSONObject.() -> Unit = {}
+        var lastPage: (JSONObject) -> JSONArray = { JSONArray().put(it) }
+
+        override fun request(path: String, body: JSONObject): JSONObject = when (path) {
+            "public/users/caller" -> JSONObject().put("userRecordName", key.account)
+            "shared/changes/zone" -> {
+                assertEquals(true, body.getBoolean("deferPhotos"))
+                val zone = body.getJSONArray("zones").getJSONObject(0)
+                val first = !zone.has("syncToken")
+                val row = CloudRecords.recipe(recipe).copy(tag = if (first) "earlier" else version).wire()
+                row.getJSONObject("fields").remove("photo")
+                row.put("deferredPhoto", true)
+                val rows = if (first) JSONArray().put(marker).put(row) else lastPage(row)
+                JSONObject().put("zones", JSONArray().put(JSONObject()
+                    .put("zoneID", zone.getJSONObject("zoneID")).put("records", rows)
+                    .put("moreComing", first).put("syncToken", "second")))
+            }
+            "shared/photos/read" -> {
+                downloads++
+                assertEquals(3, body.length())
+                assertEquals(recipe.id, body.getString("recordName"))
+                assertEquals("Recipe", body.getString("recordType"))
+                assertEquals(version, body.getString("recordChangeTag"))
+                JSONObject(body.toString()).put("digest", photoDigest(bytes))
+                    .put("data", Base64.getEncoder().encodeToString(bytes)).apply(reply)
+            }
+            "shared/records/modify" -> throw java.io.IOException("Lost reply")
+            else -> error("Unexpected $path")
+        }
+    }
+
+    @Test fun onlySurvivingVersionsWithVerifiedOfflinePhotosSkipDownload() {
+        val bridge = DeferredBridge()
+        fun pull(key: HouseholdKey = guest, simulateLoss: Boolean = false) {
+            KitchenStore(app, key).use { db ->
+                if (simulateLoss) db.writableDatabase.delete("photos", "digest=?", arrayOf(photoDigest(bridge.bytes)))
+                val sync = CloudSync(db, Placement(app.assets))
+                assertEquals(0, sync.sync(CloudKitGateway(key, bridge)))
+                val digest = requireNotNull(db.recipes().single().photo)
+                assertArrayEquals(bridge.bytes, db.photos.read(digest))
+                assertEquals(0, sync.pending())
+            }
+        }
+        pull()
+        pull()
+        assertEquals(1, bridge.downloads)
+        pull(simulateLoss = true)
+        assertEquals(2, bridge.downloads)
+        pull(guest.copy(owner = "different"))
+        assertEquals(3, bridge.downloads)
+        bridge.version = "v2"
+        bridge.bytes = image(Color.RED)
+        pull()
+        pull()
+        assertEquals(4, bridge.downloads)
+        bridge.lastPage = { JSONArray().put(JSONObject().put("recordName", bridge.recipe.id).put("deleted", true)) }
+        KitchenStore(app, guest).use { db ->
+            assertEquals(0, CloudSync(db, Placement(app.assets)).sync(CloudKitGateway(guest, bridge)))
+            assertTrue(db.recipes().isEmpty())
+            assertEquals(4, bridge.downloads)
+        }
+    }
+
+    @Test fun oldPhotoBaselinesDownloadOnceToConfirmTheirDigest() {
+        val bridge = DeferredBridge()
+        KitchenStore(app, guest).use { db ->
+            val sync = CloudSync(db, Placement(app.assets))
+            val gateway = CloudKitGateway(guest, bridge)
+            sync.sync(gateway)
+            val legacy = CloudRecords.recipe(db.recipes().single()).copy(tag = bridge.version).cached()
+            db.writableDatabase.execSQL("UPDATE cloud_base SET fields=? WHERE id=?",
+                arrayOf(legacy.toString(), bridge.recipe.id))
+            repeat(2) { assertEquals(0, sync.sync(gateway)) }
+            assertEquals(2, bridge.downloads)
+        }
+    }
+
+    @Test fun recoveredWritePausedByCheckoutCannotPairAnOldPhotoWithANewerVersion() {
+        val bridge = DeferredBridge()
+        val line = CloudRecords.food(Food(name = "Tea", shopping = true, checked = true)).copy(tag = "tea")
+        bridge.lastPage = { JSONArray().put(it).put(line.wire()) }
+        val gateway = CloudKitGateway(guest, bridge)
+        KitchenStore(app, guest).use { db ->
+            val sync = CloudSync(db, Placement(app.assets))
+            sync.sync(gateway)
+            db.saveRecipe(db.recipes().single().copy(title = "Dinner"))
+            assertThrows(java.io.IOException::class.java) { sync.sync(gateway) }
+            assertTrue(sync.awaitingReceipt())
+            db.putAway()
+            // Apple accepted our title, then another cook replaced the image.
+            bridge.recipe = bridge.recipe.copy(title = "Dinner")
+            bridge.version = "later"
+            bridge.bytes = image(Color.RED)
+            bridge.lastPage = { JSONArray().put(it) }
+            assertThrows(CheckoutConflict::class.java) { sync.sync(gateway) }
+            assertFalse(sync.awaitingReceipt())
+            assertNotEquals(photoDigest(bridge.bytes), db.recipes().single().photo)
+        }
+        KitchenStore(app, guest).use { db ->
+            db.resolveCheckout(db.checkoutReviews().single(), false)
+            val sync = CloudSync(db, Placement(app.assets))
+            assertEquals(0, sync.sync(gateway))
+            assertEquals(photoDigest(bridge.bytes), db.recipes().single().photo)
+            assertEquals(0, sync.pending())
+        }
+    }
+
+    @Test fun deferredPhotoMismatchPreservesOfflineEditsEvenWhenTheClaimedDigestIsCached() {
+        val bridge = DeferredBridge()
+        KitchenStore(app, guest).use { db ->
+            val sync = CloudSync(db, Placement(app.assets))
+            val gateway = CloudKitGateway(guest, bridge)
+            sync.sync(gateway)
+            val saved = db.recipes().single().copy(title = "Offline")
+            db.saveRecipe(saved)
+            bridge.version = "v2"
+            val original = bridge.bytes
+            bridge.bytes = image(Color.RED)
+            for (invalid in listOf<JSONObject.() -> Unit>(
+                { put("recordName", newId()) }, { put("recordType", "PantryItem") },
+                { put("recordChangeTag", "v1") }, { put("digest", photoDigest(original)) },
+                { put("data", "%%%") }
+            )) {
+                bridge.reply = invalid
+                assertEquals("PHOTO_MISMATCH", assertThrows(CloudFailure::class.java) { sync.sync(gateway) }.code)
+                assertEquals(saved, db.recipes().single())
+                assertArrayEquals(original, db.photos.read(requireNotNull(saved.photo)))
+                assertEquals(1, sync.pending())
+            }
+            bridge.lastPage = { row ->
+                row.getJSONObject("fields").put("photo", JSONObject().put("value", photoDigest(original)))
+                JSONArray().put(row)
+            }
+            assertThrows(CloudFailure::class.java) { sync.sync(gateway) }
+            assertEquals(6, bridge.downloads)
+            assertEquals(saved, db.recipes().single())
+        }
+    }
+
     @Test fun recipeProjectionRetainsDigestsAndRejectsSignedUrls() {
         val recipe = Recipe(title = "Salad", photo = photoDigest(image(Color.GREEN)))
         val wire = CloudRecords.recipe(recipe).wire()

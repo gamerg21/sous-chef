@@ -75,7 +75,7 @@ internal class CloudKitGateway(
     private val removing: Boolean = false,
     private val ownerSession: Boolean = false,
     private val returningMember: Boolean = false,
-) : CloudGateway {
+) : PhotoSnapshotGateway {
     private val scope = if (key.shared) "shared" else "private"
     private fun zoneId() = JSONObject().put("zoneName", key.zone).apply {
         if (key.shared) put("ownerRecordName", key.owner)
@@ -91,7 +91,8 @@ internal class CloudKitGateway(
             CloudAccount(transport, key.zone).identity() == key.account, "ACCOUNT_CHANGED")
     }
 
-    private fun decode(record: JSONObject): CloudRecord {
+    private fun decode(record: JSONObject, deferred: Boolean = false): CloudRecord {
+        cloudCheck(deferred || !record.has("deferredPhoto"))
         record.optJSONObject("zoneID")?.let(::checkZone)
         val parsed = CloudRecords.fromWire(record.checked())
         cloudCheck(!parsed.tag.isNullOrBlank(), "MISSING_CHANGE_TAG")
@@ -186,13 +187,21 @@ internal class CloudKitGateway(
         created = true
     }
 
-    override fun snapshot(): Map<String, CloudRecord> {
+    override fun snapshot() = readSnapshot(null)
+
+    override fun snapshotForSync(cache: CloudPhotoCache): Map<String, CloudRecord> {
+        cloudCheck(cache.key == key, "WRONG_HOUSEHOLD")
+        return readSnapshot(if (creating || removing) null else cache)
+    }
+
+    private fun readSnapshot(cache: CloudPhotoCache?): Map<String, CloudRecord> {
         cloudCheck(!membershipEnded && !removalSent && !leaving && !managing && (!creating || created), "WRONG_HOUSEHOLD")
         verified = false
         people = null
         committed.clear()
         verifyCaller()
         val records = mutableMapOf<String, CloudRecord>()
+        val deferred = mutableSetOf<String>()
         val cursors = mutableSetOf<String>()
         var token: String? = null
         var participants: JSONArray?
@@ -201,6 +210,7 @@ internal class CloudKitGateway(
             val request = JSONObject().put("zoneID", zoneId()).put("resultsLimit", 10)
                 .put("desiredRecordTypes", JSONArray(types)).put("syncToken", token)
             val body = JSONObject().put("zones", JSONArray().put(request)).put("includePeople", true)
+            if (cache != null) body.put("deferPhotos", true)
             val response = try {
                 val reply = transport.request("$scope/changes/zone", body)
                 if (ownerSession && !key.shared && reply.opt("absent") == true) {
@@ -236,8 +246,20 @@ internal class CloudKitGateway(
                 val record = page.getJSONObject(index).checked()
                 record.optJSONObject("zoneID")?.let(::checkZone)
                 val id = record.getString("recordName")
-                if (record.optBoolean("deleted")) records.remove(id)
-                else if (record.getString("recordType") in types) records[id] = decode(record)
+                if (record.optBoolean("deleted")) {
+                    cloudCheck(!record.has("deferredPhoto"))
+                    records.remove(id)
+                    deferred.remove(id)
+                } else if (record.getString("recordType") in types) {
+                    val delayed = record.has("deferredPhoto")
+                    if (delayed) {
+                        cloudCheck(cache != null && record.opt("deferredPhoto") == true &&
+                            record.getString("recordType") in listOf("Recipe", "PantryItem") &&
+                            !record.getJSONObject("fields").has("photo"))
+                        deferred.add(id)
+                    } else deferred.remove(id)
+                    records[id] = decode(record, delayed)
+                }
             }
             if (!response.getBoolean("moreComing")) {
                 participants = response.optJSONArray("people")
@@ -249,17 +271,49 @@ internal class CloudKitGateway(
         if (key.zone == TEST_ZONE) cloudCheck(records.values.any {
             it.type == CloudType.PantryItem && it.string("name") == TEST_MARKER
         }, "TEST_MARKER_REQUIRED")
+        // Resolve only surviving versions, after the final page and marker.
+        // Older bridges return inline digests and need no extra protocol.
+        if (deferred.isNotEmpty()) {
+            val photos = requireNotNull(cache)
+            for (id in deferred) {
+                val row = records.getValue(id)
+                val digest = photos.known(row) ?: fetchPhoto(row, photos)
+                records[id] = row.copy(fields = row.fields + ("photo" to digest))
+            }
+            verifyCaller()
+        }
         people = householdPeople(participants, key)
         verified = true
         return records
     }
 
+    private fun fetchPhoto(row: CloudRecord, cache: CloudPhotoCache): String {
+        val request = JSONObject().put("recordName", row.id).put("recordType", row.type.name)
+            .put("recordChangeTag", row.tag)
+        val reply = transport.request("$scope/photos/read", request).checked()
+        cloudCheck(reply.opt("recordName") == row.id && reply.opt("recordType") == row.type.name &&
+            reply.opt("recordChangeTag") == row.tag, "PHOTO_MISMATCH")
+        val digest = reply.getString("digest")
+        cloudCheck(digest.matches(Regex("[a-f0-9]{64}")), "PHOTO_MISMATCH")
+        cache.receive(digest, photoBytes(reply))
+        return digest
+    }
+
     override fun downloadPhoto(digest: String): ByteArray {
         cloudCheck(verified, "SNAPSHOT_REQUIRED")
         val reply = transport.request("$scope/photos/read", JSONObject().put("digest", digest)).checked()
+        return photoBytes(reply)
+    }
+
+    private fun photoBytes(reply: JSONObject): ByteArray {
         val data = reply.getString("data")
         cloudCheck(data.length <= 2_000_000, "PHOTO_TOO_LARGE")
-        return Base64.getDecoder().decode(data)
+        cloudCheck(data.isNotEmpty(), "PHOTO_MISMATCH")
+        return try {
+            Base64.getDecoder().decode(data)
+        } catch (_: IllegalArgumentException) {
+            throw CloudFailure("PHOTO_MISMATCH")
+        }
     }
 
     override fun uploadPhoto(digest: String, bytes: ByteArray) {
