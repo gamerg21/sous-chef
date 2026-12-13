@@ -121,6 +121,66 @@ class ServerCookDeviceTest {
         }
     }
 
+    @Test fun pausedCookFollowsReplacementRowsAndKeepsItsGuardWhenTheMealDisappears() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val client = CompanionClient.authenticate("http://127.0.0.1:18064",
+            "pause-${newId().lowercase()}@example.org", newId(), true, "Fixture")
+        val vault = ServerVault(EncryptedAccountFile(app, "fixture-${newId()}"))
+        var file: String? = null
+        try {
+            val home = client.homes().single()
+            val key = client.session.key(home)
+            check(!app.getDatabasePath(key.database).exists())
+            file = key.database
+            val rules = Placement(app.assets)
+            vault.save(client.session)
+            val companion = CompanionServer(app, vault)
+            val dish = Recipe(title = "Test rice", servings = 2,
+                ingredients = listOf(Ingredient("Rice", 100.0, "g"), Ingredient("Beans", 25.0, "g")),
+                steps = listOf(RecipeStep("Wash"), RecipeStep("Steam"), RecipeStep("Serve")))
+            val meal = PlannedMeal(dish.id, LocalDate.now(), servings = 4)
+            val timer = CookTimer("Steam", 300, customStep = 1)
+            val paused = CookSession(dish.id, 2.0, 2, setOf(dish.ingredients.first().id), mealId = meal.id,
+                showing = false, timers = listOf(timer))
+            KitchenStore(app, key).use { db ->
+                ServerMirror(client, home).refresh(db, rules)
+                db.saveRecipe(dish)
+                db.saveMeal(meal)
+                db.updateSession(paused)
+                runBlocking { companion.cook(db, rules, ServerCommand.Sync) }
+                val saved = db.recipes().single()
+                assertNotEquals(dish.ingredients.first().id, saved.ingredients.first().id)
+                assertEquals(setOf(saved.ingredients.first().id), db.cookSession()?.gathered)
+                val ids = db.serverBase()
+                val changed = dish.copy(ingredients = dish.ingredients.reversed(), steps = dish.steps.relocate(1, 0))
+                val args = CloudRecords.recipe(changed).arguments()
+                client.call("recipes:update", JSONObject().put("id", ids.getValue(dish.id).remoteId)
+                    .put("ingredients", args.getJSONArray("ingredients")).put("steps", args.getJSONArray("steps")))
+                client.call("mealPlan:update", JSONObject().put("id", ids.getValue(meal.id).remoteId).put("servings", 6))
+                runBlocking { companion.cook(db, rules, ServerCommand.Refresh) }
+            }
+            KitchenStore(app, key).use { db ->
+                val current = db.recipes().single()
+                val resumed = requireNotNull(db.cookSession())
+                assertEquals("Steam", current.steps.first().text)
+                assertEquals(paused.copy(scale = 3.0, page = 1, gathered = setOf(current.ingredients.last().id),
+                    timers = listOf(timer.copy(customStep = 0))), resumed)
+                client.call("mealPlan:remove", JSONObject().put("id", db.serverBase().getValue(meal.id).remoteId))
+                runBlocking { companion.cook(db, rules, ServerCommand.Sync) }
+                assertTrue(db.meals().isEmpty())
+                assertEquals(resumed, db.cookSession())
+                val preview = db.planner.plan(current.ingredients, db.items(), resumed.scale)
+                assertThrows(StalePlan::class.java) { db.applyPlan(current, resumed.scale, preview, true, true, rules) }
+                assertTrue(db.items().isEmpty())
+                assertTrue(serverChanges(db.serverBase(), db.serverRows()).isEmpty())
+            }
+        } finally {
+            vault.clear()
+            try { client.signOut() } finally { file?.let { app.deleteDatabase(it) } }
+        }
+    }
+
     @Test fun changingTimeZonesDoesNotOverwriteAnIndependentExpiryAfterALostReply() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext

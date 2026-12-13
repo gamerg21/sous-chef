@@ -109,11 +109,14 @@ private fun FinishPage(session: CookSession, plan: CookingPlan, busy: Boolean, k
             }
             ServerCookState.None -> Unit
         }
-        if (session.added == null && mealChanged) {
-            SectionTitle("The planned meal changed")
-            Text("It was already cooked or its portions changed. Return to the planner to review it.")
-            return
-        }
+    }
+    if (session.added == null && mealChanged) {
+        SectionTitle("The planned meal changed")
+        val cooked = state.meals.any { it.id == session.mealId && it.cookedAt != null }
+        Text(if (cooked) "This meal is already marked cooked. Finishing here won’t deduct any more ingredients."
+            else "This meal changed or was removed. Finish without updating the pantry, then review the plan.")
+        if (session.timers.isNotEmpty()) Text("Your timers will stop when you finish cooking.")
+        return
     }
     val added = session.added
     if (added != null) {
@@ -182,7 +185,7 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
     var ending by rememberSaveable { mutableStateOf(false) }
     var choosing by remember(recipe.id, session.mealId) { mutableStateOf(false) }
     val pending = state.serverCook != ServerCookState.None
-    val mealChanged = state.serverName != null && session.mealId != null && state.meals.none {
+    val mealChanged = session.mealId != null && state.meals.none {
         it.id == session.mealId && it.recipeId == recipe.id && it.cookedAt == null && it.scale(recipe) == session.scale
     }
     val ready = !state.busy && !pager.isScrollInProgress && session.page == page

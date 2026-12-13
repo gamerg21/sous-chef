@@ -290,6 +290,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
                 else if (previous != null) delete(previous.type.table, "id = ?", arrayOf(id))
             }
         }
+        store.refreshCooking(local)
         val operations = CloudMerge.changes(remote, result)
         try {
             val now = System.currentTimeMillis()

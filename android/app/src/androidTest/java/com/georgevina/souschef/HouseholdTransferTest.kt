@@ -327,6 +327,64 @@ class HouseholdTransferTest {
         }
     }
 
+    @Test fun pausedCookFollowsTheOwnerEditAndRejectsAlreadyCookedMealAfterReopen() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        val placement = Placement(app.assets)
+        val zone = JSONObject().put("zoneName", key.zone).put("ownerRecordName", key.owner)
+        val stock = Food(name = "Rice", quantity = 500.toBigDecimal(), unit = "g")
+        val rice = Ingredient("Rice", 100.0, "g")
+        val recipe = Recipe(title = "Test rice", servings = 2, ingredients = listOf(rice, Ingredient("Salt")),
+            steps = listOf(RecipeStep("Rinse"), RecipeStep("Simmer"), RecipeStep("Serve")))
+        val meal = PlannedMeal(recipe.id, LocalDate.now(), servings = 4)
+        val timer = CookTimer("Simmer", 600, customStep = 1)
+        val pause = CookSession(recipe.id, 2.0, 2, recipe.ingredients.map { it.id }.toSet(),
+            showing = false, timers = listOf(timer), mealId = meal.id)
+        val updated = recipe.copy(servings = 3, ingredients = listOf(rice), steps = recipe.steps.relocate(1, 2))
+        val changed = meal.copy(servings = 9)
+        var dish = recipe
+        var plan = meal
+        val marker = Food(name = TEST_MARKER)
+        val transport = object : CloudTransport {
+            override val environment = key.environment
+            override fun request(path: String, body: JSONObject): JSONObject = when (path) {
+                "public/users/caller" -> JSONObject().put("userRecordName", key.account)
+                "shared/changes/zone" -> {
+                    val records = listOf(CloudRecords.food(marker), CloudRecords.food(stock),
+                        CloudRecords.meal(plan), CloudRecords.recipe(dish))
+                    val page = JSONObject().put("zoneID", zone).put("moreComing", false)
+                        .put("records", JSONArray(records.map { it.copy(tag = newId()).wire() }))
+                    JSONObject().put("zones", JSONArray().put(page))
+                }
+                else -> error("Unexpected upload or path $path")
+            }
+        }
+        fun pull(db: KitchenStore) = assertEquals(0, CloudSync(db, placement).sync(CloudKitGateway(key, transport)))
+        try {
+            KitchenStore(app, key).use { db ->
+                pull(db)
+                db.updateSession(pause)
+                dish = updated
+                plan = changed
+                pull(db)
+            }
+            KitchenStore(app, key).use { db ->
+                val expected = pause.copy(page = 3, gathered = setOf(rice.id), scale = 3.0,
+                    timers = listOf(timer.copy(customStep = 2)))
+                assertEquals(expected, db.cookSession())
+                val preview = db.planner.plan(updated.ingredients, db.items(), expected.scale)
+                assertEquals(200.0, preview.deductions.single().remaining, 0.00001)
+                plan = plan.copy(cookedAt = System.currentTimeMillis())
+                pull(db)
+                assertEquals(expected, db.cookSession())
+                assertThrows(StalePlan::class.java) { db.applyPlan(updated, expected.scale, preview, true, false, placement) }
+                assertEquals(500, db.items().single { it.id == stock.id }.quantity.toInt())
+                assertEquals(0, CloudSync(db, placement).pending())
+            }
+        } finally { app.deleteDatabase(key.database) }
+    }
+
     @Test fun offlineChangeBlocksLeaveAndLostConfirmationPreservesCache() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")

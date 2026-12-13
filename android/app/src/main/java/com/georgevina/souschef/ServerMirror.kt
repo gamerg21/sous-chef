@@ -153,8 +153,6 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                     val old = base.getValue(id).row
                     if (old != local[id]) continue
                     if (old.type == CloudType.Recipe && store.meals().any { it.recipeId == id }) continue
-                    if (old.type == CloudType.PlannedMeal)
-                        execSQL("UPDATE cook SET mealId=NULL WHERE mealId=?", arrayOf(id))
                     delete(old.type.table, "id=?", arrayOf(id))
                     delete("server_base", "id=?", arrayOf(id))
                 }
@@ -211,6 +209,7 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                         put("received", now)
                     })
                 }
+                store.refreshCooking(local)
                 if (refreshingCook) execSQL("UPDATE server_writes SET pending=NULL")
                 execSQL("INSERT OR REPLACE INTO server_refresh VALUES (1, ?, ?, ?, ?)",
                     arrayOf<Any>(now, home.id, home.name, home.role))

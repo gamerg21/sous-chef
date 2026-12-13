@@ -36,13 +36,14 @@ class RecipeReadingTest {
     private fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
 
     private fun display(scale: Float, page: Int? = null, embedded: Boolean = false,
-                        fold: FoldingFeature? = null) {
+                        fold: FoldingFeature? = null, meal: PlannedMeal? = null) {
         val app = ui.activity.application
         KitchenStore(app).use { db ->
             db.saveRecipe(recipe)
             db.save(Food(name = "White beans", quantity = 450.toBigDecimal(), unit = "g"))
             db.save(Food(name = "Lemon", quantity = 2.toBigDecimal(), unit = "each"))
-            if (page != null) db.updateSession(CookSession(recipe.id, 1.0, page))
+            if (meal != null) db.saveMeal(meal)
+            if (page != null) db.updateSession(CookSession(recipe.id, 1.0, page, mealId = meal?.id))
         }
         kitchen = ui.runOnIdle {
             ViewModelProvider(ui.activity, ViewModelProvider.AndroidViewModelFactory(app))[Kitchen::class.java]
@@ -79,6 +80,20 @@ class RecipeReadingTest {
         val root = ui.onRoot().getUnclippedBoundsInRoot()
         assertTrue("$label $rect in $root", rect.left >= root.left && rect.right <= root.right &&
             rect.top >= root.top && rect.bottom <= root.bottom)
+    }
+
+    @Test fun alreadyCookedPlanOffersFinishWithoutAnotherPantryUpdate() {
+        display(2f, page = recipe.steps.size + 1,
+            meal = PlannedMeal(recipe.id, java.time.LocalDate.now(), cookedAt = 100L))
+        ui.onNodeWithText("The planned meal changed").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("This meal is already marked cooked.", substring = true).assertExists()
+        ui.onNodeWithText("Update my pantry").assertDoesNotExist()
+        val stock = kitchen.state.value.items
+        fits("Finish")
+        ui.onNodeWithText("Finish").performClick()
+        ready()
+        assertNull(kitchen.state.value.session)
+        assertEquals(stock, kitchen.state.value.items)
     }
 
     @Test fun doubleTextScalesShortageAndStartsExactPortions() {

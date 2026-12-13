@@ -139,19 +139,18 @@ internal fun KitchenStore.saveRecipe(recipe: Recipe) {
         writableDatabase.insertOrThrow("recipes", null, values)
 }
 
-// The editor owns a snapshot. Never recreate a deleted recipe or overwrite a newer copy.
-internal fun KitchenStore.saveRecipeEdit(before: Recipe?, after: Recipe) = writableDatabase.transaction {
-    val stored = rawQuery("SELECT data FROM recipes WHERE id = ?", arrayOf(after.id)).use {
+internal fun KitchenStore.storedRecipe(id: String) =
+    readableDatabase.rawQuery("SELECT data FROM recipes WHERE id = ?", arrayOf(id)).use {
         if (it.moveToFirst()) RecipeCodec.decode(it.getString(0)) else null
     }
-    if (stored != before) throw StalePlan()
+
+// The editor owns a snapshot. Never recreate a deleted recipe or overwrite a newer copy.
+internal fun KitchenStore.saveRecipeEdit(before: Recipe?, after: Recipe) = writableDatabase.transaction {
+    if (storedRecipe(after.id) != before) throw StalePlan()
     photos.attach(after.photo)
     saveRecipe(after)
-    val session = cookSession()
-    if (before != null && session?.recipeId == after.id && session.added == null && session.serverToken == null) {
-        val next = session.afterEditing(before, after)
-        if (next != session) updateSession(next)
-    }
+    val session = editableCook()
+    if (before != null && session?.recipeId == after.id) adjustCooking(session, before, after)
 }
 
 internal fun KitchenStore.removeRecipe(id: String) {

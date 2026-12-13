@@ -158,6 +158,10 @@ internal class CompanionServer(private val context: Context, private val vault: 
                     require(store.serverCookState() != ServerCookState.None)
                     sync.exchange(store, rules, false) { apply -> apply() }
                 }
+                ServerCommand.Refresh, ServerCommand.Sync -> {
+                    require(store.editableCook()?.showing == false && store.serverCookState() == ServerCookState.None)
+                    sync.exchange(store, rules, command == ServerCommand.Sync) { apply -> apply() }
+                }
                 else -> error("Unexpected cooking command")
             }
         }

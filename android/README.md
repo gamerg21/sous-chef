@@ -208,7 +208,10 @@ Uninstalling deletes the local kitchen.
   The original recipe keeps its serving count. Tap a linked source to
   open it in another app.
 - **Start cooking** stays in reach while you scroll. **Resume cooking**
-  returns to the saved portions, checkmarks and step. On wider screens
+  returns to the saved portions, checkmarks and step. When a household
+  edit arrives, a paused cook follows a reordered step and uses the new
+  planned servings. If the meal was removed or already marked cooked,
+  **Finish** closes the cook without changing stock. On wider screens
   the chart sits beside the list. Use **Expand recipe** to read the
   summary and instructions in separate panes. A horizontal fold can
   place the ingredients and steps below the summary.
@@ -399,7 +402,10 @@ the kitchen stays open, starting at five seconds and backing off to one
 minute. Check Settings for details if the header shows **Check server sync**.
 
 Pull down on Pantry, Recipes or Shopping to sync immediately. With automatic
-sync off, pulling down only downloads. The automatic setting is saved with
+sync off, pulling down only downloads. While a cook is paused, automatic
+sync waits and pulling down requests a download. You can still choose
+**Sync now** to send edits in that kitchen. Finish cooking before
+switching server kitchens. The automatic setting is saved with
 the encrypted server session for each kitchen. Switching kitchens pauses
 the previous one. Disconnecting or session expiry clears the choices.
 There is no scheduled background upload while the app is closed.
@@ -628,8 +634,10 @@ One test drops the first reply for a recipe and 405 planned meals, adds
 a note offline, reopens the database, checks the recipe links and removes
 the test plan. Another drops a note acknowledgement, updates the expiry
 on the server and reopens the kitchen under another time zone. It changes
-only the test process’s time zone and restores it afterward. All four
-classes require the opt-in argument.
+only the test process’s time zone and restores it afterward. The paused
+cook test replaces ingredients and steps on the server, changes servings,
+reopens the offline copy and checks that the meal cannot deduct stock
+after removal. All four classes require the opt-in argument.
 
 ```sh
 adb reverse --no-rebind tcp:18064 tcp:18064

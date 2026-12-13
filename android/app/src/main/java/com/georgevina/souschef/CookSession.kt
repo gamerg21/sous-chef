@@ -19,25 +19,74 @@ data class CookSession(
     // Links this session to the durable server request, even after a restart.
     val serverToken: String? = null,
 ) {
-    val keep get() = (serverToken != null && (added == null || showing)) ||
+    // A persisted pause already earned its place. A household edit can move it
+    // back to step one, which on its own would not qualify for a new pause.
+    val keep get() = (!showing && added == null) || worthPausing
+    val worthPausing get() = (serverToken != null && (added == null || showing)) ||
         (added == null && (page > 1 || gathered.isNotEmpty() || timers.isNotEmpty()))
     fun active(now: Long) = serverToken != null && added == null || now - maxOf(touchedAt, timers.maxOfOrNull { it.ends } ?: touchedAt) <= 12 * 60 * 60 * 1000L
 }
 
+// CloudKit keeps line IDs. The companion API replaces child rows on edit,
+// so fall back only to exact values that occur once on both sides.
+private fun <T> matchedRows(
+    before: List<T>, after: List<T>, allowReplacement: Boolean, id: (T) -> String, content: (T) -> T
+): Map<String, Int> {
+    val positions = after.mapIndexed { index, row -> id(row) to index }.toMap()
+    if (!allowReplacement || before.all { id(it) in positions }) return positions
+    val oldIds = before.mapTo(mutableSetOf(), id)
+    val counts = before.groupingBy(content).eachCount()
+    val candidates = after.indices.groupBy { content(after[it]) }
+    val result = positions.toMutableMap()
+    for (row in before) {
+        if (id(row) in positions) continue
+        val value = content(row)
+        val index = candidates[value]?.singleOrNull() ?: continue
+        if (counts[value] == 1 && id(after[index]) !in oldIds) result[id(row)] = index
+    }
+    return result
+}
+
 // Pages are positional in SQLite, but a step keeps its ID across edits.
-internal fun CookSession.afterEditing(before: Recipe, after: Recipe): CookSession {
-    val positions = after.steps.mapIndexed { index, step -> step.id to index }.toMap()
+internal fun CookSession.afterEditing(before: Recipe, after: Recipe, companion: Boolean = false): CookSession {
+    val positions = matchedRows(before.steps, after.steps, companion, RecipeStep::id) { it.copy(id = "") }
+    val ingredients = matchedRows(before.ingredients, after.ingredients, companion, Ingredient::id) { it.copy(id = "") }
     fun destination(index: Int) = before.steps.getOrNull(index)?.let { positions[it.id] }
     val nextPage = when {
         page <= 0 -> 0
         page > before.steps.size -> after.steps.size + 1
         else -> destination(page - 1)?.plus(1) ?: minOf(page, after.steps.size)
     }
-    return copy(page = nextPage, gathered = gathered.intersect(after.ingredients.map { it.id }.toSet()),
-        timers = timers.map { timer ->
-            val index = timer.customStep?.let(::destination)
-            if (index == null) timer else timer.copy(customStep = index)
-        })
+    return copy(page = nextPage, gathered = gathered.mapNotNullTo(mutableSetOf()) { old ->
+        ingredients[old]?.let { after.ingredients[it].id }
+    }, timers = timers.map { timer ->
+        val index = timer.customStep?.let(::destination)
+        if (index == null) timer else timer.copy(customStep = index)
+    })
+}
+
+// Run once in the same transaction, after all recipe and meal rows have
+// landed. Row order within a snapshot must not affect the portion count.
+internal fun KitchenStore.refreshCooking(local: Map<String, CloudRecord>) {
+    val current = editableCook() ?: return
+    val before = local[current.recipeId]?.let(CloudRecords::toRecipe) ?: return
+    val after = storedRecipe(current.recipeId) ?: return
+    adjustCooking(current, before, after, companion = source is ServerKey)
+}
+
+internal fun KitchenStore.editableCook() = cookSession()?.takeIf { it.added == null && it.serverToken == null }
+
+internal fun KitchenStore.adjustCooking(
+    current: CookSession, before: Recipe, after: Recipe, companion: Boolean = false
+) {
+    val moved = if (before == after) current else current.afterEditing(before, after, companion)
+    // Keep the link when another device removes or finishes this meal. The
+    // finish screen must not turn it into an unrelated second deduction.
+    val meal = current.mealId?.let { id ->
+        meals().find { it.id == id && it.recipeId == after.id && it.cookedAt == null }
+    }
+    val next = if (meal == null) moved else moved.copy(scale = meal.scale(after))
+    if (next != current) persistSession(next)
 }
 
 internal fun SQLiteDatabase.createCookTable() {
@@ -72,10 +121,14 @@ internal fun KitchenStore.cookSession(now: Long = System.currentTimeMillis()) = 
 }
 
 internal fun KitchenStore.updateSession(next: CookSession?) {
-    if (next == null || (!next.showing && !next.keep)) {
+    if (next == null || (!next.showing && !next.worthPausing)) {
         writableDatabase.delete("cook", null, null)
         return
     }
+    persistSession(next)
+}
+
+private fun KitchenStore.persistSession(next: CookSession) {
     writableDatabase.replaceOrThrow("cook", null, ContentValues().apply {
         put("id", 1)
         put("recipeId", next.recipeId)

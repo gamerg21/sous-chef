@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android keeps paused cooking progress in the same transaction as recipe and meal changes from CloudKit or the companion server. Step position, checked ingredients, timers and planned portions follow the merged recipe. Companion edits that regenerate child IDs use exact, unique matches. Manual refresh and sync now work in the same server kitchen while cooking is paused. A removed or already cooked meal offers Finish without a second stock deduction. Added lost-reply, offline reopen, Compose and isolated Pixel coverage.
+
 - Android recipe editing now supports drag and arrow reordering, inline instructions, pantry name matching, a unit picker, time and serving controls, and individual tags. Cancelling a review asks before discarding it. Edits preserve existing tags containing commas and remap paused cooking progress by step ID in the same transaction. Stale edits cannot overwrite or recreate a changed recipe. Added Compose and offline Pixel coverage.
 
 - Android recipe details now show pantry coverage, scaled shortages, source links and a pinned Start or Resume cooking action. Wide screens can expand the recipe into two scrolling panes. Cooking keeps the step visible at larger text sizes, moves End cooking into the options menu and gives pantry actions more room. Added Compose layout and interaction coverage and isolated Pixel tests for scaled shopping, session recovery and duplicate deduction prevention.

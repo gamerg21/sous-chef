@@ -47,10 +47,11 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, send: (Se
                     Text("Sync automatically", Modifier.weight(1f))
                     Switch(server.automatic, onCheckedChange = null, enabled = ready)
                 }
-                Text(if (server.automatic)
-                    "Syncs when you open this kitchen and after edits. Pull down to sync now."
-                    else "Pull down or refresh to download changes. Sync now also sends your edits and deletions.",
-                    style = MaterialTheme.typography.bodyMedium)
+                Text(when {
+                    state.session?.showing == false -> "While cooking is paused, pull down to download changes. Sync now also sends your edits and deletions."
+                    server.automatic -> "Syncs when you open this kitchen and after edits. Pull down to sync now."
+                    else -> "Pull down or refresh to download changes. Sync now also sends your edits and deletions."
+                }, style = MaterialTheme.typography.bodyMedium)
             }
             if (server.selected != null) Button({ sync = true }, Modifier.fillMaxWidth(), enabled = ready) { Text("Sync now") }
             OutlinedButton({ send(ServerCommand.Refresh) }, Modifier.fillMaxWidth(), enabled = ready) { Text("Refresh from server") }

@@ -29,6 +29,21 @@ class TimerTest {
     private val now = System.currentTimeMillis()
     private val timer = CookTimer("Step 1", 120, now)
 
+    @Test fun onlyUniqueReplacementsOnTheCompanionCanInheritCheckmarks() {
+        val lines = listOf(Ingredient("Salt"), Ingredient("Salt"), Ingredient("Flour", 3.0, "cups"),
+            Ingredient("Yeast"), Ingredient("Water"))
+        val old = recipe.copy(ingredients = lines, steps = listOf(RecipeStep("Knead"), RecipeStep("Rest"), RecipeStep("Rest")))
+        val newLines = listOf(Ingredient("Salt"), Ingredient("Flour", 2.0, "cups"), Ingredient("Yeast"),
+            Ingredient("Water"), Ingredient("Water"))
+        val changed = old.copy(ingredients = newLines, steps = listOf(RecipeStep("Rest"), RecipeStep("Knead")))
+        val pause = CookSession(old.id, 2.0, 2, gathered = lines.map { it.id }.toSet())
+        assertTrue(pause.afterEditing(old, changed).gathered.isEmpty())
+        val next = pause.afterEditing(old, changed, companion = true)
+        assertEquals(setOf(newLines[2].id), next.gathered)
+        assertEquals(2, next.page)
+        assertEquals(2, pause.copy(page = 1).afterEditing(old, changed, companion = true).page)
+    }
+
     @Test fun recipeEditingRemapsPagesAndPreservesCommittedOrPendingCooks() {
         val old = recipe.copy(steps = listOf(RecipeStep("Mix"), RecipeStep("Rest"), RecipeStep("Serve")))
         val edited = old.copy(steps = old.steps.dropLast(1))

@@ -308,11 +308,11 @@ class Kitchen internal constructor(application: Application, private val compani
     fun saveMeal(meal: PlannedMeal, done: () -> Unit = {}) = change(done) {
         writableDatabase.transaction {
             this@change.saveMeal(meal.copy(updatedAt = System.currentTimeMillis()))
-            val current = cookSession()
-            if (current?.mealId == meal.id) {
-                val recipe = recipes().find { it.id == meal.recipeId }
+            val current = editableCook()
+            if (current?.mealId == meal.id && current.recipeId == meal.recipeId) {
+                val recipe = storedRecipe(meal.recipeId)
                 if (meal.cookedAt != null || recipe == null) updateSession(null)
-                else updateSession(current.copy(scale = meal.scale(recipe)))
+                else adjustCooking(current, recipe, recipe)
             }
         }
     }
@@ -699,8 +699,13 @@ class Kitchen internal constructor(application: Application, private val compani
         val recovering = before.serverCook != ServerCookState.None &&
             (command is ServerCommand.Connect || command == ServerCommand.Disconnect ||
                 command == ServerCommand.Refresh || command is ServerCommand.Open)
+        // Only explicit sync of this same kitchen can update a paused cook.
+        // Keep background downloads, imports and kitchen switches deferred.
+        val pausedSync = store.source is ServerKey && before.session?.showing == false &&
+            before.serverCook == ServerCookState.None && !before.error &&
+            (command == ServerCommand.Sync || command == ServerCommand.Refresh)
         if (!cooking && !recovering && command != ServerCommand.Restore &&
-            (before.session?.keep == true || before.sharedRecipe != null)) {
+            (before.session?.keep == true && !pausedSync || before.sharedRecipe != null)) {
             serverStatus.value = serverStatus.value.copy(message = "Finish cooking or reviewing a shared recipe first.")
             return
         }
@@ -716,7 +721,7 @@ class Kitchen internal constructor(application: Application, private val compani
                         val result = companionServer.importLocal(store, rules, command)
                         if (command is ServerCommand.ConfirmImport) after = load(store, rules)
                         result
-                    } else if (cooking) {
+                    } else if (cooking || pausedSync) {
                         val result = companionServer.cook(store, rules, command)
                         after = load(store, rules)
                         result

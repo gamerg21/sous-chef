@@ -44,6 +44,67 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun pausedCookFollowsTheMergedStepAndMealEvenWhenTheUploadLosesItsReply() {
+        val old = recipe.copy(steps = listOf(RecipeStep("Mix"), RecipeStep("Rest"), RecipeStep("Bake")))
+        val meal = PlannedMeal(old.id, date, servings = 6)
+        val pause = CookSession(old.id, 3.0, page = 2, showing = false, mealId = meal.id)
+        // Deliberately send the meal first.
+        remote.set(CloudRecords.meal(meal))
+        remote.set(CloudRecords.recipe(old))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(0, sync.sync(remote))
+            db.updateSession(pause)
+            db.saveRecipeEdit(old, old.copy(notes = "Local note"))
+            remote.set(CloudRecords.meal(meal.copy(servings = 8)))
+            remote.set(CloudRecords.recipe(old.copy(servings = 4, steps = old.steps.relocate(1, 0))))
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            assertTrue(sync.awaitingReceipt())
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            remote.interrupted = false
+            assertEquals(0, sync.sync(remote))
+            assertEquals(1, remote.requests)
+            val resumed = requireNotNull(db.cookSession())
+            assertEquals(pause.copy(page = 1, scale = 2.0), resumed)
+            assertTrue(resumed.keep)
+            assertEquals("Local note", db.recipes().single().notes)
+            assertEquals("Rest", db.recipes().single().steps[resumed.page - 1].text)
+            assertEquals(0, sync.pending())
+            remote.rows.remove(old.id)
+            remote.rows.remove(meal.id)
+            sync.sync(remote)
+            assertNull(db.cookSession())
+        }
+    }
+
+    @Test fun removedMealCannotBecomeASecondPantryDeduction() {
+        val milk = Ingredient("Milk", 1.0, "L")
+        val dish = recipe.copy(ingredients = listOf(milk))
+        val meal = PlannedMeal(dish.id, date)
+        val pause = CookSession(dish.id, 1.0, 2, setOf(milk.id), showing = false, mealId = meal.id)
+        remote.set(CloudRecords.food(food))
+        remote.set(CloudRecords.recipe(dish))
+        remote.set(CloudRecords.meal(meal))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.updateSession(pause)
+            val edited = dish.copy(ingredients = listOf(milk.copy(id = newId())))
+            remote.set(CloudRecords.recipe(edited))
+            remote.rows.remove(meal.id)
+            sync.sync(remote)
+            assertEquals(pause.copy(gathered = emptySet()), db.cookSession())
+            val preview = db.planner.plan(edited.ingredients, db.items())
+            assertEquals(1, preview.deductions.size)
+            assertThrows(StalePlan::class.java) { db.applyPlan(edited, 1.0, preview, true, false, placement) }
+            assertEquals(10, db.items().single().quantity.toInt())
+            assertEquals(0, sync.pending())
+        }
+    }
+
     @Test fun deleteAndRestoreRecipeAndMealsAcrossSyncIncludingEditedOwnerCopy() {
         val meal = PlannedMeal(recipe.id, date, servings = 5, note = "Birthday")
         remote.set(CloudRecords.recipe(recipe))

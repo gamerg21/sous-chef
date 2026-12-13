@@ -391,7 +391,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                     page in setOf(Page.Pantry, Page.Recipes, Page.Shopping)
                 ServerRefresh(canPull, server.syncing, Modifier.fillMaxSize().padding(padding), refresh = {
                     if (ready && !server.syncing) {
-                        if (server.automatic) kitchen.autoSync.now(state.selected)
+                        if (server.automatic && state.session?.keep != true) kitchen.autoSync.now(state.selected)
                         else kitchen.server(ServerCommand.Refresh)
                     }
                 }) {

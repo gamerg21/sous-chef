@@ -25,6 +25,7 @@ class ServerCookFlowTest {
     private val home = ServerHome("first", "Test kitchen", "member", true)
     @Volatile private var amount = 500
     @Volatile private var requests = 0
+    @Volatile private var steps = listOf("Simmer")
     private val api = object : ServerWriter {
         override val session = ServerSession(serverAddress("https://example.org")!!, "cook@example.org", "A".repeat(43))
         override fun homes() = listOf(home)
@@ -42,7 +43,7 @@ class ServerCookFlowTest {
                     .put("id", "recipe").put("title", "Rice bowl")
                     .put("ingredients", JSONArray().put(JSONObject().put("id", "line").put("name", "Rice")
                         .put("quantity", 100).put("unit", "g")))
-                    .put("steps", JSONArray().put(JSONObject().put("id", "step").put("text", "Simmer")))))
+                    .put("steps", JSONArray(steps.map { JSONObject().put("id", it).put("text", it) }))))
                 "shoppingList:get" -> result.put("items", JSONArray())
                 "mealPlan:list" -> result.put("entries", JSONArray())
                 "expiry:list" -> result.put("outcomes", JSONArray())
@@ -61,7 +62,7 @@ class ServerCookFlowTest {
         }
     }
 
-    private fun start(): Kitchen {
+    private fun start(paused: Boolean = false): Kitchen {
         val app = ui.activity.application
         val key = api.session.key(home)
         val secret = KeyGenerator.getInstance("AES").generateKey()
@@ -69,7 +70,7 @@ class ServerCookFlowTest {
         vault.save(api.session)
         KitchenStore(app, key).use { db ->
             ServerMirror(api, home).refresh(db, Placement(app.assets))
-            db.updateSession(CookSession(db.recipes().single().id, 1.0, page = 2))
+            db.updateSession(CookSession(db.recipes().single().id, 1.0, page = 2, showing = !paused))
         }
         KitchenSelection(app).select(key)
         val kitchen = ui.runOnIdle {
@@ -85,6 +86,24 @@ class ServerCookFlowTest {
     private fun tap(label: String) {
         ui.waitUntil(8_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText(label).performClick()
+    }
+
+    @Test fun manualRefreshKeepsThePausedStepAndRejectsSwitchingKitchens() {
+        steps = listOf("Wash", "Simmer")
+        val kitchen = start(paused = true)
+        ui.waitUntil(8_000) { ui.waitForIdle(); kitchen.serverStatus.value.loaded && !kitchen.state.value.busy }
+        val before = kitchen.state.value
+        assertFalse(before.canSyncServer(before.selected))
+        steps = steps.reversed()
+        ui.runOnIdle { kitchen.server(ServerCommand.Refresh) }
+        ui.waitUntil(8_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        assertEquals(before.session!!.copy(page = 1), kitchen.state.value.session)
+        assertEquals(0, requests)
+        ui.runOnIdle { kitchen.server(ServerCommand.Disconnect) }
+        assertEquals(before.selected, kitchen.state.value.selected)
+        assertTrue(kitchen.serverStatus.value.message.orEmpty().contains("Finish cooking"))
+        tap("Resume · Step 1 of 2")
+        ui.onNodeWithText("Simmer").assertExists()
     }
 
     @Test fun confirmLostReceiptCheckAndFinish() {
