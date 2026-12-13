@@ -127,6 +127,10 @@ internal fun PublicationOptions(recipe: Recipe, visibility: ShareVisibility, set
 internal fun ShareRecipeSheet(recipe: Recipe, kitchen: Kitchen, directOnly: Boolean = false, close: () -> Unit) {
     val state by kitchen.state.collectAsStateWithLifecycle()
     val selected = state.selected
+    DisposableEffect(kitchen) {
+        kitchen.publicationOpen.value = true
+        onDispose { kitchen.publicationOpen.value = false }
+    }
     var direct by rememberSaveable(selected, recipe.id) { mutableStateOf(directOnly) }
     if (!direct && selected.startsWith("server-")) {
         val server = rememberServerCommunity(kitchen, selected)

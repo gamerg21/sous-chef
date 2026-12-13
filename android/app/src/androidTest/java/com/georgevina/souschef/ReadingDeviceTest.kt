@@ -10,6 +10,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import kotlinx.coroutines.test.StandardTestDispatcher
 import androidx.core.content.edit
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -24,8 +25,11 @@ import org.junit.runner.RunWith
 // Use the debug image generator, production OCR and an isolated offline
 // database. Never select a real household or open the camera or gallery.
 @RunWith(AndroidJUnit4::class)
+@OptIn(ExperimentalTestApi::class)
 class ReadingDeviceTest {
-    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+    // Resume effects on the Compose test clock after background reads.
+    // An unconfined continuation can race dialog changes and activity disposal.
+    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>(effectContext = StandardTestDispatcher())
     private val model = object : DeviceModel {
         override suspend fun status() = ModelStatus.Available
         override suspend fun download(progress: (Long) -> Unit) = error("Unexpected download")
@@ -52,6 +56,13 @@ class ReadingDeviceTest {
     }
 
     private fun tap(text: String) = node(text).assertIsEnabled().performClick()
+
+    private fun openScanner() {
+        val scan = node("Scan label")
+        scan.performScrollTo()
+        ui.waitForIdle()
+        scan.assertIsDisplayed().assertIsEnabled().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+    }
 
     private fun fixture(block: (Context, HouseholdKey, KitchenStore) -> Unit) {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
@@ -94,7 +105,7 @@ class ReadingDeviceTest {
                 { item, _, _ -> db.saveEdit(item) }, {}, {})
         }
         node("Notes").performScrollTo().performTextReplacement("Keep my note")
-        node("Scan label").performScrollTo().performClick()
+        openScanner()
         tap("Add label photo")
         tap("Use test label")
         node("Page 1").assertExists()
@@ -133,7 +144,7 @@ class ReadingDeviceTest {
         }
         node("Food name").performTextReplacement("My oats")
         node("Quantity").performTextReplacement("2")
-        node("Scan label").performScrollTo().performClick()
+        openScanner()
         tap("Add label photo")
         tap("Use test label")
         node("Page 1").assertExists()

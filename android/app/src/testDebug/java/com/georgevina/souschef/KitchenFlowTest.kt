@@ -1399,6 +1399,91 @@ class KitchenFlowTest {
         }
     }
 
+    @Test fun incomingSavedPageWaitsForTheMealDraftAndOpensOffline() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val meal = Recipe(title = "Breakfast rolls")
+        val saved = Recipe(title = "Apple pie", sourceURL = "https://example.org/pie?dish=1")
+        for (recipe in listOf(meal, saved)) {
+            ui.runOnIdle { kitchen.saveRecipe(recipe) }
+            ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        }
+        tap("Recipes")
+        tap(meal.title)
+        ui.onNodeWithText("Add to meal plan").performScrollTo().performClick()
+        await("Meal notes")
+        ui.onNodeWithText("Meal notes").performScrollTo().performTextReplacement("For Saturday")
+        val link = "http://www.example.org/pie/?dish=1&utm_source=mail#top"
+        dispatch(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/uri-list").apply {
+            clipData = android.content.ClipData.newRawUri("Recipe", android.net.Uri.parse(link))
+        })
+        ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.sharedRecipe?.text == link }
+        ui.activityRule.scenario.recreate()
+        await("For Saturday")
+        tap("Add meal")
+        await(saved.title)
+        await("Delete recipe")
+        assertEquals("For Saturday", kitchen.state.value.meals.single().note)
+        assertEquals(null, kitchen.state.value.sharedRecipe)
+        assertEquals(2, kitchen.state.value.recipes.size)
+    }
+
+    @Test fun incomingRecipesWaitForSettingsAndCannotCrossKitchens() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Companion server")
+        await("Server address")
+        ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.serverStatus.value.loaded && !kitchen.state.value.busy }
+        ui.onAllNodes(hasSetTextAction())[1].performTextReplacement("fixture@example.org")
+        ui.runOnIdle {
+            kitchen.incomingRecipes.add(IncomingRecipe("other", "Wrong kitchen"))
+            kitchen.saveImport("other", Recipe(title = "Wrong kitchen"), null) { error("unexpected save") }
+            kitchen.queueShare("New recipe")
+        }
+        ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.sharedRecipe?.text == "New recipe" }
+        ui.activityRule.scenario.recreate()
+        await("fixture@example.org")
+        repeat(2) { ui.onNodeWithContentDescription("Back").performClick(); ui.waitForIdle() }
+        await("New recipe")
+        ui.runOnIdle { kitchen.discardShare("other", kitchen.state.value.sharedRecipe!!.id) }
+        ui.waitForIdle()
+        assertEquals("New recipe", kitchen.state.value.sharedRecipe?.text)
+        tap("Dismiss")
+        await("What’s in your kitchen?")
+        assertTrue(kitchen.state.value.recipes.isEmpty())
+        assertEquals(null, kitchen.state.value.sharedRecipe)
+    }
+
+    @Test fun incomingSharePreservesPublicationAndActiveImportReview() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val recipe = Recipe(title = "Apple pie")
+        ui.runOnIdle { kitchen.saveRecipe(recipe) }
+        ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        tap("Recipes")
+        tap(recipe.title)
+        ui.onNodeWithText("Publish to community").performScrollTo().performClick()
+        await("Share with the community")
+        val link = "https://example.org/tea"
+        ui.runOnIdle { kitchen.queueShare(link) }
+        ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.sharedRecipe?.text == link }
+        ui.activityRule.scenario.recreate()
+        await("Share with the community")
+        tap("Close")
+        await(link)
+        val edited = "https://example.org/tea?dish=2"
+        ui.onNodeWithText("Recipe link").performTextReplacement(edited)
+        ui.runOnIdle { kitchen.saveRecipe(Recipe(title = "Tea", sourceURL = link)) }
+        ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.activityRule.scenario.recreate()
+        await(edited)
+        tap("Dismiss")
+        await("Delete recipe")
+        ui.onNodeWithText(recipe.title).assertExists()
+        assertEquals(null, kitchen.state.value.sharedRecipe)
+    }
+
     @Test fun incomingSharesWaitForEditsAndAreConsumedOnceInOrder() {
         await("What’s in your kitchen?")
         ui.onNodeWithContentDescription("Add food").performClick()
@@ -1412,7 +1497,13 @@ class KitchenFlowTest {
         }
         send("Toast\nIngredients\n2 slices bread\nSteps\nToast it.")
         send("Kitchen test https://example.org/toast")
-        ui.waitForIdle()
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        ui.waitUntil(10_000) {
+            ui.waitForIdle()
+            kitchen.incomingRecipes.isEmpty() && !kitchen.state.value.busy
+        }
+        assertTrue(kitchen.state.value.sharedRecipe?.text?.startsWith("Toast\n") == true)
+        ui.onNodeWithText("Cancel").assertIsEnabled()
         ui.onNodeWithText("Unsaved fruit").assertExists()
         tap("Cancel")
         tap("Review recipe")

@@ -277,7 +277,19 @@ class Kitchen internal constructor(
 
     // Keep uncommitted incoming intents through activity recreation. Once
     // accepted, the kitchen's SQLite inbox owns the text until review.
-    internal val incomingRecipes = androidx.compose.runtime.mutableStateListOf<String>()
+    internal val incomingRecipes = androidx.compose.runtime.mutableStateListOf<IncomingRecipe>()
+    internal val shareRoute = androidx.compose.runtime.mutableStateOf<ShareRoute?>(null)
+    internal val publicationOpen = androidx.compose.runtime.mutableStateOf(false)
+
+    internal fun queueShare(text: String): Boolean {
+        val current = state.value
+        val input = IncomingRecipe(if (current.placement == null) store.scopeId else current.selected, text)
+        if (input in incomingRecipes) return true
+        if (incomingRecipes.size >= 12) return false
+        incomingRecipes.add(input)
+        return true
+    }
+
     internal val setup = FirstLaunch(application)
     internal val ideaHistory = IdeaHistory()
     internal val community by lazy {
@@ -622,14 +634,37 @@ class Kitchen internal constructor(
         return draft
     }
 
-    internal fun saveImport(recipe: Recipe, sharedId: String?, onSuccess: () -> Unit) =
-        change(onSuccess) { importRecipe(recipe, sharedId) }
+    private fun inKitchen(scope: String) = scope == state.value.selected && scope == store.scopeId
 
-    internal fun discardShare(id: String) = change { finishImport(id) }
+    internal fun saveImport(scope: String, recipe: Recipe, sharedId: String?, onSuccess: () -> Unit) {
+        if (inKitchen(scope)) change(onSuccess) { importRecipe(recipe, sharedId) }
+    }
 
-    internal fun acceptShare(text: String, done: (Boolean) -> Unit) {
+    internal fun discardShare(scope: String, id: String) {
+        if (inKitchen(scope)) change { finishImport(id) }
+    }
+
+    internal fun acceptShare(input: IncomingRecipe, message: (String) -> Unit) {
+        if (state.value.busy || incomingRecipes.firstOrNull() != input) return
+        if (!inKitchen(input.kitchen)) {
+            incomingRecipes.remove(input)
+            message("Kitchen changed. Share the recipe again in the intended kitchen.")
+            return
+        }
         var accepted = false
-        change({ done(accepted) }) { accepted = enqueueRecipe(text) }
+        change({
+            incomingRecipes.remove(input)
+            if (!accepted) message("Review your pending recipes before sharing more.")
+        }) { accepted = enqueueRecipe(input.text) }
+    }
+
+    internal fun routeShare(scope: String, input: SharedRecipe) {
+        if (!inKitchen(scope) || state.value.sharedRecipe != input) return
+        var saved: String? = null
+        change({
+            if (saved != null || state.value.sharedRecipe == input)
+                shareRoute.value = ShareRoute(scope, input.id, saved)
+        }) { saved = resolveShare(input) }
     }
 
     fun removeRecipe(recipe: Recipe, onSuccess: () -> Unit) = deleting(onSuccess) { deleteRecipe(recipe) }

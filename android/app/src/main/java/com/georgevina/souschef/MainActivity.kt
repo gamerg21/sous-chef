@@ -48,7 +48,6 @@ class MainActivity : ComponentActivity() {
     private val kitchen by viewModels<Kitchen> {
         androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application)
     }
-    private val incoming get() = kitchen.incomingRecipes
 
     private fun showMessage(message: String) {
         android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
@@ -88,9 +87,7 @@ class MainActivity : ComponentActivity() {
             when {
                 kitchen.state.value.syncing -> showMessage("Finish switching kitchens, then share again.")
                 text == null -> showMessage("Share a recipe link or up to 50,000 characters of recipe text.")
-                text in incoming -> Unit
-                incoming.size >= 12 -> showMessage("Review your pending recipes before sharing more.")
-                else -> incoming.add(text)
+                !kitchen.queueShare(text) -> showMessage("Review your pending recipes before sharing more.")
             }
         }
         if (intent.action == TimerAlerts.OPEN) {
@@ -112,14 +109,6 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) receive(intent)
         setContent {
             val state by kitchen.state.collectAsStateWithLifecycle()
-            LaunchedEffect(incoming.firstOrNull(), state.busy, state.placement, state.error) {
-                if (state.busy || state.error || state.placement == null) return@LaunchedEffect
-                val text = incoming.firstOrNull() ?: return@LaunchedEffect
-                kitchen.acceptShare(text) { accepted ->
-                    incoming.remove(text)
-                    if (!accepted) showMessage("Review your pending recipes before sharing more.")
-                }
-            }
             val timerRequest = kitchen.requestedTimer.value
             LaunchedEffect(timerRequest, state.busy, state.placement, state.error) {
                 val target = timerRequest ?: return@LaunchedEffect
@@ -157,6 +146,13 @@ internal fun kitchenColors() =
 fun SousChef(kitchen: Kitchen = viewModel()) {
     val colors = kitchenColors()
     val state by kitchen.state.collectAsStateWithLifecycle()
+    val incoming = kitchen.incomingRecipes.firstOrNull()
+    if (incoming != null && !state.busy && !state.error && state.placement != null) {
+        val app = androidx.compose.ui.platform.LocalContext.current.applicationContext
+        LaunchedEffect(incoming, state.selected) {
+            kitchen.acceptShare(incoming) { android.widget.Toast.makeText(app, it, android.widget.Toast.LENGTH_LONG).show() }
+        }
+    }
     if (state.placement != null || state.error) key(state.selected) {
         CompositionLocalProvider(LocalPhotos provides if (state.placement == null) null else kitchen.photos) {
             val context = androidx.compose.ui.platform.LocalContext.current
@@ -216,6 +212,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     var reviewing by rememberSaveable { mutableStateOf(false) }
     var useItUp by rememberSaveable { mutableStateOf(false) }
     var planning by rememberSaveable { mutableStateOf(false) }
+    var reviewingShareId by rememberSaveable { mutableStateOf<String?>(null) }
     var importing by rememberSaveable { mutableStateOf<RecipeInput?>(null) }
     var writing by rememberSaveable { mutableStateOf(false) }
     val tabs = rememberSaveableStateHolder()
@@ -276,11 +273,12 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             }, idea = ideas, initial = feature, initialSearch = assistantSearch)
             return@MaterialTheme
         }
-        val shared = if (importing != null) null else state.sharedRecipe
+        val head = state.sharedRecipe
+        val shared = head?.takeIf { importing == null && it.id == reviewingShareId }
         if ((importing != null || shared != null) && editing == null && !reviewing && !planning && state.placement != null) {
             key(state.selected, shared?.id) {
                 RecipeImportView(shared, state, kitchen, importing ?: RecipeInput.Text, close = {
-                    if (shared != null) kitchen.discardShare(shared.id) else importing = null
+                    if (shared != null) kitchen.discardShare(state.selected, shared.id) else importing = null
                 }, saved = {
                     importing = null
                     page = Page.Recipes
@@ -294,12 +292,31 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         LaunchedEffect(state.selected) {
             if (kitchen.linkedRecipe.value?.kitchen != state.selected) kitchen.linkedRecipe.value = null
         }
+        val canNavigate = ready && state.placement != null && editing == null && !reviewing &&
+            !showSettings && !kitchen.mealEditorOpen.value && !kitchen.publicationOpen.value &&
+            server.importReview == null && kitchen.transferReview.value == null && kitchen.incomingRecipes.isEmpty()
+        val route = kitchen.shareRoute.value
         val request = kitchen.navigation.value
-        if (request != null && !state.busy && !state.error && state.placement != null &&
-            editing == null && !reviewing && !showSettings && !writing && importing == null &&
-            !kitchen.mealEditorOpen.value && server.importReview == null && kitchen.transferReview.value == null) {
+        if (canNavigate && !planning && (head != null || route != null)) {
+            LaunchedEffect(state.selected, head, route) {
+                // A restored dialog registers its DisposableEffect during this composition.
+                if (kitchen.mealEditorOpen.value || kitchen.publicationOpen.value) return@LaunchedEffect
+                if (route != null) {
+                    kitchen.shareRoute.value = null
+                    if (route.kitchen != state.selected) return@LaunchedEffect
+                    if (route.recipeId != null) {
+                        page = Page.Recipes
+                        recipeId = route.recipeId
+                    } else if (head?.id == route.inputId) reviewingShareId = route.inputId
+                } else if (head != null) {
+                    if (head.link == null) reviewingShareId = head.id
+                    else kitchen.routeShare(state.selected, head)
+                }
+            }
+        } else if (canNavigate && request != null && head == null && route == null) {
             LaunchedEffect(request) {
-                if (request != kitchen.navigation.value) return@LaunchedEffect
+                if (request != kitchen.navigation.value || kitchen.mealEditorOpen.value ||
+                    kitchen.publicationOpen.value) return@LaunchedEffect
                 kitchen.navigation.value = null
                 if (request.kitchen != null && request.kitchen != state.selected) return@LaunchedEffect
                 kitchen.linkedRecipe.value = request.takeIf { it.publication != null }

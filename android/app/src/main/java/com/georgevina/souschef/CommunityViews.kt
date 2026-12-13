@@ -532,6 +532,15 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
 private fun FeedChip(selected: Boolean, label: String, choose: () -> Unit) {
     val bring = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
+    // A restored horizontal scroll offset was measured at the old text size.
+    // Only refocus on a size change so scrolling through the feed stays manual.
+    val scale = LocalDensity.current.fontScale
+    var previousScale by rememberSaveable { mutableFloatStateOf(scale) }
+    LaunchedEffect(scale) {
+        val resized = previousScale != scale
+        previousScale = scale
+        if (resized && selected) bring.bringIntoView()
+    }
     FilterChip(selected, {
         choose()
         scope.launch { bring.bringIntoView() }

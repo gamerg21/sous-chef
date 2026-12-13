@@ -255,7 +255,11 @@ Uninstalling deletes the local kitchen.
   from link**, edit the result and choose **Save**. Choose **Cancel** and
   **Discard recipe** to return to the original input, or **Keep editing**
   to stay with the draft. Dismiss removes that shared input.
-  Pending shares stay in the selected kitchen on this device.
+  Pending shares stay in the kitchen that received them on this device.
+  Finish your current edit or close Settings to review them. Sharing a
+  page you already saved opens that recipe offline. Tracking links to
+  the same page count once. To make a new copy, paste the link into
+  **Import recipe** yourself.
 - Text imports work offline. Structured recipe JSON has priority.
   When **Use Gemini Nano** is enabled and ready, the app can organize
   plain text, web recipe sections and scanned pages into ingredient and

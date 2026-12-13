@@ -6,6 +6,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import kotlinx.coroutines.test.StandardTestDispatcher
 import androidx.lifecycle.ViewModelProvider
 import java.io.IOException
 import org.json.JSONObject
@@ -20,8 +21,11 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp")
+@OptIn(ExperimentalTestApi::class)
 class CommunityFlowTest {
-    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+    // Resume effects on the Compose test clock after background reads.
+    // An unconfined continuation can race dialog changes and activity disposal.
+    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>(effectContext = StandardTestDispatcher())
 
     private fun tap(label: String) {
         ui.waitUntil(10_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
@@ -291,7 +295,12 @@ class CommunityFlowTest {
         tap("Unfollow")
         tap("Back to recipes")
         ui.onNodeWithText("No recipes yet").assertExists()
-        tap("New")
+        // Scroll the filter strip itself. The enclosing lazy feed scrolls vertically.
+        ui.onNodeWithText("Following").performTouchInput { swipeRight() }
+        ui.waitForIdle()
+        ui.onNodeWithText("New").assertIsDisplayed().assertIsEnabled()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        ui.onNodeWithText("New").assertIsSelected()
         tap("My soup")
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Simmer.", substring = true).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("I made this").assertDoesNotExist()

@@ -90,8 +90,17 @@ class CommunityPantryFlowTest {
         val soup = ui.onNodeWithText("Roasted tomato soup")
         assertTrue(salad.fetchSemanticsNode().boundsInRoot.left < soup.fetchSemanticsNode().boundsInRoot.left)
         val chip = ui.onNodeWithText("From your pantry").fetchSemanticsNode()
-        assertEquals(chip.size.width.toFloat(), chip.boundsInRoot.width, 1f)
+        val originalWidth = chip.size.width
+        assertEquals(originalWidth.toFloat(), chip.boundsInRoot.width, 1f)
         val count = feeds.size
+        ui.runOnIdle { scale.floatValue = 2f }
+        ui.waitUntil(6_000) {
+            ui.waitForIdle()
+            val resized = ui.onNodeWithText("From your pantry").fetchSemanticsNode()
+            resized.size.width > originalWidth && resized.boundsInRoot.width >= resized.size.width - 1f
+        }
+        ui.runOnIdle { scale.floatValue = 1f }
+        ui.waitForIdle()
         ui.runOnIdle { stock.value = listOf(Food(name = "Tomatoes"), Food(name = "Cream")) }
         waitFor("Missing Basil")
         assertTrue(salad.fetchSemanticsNode().boundsInRoot.left > soup.fetchSemanticsNode().boundsInRoot.left)

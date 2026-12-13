@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Android Community keeps the selected filter visible when text size changes. An isolated Pixel test checks the grid at normal and double text size, guest sign-in prompt, local pantry ranking and saving a single copy. Community and label reading tests now resume callbacks through the Compose test clock to avoid worker-thread UI changes during teardown.
+
+- Android queues incoming recipe links in the receiving kitchen while meal edits, publication dialogs or Settings are open. Sharing a saved page opens its offline copy. Matching keeps distinct dish parameters and ignores common tracking tags. Added single web URI handling, queue and kitchen isolation checks, activity recreation tests and a Pixel workflow with a simulated household.
+
 - Android rechecks planned meals and recipe links inside SQLite before saving. Independent edits merge, competing moves and serving changes can be reviewed, and marking a meal cooked keeps a concurrent cook’s timestamp. The editor retains highlighted calendar dates through rotation, saves drafts when changing cooked status and reuses the grocery conflict review. Added tests for removed meals, surviving plans without recipes, accessibility, paused cooks and a simulated CloudKit receipt loss on a Pixel.
 
 - Android shopping edits preserve checkmarks, recipe links and independent household edits. When edits conflict, cooks can compare values and keep either version. Grocery saves, pantry adjustments, refills and copies recheck the item inside SQLite so a stale screen can’t recreate a stocked purchase or replace a newer batch. Added transaction, activity recreation and isolated Pixel coverage.

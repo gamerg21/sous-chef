@@ -30,7 +30,7 @@ internal fun RecipeImportView(shared: SharedRecipe?, state: KitchenState, kitche
     RecipeImportFlow(shared, state, initial, kitchen.ideaHistory, kitchen.takeIf { state.serverName != null },
         close, save = { recipe, finish ->
             if (kitchen.state.value.selected == state.selected) {
-                kitchen.saveImport(recipe, shared?.id) { finish(); saved(recipe) }
+                kitchen.saveImport(state.selected, recipe, shared?.id) { finish(); saved(recipe) }
             }
         })
 }
