@@ -264,9 +264,15 @@ Uninstalling deletes the local kitchen.
   recipe**. Check quantities, units and step order before saving. Cancel
   in review to change the pages. The debug menu includes **Use test page**
   for a two-page sample that needs no personal photos.
-- Cook ranks recipes by readiness. Use it up highlights ingredients expiring
-  within the selected window. Check off ingredients, close and resume a recipe, then
-  review stock changes before marking it cooked. A session with progress
+- In **Cook**, choose **All recipes** for readiness or **Use it up** to
+  prioritize the most expiring food, then the earliest date. Each suggestion
+  shows up to three dated ingredients. Swipe a suggestion right to start or
+  resume cooking. Swipe left on a recipe with shortages to add them to
+  Shopping. The app tops up open groceries linked to that recipe and leaves
+  manual entries and checked purchases alone. You can also choose these
+  actions from your screen reader’s actions menu.
+- Check off ingredients, close and resume a recipe, then review stock
+  changes before marking it cooked. A session with progress
   stays available for 12 hours after the last change or timer deadline,
   whichever comes later. Swipe between steps or use the back arrow and
   **Next**. The top close button sets the cook aside. To clear it and stop
@@ -832,6 +838,11 @@ adb shell am instrument -w -e class com.georgevina.souschef.ExpiryDeviceTest \
 
 The test sends both reminder actions to a foreground test activity using a
 disposable kitchen. It does not request permission or post a notification.
+The second check swipes two recipe cards, tops up one grocery, cancels a
+replacement cook and resumes a paused recipe with a timer. Pass
+`-e captureCookList true` before the runner to save a synthetic preview at
+`cache/cook-list-fixture.png` in the debug app.
+
 For real delivery, use a dedicated test installation with notifications
 enabled. Add milk dated today and a recipe that uses it. Choose a future
 time in **Settings → Notifications**, enable reminders and leave the app.

@@ -169,6 +169,29 @@ class KitchenDisplayTest {
         ui.onNodeWithText("Freezer").assertIsSelected()
     }
 
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    @Test fun cookFiltersAndAccessibleRecipeActionsWorkAtDoubleTextSize() {
+        val kitchen = display(2f)
+        ui.onNodeWithContentDescription("Cook").performClick()
+        fun scroll(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+            ui.onNode(hasScrollToNodeAction()).performScrollToNode(matcher)
+            return ui.onNode(matcher).assertIsDisplayed()
+        }
+        val all = hasText("All recipes") and hasClickAction()
+        val soon = hasText("Use it up") and hasClickAction()
+        scroll(all).assertIsSelected()
+        scroll(soon).performClick().assertIsSelected()
+        val card = scroll(hasTestTag("planRecipe-${recipe.id}"))
+        val actions = card.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        assertEquals(listOf("Cook"), actions.map { it.label })
+        scroll(all).performClick().assertIsSelected()
+        scroll(soon).assertIsNotSelected()
+        ui.runOnIdle { assertTrue(actions.single().action()) }
+        ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.session?.showing == true }
+        assertEquals(recipe.id, kitchen.state.value.session?.recipeId)
+        assertEquals(null, kitchen.state.value.session?.mealId)
+    }
+
     @Test fun accessibleActionsChangeOnlyTheSelectedFoodAndGrocery() {
         val kitchen = display(2f)
         fun action(name: String, label: String) {

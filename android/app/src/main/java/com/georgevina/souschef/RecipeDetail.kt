@@ -205,7 +205,7 @@ private fun RecipeHeader(recipe: Recipe, state: KitchenState, kitchen: Kitchen, 
 @Composable
 private fun RecipeReadiness(recipe: Recipe, plan: CookingPlan, scale: Double, kitchen: Kitchen, busy: Boolean,
                             schedule: () -> Unit) {
-    val context = LocalContext.current
+    val shop = recipeShoppingAction(recipe, scale, plan, kitchen)
     val colors = MaterialTheme.colorScheme
     val total = recipe.ingredients.size
     val have = total - plan.missing.size
@@ -227,12 +227,7 @@ private fun RecipeReadiness(recipe: Recipe, plan: CookingPlan, scale: Double, ki
                     else -> "You have $have of $total ingredients."
                 }, style = MaterialTheme.typography.bodyMedium)
                 plan.checks.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-                if (plan.missing.isNotEmpty()) OutlinedButton(onClick = {
-                    kitchen.applyPlan(recipe, scale, plan, cook = false, addMissing = true) { count ->
-                        val message = if (count == 0) "Already on your list" else "Updated $count shopping items"
-                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                    }
-                }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                if (plan.missing.isNotEmpty()) OutlinedButton(onClick = shop, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Text("Add missing to shopping", textAlign = TextAlign.Center)
                 }
             }
@@ -318,22 +313,45 @@ private fun RecipeExtras(recipe: Recipe, state: KitchenState, publish: () -> Uni
 }
 
 @Composable
-private fun CookingAction(recipe: Recipe, scale: Double, state: KitchenState, kitchen: Kitchen) {
+internal fun recipeShoppingAction(recipe: Recipe, scale: Double, plan: CookingPlan, kitchen: Kitchen): () -> Unit {
+    val context = LocalContext.current
+    return {
+        kitchen.applyPlan(recipe, scale, plan, cook = false, addMissing = true) { count ->
+            val message = when (count) {
+                0 -> "Already on your list"
+                1 -> "Updated 1 shopping item"
+                else -> "Updated $count shopping items"
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+@Composable
+internal fun recipeCookingAction(recipe: Recipe, scale: Double, state: KitchenState, kitchen: Kitchen): (() -> Unit)? {
     val session = state.session
     val resume = session?.recipeId == recipe.id
-    var replace by rememberSaveable(recipe.id) { mutableStateOf(false) }
+    var replace by rememberSaveable(recipe.id, session?.recipeId) { mutableStateOf(false) }
     fun start() = kitchen.session(CookSession(recipe.id, scale))
+    if (state.busy || (!resume && state.serverCook != ServerCookState.None)) return null
     if (replace) ConfirmRemoval("End the current cook and start ${recipe.title}?", "Start over", { replace = false }) {
         replace = false
         start()
     }
-    Button(onClick = {
+    return {
         when {
             resume -> kitchen.session(requireNotNull(session).copy(showing = true))
             session?.keep == true -> replace = true
             else -> start()
         }
-    }, enabled = !state.busy && (resume || state.serverCook == ServerCookState.None),
+    }
+}
+
+@Composable
+private fun CookingAction(recipe: Recipe, scale: Double, state: KitchenState, kitchen: Kitchen) {
+    val start = recipeCookingAction(recipe, scale, state, kitchen)
+    val resume = state.session?.recipeId == recipe.id
+    Button(onClick = { start?.invoke() }, enabled = start != null,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp).heightIn(min = 52.dp),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
         Icon(painterResource(R.drawable.cook), null, Modifier.size(22.dp))

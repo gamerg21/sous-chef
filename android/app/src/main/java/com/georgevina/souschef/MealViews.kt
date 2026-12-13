@@ -223,13 +223,13 @@ internal fun CookPlanner(state: KitchenState, today: LocalDate, days: Int, kitch
             }
         }
     } else if (layout == CookLayout.Single) {
-        CookList(state, today, days, useItUp, setUseItUp, plan, null, ::cook, open)
+        CookList(state, kitchen, today, days, useItUp, setUseItUp, plan, null, ::cook, open)
     } else {
         PlanDragArea(drag, scroll, state, ::hold, ::drop) {
             GlancePanes(layout, false, {}, insights = {
                 Column { navigation(); timeline() }
             }, main = {
-                if (selected == null) CookList(state, today, days, useItUp, setUseItUp, null, drag, ::cook, open)
+                if (selected == null) CookList(state, kitchen, today, days, useItUp, setUseItUp, null, drag, ::cook, open)
                 else key(selected.id) { RecipeDetail(selected, state, kitchen, back, editRecipe, embedded = true) }
             })
         }

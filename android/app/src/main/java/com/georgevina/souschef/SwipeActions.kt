@@ -14,9 +14,10 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun SwipeActions(
     enabled: Boolean,
-    remove: () -> Unit,
+    onTrailing: (() -> Unit)?,
     leading: String? = null,
     onLeading: () -> Unit = {},
+    trailingLabel: String? = null,
     content: @Composable () -> Unit,
 ) {
     val swipe = rememberSwipeToDismissBoxState()
@@ -27,19 +28,26 @@ internal fun SwipeActions(
             // action also keeps the row, so always return it to the center.
             swipe.snapTo(SwipeToDismissBoxValue.Settled)
             if (enabled) {
-                if (direction == SwipeToDismissBoxValue.EndToStart) remove()
+                if (direction == SwipeToDismissBoxValue.EndToStart) onTrailing?.invoke()
                 else if (leading != null) onLeading()
             }
         }
     }
     SwipeToDismissBox(state = swipe, enableDismissFromStartToEnd = enabled && leading != null,
-        enableDismissFromEndToStart = enabled, backgroundContent = {
+        enableDismissFromEndToStart = enabled && onTrailing != null, backgroundContent = {
             val colors = MaterialTheme.colorScheme
             val end = swipe.dismissDirection == SwipeToDismissBoxValue.EndToStart
             if (end || swipe.dismissDirection == SwipeToDismissBoxValue.StartToEnd) {
-                Box(Modifier.fillMaxSize().background(if (end) colors.error else colors.primary, RoundedCornerShape(16.dp))
+                val background = when {
+                    !end -> colors.primary
+                    trailingLabel != null -> colors.tertiary
+                    else -> colors.error
+                }
+                Box(Modifier.fillMaxSize().background(background, RoundedCornerShape(16.dp))
                     .padding(horizontal = 20.dp), contentAlignment = if (end) Alignment.CenterEnd else Alignment.CenterStart) {
-                    if (end) Icon(Icons.Default.Delete, "Delete", tint = colors.onError)
+                    if (end && trailingLabel != null)
+                        Text(trailingLabel, color = colors.onTertiary, style = MaterialTheme.typography.labelLarge)
+                    else if (end) Icon(Icons.Default.Delete, "Delete", tint = colors.onError)
                     else Text(leading.orEmpty(), color = colors.onPrimary, style = MaterialTheme.typography.labelLarge)
                 }
             }

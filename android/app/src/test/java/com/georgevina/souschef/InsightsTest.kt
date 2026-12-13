@@ -11,6 +11,35 @@ class InsightsTest {
     private fun plan(missing: Int, checks: List<String> = emptyList()) =
         CookingPlan(List(missing) { Ingredient("Ingredient $it") }, checks, emptyList(), 0)
 
+    @Test fun useItUpRanksDistinctFoodThenSoonestDateThenReadinessLikeIos() {
+        fun recipe(title: String, vararg names: String) = Recipe(title = title,
+            ingredients = names.map { Ingredient(it) })
+        val plain = recipe("Plain pasta", "Pasta")
+        val pasta = recipe("Spinach pasta", "Pasta", "Spinach")
+        val creamed = recipe("Creamed spinach", "Spinach", "Milk")
+        val soup = recipe("Spinach soup", "Spinach", "Stock")
+        val pudding = recipe("Milk pudding", "Milk")
+        val recipes = listOf(plain, pasta, creamed, soup, pudding)
+        val state = KitchenState(items = listOf(Food(name = "Milk", expires = today.plusDays(2)),
+            Food(name = "Spinach", expires = today.plusDays(1)), Food(name = "Pasta")),
+            recipes = recipes, plans = recipes.associate { it.id to plan(if (it == soup) 1 else 0) })
+        val rows = state.rankedRecipes(today, 3).rankForUsingUp()
+        assertEquals(listOf(creamed, pasta, soup, pudding), rows.map { it.recipe })
+        assertEquals("Uses Spinach (tomorrow), Milk (in 2 days)", rows.first().expirySummary(today))
+        assertEquals(listOf(creamed, pasta, soup), state.rankedRecipes(today, 1).rankForUsingUp().map { it.recipe })
+        assertTrue(state.rankedRecipes(today, 0).rankForUsingUp().isEmpty())
+    }
+
+    @Test fun repeatedIngredientsKeepDistinctLotsAndShowThreeDates() {
+        val recipe = Recipe(title = "Milk bread", ingredients = listOf(Ingredient("Milk"),
+            Ingredient("Cream", mappingLabel = "Milk")))
+        val lots = listOf(0L, -1L, 2L, -3L).map { Food(name = "Milk", expires = today.plusDays(it)) }
+        val state = KitchenState(items = lots, recipes = listOf(recipe), plans = mapOf(recipe.id to plan(0)))
+        val row = state.rankedRecipes(today, 3).rankForUsingUp().single()
+        assertEquals(4, row.soon.size)
+        assertEquals("Uses Milk (expired 3 days ago), Milk (expired yesterday), Milk (today)…", row.expirySummary(today))
+    }
+
     @Test fun popularityAndTagsMatchTheIOSMealPlannerFixture() {
         val curry = Recipe(title = "Curry", createdAt = day(-90), lastCookedAt = day(-2), totalTimeMinutes = 30,
             ingredients = listOf(Ingredient("Cream", mappingLabel = "Milk")), tags = listOf("dinner"))

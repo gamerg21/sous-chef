@@ -8,7 +8,9 @@ import android.content.Intent
 import android.os.Parcel
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.util.Consumer
@@ -101,6 +103,13 @@ class ExpiryDeviceTest {
                 ui.onNodeWithText(plain.title).assertDoesNotExist()
                 ui.runOnIdle { kitchen.navigate(KitchenRequest(KitchenLink.UseSoon, kitchen = "local")) }
                 ui.onNodeWithText(recipe.title).assertIsDisplayed()
+                val row = ui.onNodeWithTag("planRecipe-${recipe.id}")
+                assertEquals(listOf("Cook"), row.fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label })
+                row.performTouchInput { swipeRight() }
+                ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.session?.showing == true }
+                assertEquals(recipe.id, kitchen.state.value.session?.recipeId)
+                ui.onNodeWithContentDescription("Close").performClick()
+                ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.session == null }
                 open(pantry, KitchenLink.UseSoon)
                 ui.onNodeWithText("Use soon · 1").assertIsSelected()
                 ui.onNodeWithText(milk.name).assertIsDisplayed()
@@ -119,5 +128,90 @@ class ExpiryDeviceTest {
             }
         }
         assertFalse(host.getDatabasePath(source.database).exists())
+    }
+
+    @Test fun recipeSwipesTopUpOnceAndPreserveAPausedScaledCook() {
+        val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val day = java.time.LocalDate.now()
+        val milk = Food(name = "Milk", unit = "ml", quantity = 300.toBigDecimal(), expires = day)
+        val berries = Food(name = "Blueberries", unit = "g", quantity = 50.toBigDecimal(), expires = day.plusDays(2))
+        val recipe = Recipe(title = "Berry oats", servings = 2, ingredients = listOf(
+            Ingredient("Milk", 150.0, "ml"), Ingredient("Blueberries", 120.0, "g")),
+            steps = listOf(RecipeStep("Combine."), RecipeStep("Chill.")))
+        val open = berries.asPurchase().copy(quantity = 20.toBigDecimal(), recipeId = recipe.id, note = "Frozen")
+        val manual = berries.asPurchase().copy(note = "For lunch")
+        val checked = open.copy(id = newId(), checked = true)
+        val other = Recipe(title = "Warm milk", ingredients = listOf(Ingredient("Milk", 100.0, "ml")))
+        val timer = CookTimer("Rest", 1200)
+        val paused = CookSession(recipe.id, 2.0, page = 2, showing = false, timers = listOf(timer),
+            gathered = setOf(recipe.ingredients.first().id))
+        val models = ViewModelStore()
+        val host = ui.activity
+        FixtureApplication(host.application, source).use { app ->
+            KitchenStore(app, source).use { db ->
+                listOf(milk, berries, open, manual, checked).forEach(db::save)
+                db.saveRecipe(recipe)
+                db.saveRecipe(other)
+                db.updateSession(paused)
+            }
+            val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
+            var visible by mutableStateOf(true)
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            fun state() = kitchen.state.value
+            fun ready() {
+                ui.waitUntil(10_000) { ui.waitForIdle(); !state().busy && state().placement != null }
+                assertFalse(state().error)
+            }
+            fun row(dish: Recipe) = ui.onNodeWithTag("planRecipe-${dish.id}").performScrollTo()
+            try {
+                ui.setContent {
+                    CompositionLocalProvider(LocalContext provides context) { if (visible) SousChef(kitchen) }
+                }
+                ready()
+                ui.runOnIdle { kitchen.navigate(KitchenRequest(KitchenLink.UseItUp, kitchen = source.database)) }
+                val card = row(recipe)
+                ui.onNodeWithText("Uses Milk (today), Blueberries (in 2 days)").assertIsDisplayed()
+                if (androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("captureCookList") == "true") {
+                    val bitmap = ui.onRoot().captureToImage().asAndroidBitmap()
+                    java.io.File(host.cacheDir, "cook-list-fixture.png").outputStream().use {
+                        check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                }
+                val buttons = card.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+                assertEquals(listOf("Resume cooking", "Add missing to shopping"), buttons.map { it.label })
+                card.performTouchInput { swipeLeft() }
+                ready()
+                assertEquals("70 g", state().items.single { it.id == open.id }.amount)
+                val updated = state().items.toSet()
+                val topUp = updated.single { it.id == open.id }
+                assertEquals(0, topUp.quantity.compareTo(70.toBigDecimal()))
+                assertEquals(setOf(milk, berries, open.copy(quantity = topUp.quantity), manual, checked), updated)
+                val repeat = row(recipe).fetchSemanticsNode().config[SemanticsActions.CustomActions].last()
+                ui.runOnIdle { assertTrue(repeat.action()) }
+                ready()
+                assertEquals(updated, state().items.toSet())
+                assertEquals(paused, state().session)
+                row(other).performTouchInput { swipeRight() }
+                ui.onNodeWithText("Start over").assertIsDisplayed()
+                ui.onNodeWithText("Cancel").performClick()
+                assertEquals(paused, state().session)
+                row(recipe).performTouchInput { swipeRight() }
+                ui.waitUntil(10_000) { ui.waitForIdle(); state().session?.showing == true }
+                ui.onNodeWithText("Step 2 of 2").assertExists()
+                val resumed = requireNotNull(state().session)
+                assertEquals(paused.copy(showing = true, touchedAt = resumed.touchedAt), resumed)
+                assertEquals(updated, state().items.toSet())
+            } finally {
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+            KitchenStore(app, source).use { db ->
+                assertEquals(5, db.items().size)
+                assertEquals("70 g", db.items().single { it.id == open.id }.amount)
+                assertEquals(listOf(timer), db.cookSession()?.timers)
+            }
+        }
     }
 }

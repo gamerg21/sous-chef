@@ -57,6 +57,24 @@ internal fun KitchenState.suggestions(today: LocalDate, days: Int): List<Suggest
     }
 }
 
+// Kotlin’s stable sort preserves readiness order for equal dates and counts.
+internal fun List<Suggestion>.rankForUsingUp() = filter { it.soon.isNotEmpty() }.sortedWith(
+    compareByDescending<Suggestion> { it.soon.size }.thenBy { it.soon.first().expires })
+
+internal fun Suggestion.expirySummary(today: LocalDate) = soon.take(3).joinToString(
+    prefix = "Uses ", postfix = if (soon.size > 3) "…" else ""
+) { food ->
+    val days = requireNotNull(food.expires).toEpochDay() - today.toEpochDay()
+    val date = when {
+        days < -1L -> "expired ${-days} days ago"
+        days == -1L -> "expired yesterday"
+        days == 0L -> "today"
+        days == 1L -> "tomorrow"
+        else -> "in $days days"
+    }
+    "${food.name} ($date)"
+}
+
 internal enum class RecipePeriod(val days: Long, val title: String) {
     Week(7, "This week"), Month(30, "This month")
 }
