@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android expiry reminders open matching recipes or show the filtered Pantry. The selected kitchen’s next reminder survives a refresh during an alarm delay. Background reads use read-only SQLite, stale notifications clear on stock or kitchen changes and previous-household taps cannot replace a deferred request. Added scheduler, activity and isolated Pixel coverage for these behaviors.
+
 - Android’s weekly meal planner now shows day actions, serving steppers and an accent-insensitive recipe picker. Meal plan and Shopping report additions separately from top-ups using the committed rows. Converted quantities that round back to the current amount no longer trigger a repeat top-up. Pixel tests cover preserving cart rows, a household note edit and recovery after a simulated lost CloudKit response.
 
 - Fixed an intermittent Android recipe chat issue where a finished answer could revert to an ellipsis. Streaming and completed messages now share a row. The Pixel test checks that the final text replaces the last partial response and that retries preserve the earlier conversation.

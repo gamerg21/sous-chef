@@ -260,6 +260,9 @@ class Kitchen internal constructor(
 
     internal fun navigate(request: KitchenRequest) {
         val current = state.value
+        // An old notification or widget must not displace a deferred
+        // request for this kitchen. Check again when the UI consumes it.
+        if (request.kitchen != null && request.kitchen != store.scopeId) return
         if (request.destination == KitchenLink.Cooking && current.session?.showing == true) return
         // Scope deferred searches to the kitchen selected at delivery, including
         // a cold start when SQLite is still loading. Never carry them across accounts.

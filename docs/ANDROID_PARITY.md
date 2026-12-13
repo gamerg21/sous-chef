@@ -19,7 +19,7 @@ requires a provisioned site and live verification.
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and batched uploads, field merges and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
 | Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | HTTP home servers and live HTTPS device verification |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
-| Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen delivery, silent mode behavior and background household refresh |
+| Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders with recipe and pantry actions, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen delivery, silent mode behavior and background household refresh |
 
 ## Evidence and boundaries
 
@@ -556,6 +556,27 @@ requires a provisioned site and live verification.
   verifies refresh on return. On the Pixel the access snapshot matched
   the operating system and the app, channel and alarm intents resolved.
   No permission prompt, settings change or notification post was made.
+- [Expiry reminders](../android/app/src/main/java/com/georgevina/souschef/ExpiryAlerts.kt)
+  follow the [iOS schedule](../ios/SousChef/Domain/ExpiryReminderSchedule.swift)
+  and [tap destinations](../ios/SousChef/Domain/AppNotifications.swift).
+  iOS prepares up to 14 days at a time. Android schedules the next eligible
+  local day, including dates more than two weeks away. It reads committed
+  stock from the selected kitchen in read-only mode at delivery. The alarm
+  carries no food names. A stored day, time and kitchen let the app honor a
+  delayed reminder on resume without replaying it when the alarm arrives.
+  The app drops stale notices when the text changes or the kitchen switches.
+  [Scheduler tests](../android/app/src/test/java/com/georgevina/souschef/ExpiryTest.kt)
+  cover clock changes, simulated alarm loss, permission-independent opt-out,
+  kitchen changes and leaving an older database intact. The
+  [activity test](../android/app/src/testDebug/java/com/georgevina/souschef/KitchenFlowTest.kt)
+  checks both taps through MainActivity and the pantry filter after rotation.
+  On a [Pixel](../android/app/src/androidTest/java/com/georgevina/souschef/ExpiryDeviceTest.kt)
+  both Android PendingIntents returned to a foreground test host using
+  an isolated kitchen. An unsaved draft delayed navigation. A previous
+  kitchen’s request could not replace it. Cook showed Rice pudding and
+  excluded Plain rice. Pantry showed the milk and excluded later-dated rice.
+  App notifications were off. System tray delivery, actual restart and
+  lock-screen presentation remain unverified.
 - Finished timers use a separate alert channel. **Stop** cancels one alert
   and **Open** returns to the matching session. Each action is scoped to
   the kitchen, recipe, timer and deadline. Legacy open links match the

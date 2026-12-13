@@ -46,7 +46,12 @@ Uninstalling deletes the local kitchen.
 - In **Settings → Notifications**, choose the reminder time and how many
   days ahead to look. The same window applies to Pantry and Cook. The
   daily reminder is optional. It includes items through the day after
-  expiry and opens **Use soon**. Android may delay delivery.
+  expiry. Tap the reminder to open **Cook → Use it up** and find recipes
+  for those foods. Expand it and tap **Show in Pantry** for **Use soon**.
+  That list also includes older items you can mark used or thrown away.
+  Android may delay delivery. If the app opens before a delayed alert
+  arrives, it checks that day’s stock again and reminds you at most once.
+  Switching kitchens clears the previous kitchen’s reminder.
 - In a companion kitchen, [Community through your server](#community-through-your-server)
   uses the account linked on that server. The following steps cover the
   direct connection available in all kitchens.
@@ -815,6 +820,25 @@ data and debug web assets directly from the repository.
 The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. It uses the
 package `com.georgevina.souschef.debug`. The debug signing key is local to the
 build machine. Keep it for future updates that preserve the device database.
+
+### Isolated reminder check
+
+With both debug APKs installed, run this from an unlocked phone’s launcher.
+
+```sh
+adb shell am instrument -w -e class com.georgevina.souschef.ExpiryDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The test sends both reminder actions to a foreground test activity using a
+disposable kitchen. It does not request permission or post a notification.
+For real delivery, use a dedicated test installation with notifications
+enabled. Add milk dated today and a recipe that uses it. Choose a future
+time in **Settings → Notifications**, enable reminders and leave the app.
+On delivery, verify the recipe shortcut. On the next eligible day, use
+**Show in Pantry** and verify that yesterday’s milk appears. Check that a
+restart before the chosen time restores the alarm and that a kitchen
+switch clears the old notification.
 
 ### Isolated cooking checks
 

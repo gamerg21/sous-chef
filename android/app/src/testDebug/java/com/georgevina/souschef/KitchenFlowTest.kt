@@ -1245,6 +1245,36 @@ class KitchenFlowTest {
         await("Your recipe book")
     }
 
+    @Test fun reminderBodyAndActionRouteThroughMainActivityAndKeepThePantryFilterOnRotation() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val now = java.time.ZonedDateTime.now()
+        val milk = Food(name = "Milk", expires = now.toLocalDate())
+        val recipe = Recipe(title = "Steamed milk", ingredients = listOf(Ingredient("Milk", 1.0, "each")))
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.runOnIdle { kitchen.save(milk) }
+        ready()
+        ui.runOnIdle { kitchen.saveRecipe(recipe) }
+        ready()
+        val notice = ExpiryAlerts.notification(ui.activity, "local",
+            requireNotNull(expiryNotice(listOf(milk), now.toLocalDate(), 3)), now)
+        fun open(token: android.app.PendingIntent) = ui.runOnIdle {
+            val intent = org.robolectric.Shadows.shadowOf(token).savedIntent
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                .callActivityOnNewIntent(ui.activity, intent)
+        }
+        open(notice.contentIntent)
+        await(recipe.title)
+        ui.onNodeWithText("Use it up").assertIsSelected()
+        open(notice.actions.single().actionIntent)
+        await("Use soon · 1")
+        ui.onNodeWithText("Use soon · 1").assertIsSelected()
+        ui.activityRule.scenario.recreate()
+        await(milk.name)
+        ui.onNodeWithText("Use soon · 1").assertIsSelected()
+        assertEquals(listOf(milk), kitchen.state.value.items)
+    }
+
     @Test fun openingATimerPreservesAnUnrelatedEditorAndIgnoresStaleAlerts() {
         await("What’s in your kitchen?")
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }

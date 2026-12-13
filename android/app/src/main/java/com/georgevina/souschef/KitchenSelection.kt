@@ -92,6 +92,7 @@ internal class KitchenSelection(context: Context) {
 
     fun select(key: KitchenSource?) = synchronized(KitchenWidgets) {
         writeSelection(key)
+        ExpiryAlerts.selectionChanged(app, key)
         // Replace the previous kitchen immediately, before any network finish
         // callback, even if the view model is closed during that callback.
         KitchenWidgets.refresh(app)

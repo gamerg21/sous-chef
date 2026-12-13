@@ -202,7 +202,7 @@ private fun Notifications(settings: PantrySettings, kitchen: Kitchen) {
             Text("Daily expiry reminder", Modifier.weight(1f))
             Switch(settings.remind, null)
         }
-        Text("Only on days with food to use up. Delivery may be delayed by Android power saving.")
+        Text("Only on days with food to use up. Tap for recipes or choose Show in Pantry. Android may delay delivery.")
         if (!controls.access.canRemind && (settings.remind || denied)) {
             Text("Android is blocking reminders.", color = MaterialTheme.colorScheme.error)
             OutlinedButton({ controls.open(AlertDestination.Expiry) }) { Text("Check reminder access") }
