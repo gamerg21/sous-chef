@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -91,14 +92,41 @@ internal fun GlanceCards(layout: CookLayout, close: () -> Unit, top: (@Composabl
 
 @Composable
 internal fun InsightCard(modifier: Modifier = Modifier, selected: Boolean = false,
-                         action: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val colors = MaterialTheme.colorScheme
+                         action: (() -> Unit)? = null, actionLabel: String? = null,
+                         tint: Color = MaterialTheme.colorScheme.primary, content: @Composable ColumnScope.() -> Unit) {
     val interactive = if (action == null) Modifier else Modifier
-        .semantics { this.selected = selected }.clickable(role = Role.Button, onClick = action)
+        .semantics { this.selected = selected }.clickable(role = Role.Button, onClickLabel = actionLabel, onClick = action)
     Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
-        border = if (selected) BorderStroke(2.dp, colors.primary) else null) {
+        border = if (selected) BorderStroke(2.dp, tint) else null) {
         Column(interactive.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
+}
+
+@Composable
+internal fun InsightHeading(label: String, icon: @Composable () -> Unit) {
+    Row(Modifier.semantics { heading() },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary) {
+            Box(Modifier.sizeIn(minWidth = 20.dp, minHeight = 20.dp), contentAlignment = Alignment.Center) { icon() }
+        }
+        Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun InsightNumber(value: Int, caption: String, group: Boolean = true) {
+    FlowRow(Modifier.semantics(mergeDescendants = group) {}, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(value.toString(), Modifier.alignByBaseline(), style = MaterialTheme.typography.headlineLarge,
+            color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+        Text(caption, Modifier.alignByBaseline(), style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+internal fun AmountCheckNotice(count: Int) {
+    if (count > 0) Text(if (count == 1) "Check amounts for 1 recipe." else "Check amounts for $count recipes.",
+        style = MaterialTheme.typography.labelLarge, color = insightOrange())
 }
 
 @Composable
@@ -120,14 +148,22 @@ internal fun Segments(values: List<Pair<Int, Color>>) {
 }
 
 @Composable
-internal fun TilePair(first: @Composable (Modifier) -> Unit, second: @Composable (Modifier) -> Unit) {
-    if (LocalDensity.current.fontScale >= 1.5f) {
-        first(Modifier)
-        second(Modifier)
-    } else Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        val cell = Modifier.weight(1f).fillMaxHeight()
-        first(cell)
-        second(cell)
+internal fun TilePair(first: @Composable (Modifier, Dp) -> Unit, second: @Composable (Modifier, Dp) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = 14.dp
+        val minimum = 130.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val width = maxWidth
+        val half = (width - gap) / 2
+        if (half < minimum) {
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                first(Modifier.fillMaxWidth(), width)
+                second(Modifier.fillMaxWidth(), width)
+            }
+        } else Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            val cell = Modifier.weight(1f).fillMaxHeight()
+            first(cell, half)
+            second(cell, half)
+        }
     }
 }
 

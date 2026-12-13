@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android’s recipe panel now adapts its filter tiles to available width and text size. Popular recipes have a weekly or monthly selector and expose rank, title and frequency together. Pantry, Recipes and Cook flag manual amount checks while keeping the iOS ingredient coverage counts. Added layout and Pixel checks for clipped labels, right-to-left text, filtering, meal rankings and changes to pantry measurements in an isolated SQLite kitchen.
+
 - Android Shopping now shares weekly meal calculations with Cook, counts unavailable planned recipes and flags quantities that need review. The trip panel adds full-width aisle controls and clears the filter when the layout narrows. Recipe projections include the cart and mark unresolved measurements. Added unit, Compose and offline Pixel tests for filtering, large text, grocery top-ups and SQLite persistence.
 
 - Two Android recipe backup tests now wait for the Files request after export preparation, covering the gap between finishing the write and opening the picker.

@@ -122,7 +122,7 @@ internal fun Favorite(recipe: Recipe, state: KitchenState, kitchen: Kitchen) {
 }
 
 @Composable
-private fun favoriteColor() = androidx.compose.ui.graphics.Color(
+internal fun favoriteColor() = androidx.compose.ui.graphics.Color(
     if (androidx.compose.foundation.isSystemInDarkTheme()) 0xFFFF6492 else 0xFFD52D62)
 
 private val Recipe.metadata: String get() = listOfNotNull(
@@ -211,7 +211,9 @@ private fun RecipeGrid(state: KitchenState, kitchen: Kitchen, query: String, cle
             }
         }
         val selectedTag = filter.takeIf { it.startsWith("tag:") }?.removePrefix("tag:")
-        insightFilters[filter]?.let { chip(filter, it) }
+        insightFilters[filter]?.let { title ->
+            chip(filter, title) { RecipeFilterIcon(filter, Modifier.size(15.dp)) }
+        }
         if (selectedTag != null) chip(filter, selectedTag) { Text("#", style = MaterialTheme.typography.labelMedium) }
         chip("", "All")
         chip("favorite", "Favorites") { Icon(Icons.Default.Favorite, null, Modifier.size(14.dp)) }
@@ -264,11 +266,16 @@ private fun RecipeGrid(state: KitchenState, kitchen: Kitchen, query: String, cle
                                 }
                             }
                             if (recipe.ingredients.isNotEmpty()) {
-                                val missing = state.plans.getValue(recipe.id).missing.size
-                                val color = if (missing == 0) MaterialTheme.colorScheme.primary else insightOrange()
+                                val plan = state.plans.getValue(recipe.id)
+                                val color = if (plan.ready) colors.primary else insightOrange()
+                                val status = when {
+                                    plan.ready -> "Ready"
+                                    plan.checks.isNotEmpty() -> plan.label
+                                    else -> "Need ${plan.missing.size}"
+                                }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (missing == 0) Icon(Icons.Default.CheckCircle, null, Modifier.size(14.dp), tint = color)
-                                    Text(if (missing == 0) "Ready" else "Need $missing", Modifier.padding(start = 3.dp),
+                                    if (plan.ready) Icon(Icons.Default.CheckCircle, null, Modifier.size(14.dp), tint = color)
+                                    Text(status, Modifier.padding(start = 3.dp),
                                         style = MaterialTheme.typography.labelMedium, color = color)
                                 }
                             }

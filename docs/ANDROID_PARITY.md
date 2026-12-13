@@ -1672,6 +1672,25 @@ requires a provisioned site and live verification.
   Pantry swipes exercised both use and delete. Tests cover failed writes,
   expired stock prompts and a simulated household delete, sync, undo and
   re-upload. The undo flow has yet to be checked against live CloudKit.
+- The [iOS recipe panel](../ios/SousChef/Features/Recipes/RecipeInsightsPane.swift)
+  and [Android panel](../android/app/src/main/java/com/georgevina/souschef/RecipeInsights.kt)
+  filter the library by ingredient coverage, expiry, cooking time, favorites,
+  popularity, creation date and tag. Both count recipes with no missing
+  ingredient in **Ready to cook**. Android also marks amounts that need
+  checking in Pantry, Recipes and Cook. The recipe details explain each check.
+  [Layout tests](../android/app/src/testDebug/java/com/georgevina/souschef/RecipeInsightsTest.kt)
+  measure the expiry label inside its tile, stacking at 320 dp and long
+  titles with right-to-left layout at double text size.
+- The [Pixel library test](../android/README.md#isolated-recipe-library-checks)
+  exercised six recipes in a disposable offline household. The monthly
+  leader was leek soup with three meals. Changing to **This week** put
+  pears first with two meals, counting a planned and cooked meal once.
+  The Pixel opened toast beside the ranking at a simulated 820 dp width,
+  switched filters, then showed recent recipes at double text size.
+  The pear recipe called for 120 g. One pear by count triggered **Check
+  amounts**, 60 g showed **Need 1** and 150 g showed **Ready**.
+  Reopening SQLite verified the final weight and unchanged bread, recipes
+  and meals. Real folding hardware and spoken TalkBack remain unverified.
 - The [Android library](../android/app/src/main/java/com/georgevina/souschef/RecipeViews.kt)
   follows the [iOS recipe book](../ios/SousChef/Features/Recipes/RecipesView.swift).
   Compared the six sample cards in an iPhone 17 Pro simulator with the same

@@ -40,6 +40,7 @@ internal class PantryStats(state: KitchenState, today: LocalDate, days: Int) {
     val fresh = total - expiring.size - undated
     val freshPercent = if (undated == total) null else (100.0 * fresh / (total - undated)).roundToInt()
     val ready = state.recipes.count { state.missing(it) == 0 }
+    val readyWithChecks = state.recipes.count { state.missing(it) == 0 && state.plans.getValue(it.id).checks.isNotEmpty() }
     val categories = stock.map { it.category.ifBlank { "Other" } }.frequencies().let { all ->
         if (all.size <= 5) all else all.take(4) + ("Everything else" to all.drop(4).sumOf { it.second })
     }
@@ -88,6 +89,7 @@ internal class RecipeStats(state: KitchenState, today: LocalDate, days: Int, per
     private val searchText by lazy { recipes.associate { it.id to it.searchText() } }
     val total = recipes.size
     val ready = recipes.filter { state.missing(it) == 0 }.map { it.id }.toSet()
+    val readyWithChecks = ready.count { state.plans.getValue(it).checks.isNotEmpty() }
     val almost = recipes.filter { state.missing(it) in 1..2 }.map { it.id }.toSet()
     val expiring = state.suggestions(today, days).filter { it.soon.isNotEmpty() }.map { it.recipe.id }.toSet()
     val quick = recipes.filter { (it.totalTimeMinutes ?: Int.MAX_VALUE) <= QUICK_MINUTES }.map { it.id }.toSet()

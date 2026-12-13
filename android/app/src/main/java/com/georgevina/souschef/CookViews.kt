@@ -36,8 +36,10 @@ internal fun CookList(state: KitchenState, kitchen: Kitchen, now: java.time.Loca
         state.rankedRecipes(today, days)
     }
     val usingUp = remember(ranked) { ranked.rankForUsingUp() }
+    val stocked = ranked.filter { it.plan.missing.isEmpty() }
+    val needsCheck = stocked.count { it.plan.checks.isNotEmpty() }
     val sections = if (soonOnly) listOf("Uses food that expires soon" to usingUp) else listOf(
-        "Ready now" to ranked.filter { it.plan.missing.isEmpty() },
+        (if (needsCheck > 0) "In your pantry" else "Ready now") to stocked,
         "Almost there" to ranked.filter { it.plan.missing.size in 1..2 },
         "Needs a shop" to ranked.filter { it.plan.missing.size > 2 })
     val tonight = remember(state.meals, now) { MealPlanner.tonight(state.meals, now) }
@@ -50,7 +52,7 @@ internal fun CookList(state: KitchenState, kitchen: Kitchen, now: java.time.Loca
         contentPadding = PaddingValues(bottom = 24.dp)) {
         fun summary() {
             if (ranked.isNotEmpty()) item("summary") {
-                CookSummary(now.hour, ranked.count { it.plan.missing.isEmpty() }, usingUp.size, soonOnly, setSoon)
+                CookSummary(now.hour, stocked.size, needsCheck, usingUp.size, soonOnly, setSoon)
             }
         }
         // Keep the planned meal reachable without scrolling past an enlarged hero.
@@ -113,7 +115,7 @@ internal fun CookList(state: KitchenState, kitchen: Kitchen, now: java.time.Loca
 }
 
 @Composable
-private fun CookSummary(hour: Int, ready: Int, usingUp: Int, soonOnly: Boolean, setSoon: (Boolean) -> Unit) {
+private fun CookSummary(hour: Int, ready: Int, needsCheck: Int, usingUp: Int, soonOnly: Boolean, setSoon: (Boolean) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val meal = when (hour) {
         in 5..10 -> "This morning"
@@ -126,9 +128,13 @@ private fun CookSummary(hour: Int, ready: Int, usingUp: Int, soonOnly: Boolean, 
                 Icon(painterResource(R.drawable.suggest), null, Modifier.size(17.dp))
                 Text(meal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             }
-            Text(if (ready == 0) "Nothing’s fully stocked yet"
-                else "You can cook $ready ${if (ready == 1) "recipe" else "recipes"} right now",
-                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            val count = if (ready == 1) "1 recipe" else "$ready recipes"
+            Text(when {
+                ready == 0 -> "Nothing’s fully stocked yet"
+                needsCheck > 0 -> "You have the ingredients for $count"
+                else -> "You can cook $count right now"
+            }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            AmountCheckNotice(needsCheck)
             Text(if (soonOnly) "Recipes that use the most food expiring soon come first."
                 else "Ranked by what’s in your pantry, with food that expires soon first.",
                 style = MaterialTheme.typography.bodyMedium)
@@ -173,7 +179,8 @@ private fun CookSuggestion(row: Suggestion, state: KitchenState, kitchen: Kitche
         leading = listOfNotNull(start?.let { cookAction(recipe.title, it, resume) }),
         trailing = listOfNotNull(shop?.let { shoppingAction("Add to list", "Add missing for ${recipe.title}", it) }),
         summaryContent = { showIcon ->
-            SwipeRecipeSummary(recipe, recipe.title, shortage ?: row.soon.takeIf { it.isNotEmpty() }?.let {
+            val status = shortage ?: "Check amounts".takeIf { row.plan.checks.isNotEmpty() }
+            SwipeRecipeSummary(recipe, recipe.title, status ?: row.soon.takeIf { it.isNotEmpty() }?.let {
                 row.expirySummary(today)
             }, showIcon)
         }) {
@@ -196,6 +203,8 @@ private fun CookSuggestion(row: Suggestion, state: KitchenState, kitchen: Kitche
                     } else recipe.totalTimeMinutes?.let { minutes ->
                         CookCaption(R.drawable.timer, "$minutes min", MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    if (row.plan.checks.isNotEmpty()) Text("Check amounts", color = insightOrange(),
+                        style = MaterialTheme.typography.labelLarge)
                     if (row.soon.isNotEmpty()) CookCaption(R.drawable.food_clock, row.expirySummary(today),
                         if (requireNotNull(row.soon.first().expires) <= today) MaterialTheme.colorScheme.error
                             else insightOrange())

@@ -44,12 +44,15 @@ internal fun PantryInsights(state: KitchenState, today: LocalDate, days: Int, la
             }
         }
     }, first = {
-        TilePair(first = {
-            InsightCard(it, soon, { filter(null, !soon) }) {
+        TilePair(first = { modifier, _ ->
+            InsightCard(modifier, soon, { filter(null, !soon) }) {
                 Metric(stats.expiring.size, "to use soon", if (stats.expiring.isEmpty()) colors.primary else orange)
             }
-        }, second = {
-            InsightCard(it) { Metric(stats.ready, if (stats.ready == 1) "recipe ready" else "recipes ready") }
+        }, second = { modifier, _ ->
+            InsightCard(modifier) {
+                Metric(stats.ready, if (stats.ready == 1) "recipe ready" else "recipes ready")
+                AmountCheckNotice(stats.readyWithChecks)
+            }
         })
         InsightCard {
             ToggleTitle("Freshness", false)

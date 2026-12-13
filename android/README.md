@@ -272,8 +272,13 @@ Uninstalling deletes the local kitchen.
   **Popular** ranks planned and cooked recipes over the last 7 or 30 days
   and includes the coming week’s plan. Tap a ranked title to open it.
   Tap a metric to filter the library, then tap the selected chip to clear it.
-  **Ready to cook** checks ingredient coverage. In the recipe itself, review
-  any amount or unit warnings before deducting stock.
+  **Newly added** shows the last 30 days. Tap a tag to filter the book.
+  Wide screens keep the panel alongside the grid or the open recipe.
+- **Ready to cook** includes recipes with every ingredient on hand.
+  If a quantity needs checking, Pantry, Recipes and Cook flag it. Open
+  **From your pantry** in the recipe to see why. For example, a recipe
+  needs 120 g of pears and your pantry lists one pear. Enter its weight
+  in Pantry to see if you have enough. Browsing never deducts stock.
 - Open a recipe and tap the three dots next to the heart for **Recipe
   actions**. Choose **Edit**, **Add to Plan**, **Share**, **Publish to
   community** or **Delete recipe**. **Ask Sous Chef** appears when the
@@ -1436,6 +1441,25 @@ shortcuts or change the phone’s text size.
 For a visual check add `-e captureSettings true` before `-e class`.
 The debug app writes PNGs under `cache/settings-fixture-<name>.png`
 for `home`, `storage`, `people`, `days`, `intelligence` and `shortcuts`.
+
+### Isolated recipe library checks
+
+With both debug APKs installed, start on the unlocked launcher and run
+
+```sh
+adb shell am instrument -w -e captureLibrary true \
+  -e class com.georgevina.souschef.RecipeLibraryDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The tests use disposable offline kitchens. One compares weekly and monthly
+rankings, opens a recipe beside the panel at a simulated 820 dp width,
+returns to the phone layout at double text size and weighs pears twice
+through Pantry. It verifies the final inventory, recipes and meals on disk.
+The other checks search, favorites and returning to the same grid position.
+The optional capture flag writes synthetic screens under
+`cache/library-fixture-*.png`. The panel captures include `insights`,
+`coverage`, `popular`, `beside`, `ranking-large`, `tags-large` and `weighed`.
 
 ### Isolated recipe detail checks
 

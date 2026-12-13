@@ -18,7 +18,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
@@ -45,7 +44,7 @@ internal fun ShoppingInsights(list: ShoppingList, state: KitchenState, kitchen: 
         TripCard(list.cart.size, list.all.size)
         if (list.open.isNotEmpty()) InsightCard {
             TrailingDetailRow(minimumLeadingWidth = 110.dp, leading = {
-                ShoppingHeading("By aisle") { Icon(painterResource(R.drawable.glance), null) }
+                InsightHeading("By aisle") { Icon(painterResource(R.drawable.glance), null) }
             }, trailing = {
                 if (aisle != null) TextButton({ filter(aisle) }, Modifier.testTag("aislesShowAll"),
                     enabled = !selecting) { Text("Show all") }
@@ -60,10 +59,10 @@ internal fun ShoppingInsights(list: ShoppingList, state: KitchenState, kitchen: 
     }, second = {
         ShoppingWeek(week, list.open.count { it.source == "meal-plan" }, !state.busy, shop)
         InsightCard {
-            ShoppingHeading("This list unlocks") { Icon(painterResource(R.drawable.recipes), null) }
+            InsightHeading("This list unlocks") { Icon(painterResource(R.drawable.recipes), null) }
             val recipes = unlocked.value
             if (recipes == null) LinearProgressIndicator() else {
-                TripNumber(recipes.size, if (recipes.size == 1) "more recipe to cook" else "more recipes to cook")
+                InsightNumber(recipes.size, if (recipes.size == 1) "more recipe to cook" else "more recipes to cook")
                 recipes.take(4).forEach { (recipe, checkAmounts) ->
                     Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
                         RecipeThumbnail(recipe)
@@ -81,27 +80,6 @@ internal fun ShoppingInsights(list: ShoppingList, state: KitchenState, kitchen: 
 }
 
 @Composable
-private fun ShoppingHeading(label: String, icon: @Composable () -> Unit) {
-    Row(Modifier.semantics(mergeDescendants = true) { heading() },
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary) {
-            Box(Modifier.size(20.dp)) { icon() }
-        }
-        Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TripNumber(value: Int, caption: String) {
-    FlowRow(Modifier.semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(value.toString(), Modifier.alignByBaseline(), style = MaterialTheme.typography.headlineLarge,
-            color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-        Text(caption, Modifier.alignByBaseline(), style = MaterialTheme.typography.titleMedium)
-    }
-}
-
-@Composable
 private fun TripCard(done: Int, total: Int) {
     val fraction by animateFloatAsState(done.toFloat() / total.coerceAtLeast(1), label = "Cart progress")
     @Composable fun ring() {
@@ -115,7 +93,7 @@ private fun TripCard(done: Int, total: Int) {
     }
     @Composable fun tally() {
         Column {
-            TripNumber(done, "of $total in the cart")
+            InsightNumber(done, "of $total in the cart")
             Text(when {
                 total == 0 -> "Your list is empty."
                 done == total -> "Everything’s in the cart. Put it away when you’re home."
@@ -171,12 +149,12 @@ private fun ShoppingWeek(week: PlanWeek, plannedItems: Int, ready: Boolean, shop
     val meals = week.open
     val missingRecipe = meals > week.needs.count
     InsightCard {
-        ShoppingHeading("This week’s meals") { Icon(Icons.Default.DateRange, null) }
-        TilePair(first = { modifier ->
+        InsightHeading("This week’s meals") { Icon(Icons.Default.DateRange, null) }
+        TilePair(first = { modifier, _ ->
             Box(modifier.semantics(mergeDescendants = true) {}) {
                 Metric(meals, if (meals == 1) "meal to cook" else "meals to cook")
             }
-        }, second = { modifier ->
+        }, second = { modifier, _ ->
             Box(modifier.semantics(mergeDescendants = true) {}) {
                 Metric(plannedItems, if (plannedItems == 1) "item for them" else "items for them")
             }
