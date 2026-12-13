@@ -16,7 +16,8 @@ import kotlinx.coroutines.CancellationException
 internal data class SyncOverview(
     val additions: Int, val edits: Int, val deletions: Int, val awaitingReply: Boolean,
     val cook: ServerCookState = ServerCookState.None,
-    val purchases: List<CheckoutReview> = emptyList()
+    val purchases: List<CheckoutReview> = emptyList(),
+    val amounts: List<AmountReview> = emptyList()
 ) {
     val total get() = additions + edits + deletions
     val details get() = listOfNotNull(
@@ -40,7 +41,8 @@ internal fun KitchenStore.syncOverview(rules: Placement): SyncOverview? = readab
             val sync = CloudSync(this@syncOverview, rules)
             val changes = sync.pendingOperations()
             SyncOverview(changes.count { it.kind == "create" }, changes.count { it.kind == "update" },
-                changes.count { it.kind == "delete" }, sync.awaitingReceipt(), purchases = checkoutReviews())
+                changes.count { it.kind == "delete" }, sync.awaitingReceipt(), purchases = checkoutReviews(),
+                amounts = amountReviews())
         }
         else -> null
     }
@@ -77,6 +79,20 @@ internal fun SyncChanges(kitchen: Kitchen, state: KitchenState, server: Boolean)
             result?.let { overview ->
                 SyncChangesText(overview, server)
                 if (!overview.awaitingReply && overview.cook == ServerCookState.None) {
+                    if (overview.purchases.isEmpty()) overview.amounts.firstOrNull()?.let { review ->
+                        key(review) {
+                            AmountDecision(review, overview.amounts.size) { mine ->
+                                kitchen.decideAmount(review, mine) { saved ->
+                                    revision++
+                                    decisionMessage = when {
+                                        !saved -> "Amount changed. Check the latest amounts and try again."
+                                        overview.amounts.size > 1 -> "Amount saved. Check the next item."
+                                        else -> "Amount saved on this device. Sync again to update the kitchen."
+                                    }
+                                }
+                            }
+                        }
+                    }
                     overview.purchases.firstOrNull()?.let { review ->
                         key(review) {
                             PurchaseDecision(review, overview.purchases.size) { separate ->
@@ -94,6 +110,43 @@ internal fun SyncChanges(kitchen: Kitchen, state: KitchenState, server: Boolean)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AmountDecision(review: AmountReview, count: Int, confirm: (Boolean) -> Unit) {
+    val row = review.mine
+    fun amount(food: Food) = when {
+        !food.unspecified -> food.amount
+        food.unit.isBlank() -> "No amount"
+        else -> "No quantity (${food.unit})"
+    }
+    val theirs = review.theirs
+    var choice by remember { mutableStateOf<Boolean?>(null) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (count == 1) "Review amount" else "Review amounts ($count)", style = MaterialTheme.typography.titleMedium)
+            Text(if (row.shopping) "Shopping · ${row.name}" else "${row.place.name} · ${row.name}",
+                style = MaterialTheme.typography.titleSmall)
+            Text("Two devices edited the amount, and the unit changed. Choose one amount to keep. Other edits stay in place.")
+            Text("This device · ${amount(row)}")
+            Text("Household · ${amount(theirs)}")
+            Button({ choice = false }, Modifier.fillMaxWidth()) { Text("Use household amount") }
+            OutlinedButton({ choice = true }, Modifier.fillMaxWidth()) { Text("Use my amount") }
+        }
+    }
+    choice?.let { mine ->
+        AlertDialog(onDismissRequest = { choice = null },
+            title = { Text(if (mine) "Use your amount?" else "Use household amount?") },
+            text = {
+                Text(if (mine) "The next sync will send ${amount(row)} for ${row.name} to the household."
+                    else "Replace this device’s amount for ${row.name} with ${amount(theirs)}.",
+                    Modifier.verticalScroll(rememberScrollState()))
+            },
+            confirmButton = {
+                TextButton({ choice = null; confirm(mine) }) { Text("Confirm amount") }
+            },
+            dismissButton = { TextButton({ choice = null }) { Text("Cancel") } })
     }
 }
 

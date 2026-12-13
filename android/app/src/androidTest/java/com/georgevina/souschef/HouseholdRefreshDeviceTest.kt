@@ -4,6 +4,8 @@ import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
@@ -18,6 +20,104 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class HouseholdRefreshDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun offlineSwipeAndRemoteUnitChangeRequireExplicitReviewBeforeUpload() {
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val milk = Food(name = "Whole milk", quantity = 10.toBigDecimal(), unit = "L", place = Place.Fridge)
+        var server = CloudRecords.food(milk).copy(tag = newId())
+        val results = mutableListOf<Boolean>()
+        var writes = 0
+        val gateway = object : CloudGateway {
+            override val key = key
+            override fun snapshot() = mapOf(server.id to server)
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                val change = operations.single()
+                assertEquals(1, ++writes)
+                assertEquals(server.tag, change.record.tag)
+                assertEquals(setOf("quantity", "unit"), change.keys)
+                assertEquals("9 L", CloudRecords.toFood(change.record).amount)
+                server = change.record.copy(tag = newId())
+                return snapshot()
+            }
+        }
+        val host = ui.activity
+        FixtureApplication(host.application, key).use { app ->
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            val rules = Placement(app.assets)
+            KitchenStore(app, key).use { CloudSync(it, rules).sync(gateway) }
+            KitchenSelection(app).select(key)
+            val models = ViewModelStore()
+            val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
+            var visible by mutableStateOf(true)
+            fun await(label: String) = ui.waitUntil(12_000) {
+                ui.waitForIdle()
+                !kitchen.state.value.busy && ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+            }
+            fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().assertIsEnabled().performClick()
+            try {
+                ui.setContent {
+                    CompositionLocalProvider(LocalContext provides context, LocalCloudConnection provides { _, requested ->
+                        assertEquals(key, requested)
+                        object : HouseholdConnection {
+                            override fun open() = gateway
+                            override fun finish(success: Boolean) { results.add(success) }
+                            override fun close() {}
+                        }
+                    }) { if (visible) SousChef(kitchen) }
+                }
+                await("10 L")
+                ui.onNodeWithTag("stock-${milk.id}").performTouchInput { swipeRight() }
+                await("9 L")
+                server = CloudRecords.food(milk.copy(quantity = 10000.toBigDecimal(), unit = "ml",
+                    note = "Opened today")).copy(tag = newId())
+                ui.onNodeWithContentDescription("Household sync").performClick()
+                tap("Sync with iCloud")
+                await("Household update")
+                ui.onNodeWithText("OK").performClick()
+                await("Review amount")
+                assertEquals(listOf(false), results)
+                assertEquals(0, writes)
+                assertTrue(kitchen.state.value.amountPending)
+                ui.onNodeWithText("Review amount").assertIsDisplayed().performClick()
+                await("Use household amount")
+                ui.onNodeWithText("Sync with iCloud").assertIsNotEnabled()
+                ui.onNodeWithText(AMOUNT_NOTICE).assertDoesNotExist()
+                ui.onNodeWithText("This device · 9 L").performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("Household · 10000 ml").performScrollTo().assertIsDisplayed()
+                if (InstrumentationRegistry.getArguments().getString("captureAmount") == "true") {
+                    val image = ui.onRoot().captureToImage().asAndroidBitmap()
+                    java.io.File(host.cacheDir, "amount-fixture.png").outputStream().use {
+                        check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                }
+                tap("Use household amount")
+                ui.onNodeWithText("Cancel").performClick()
+                assertTrue(kitchen.state.value.amountPending)
+                tap("Use my amount")
+                ui.onNodeWithText("Confirm amount").performClick()
+                await("Amount saved on this device. Sync again to update the kitchen.")
+                assertFalse(kitchen.state.value.amountPending)
+                assertEquals(0, writes)
+                tap("Sync with iCloud")
+                await("Test kitchen synced.")
+                await("No pending changes on this device")
+                assertEquals(listOf(false, true), results)
+                assertEquals(1, writes)
+                assertEquals("Opened today", server.string("notes"))
+            } finally {
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+            KitchenStore(app, key).use { db ->
+                assertEquals(0, CloudSync(db, rules).sync(gateway))
+                assertEquals(milk.copy(quantity = 9.toBigDecimal(), note = "Opened today"), db.items().single())
+                assertTrue(db.amountReviews().isEmpty())
+            }
+        }
+        assertFalse(host.getDatabasePath(key.database).exists())
+    }
 
     @Test fun pullAndResumeWaitForConsentAndRetryVerifiesALostReplyOnce() {
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")

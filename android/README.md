@@ -1112,6 +1112,20 @@ while you edit a note, checks the linked paused cook and recovers a lost
 reply after reopening. Add `-e captureMeal true` to capture the synthetic
 editor in `cache/meal-fixture.png`.
 
+### Isolated household sync check
+
+With both debug APKs installed on an unlocked phone, run the following.
+
+```sh
+adb shell am instrument -w -e class com.georgevina.souschef.HouseholdRefreshDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The tests use a disposable kitchen and simulated CloudKit gateway. They
+check explicit sync, interrupted uploads, and an offline stock adjustment
+while the household changes units. Add `-e captureAmount true` before the
+runner to save the synthetic review screen in `cache/amount-fixture.png`.
+
 ### Isolated checkout check
 
 Run this with both debug APKs installed on an unlocked test device.
@@ -1340,6 +1354,14 @@ the browser confirms that iCloud rejected the batch because of conflicting
 versions. If the kitchen changes again, sync again when ready. A lost
 reply is different. Android checks the next full download before sending
 more changes and pauses if it can’t confirm the result.
+
+If two cooks change the same amount and the unit changes, Android can
+pause iCloud sync. Tap **Review amount** at the top of the screen or go
+to **Settings → Sync and Storage**. Compare the two quantities and units,
+choose **Use household amount** or **Use my amount**, then confirm.
+Cancel leaves the choice open. Review any other items, then sync again.
+Choosing an amount keeps independent edits such as a new note. It does
+not convert units or send anything on its own.
 
 For iCloud pantry items Android remembers the expiry day it first read
 and keeps it while the Apple timestamp is unchanged. On a first download

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android’s iCloud sync now pauses for review when edits to a pantry or shopping amount could combine one device’s number with another device’s unit. The existing SQLite journal retains the review through restart, retries and lost replies. Sync and Storage compares both measurements and checks for newer edits before accepting a choice. Added unit and Pixel tests with an isolated household gateway.
+
 - Android Pantry now shows food to use soon above the storage sections, with separate swipe state for both appearances of a lot. Added category icons, relative expiry labels, natural numeric name sorting, accent-insensitive search and location filters during search. Reminder links return to the top of the list. Medium portrait windows show pairs of items when two readable cells fit. Added layout, sorting and isolated Pixel checks, including a single stock deduction verified after reopening the database. Recipe suggestion tests now wait for the submit action to be enabled after provider review.
 
 - Android delays duplicate grocery cleanup until CloudKit confirms the upload. Version checks now cover both the surviving grocery and the removed entries so a concurrent check-off or rename can be reconsidered on retry. The existing SQLite journal preserves later offline changes across lost receipts. Tests cover both creation orders, simulated Apple SDK conflicts and isolated Pixel checks with a simulated owner and a 101-pair shopping list.

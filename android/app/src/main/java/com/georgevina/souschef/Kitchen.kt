@@ -218,6 +218,7 @@ data class KitchenState(
     val pending: Int = 0,
     val awaitingReceipt: Boolean = false,
     val checkoutPending: Boolean = false,
+    val amountPending: Boolean = false,
     val serverName: String? = null,
     val serverCook: ServerCookState = ServerCookState.None,
     val householdNotice: String? = null,
@@ -491,6 +492,16 @@ class Kitchen internal constructor(
     internal fun undoDelete(notice: DeleteNotice) {
         if (notice != mutable.value.deletion || mutable.value.busy) return
         change({ undo.dismiss() }) { deletions.undo(this, notice) }
+    }
+
+    internal fun decideAmount(review: AmountReview, keepMine: Boolean, done: (Boolean) -> Unit) {
+        val current = mutable.value
+        if (current.busy || current.selected != review.scope || current.awaitingReceipt ||
+            current.error || current.offline || current.checkoutPending || !current.amountPending) {
+            done(false)
+            return
+        }
+        change({ done(true) }, onFailure = { done(false) }) { resolveAmount(review, keepMine) }
     }
 
     internal fun decideCheckout(review: CheckoutReview, separate: Boolean, done: (Boolean) -> Unit) {
@@ -902,6 +913,7 @@ class Kitchen internal constructor(
             deletion = db.deletions.latest,
             people = mutable.value.takeIf { it.selected == db.household?.database }?.people,
             checkoutPending = db.checkoutReviews().isNotEmpty(),
+            amountPending = db.amountReviews().isNotEmpty(),
             cloudSyncedAt = sync?.lastConfirmed(),
             pending = sync?.pending() ?: 0, awaitingReceipt = sync?.awaitingReceipt() == true)
     }
@@ -1320,7 +1332,7 @@ class Kitchen internal constructor(
             try {
                 var offerCopy = false
                 var personalReview: KitchenTransferReview? = null
-                var checkoutPaused = false
+                var reviewNotice: String? = null
                 val result = if (removing) {
                     withContext(Dispatchers.IO) {
                         val key = requireNotNull(owner)
@@ -1380,17 +1392,18 @@ class Kitchen internal constructor(
                         else if (recovery != null) offerCopy = CloudSync(db, rules).restorePersonal(requireNotNull(api))
                         else if (api != null) try {
                             CloudSync(db, rules).sync(api)
-                        } catch (_: CheckoutConflict) {
+                        } catch (issue: CloudFailure) {
+                            if (issue !is CheckoutConflict && issue !is AmountConflict) throw issue
                             // Allow the verified account to reopen its own
                             // cache for review even when sync is paused.
                             offerCopy = false
-                            checkoutPaused = true
+                            reviewNotice = syncMessage(issue)
                         }
                         val state = load(db, rules)
                         selection.select(key)
                         store.close()
                         store = db
-                        if (checkoutPaused) state.copy(syncStatus = CHECKOUT_NOTICE, householdNotice = CHECKOUT_NOTICE)
+                        if (reviewNotice != null) state.copy(syncStatus = reviewNotice, householdNotice = reviewNotice)
                         else if (recovery != null && !offerCopy) {
                             val message = "Sync outstanding changes, then open Household to review your offline copy."
                             state.copy(syncStatus = message, householdNotice = message)
@@ -1404,7 +1417,7 @@ class Kitchen internal constructor(
                         throw e
                     }
                 }
-                if (leaving == null) withContext(Dispatchers.IO) { runCatching { channel?.finish(!checkoutPaused) } }
+                if (leaving == null) withContext(Dispatchers.IO) { runCatching { channel?.finish(reviewNotice == null) } }
                 if (personalReview != null) {
                     joiningWithLocal = false
                     transferReview.value = personalReview

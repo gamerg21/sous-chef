@@ -119,7 +119,7 @@ internal fun CloudSyncButton(kitchen: Kitchen, current: HouseholdKey?, ready: Bo
     val context = LocalContext.current
     val connect = LocalCloudConnection.current
     Button({
-        if (current == kitchen.currentHousehold && !kitchen.state.value.busy &&
+        if (current == kitchen.currentHousehold && !kitchen.state.value.busy && !kitchen.state.value.amountPending &&
             BuildConfig.CLOUD_TAB && (current == null || CloudSite.current.accepts(current))) {
             kitchen.exchange(connect(context, current))
         }
@@ -178,7 +178,9 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
         state.householdSummary?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
         if (state.awaitingReceipt) Text("Sync to verify the last update before leaving this kitchen.")
         if (!state.syncing) HouseholdPeople(state)
-        Text("You can work offline. Sync to send changes and check for updates from your household.")
+        if (state.amountPending) {
+            if (state.syncStatus != AMOUNT_NOTICE) Text(AMOUNT_NOTICE)
+        } else Text("You can work offline. Sync to send changes and check for updates from your household.")
     }
     state.syncStatus?.let { Text(it) }
     if (state.syncing) {
@@ -193,7 +195,7 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
             style = MaterialTheme.typography.titleMedium)
         Text(if (development) "Only the isolated Android test kitchen can open here. The development website must verify this build first."
              else "Sign in with Apple in Chrome to open an existing kitchen or accept a private invitation. Your Apple sign-in stays in the browser.")
-        CloudSyncButton(kitchen, current, ready)
+        CloudSyncButton(kitchen, current, ready && !state.amountPending)
         if (current == null) {
             var asking by rememberSaveable { mutableStateOf(false) }
             val label = if (development) "Create test kitchen" else "Create iCloud kitchen"

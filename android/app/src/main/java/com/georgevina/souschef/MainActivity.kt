@@ -388,7 +388,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         }
         val cloud = kitchen.currentHousehold?.takeIf {
             BuildConfig.CLOUD_TAB && CloudSite.current.accepts(it) && state.selected == it.database &&
-                !state.offline && !state.checkoutPending
+                !state.offline && !state.checkoutPending && !state.amountPending
         }
         if (showCloudSync) {
             if (cloud != null && state.householdNotice == null) {
@@ -470,11 +470,14 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         val statusWidth = if (compact) Modifier.weight(1f).padding(start = 8.dp)
                             else Modifier.widthIn(max = 124.dp * scale)
-                        if (state.checkoutPending && !server.syncing && !state.syncing) {
+                        if ((state.checkoutPending || state.amountPending) && !server.syncing && !state.syncing) {
                             TextButton({
                                 initialSettingsPage = "Sync and Storage"
                                 showSettings = true
-                            }, statusWidth) { Text("Review purchase", style = MaterialTheme.typography.labelMedium) }
+                            }, statusWidth) {
+                                Text(if (state.checkoutPending) "Review purchase" else "Review amount",
+                                    style = MaterialTheme.typography.labelMedium)
+                            }
                         } else if (cloud != null) {
                             val label = when {
                                 state.syncing -> "Syncing…"

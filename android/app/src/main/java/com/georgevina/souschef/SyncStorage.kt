@@ -166,7 +166,9 @@ internal fun SyncStorage(kitchen: Kitchen, state: KitchenState, open: (String) -
                 CloudSyncTime(state)
                 SyncChanges(kitchen, state, server = false)
             }
-            state.syncStatus?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            state.syncStatus?.takeUnless { state.amountPending && it == AMOUNT_NOTICE }?.let {
+                Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
             when {
                 state.syncing -> OutlinedButton({ kitchen.cancelSync() }) { Text("Cancel sync") }
                 !BuildConfig.CLOUD_TAB || household != null && !CloudSite.current.accepts(household) ->
@@ -176,7 +178,7 @@ internal fun SyncStorage(kitchen: Kitchen, state: KitchenState, open: (String) -
                         "Development only. Chrome opens the isolated test kitchen."
                     else "Sign in with Apple in Chrome to sync. Keep the browser open until the transfer finishes.",
                         style = MaterialTheme.typography.bodyMedium)
-                    CloudSyncButton(kitchen, household, ready && pickerScope == null && review == null)
+                    CloudSyncButton(kitchen, household, ready && !state.amountPending && pickerScope == null && review == null)
                 }
             }
         }

@@ -549,6 +549,23 @@ On a shopping update the app combines duplicate open rows using the same
 name, unit, oldest identity, largest quantity and first filled metadata
 rules as iOS. Checked items stay separate.
 
+On a pantry or shopping edit, compare quantity and unit together. When
+both devices changed that pair differently and a unit changed, preserve
+the local pair in `food` and the household pair in `cloud_base`. An
+`amount:` action in the existing `sync_groups` journal identifies each
+decision. Independent fields merge normally. Commit that snapshot before
+reporting the pause and send no further pages until review. Preserve a
+pending grocery cleanup for the next attempt, including after a lost
+reply. No new CloudKit fields or SQLite migration are required.
+
+The decision checks the kitchen, current food, household record and
+outstanding receipt before saving. Accepting the household amount replaces
+only the quantity, unit and optional-quantity flag. Keeping the local
+amount leaves its difference queued for a fresh tagged upload. Both paths
+retain the normal merge for independent updates. Matching changes need no
+review. Existing rules for same-unit changes and a cook that consumed a
+replaced lot still apply.
+
 A duplicate merge that requires an upload stays provisional. SQLite
 keeps each entry until the household confirms the atomic page. A deletion
 and its surviving entry share a batch. Even a surviving entry with no

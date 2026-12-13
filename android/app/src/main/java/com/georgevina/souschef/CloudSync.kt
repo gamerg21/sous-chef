@@ -45,7 +45,8 @@ internal interface CloudGateway {
 
 internal object CloudMerge {
     fun reconcile(
-        base: CloudRecord?, local: CloudRecord?, remote: CloudRecord?, consumed: Boolean = false
+        base: CloudRecord?, local: CloudRecord?, remote: CloudRecord?, consumed: Boolean = false,
+        reviewingAmount: Boolean = false, onAmountConflict: () -> Unit = { throw AmountConflict() },
     ): CloudRecord? {
         val types = listOfNotNull(base, local, remote).map { it.type }.distinct()
         cloudCheck(types.size <= 1, "RECORD_TYPE_CHANGED")
@@ -63,15 +64,35 @@ internal object CloudMerge {
             replaced -> remote
             else -> afterConsumption(base, remote)
         }
+        // The field merge must never label a number from one side with
+        // the other side's unit. A cook on a replaced lot still yields
+        // to the replacement, as it did before amount review.
+        val replacedCook = replaced && sameLot(base, local)
+        val unitChanged = local.fields["unit"] != base.fields["unit"] ||
+            remote.fields["unit"] != base.fields["unit"]
+        val holdAmount = (base.type == CloudType.PantryItem || base.type == CloudType.ShoppingItem) &&
+            !local.sameAmount(base) && !local.sameAmount(remote) &&
+            (reviewingAmount || (!replacedCook && unitChanged && !remote.sameAmount(base)))
         val fields = remote.fields.toMutableMap()
-        for (key in base.fields.keys + local.fields.keys) {
+        if (holdAmount) {
+            val quantity = remote.number("quantity")?.toDouble()
+            cloudCheck(if (remote.type == CloudType.ShoppingItem) quantity == null || quantity > 0.0
+                else quantity != null && quantity >= 0.0 && remote.string("unit").isNotBlank())
+            onAmountConflict()
+        }
+        for (key in base.fields.keys + local.fields.keys + remote.fields.keys) {
+            if (holdAmount && (key == "quantity" || key == "unit")) {
+                val value = local.fields[key]
+                if (value == null) fields.remove(key) else fields[key] = value
+                continue
+            }
             val original = base.fields[key]
             val mine = local.fields[key]
             val theirs = remote.fields[key]
             if (mine == original || mine == theirs) continue
             // A rejected refill update can race a unit change on retry.
             // Keep the replacement amount and still merge independent edits.
-            if (replaced && key == "quantity" && sameLot(base, local)) continue
+            if (replacedCook && key == "quantity") continue
             val value = when {
                 theirs == original -> mine
                 key == "quantity" && base.type == CloudType.PantryItem &&
@@ -296,7 +317,9 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             cloudCheck(keeper.type == CloudType.ShoppingItem && group.keeper.id == id)
             foods[id]?.let { food ->
                 val current = CloudRecords.food(food)
-                val merged = requireNotNull(CloudMerge.reconcile(group.keeper, current, keeper))
+                val merged = requireNotNull(CloudMerge.reconcile(group.keeper, current, keeper) {
+                    database.markAmount(id)
+                })
                 if (current.fields != merged.fields) apply(merged, food)
             }
             for ((other, version) in group.others) {
@@ -374,16 +397,20 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         val conflicts = checkouts(before, local).filter { it.reviewing || it.grocery !in remote }
         if (conflicts.isNotEmpty()) {
             markCheckoutReview(conflicts)
-            return@transaction null
+            return@transaction Result.failure(CheckoutConflict())
         }
         val foods = store.items().associateBy { it.id }
         val result = mutableMapOf<String, CloudRecord>()
         val consumed = consumedLots()
+        val reviewing = amountMarkers()
+        val held = mutableSetOf<String>()
         val ids = before.keys + local.keys + remote.keys
         var touchedShopping = false
         for (id in ids) {
             val server = remote[id]
-            val merged = CloudMerge.reconcile(before[id], local[id], server, id in consumed)
+            val merged = CloudMerge.reconcile(before[id], local[id], server, id in consumed, id in reviewing) {
+                held.add(id)
+            }
             // Keep the marker across rejected deletes and quantity updates.
             // An acknowledged upload clears it with the rest of the cook.
             if (id in consumed && merged == server) clearConsumption(id)
@@ -403,6 +430,17 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             }
         }
         store.refreshCooking(local)
+        for (id in reviewing - held) delete("sync_groups", "action=?", arrayOf("amount:$id"))
+        for (id in held - reviewing) markAmount(id)
+        if (held.isNotEmpty()) {
+            // Resume duplicate cleanup on the next pull even if its tags
+            // have already been seen. No upload or collapse until review.
+            if (touchedShopping) {
+                delete("sync_groups", "action='groceries:deferred'", null)
+                execSQL("INSERT INTO sync_groups(action,record) VALUES ('groceries:deferred',?)", arrayOf(held.first()))
+            }
+            return@transaction Result.failure(AmountConflict())
+        }
         // A first read and a personal restore must leave existing duplicate
         // groceries alone. A failed page, however, must replan even if the
         // next snapshot has the same tags. Replace only our own group links.
@@ -446,9 +484,9 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
                 maxOf(it.wire(now).toString().toByteArray().size,
                     it.record.wire().toString().toByteArray().size) + 512
             }
-            Plan(batches, staged)
+            Result.success(Plan(batches, staged))
         } catch (_: SyncGroupTooLarge) { throw CloudFailure("BATCH_TOO_LARGE") }
-    } ?: throw CheckoutConflict()
+    }.getOrThrow()
 
     private fun downloadPhotos(gateway: CloudGateway, remote: Map<String, CloudRecord>) {
         // Validate all missing bytes before merging any records. Images staged
