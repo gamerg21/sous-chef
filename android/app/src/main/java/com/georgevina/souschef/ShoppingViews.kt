@@ -21,7 +21,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
@@ -114,8 +115,7 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
                     Spacer(Modifier.weight(1f))
                     TextButton({ stop() }) { Text("Done") }
                 } else {
-                    Text("Shopping", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge,
-                        fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+                    PageTitle("Shopping", Modifier.weight(1f))
                     IconButton({ edit("new") }, enabled = ready) { Icon(Icons.Default.Add, "Add to list") }
                     Box {
                         IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "Shopping actions") }
@@ -151,10 +151,11 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
                 }
             }
             if (list.all.isNotEmpty() && !selecting) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${list.cart.size} of ${list.all.size} bought", Modifier.weight(1f))
+                TrailingDetailRow(minimumLeadingWidth = 98.dp, leading = {
+                    Text("${list.cart.size} of ${list.all.size} bought")
+                }, trailing = {
                     Button(review, enabled = ready && list.cart.isNotEmpty()) { Text("Put away (${list.cart.size})") }
-                }
+                })
                 LinearProgressIndicator(progress = { list.cart.size.toFloat() / list.all.size },
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
             }
@@ -171,8 +172,9 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
                 fun group(name: String, rows: List<Food>) {
                     item { SectionTitle(name) }
                     items(rows, key = { it.id }) { row ->
-                        SwipeActions(ready && !selecting, { kitchen.delete(row) }) {
-                            GroceryRow(row, titles[row.recipeId], ready, selecting, row.id in selectedIds,
+                        val remove = { kitchen.delete(row) }
+                        SwipeActions(ready && !selecting, remove) {
+                            GroceryRow(row, titles[row.recipeId], ready, selecting, row.id in selectedIds, remove,
                                 { if (selecting) toggle(row) else edit(row.id) },
                                 { if (selecting) toggle(row) else kitchen.save(row.copy(checked = !row.checked)) })
                         }
@@ -200,22 +202,28 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
 
 @Composable
 private fun GroceryRow(row: Food, recipe: String?, ready: Boolean, selecting: Boolean, selected: Boolean,
-                       open: () -> Unit, toggle: () -> Unit) {
+                       remove: () -> Unit, open: () -> Unit, toggle: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
         color = if (selecting && selected) colors.primaryContainer else colors.surface) {
-        Row(Modifier.clickable(enabled = ready, onClick = open).padding(start = 4.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.clickable(enabled = ready, onClick = open, onClickLabel = if (selecting) null else "Edit item")
+            .semantics {
+                if (ready && !selecting) customActions = listOf(CustomAccessibilityAction("Delete") { remove(); true })
+            }.padding(start = 4.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = if (largeText()) Alignment.Top else Alignment.CenterVertically) {
             Checkbox(if (selecting) selected else row.checked, { toggle() }, enabled = ready,
                 modifier = Modifier.semantics { contentDescription = if (selecting) "Select ${row.name}" else "Bought ${row.name}" })
-            Column(Modifier.weight(1f)) {
-                Text(row.name, style = MaterialTheme.typography.titleMedium,
-                    textDecoration = if (row.checked) TextDecoration.LineThrough else null,
-                    color = if (row.checked) colors.onSurfaceVariant else colors.onSurface)
-                if (recipe != null) Text(recipe, style = MaterialTheme.typography.bodySmall, color = colors.primary)
-                if (row.note.isNotBlank()) Text(row.note, style = MaterialTheme.typography.bodySmall)
-            }
-            Text(row.amount, Modifier.padding(start = 8.dp).widthIn(max = 110.dp), color = colors.primary)
+            TrailingDetailRow(Modifier.weight(1f), leading = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(row.name, style = MaterialTheme.typography.titleMedium,
+                        textDecoration = if (row.checked) TextDecoration.LineThrough else null,
+                        color = if (row.checked) colors.onSurfaceVariant else colors.onSurface)
+                    if (recipe != null) Text(recipe, style = MaterialTheme.typography.bodySmall, color = colors.primary)
+                    if (row.note.isNotBlank()) Text(row.note, style = MaterialTheme.typography.bodySmall)
+                }
+            }, trailing = {
+                Text(row.amount, color = colors.primary, fontWeight = FontWeight.SemiBold)
+            })
         }
     }
 }

@@ -24,6 +24,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -31,7 +33,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun SectionTitle(title: String) {
     Text(title, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif,
-        fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+        fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() }.padding(top = 8.dp))
 }
 
 @Composable
@@ -102,7 +104,7 @@ private fun RecipeGrid(state: KitchenState, kitchen: Kitchen, query: String, sea
     val tags = remember(stats) { stats.tags.map { it.first }.sorted().take(20) }
     val recipes = remember(stats, query, filter) { stats.visible(query, filter) }
     OutlinedTextField(query, search, Modifier.fillMaxWidth(), singleLine = true,
-        leadingIcon = { Icon(Icons.Default.Search, null) }, placeholder = { Text("Recipe, ingredient or tag") },
+        leadingIcon = { Icon(Icons.Default.Search, null) }, placeholder = { Text(if (largeText()) "Find a recipe" else "Recipe, ingredient or tag") },
         shape = RoundedCornerShape(18.dp))
     val scroll = rememberScrollState()
     LaunchedEffect(filter) { scroll.scrollTo(0) }
@@ -124,7 +126,7 @@ private fun RecipeGrid(state: KitchenState, kitchen: Kitchen, query: String, sea
     }
     val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
     LazyVerticalGrid(GridCells.Adaptive(160.dp * scale), horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 100.dp)) {
+        verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
         items(recipes, key = { it.id }) { recipe ->
             var menu by remember { mutableStateOf(false) }
             var publishing by rememberSaveable { mutableStateOf(false) }
@@ -141,7 +143,7 @@ private fun RecipeGrid(state: KitchenState, kitchen: Kitchen, query: String, sea
                     }
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(recipe.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            minLines = 2, maxLines = if (largeText()) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
                         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                             verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             recipe.totalTimeMinutes?.let {

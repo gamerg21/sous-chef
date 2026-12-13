@@ -9,8 +9,16 @@ Uninstalling deletes the local kitchen.
   kitchens skip setup. Use **Settings → Welcome tour** to replay it.
   Existing users see **What’s new** once when a major or minor update
   includes highlights. Replay them under **Settings → What’s new**.
-  The five tabs move to a side rail on larger screens. The Shopping
-  badge counts outstanding purchases.
+  The five tabs move to a side rail on larger screens. When labels
+  won’t fit, the icons keep their screen reader names. The Shopping
+  badge counts outstanding purchases. At large text sizes it shows a
+  dot and the count remains available to screen readers.
+- Use **+** in the header to add food or a recipe. On phones, tap a
+  Pantry, Fridge or Freezer tile to filter by location. Tap it again
+  to clear the filter. New food starts in the selected location.
+  The tiles stack when the text needs more room. A screen reader’s
+  actions menu lets you use or add stock, copy food to Shopping and
+  delete a food or grocery without swiping.
 - **Settings → Undo deletions** offers two independent options, both off
   by default. Turn on **Undo button after deleting** for a five-second
   action after deleting food, groceries, a recipe or a planned meal.

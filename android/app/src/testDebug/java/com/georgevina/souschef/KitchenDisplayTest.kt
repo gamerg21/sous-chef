@@ -1,0 +1,147 @@
+package com.georgevina.souschef
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.lifecycle.ViewModelProvider
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextLayoutResult
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import java.time.LocalDate
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w360dp-h800dp-mdpi")
+class KitchenDisplayTest {
+    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+    private val beans = Food(name = "Cannellini beans", brand = "Tuscan Hills", category = "Pantry",
+        quantity = 1200.toBigDecimal(), unit = "g", expires = LocalDate.now().plusDays(1))
+    private val recipe = Recipe(title = "Lemon and white bean soup", servings = 4, totalTimeMinutes = 35,
+        ingredients = listOf(Ingredient(beans.name, 300.0, "g")), steps = listOf(RecipeStep("Warm the beans.")))
+
+    private fun display(scale: Float): Kitchen {
+        val app = ui.activity.application
+        KitchenStore(app).use { db ->
+            db.save(beans)
+            db.save(Food(name = "Sourdough bread", unit = "loaves", quantity = 2.toBigDecimal(), note = "Whole grain"))
+            db.save(Food(name = "Baby spinach", category = "Produce", place = Place.Fridge, expires = LocalDate.now()))
+            db.save(Food(name = "Mango chunks", quantity = 250.toBigDecimal(), unit = "g", place = Place.Freezer))
+            db.save(Food(name = "Extra virgin olive oil", quantity = 750.toBigDecimal(), unit = "ml", shopping = true,
+                recipeId = recipe.id, category = "Pantry", note = "Cold pressed"))
+            db.save(Food(name = "Lemons", shopping = true, checked = true, quantity = 3.toBigDecimal()))
+            db.saveRecipe(recipe)
+            db.saveMeal(PlannedMeal(recipe.id, LocalDate.now()))
+        }
+        val kitchen = ui.runOnIdle {
+            ViewModelProvider(ui.activity, ViewModelProvider.AndroidViewModelFactory(app))[Kitchen::class.java]
+                .also { it.setup.complete() }
+        }
+        ui.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) { SousChef(kitchen) }
+        }
+        ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.waitForIdle()
+        return kitchen
+    }
+
+    private fun tour(scale: Float, stacked: Boolean = scale > 1f) {
+        display(scale)
+
+        ui.onNode(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "1 to buy")).assertIsDisplayed()
+        ui.onNodeWithContentDescription("Add food").assertIsDisplayed()
+        ui.onNodeWithText("Freezer · 1").assertIsDisplayed()
+        ui.onNodeWithText(beans.name).performScrollTo()
+        assertPlacement(beans.name, beans.amount, stacked)
+        val heading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        ui.onAllNodes(hasText("Pantry") and heading)[0].assertIsDisplayed()
+        for (page in listOf("Shopping", "Recipes", "Cook", "Community")) {
+            ui.onNode((hasText(page) or hasContentDescription(page)) and hasClickAction()).performClick()
+
+            singleLine(ui.onNode(hasText(page) and heading, useUnmergedTree = true))
+            when (page) {
+                "Shopping" -> {
+                    ui.onNodeWithContentDescription("Bought Extra virgin olive oil").assertIsDisplayed()
+                    assertPlacement("Extra virgin olive oil", "750 ml", stacked)
+                }
+                "Recipes" -> {
+                    ui.onNodeWithContentDescription("Add recipe").assertIsDisplayed()
+                    ui.onNode(hasContentDescription("Import recipe") or hasText("Import recipe")).assertIsDisplayed()
+                }
+                "Cook" -> {
+                    ui.onNodeWithText("Cook meal").assertIsDisplayed()
+                    assertPlacement(recipe.title, "Cook meal", stacked)
+                }
+                "Community" -> ui.onNodeWithText("Browse as a guest").assertIsDisplayed()
+            }
+        }
+    }
+
+    private fun singleLine(node: SemanticsNodeInteraction) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(1, layouts.single().lineCount)
+        assertTrue(!layouts.single().hasVisualOverflow)
+    }
+
+    private fun assertPlacement(name: String, detail: String, stacked: Boolean) {
+        val title = ui.onAllNodesWithText(name, useUnmergedTree = true)[0].getUnclippedBoundsInRoot()
+        val label = ui.onNodeWithText(detail, useUnmergedTree = true)
+        val amount = label.getUnclippedBoundsInRoot()
+        assertTrue("$name $title / $detail $amount",
+            if (stacked) amount.top >= title.bottom && amount.left <= title.left else amount.left >= title.right)
+    }
+
+    @Test fun locationSelectionScopesNewFoodAndTogglesOff() {
+        display(2f)
+        val freezer = ui.onNodeWithText("Freezer · 1")
+        freezer.performClick().assertIsSelected()
+        ui.onNodeWithText(beans.name).assertDoesNotExist()
+        freezer.performClick().assertIsNotSelected()
+        ui.onNodeWithText(beans.name).assertExists()
+        freezer.performClick()
+        ui.onNodeWithContentDescription("Add food").performClick()
+        ui.onNodeWithText("Freezer").assertIsSelected()
+    }
+
+    @Test fun accessibleActionsChangeOnlyTheSelectedFoodAndGrocery() {
+        val kitchen = display(2f)
+        fun action(name: String, label: String) {
+            val node = ui.onNodeWithText(name).performScrollTo().fetchSemanticsNode()
+            val actions = node.config[SemanticsActions.CustomActions]
+            ui.runOnIdle { assertTrue(actions.single { it.label == label }.action()) }
+        }
+        fun await(predicate: (List<Food>) -> Boolean) = ui.waitUntil(10_000) {
+            ui.waitForIdle()
+            val state = kitchen.state.value
+            !state.busy && predicate(state.items)
+        }
+        action(beans.name, "Use 50 g")
+        await { rows -> rows.any { it.id == beans.id && it.amount == "1150 g" } }
+        action(beans.name, "Copy to shopping list")
+        await { rows -> rows.any { it.shopping && it.name == beans.name } }
+        ui.onNodeWithContentDescription("Shopping").performClick()
+        action("Extra virgin olive oil", "Delete")
+        await { rows -> rows.none { it.name == "Extra virgin olive oil" } }
+        assertEquals(2, kitchen.state.value.items.count { it.name == beans.name })
+    }
+
+    @Config(qualifiers = "w820dp-h1180dp-night-mdpi")
+    @Test fun tablet() = tour(2f, stacked = false)
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    @Test fun small() = tour(2f)
+    @Config(qualifiers = "w390dp-h844dp-mdpi")
+    @Test fun standardPhone() = tour(1f)
+    @Test fun phone() = tour(1f)
+    @Test fun largeText() = tour(2f)
+}

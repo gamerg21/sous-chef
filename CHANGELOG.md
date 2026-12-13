@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android now stacks pantry and shopping quantities, cooking actions and storage filters when larger text needs more room. Add controls moved into the header to keep list rows clear. Screen readers can adjust stock, copy items and delete from row actions. Compose tests cover five tabs, compact phones and a dark tablet.
+
 - Android now batches large offline uploads to the companion server and the CloudKit prototype. SQLite schema 16 tracks related record IDs for atomic inventory updates. Confirmed batches survive interruption. Later edits keep their own links and quantity deltas. Added coverage for interrupted second uploads, linked meals and purchases, schema upgrades, payload and photo budgets, and repeated SDK writes.
 
 - Added on-device Ask Sous Chef conversations to Android recipe details and cooking mode. Recent exchanges stay in the open dialog. Switching kitchens or closing chat cancels streaming. Tests cover follow-ups, failed answers, the cooking session and private fields excluded from the prompt.

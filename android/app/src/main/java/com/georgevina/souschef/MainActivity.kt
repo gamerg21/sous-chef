@@ -25,9 +25,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -323,16 +328,29 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                 }))
             return@MaterialTheme
         }
-        val wide = androidx.compose.ui.platform.LocalConfiguration.current.let {
-            it.screenWidthDp >= 700 && it.screenHeightDp >= 500
-        }
+        val window = LocalWindowInfo.current.containerSize
+        val density = LocalDensity.current
+        val width = window.width / density.density
+        val height = window.height / density.density
+        val wide = width >= 700 && height >= 500
+        val scale = density.fontScale.coerceAtLeast(1f)
+        val iconTabs = if (wide) scale > 1.25f else width < 340 * scale
+        val compact = width < 360 * scale || height < 500
+        val canAdd = (page == Page.Pantry || page == Page.Recipes && recipe == null) && ready
+        val addLabel = if (page == Page.Recipes) "Add recipe" else "Add food"
+        val add: () -> Unit = { if (page == Page.Recipes) writing = true else editing = "new" }
         val count = state.items.count { it.shopping && !it.checked }
+        // Material hides the icon semantics when a visible label is present.
+        // Put the shopping count on the selectable tab in both layouts.
+        fun tabSemantics(tab: Page) = if (tab == Page.Shopping && count > 0) {
+            Modifier.semantics { stateDescription = "$count to buy" }
+        } else Modifier
         val select = { tab: Page -> page = tab; query = ""; glance = false; recipeId = null }
         Row(Modifier.fillMaxSize()) {
-            if (wide) NavigationRail(modifier = Modifier.width(112.dp)) {
+            if (wide) NavigationRail(modifier = Modifier.width(if (iconTabs) 80.dp else 112.dp)) {
                 Page.entries.forEach { tab ->
-                    NavigationRailItem(page == tab, { select(tab) }, { TabIcon(tab, count) },
-                        label = { Text(tab.name) })
+                    NavigationRailItem(page == tab, { select(tab) }, { TabIcon(tab, count, iconTabs) },
+                        modifier = tabSemantics(tab), label = if (iconTabs) null else ({ Text(tab.name) }))
                 }
             }
             Scaffold(modifier = if (shopping) Modifier.imePadding() else Modifier,
@@ -342,22 +360,12 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         ResumeBar(state, kitchen)
                         if (!wide) NavigationBar(containerColor = colors.surface) {
                             Page.entries.forEach { tab ->
-                                NavigationBarItem(page == tab, { select(tab) }, { TabIcon(tab, count) },
-                                    label = { Text(tab.name, maxLines = 1, style = MaterialTheme.typography.labelSmall,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) })
+                                NavigationBarItem(page == tab, { select(tab) }, { TabIcon(tab, count, iconTabs) },
+                                    modifier = tabSemantics(tab), label = if (iconTabs) null else ({
+                                        Text(tab.name, style = MaterialTheme.typography.labelSmall)
+                                    }))
                             }
                         }
-                    }
-                },
-                floatingActionButton = {
-                    if ((page == Page.Pantry || page == Page.Recipes && recipe == null) && ready) {
-                        val label = if (page == Page.Recipes) "Add recipe" else "Add food"
-                        ExtendedFloatingActionButton(
-                            onClick = { if (page == Page.Recipes) writing = true else editing = "new" }, containerColor = colors.primary,
-                            modifier = Modifier.semantics { contentDescription = label },
-                            contentColor = colors.onPrimary, icon = { Icon(Icons.Default.Add, null) },
-                            text = { Text(label) }
-                        )
                     }
                 }
             ) { padding ->
@@ -369,9 +377,10 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         else kitchen.server(ServerCommand.Refresh)
                     }
                 }) {
-                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Image(painterResource(R.drawable.sous_chef), null, Modifier.size(32.dp))
-                        Text("Sous Chef", Modifier.padding(start = 9.dp).weight(1f),
+                    Row(Modifier.fillMaxWidth().padding(top = if (compact) 4.dp else 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Image(painterResource(R.drawable.sous_chef), if (compact) "Sous Chef" else null, Modifier.size(32.dp))
+                        if (!compact) Text("Sous Chef", Modifier.padding(start = 9.dp).weight(1f),
                             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(when {
                             state.selected == "local" -> "On this device"
@@ -379,9 +388,11 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                             state.serverName != null && server.needsAttention -> "Check server sync"
                             state.pending > 0 -> state.kitchenLabel + " · " + state.pending + " pending"
                             else -> state.kitchenLabel
-                        }, modifier = Modifier.widthIn(max = 124.dp), maxLines = 2,
+                        }, modifier = if (compact) Modifier.weight(1f).padding(start = 8.dp)
+                            else Modifier.widthIn(max = 124.dp * scale), maxLines = 2,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             color = colors.primary, style = MaterialTheme.typography.labelMedium)
+                        if (canAdd && compact) FilledIconButton(add) { Icon(Icons.Default.Add, addLabel) }
                         IconButton({ assistant = true }, enabled = ready) {
                             Icon(painterResource(R.drawable.assistant), "Kitchen assistant")
                         }
@@ -394,9 +405,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         return@ServerRefresh
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(page.name, Modifier.weight(1f).padding(vertical = 12.dp),
-                            style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.Bold)
+                        PageTitle(page.name, Modifier.weight(1f).padding(vertical = if (compact) 6.dp else 12.dp))
                         if (page == Page.Pantry) IconButton({ editing = "scan" }, enabled = ready) {
                             Icon(painterResource(R.drawable.barcode), "Scan barcode")
                         }
@@ -405,12 +414,18 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                                 Icon(painterResource(R.drawable.glance), "At a glance")
                             }
                         }
-                        if (page == Page.Cook) OutlinedButton(ideas, enabled = ready) {
-                            Text("Suggest a recipe")
+                        if (page == Page.Cook) {
+                            if (compact) IconButton(ideas, enabled = ready) {
+                                Icon(painterResource(R.drawable.suggest), "Suggest a recipe")
+                            } else OutlinedButton(ideas, enabled = ready) { Text("Suggest a recipe") }
                         }
-                        if (page == Page.Recipes && recipe == null) OutlinedButton({ importing = RecipeInput.Text }, enabled = ready) {
-                            Text("Import recipe")
+                        if (page == Page.Recipes && recipe == null) {
+                            val startImport = { importing = RecipeInput.Text }
+                            if (compact || width < 384 * scale) IconButton(startImport, enabled = ready) {
+                                Icon(painterResource(R.drawable.recipe_import), "Import recipe")
+                            } else OutlinedButton(startImport, enabled = ready) { Text("Import recipe") }
                         }
+                        if (canAdd && !compact) FilledIconButton(add) { Icon(Icons.Default.Add, addLabel) }
                     }
                     if (state.error) {
                         Text("Couldn’t access your kitchen. Check device storage and try again.")
@@ -444,10 +459,10 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                         }) {
                             key(page) {
                                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    contentPadding = PaddingValues(bottom = 104.dp)) {
+                                    contentPadding = PaddingValues(bottom = 24.dp)) {
                                     if (visible.isNotEmpty()) item {
                                         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
-                                            placeholder = { Text("Search your pantry") }, singleLine = true,
+                                            placeholder = { Text(if (largeText()) "Find food" else "Search your pantry") }, singleLine = true,
                                             leadingIcon = { Icon(Icons.Default.Search, null) },
                                             shape = RoundedCornerShape(18.dp))
                                         PantryControls(visible, today, state.outcomes.tally(today), settings,
@@ -515,10 +530,17 @@ internal fun ServerRefresh(enabled: Boolean, syncing: Boolean, modifier: Modifie
 }
 
 @Composable
-private fun TabIcon(tab: Page, count: Int) {
+private fun TabIcon(tab: Page, count: Int, iconOnly: Boolean) {
+    val label = tab.name.takeIf { iconOnly }
     if (tab == Page.Shopping) {
-        BadgedBox(badge = { if (count > 0) Badge { Text(if (count > 99) "99+" else count.toString()) } }) {
-            Icon(Icons.Default.ShoppingCart, null)
+        BadgedBox(badge = {
+            if (count > 0) {
+                if (largeText()) Badge()
+                else Badge { Text(if (count > 99) "99+" else count.toString(),
+                    modifier = Modifier.clearAndSetSemantics {}) }
+            }
+        }) {
+            Icon(Icons.Default.ShoppingCart, label)
         }
     } else {
         Icon(painterResource(when (tab) {
@@ -526,7 +548,7 @@ private fun TabIcon(tab: Page, count: Int) {
             Page.Recipes -> R.drawable.recipes
             Page.Cook -> R.drawable.cook
             else -> R.drawable.community
-        }), null)
+        }), label)
     }
 }
 
@@ -562,26 +584,46 @@ private fun PantryRow(item: Food, today: LocalDate, ready: Boolean, kitchen: Kit
     SwipeActions(ready, ::remove, if (item.out) "Add $step ${item.unit}" else "Use $step ${item.unit}",
         { if (item.out) kitchen.save(item.adjust(true)) else use() }) {
         Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-            Row(Modifier.combinedClickable(enabled = ready, onClick = edit, onLongClickLabel = "Adjust ${item.name}",
-                onLongClick = { menu = true }).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                KitchenPhoto(item.photo, 200, Modifier.padding(end = 12.dp).size(56.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    val description = listOf(item.brand, item.category).filter(String::isNotBlank).joinToString(" · ")
-                    if (description.isNotEmpty()) Text(description, style = MaterialTheme.typography.bodySmall)
-                    if (item.note.isNotBlank()) Text(item.note, style = MaterialTheme.typography.bodySmall)
-                    val days = item.expires?.takeUnless { item.out }?.let { ChronoUnit.DAYS.between(today, it) }
-                    val expiry = when (days) {
-                        null -> ""
-                        0L -> " · Expires today"
-                        1L -> " · Expires tomorrow"
-                        else -> if (days < 0) " · Expired" else " · Use by " + item.expires?.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))
+            val large = largeText()
+            Row(Modifier.combinedClickable(enabled = ready, onClickLabel = "Edit food", onClick = edit,
+                onLongClickLabel = "Adjust ${item.name}", onLongClick = { menu = true })
+                .semantics {
+                    if (ready) customActions = buildList {
+                        if (!item.out) add(CustomAccessibilityAction("Use $step ${item.unit}") { use(); true })
+                        add(CustomAccessibilityAction("Add $step ${item.unit}") { kitchen.save(item.adjust(true)); true })
+                        add(CustomAccessibilityAction("Copy to shopping list") { kitchen.save(item.asPurchase()); true })
+                        add(CustomAccessibilityAction("Delete") { remove(); true })
                     }
-                    Text(item.place.name + expiry, style = MaterialTheme.typography.bodySmall,
-                        color = if (days != null && days <= 1) colors.error else colors.onSurfaceVariant)
+                }.padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = if (large) Alignment.Top else Alignment.CenterVertically) {
+                if (item.photo != null) {
+                    KitchenPhoto(item.photo, 200, Modifier.padding(end = 10.dp).size(if (large) 36.dp else 48.dp))
+                } else if (!large) {
+                    Surface(Modifier.padding(end = 10.dp).size(36.dp), shape = androidx.compose.foundation.shape.CircleShape,
+                        color = if (item.out) colors.surfaceVariant else colors.primaryContainer) {
+                        Icon(painterResource(item.place.symbol), null, Modifier.padding(8.dp),
+                            tint = if (item.out) colors.onSurfaceVariant else colors.primary)
+                    }
                 }
-                Text(if (item.out) "Out" else item.amount, Modifier.padding(start = 8.dp).widthIn(max = 112.dp),
-                    color = colors.primary, fontWeight = FontWeight.SemiBold)
+                TrailingDetailRow(Modifier.weight(1f), leading = {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        val description = listOf(item.brand, item.category).filter(String::isNotBlank).joinToString(" · ")
+                        if (description.isNotEmpty()) Text(description, style = MaterialTheme.typography.bodySmall)
+                        if (item.note.isNotBlank()) Text(item.note, style = MaterialTheme.typography.bodySmall)
+                        val days = item.expires?.takeUnless { item.out }?.let { ChronoUnit.DAYS.between(today, it) }
+                        val expiry = when (days) {
+                            null -> ""
+                            0L -> " · Expires today"
+                            1L -> " · Expires tomorrow"
+                            else -> if (days < 0) " · Expired" else " · Use by " + item.expires?.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))
+                        }
+                        Text(item.place.name + expiry, style = MaterialTheme.typography.bodySmall,
+                            color = if (days != null && days <= 1) colors.error else colors.onSurfaceVariant)
+                    }
+                }, trailing = {
+                    Text(if (item.out) "Out" else item.amount, color = colors.primary, fontWeight = FontWeight.SemiBold)
+                })
                 StockActions(item, today, ready, kitchen, step, menu, { menu = it }, ::use, ::remove)
             }
         }

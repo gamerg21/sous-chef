@@ -30,7 +30,9 @@ internal fun glanceLayout(pantry: Boolean = false): CookLayout {
     val fold = separatingFold()
     val across = fold?.orientation == FoldingFeature.Orientation.HORIZONTAL
     val width = LocalWindowInfo.current.containerSize.width / LocalDensity.current.density
-    return cookLayout(width, across && (!pantry || fold?.state == FoldingFeature.State.HALF_OPENED))
+    // Keep the insights sheet available instead of squeezing two large-text panes.
+    val readableWidth = width / LocalDensity.current.fontScale.coerceAtLeast(1f)
+    return cookLayout(readableWidth, across && (!pantry || fold?.state == FoldingFeature.State.HALF_OPENED))
 }
 
 @Composable

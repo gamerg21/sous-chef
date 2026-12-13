@@ -41,15 +41,17 @@ internal fun CookList(state: KitchenState, today: LocalDate, days: Int, soonOnly
             if (next != null && tonight != null) {
                 Surface(onClick = { open(next) }, shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.primaryContainer) {
-                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        RecipeThumbnail(next)
-                        Column(Modifier.weight(1f)) {
-                            Text("Today · ${tonight.slot.name}", style = MaterialTheme.typography.labelMedium)
-                            Text(next.title, fontWeight = FontWeight.Bold)
+                    TrailingDetailRow(Modifier.padding(12.dp), minimumLeadingWidth = 162.dp, leading = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            RecipeThumbnail(next)
+                            Column {
+                                Text("Today · ${tonight.slot.name}", style = MaterialTheme.typography.labelMedium)
+                                Text(next.title, fontWeight = FontWeight.Bold)
+                            }
                         }
+                    }, trailing = {
                         Button({ cook(tonight) }, enabled = !state.busy) { Text("Cook meal") }
-                    }
+                    })
                 }
             }
         }

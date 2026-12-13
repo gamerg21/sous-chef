@@ -23,10 +23,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 internal fun AccountButton(account: CommunityAccount) {
     val state by account.state.collectAsStateWithLifecycle()
     var show by rememberSaveable(state.origin) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(state.profile?.name ?: "Browse as a guest", Modifier.weight(1f), maxLines = 1)
+    TrailingDetailRow(leading = {
+        Text(state.profile?.name ?: "Browse as a guest", maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }, trailing = {
         TextButton({ show = true }) { Text(if (state.profile == null) "Sign in" else "My profile") }
-    }
+    })
     if (show) AccountDialog(account) { show = false }
 }
 

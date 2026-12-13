@@ -9,7 +9,7 @@ requires a provisioned site and live verification.
 
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
-| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Undo and About, light and dark colors | Live model verification, typography, large-text and screen-reader review |
+| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Undo and About, light and dark colors | Live model verification, large text in secondary screens, physical TalkBack and visual review |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, live label inference and physical folding display review |
 | Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library and detail views, on-device recipe chat | Physical cookbook verification, live provider and on-device output, physical folding display review |
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, saved timers, notifications, stock preview, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, unlocked Pixel cooking UI |
@@ -23,6 +23,21 @@ requires a provisioned site and live verification.
 
 ## Evidence and boundaries
 
+- [Adaptive layout](../android/app/src/main/java/com/georgevina/souschef/AdaptiveLayout.kt)
+  follows the iOS [trailing detail layout](../ios/SousChef/UI/AdaptiveLayout.swift).
+  Android measures the amount or button first and moves it below the
+  name when the remaining width is too narrow. Storage tiles show
+  in-stock counts and stack at narrow widths. Android uses location
+  icons for pantry rows without photos and omits those decorative icons
+  at large text sizes. The rail and bottom bar switch to labeled
+  accessibility nodes when the visible tab labels would be truncated.
+  [Compose regression tests](../android/app/src/testDebug/java/com/georgevina/souschef/KitchenDisplayTest.kt)
+  exercise all five tabs with fixture data on 360 and 390 dp phones at
+  default size, 320 and 360 dp phones at double size and an 820 dp dark
+  tablet at double size. They check placement, titles, selected location,
+  stock adjustments, copying food and deleting a grocery through semantic
+  actions. These tests use Robolectric. Physical TalkBack traversal,
+  landscape with the keyboard open and secondary screens still need review.
 - The [iOS server client](../ios/SousChef/Server/CompanionServer.swift)
   links the working kitchen to one server and pushes edits before pulling.
   Android uses a separate offline copy for each server, account and kitchen.

@@ -2,9 +2,13 @@ package com.georgevina.souschef
 
 import android.content.Context
 import androidx.core.content.edit
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
@@ -47,6 +51,12 @@ internal class PantrySettings(context: Context, private val reschedule: () -> Un
     }
 }
 
+internal val Place.symbol get() = when (this) {
+    Place.Pantry -> R.drawable.pantry
+    Place.Fridge -> R.drawable.widget_fridge
+    Place.Freezer -> R.drawable.widget_freezer
+}
+
 @Composable
 internal fun PantryControls(foods: List<Food>, today: LocalDate, tally: String?, settings: PantrySettings,
                             place: Place?, soon: Boolean, split: Boolean, filter: (Place?, Boolean) -> Unit) {
@@ -56,7 +66,9 @@ internal fun PantryControls(foods: List<Food>, today: LocalDate, tally: String?,
         FilterChip(soon, { filter(null, !soon) }, { Text("Use soon · $count") })
         Spacer(Modifier.weight(1f))
         Box {
-            TextButton({ menu = true }) { Text("Sort & dates") }
+            if (largeText()) IconButton({ menu = true }) {
+                Icon(painterResource(R.drawable.sort_dates), "Sort & dates")
+            } else TextButton({ menu = true }) { Text("Sort & dates") }
             DropdownMenu(menu, { menu = false }) {
                 Text("Sort by", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelLarge)
                 PantrySort.entries.forEach { order ->
@@ -73,12 +85,38 @@ internal fun PantryControls(foods: List<Food>, today: LocalDate, tally: String?,
         }
     }
     if (split) return
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        FilterChip(!soon && place == null, { filter(null, false) }, { Text("All") })
-        Place.entries.forEach { where ->
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stack = maxWidth < 264.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
+        @Composable fun location(where: Place, modifier: Modifier) {
             val count = foods.count { it.place == where && !it.out }
-            FilterChip(place == where, { filter(where.takeUnless { it == place }, false) },
-                { Text("${where.name} · $count") })
+            val selected = place == where
+            val colors = MaterialTheme.colorScheme
+            Surface(selected = selected, onClick = { filter(where.takeUnless { selected }, false) },
+                modifier = modifier, shape = RoundedCornerShape(18.dp),
+                color = if (selected) colors.primary else colors.primaryContainer,
+                contentColor = if (selected) colors.onPrimary else colors.onPrimaryContainer) {
+                val label = Modifier.clearAndSetSemantics { text = AnnotatedString("${where.name} · $count") }
+                if (stack) {
+                    Row(label.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(painterResource(where.symbol), null, Modifier.size(22.dp))
+                        Text(where.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        Text("$count", fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Column(label.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(painterResource(where.symbol), null, Modifier.size(22.dp),
+                            tint = if (selected) colors.onPrimary else colors.primary)
+                        Text("$count", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(where.name, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+        if (stack) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Place.entries.forEach { location(it, Modifier.fillMaxWidth()) }
+        } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Place.entries.forEach { location(it, Modifier.weight(1f)) }
         }
     }
     if (tally != null) Text(tally, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
