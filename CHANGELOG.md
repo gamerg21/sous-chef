@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android recipe backup checks the current kitchen when Files returns. A quick export can now finish before the screen redraws. Switching kitchens or starting a conflicting sync still blocks access. A Compose regression covers both timing windows, and an Android Files round trip on the Pixel verified the reimported recipe and photo.
+
 - Android recipe imports now resolve quoted model selections against exact, unique printed lines and remove section headings from ingredients and instructions. Label scans can select a printed brand and product by line number. On-device recipe ideas use a multi-step example and retry one malformed response with a shorter request before showing an error. The Pixel test suite now runs real model requests in the foreground and verifies scanned images and reviewed drafts in disposable kitchens.
 
 - Android companion kitchens can opt into background sync over HTTPS. A separate per-kitchen confirmation covers edits, photos and deletions. Existing sessions stay foreground-only. Network jobs check membership, reuse the offline write journal and defer while cooking or reviewing conflicts. The isolated Pixel HTTPS test covers a last-second edit, two-way delivery, access removal and keeping a second kitchen private. This setting has no effect on iCloud households.

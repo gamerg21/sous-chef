@@ -55,7 +55,8 @@ class SyncStorageFlowTest {
         }
     }
 
-    private fun launch(cloud: Boolean = false, kitchenScreen: Boolean = false, review: Boolean = false): Kitchen {
+    private fun launch(cloud: Boolean = false, kitchenScreen: Boolean = false, review: Boolean = false,
+                       display: (KitchenState) -> KitchenState = { it }): Kitchen {
         val app = ui.activity.application
         val active = if (cloud) HouseholdKey(newId(), newId(), TEST_ZONE, true, "development") else api.session.key(home)
         val secret = javax.crypto.KeyGenerator.getInstance("AES").generateKey()
@@ -102,7 +103,7 @@ class SyncStorageFlowTest {
                 MaterialTheme(colorScheme = kitchenColors()) {
                     androidx.compose.material3.Surface {
                         if (kitchenScreen) SousChef(kitchen)
-                        else Box(Modifier.padding(horizontal = 20.dp)) { SyncStorage(kitchen, state) {} }
+                        else Box(Modifier.padding(horizontal = 20.dp)) { SyncStorage(kitchen, display(state)) {} }
                     }
                 }
             }
@@ -113,6 +114,36 @@ class SyncStorageFlowTest {
     private fun visible(label: String): SemanticsNodeInteraction {
         ui.waitUntil(8_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
         return ui.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun returningFromFilesUsesLiveReadinessEvenBeforeTheNextFrame() {
+        var staleBusy by mutableStateOf(false)
+        val kitchen = launch { if (staleBusy) it.copy(busy = true) else it }
+        val shadow = org.robolectric.Shadows.shadowOf(ui.activity)
+        fun pick(lagging: Boolean): java.io.ByteArrayOutputStream {
+            visible("Export recipes").assertIsEnabled().performClick()
+            ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+            // Model a delayed collection of the last preparation frame.
+            ui.runOnIdle { staleBusy = lagging }
+            ui.waitForIdle()
+            val bytes = java.io.ByteArrayOutputStream()
+            ui.runOnIdle {
+                val request = shadow.nextStartedActivityForResult.intent
+                val uri = android.net.Uri.parse("content://fixture/returned.json")
+                org.robolectric.Shadows.shadowOf(ui.activity.contentResolver).registerOutputStream(uri, bytes)
+                if (!lagging) kitchen.serverStatus.value = kitchen.serverStatus.value.copy(syncing = true)
+                shadow.receiveResult(request, android.app.Activity.RESULT_OK, android.content.Intent().setData(uri))
+            }
+            return bytes
+        }
+        val data = pick(lagging = true)
+        visible("Exported 1 recipe.")
+        assertEquals("Soup", JSONObject(data.toString("UTF-8")).getJSONArray("recipes").getJSONObject(0).getString("title"))
+        ui.runOnIdle { staleBusy = false }
+        val blocked = pick(lagging = false)
+        visible("Wait for the kitchen to finish updating and try again.")
+        assertEquals(0, blocked.size())
+        assertEquals(0, reads)
     }
 
     @Test fun reviewHouseholdAmountAtDoubleTextSizePreservesPhoneNoteOffline() {

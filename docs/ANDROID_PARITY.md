@@ -225,6 +225,11 @@ requires a provisioned site and live verification.
   cover fresh identities, isolated databases, invalid documents, limits,
   reduced photos and rollback after an interrupted batch. Compose tests
   simulate picker results, cancellation and recreation during review.
+  A fast return from Files exposed a stale busy flag after export
+  preparation. The [timing test](../android/app/src/testDebug/java/com/georgevina/souschef/SyncStorageFlowTest.kt)
+  reproduced it with a delayed screen update. The callback now checks
+  the selected kitchen and live sync state. A second check starts sync
+  just before the callback and verifies that no bytes are written.
   Settings and the backup confirmation were exercised at 390 dp and at
   320 dp with double text size. Android hides decorative navigation
   icons at larger font sizes to leave room for the labels.

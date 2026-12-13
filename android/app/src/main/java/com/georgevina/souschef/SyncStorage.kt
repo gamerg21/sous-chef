@@ -42,6 +42,9 @@ internal fun KitchenState.storageLabel(household: HouseholdKey?, server: ServerS
     else -> "This device"
 }
 
+private fun KitchenState.readyForFiles(server: ServerStatus) =
+    !busy && !error && placement != null && !server.syncing
+
 @Composable
 internal fun SyncStorage(kitchen: Kitchen, state: KitchenState, open: (String) -> Unit) {
     val household = kitchen.currentHousehold
@@ -49,7 +52,7 @@ internal fun SyncStorage(kitchen: Kitchen, state: KitchenState, open: (String) -
     val companion = state.selected.startsWith("server-")
     val label = state.storageLabel(household, server)
     val destination = state.householdSummary?.let { "$it ($label)" } ?: label
-    val ready = !state.busy && !state.error && state.placement != null && !server.syncing
+    val ready = state.readyForFiles(server)
     val review by kitchen.backupReview
     val status by kitchen.backupStatus
     val context = LocalContext.current
@@ -61,10 +64,14 @@ internal fun SyncStorage(kitchen: Kitchen, state: KitchenState, open: (String) -
         val scope = pickerScope
         pickerScope = null
         if (uri == null) return
+        // Files can return before Compose collects the end of preparation,
+        // or after another kitchen operation starts. Use the live writer.
+        val current = kitchen.state.value
         when {
-            scope != state.backupScope -> error = "Kitchen changed. Choose the file again."
+            scope != current.backupScope -> error = "Kitchen changed. Choose the file again."
             uri.scheme != "content" -> error = "Choose a document using Android Files."
-            !ready -> error = "Wait for the kitchen to finish updating and try again."
+            !current.readyForFiles(kitchen.serverStatus.value) || kitchen.backupReview.value != null ->
+                error = "Wait for the kitchen to finish updating and try again."
             else -> use(scope, uri)
         }
     }
