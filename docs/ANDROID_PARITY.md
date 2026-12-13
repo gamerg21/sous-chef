@@ -9,7 +9,7 @@ requires a provisioned site and live verification.
 
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
-| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with pending changes, kitchen switching and recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Large text in secondary screens, physical TalkBack and visual review |
+| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with pending changes, kitchen switching and recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Physical TalkBack, full visual comparison and large text in remaining dialogs |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, natural name sorting, location counts, accent-insensitive search with location filters, Use soon preview, relative expiry labels and adaptive two-column sections, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode and package camera capture, physical folding display review |
 | Recipes | Adaptive grid, grouped add menu, accent-insensitive search with position recovery, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, searchable ingredient links, draft recovery after conflicting edits, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares with offline lookup of saved pages, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook camera capture, live companion provider output and physical folding display review |
 | Cook | Today’s planned meal with scaled cooking and a refreshed review after household edits, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, Stop and Open alerts, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold, audible alerts and physical-device exact alarm timing, real shared household changes during cooking |
@@ -22,6 +22,27 @@ requires a provisioned site and live verification.
 | Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders with recipe and pantry actions, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera and exact alarm checks, physical launcher placement, lock screen delivery, silent mode behavior and background household refresh |
 
 ## Evidence and boundaries
+
+- [iOS Settings](../ios/SousChef/Features/Settings/SettingsView.swift)
+  opens separate forms for kitchen and feature preferences.
+  [Android Settings](../android/app/src/main/java/com/georgevina/souschef/KitchenSettings.kt)
+  uses the toolbar and Android Back to retrace nested screens. Returning
+  from Household or Companion server restores the parent’s scroll position
+  in Sync and Storage or Intelligence and Lookups. The paired server and
+  direct Community controls scroll together. Each filter list still uses
+  its own service. The [iOS expiry picker](../ios/SousChef/Features/Settings/ExpiryReminderSection.swift)
+  corresponds to five wrapping choices on Android.
+- [Compose checks](../android/app/src/testDebug/java/com/georgevina/souschef/SyncStorageFlowTest.kt)
+  exercised the linked server and direct Community filters and the return
+  from Companion server at 320 × 360 dp with double text. The
+  [isolated Pixel check](../android/README.md#isolated-settings-check)
+  covered kitchen details, a pending edit, display names and roles,
+  reminder preferences, direct Community safety, model settings and
+  shortcuts. Six dark-theme captures were inspected. A navigation
+  regression initially left Settings open on the first tap. The check
+  now distinguishes page headings from list labels. The Pixel used
+  generated household data and did not test an active server connection,
+  live iCloud membership or TalkBack during this flow.
 
 - The [paired Pixel and browser test](ANDROID_CLOUDKIT_PROBE.md#paired-pixel-and-browser-check)
   verified a development invitation, two-page reads, offline edits, a

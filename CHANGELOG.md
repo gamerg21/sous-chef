@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Settings now returns to the previous screen and keeps the parent’s scroll position when opening kitchen or server details. Server and direct Community controls scroll together. Expiry choices wrap, and member badges and shortcut controls can move below their labels at larger text sizes. Added short-window Compose checks and an isolated Pixel navigation and preference test.
+
 - Android household sync now reuses verified offline photos for unchanged pantry and recipe records. Chrome retains signed URLs and fetches only missing or changed versions after the final page. Write receipts still verify photos immediately. The paired Pixel test counts downloads and checks account changes during transfer, recovery and a clean restore with simulated Apple responses.
 
 - Android home widgets now use taller layouts for longer meal titles, align shopping and expiry headings with iOS and show readiness and shortage icons. One-row layouts keep the meal status, shopping names and two expiry dates when space allows. Android 12 and later resolve colors in the launcher after a theme change. Distant refreshes request a ten-minute window without waking the phone. A launcher check in the disposable offline test build exercises pinning, navigation, edits, kitchen changes and date rollover.

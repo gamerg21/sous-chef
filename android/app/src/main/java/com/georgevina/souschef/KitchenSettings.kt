@@ -180,6 +180,7 @@ private fun SettingRow(title: String, description: String, page: SettingPage? = 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Notifications(settings: PantrySettings, kitchen: Kitchen) {
     val context = LocalContext.current
@@ -213,7 +214,7 @@ private fun Notifications(settings: PantrySettings, kitchen: Kitchen) {
         }
         SectionTitle("Use soon")
         Text("Include food expiring within this many days in Pantry, Cook and reminders.")
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(1, 2, 3, 5, 7).forEach { n ->
                 FilterChip(settings.days == n, { settings.window(n) }, { Text(if (n == 1) "1 day" else "$n days") })
             }
@@ -238,7 +239,13 @@ private fun Notifications(settings: PantrySettings, kitchen: Kitchen) {
 @Composable
 internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: PantrySettings, initialPage: String, close: () -> Unit) {
     val context = LocalContext.current
-    var detail by rememberSaveable { mutableStateOf(initialPage) }
+    var path by rememberSaveable {
+        mutableStateOf(listOfNotNull(initialPage.takeIf { it.isNotEmpty() }))
+    }
+    val detail = path.lastOrNull().orEmpty()
+    val open: (String) -> Unit = { page ->
+        if (page != detail) path = path + page
+    }
     var build by rememberSaveable { mutableStateOf(false) }
     var linkError by remember { mutableStateOf(false) }
     fun link(url: String) {
@@ -246,25 +253,21 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
             context.startActivity(Intent(if (url.startsWith("mailto:")) Intent.ACTION_SENDTO else Intent.ACTION_VIEW, url.toUri()))
         } catch (_: ActivityNotFoundException) { linkError = true }
     }
-    var fromStorage by rememberSaveable { mutableStateOf(false) }
     val back: () -> Unit = {
-        when {
-            fromStorage -> {
-                detail = "Sync and Storage"
-                fromStorage = false
-            }
-            detail == "Blocked and hidden" || detail == "Server filters" -> detail = "Community"
-            detail.isEmpty() -> close()
-            else -> {
-                if (detail == "Sync and Storage") kitchen.discardBackup()
-                detail = ""
-            }
+        if (path.isEmpty()) close() else {
+            if (detail == "Sync and Storage") kitchen.discardBackup()
+            path = path.dropLast(1)
         }
     }
     if (detail.isEmpty() || detail == "Household") {
-        InvitationReview(kitchen, state) { detail = "Household" }
+        InvitationReview(kitchen, state) { open("Household") }
     }
     val listScroll = rememberScrollState()
+    // Keep the parent in place while a child is open. Reset when entering
+    // another section or switching to a different kitchen.
+    val sectionScroll = rememberSaveable(state.selected, path.firstOrNull(), saver = ScrollState.Saver) {
+        ScrollState(0)
+    }
     if (detail == "What’s new") {
         WhatsNewScreen(BuildConfig.VERSION_NAME, back)
         return
@@ -283,13 +286,13 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                         fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold))
             }
             when (detail) {
-                "Sync and Storage" -> SyncStorage(kitchen, state) {
-                    fromStorage = true
-                    detail = it
-                }
+                "Sync and Storage" -> SyncStorage(kitchen, state, sectionScroll, open)
                 "Household" -> if (state.selected.startsWith("server-")) {
-                    Text("Disconnect the companion server before opening an iCloud household.")
-                    Button({ detail = "Companion server" }) { Text("Companion server") }
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Disconnect the companion server before opening an iCloud household.")
+                        Button({ open("Companion server") }) { Text("Companion server") }
+                    }
                 } else Household(kitchen, state)
                 "Companion server" -> {
                     val server by kitchen.serverStatus
@@ -299,24 +302,11 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                     }
                     ServerSettings(state, server, kitchen, send = kitchen::server)
                 }
-                "Intelligence and Lookups" -> IntelligenceSettings(kitchen, state) { detail = "Companion server" }
+                "Intelligence and Lookups" -> IntelligenceSettings(kitchen, state, sectionScroll) { open("Companion server") }
                 "Notifications" -> Notifications(prefs, kitchen)
                 "Community", "Blocked and hidden", "Server filters" -> {
                     val server = rememberServerCommunity(kitchen, state.selected)
-                    if (detail == "Server filters") {
-                        if (server == null) Text("Reconnect the server to manage filters.")
-                        else key(server.origin) { CommunityFilters(kitchen.communityConfig, server.origin, server) }
-                    } else {
-                        if (server != null && detail == "Community") {
-                            SectionTitle("Server Community · ${server.home.name}")
-                            Text("Manage your profile from Community. Link accounts on your kitchen server’s website.")
-                            OutlinedButton({ detail = "Server filters" }) { Text("Server filters") }
-                            SectionTitle("Direct Community")
-                        }
-                        CommunityPreferences(kitchen.community, kitchen.communityConfig, detail == "Blocked and hidden") {
-                            detail = "Blocked and hidden"
-                        }
-                    }
+                    CommunityPreferences(kitchen.community, kitchen.communityConfig, server, detail, open)
                 }
                 "Shortcuts" -> ShortcutSettings(!state.busy && !state.error) {
                     kitchen.navigate(it.request())
@@ -334,7 +324,6 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                     }
                     SectionTitle("Kitchen")
                     val server by kitchen.serverStatus
-                    val open: (String) -> Unit = { detail = it }
                     SettingLink(SettingPage.Storage, state.storageLabel(kitchen.currentHousehold, server), open)
                     SettingLink(SettingPage.Household, state.householdOptions(), open)
                     val alerts by rememberAlertAccess()
@@ -352,10 +341,10 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                     SectionTitle("About Sous Chef")
                     if (WhatsNew.features(BuildConfig.VERSION_NAME).isNotEmpty()) {
                         SettingRow("What’s new", "Highlights in Sous Chef ${WhatsNew.release(BuildConfig.VERSION_NAME)}") {
-                            detail = "What’s new"
+                            open("What’s new")
                         }
                     }
-                    SettingRow("Welcome tour", "Review how Sous Chef works") { detail = "Welcome" }
+                    SettingRow("Welcome tour", "Review how Sous Chef works") { open("Welcome") }
                     SettingRow("Website", "souschefkitchen.app") { link("https://souschefkitchen.app") }
                     SettingRow("Contact", "contact@souschefkitchen.app") { link("mailto:contact@souschefkitchen.app") }
                     SettingRow("Source code", "GitHub · AGPL-3.0") { link("https://github.com/gamerg21/sous-chef") }
@@ -400,16 +389,17 @@ internal fun ShortcutList(ready: Boolean, supported: Boolean,
             }
             val title = androidx.compose.ui.res.stringArrayResource(feature.names).first()
             Surface(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).clickable(enabled = ready, role = Role.Button) { open(feature) }
+                TrailingDetailRow(leading = {
+                    Row(Modifier.fillMaxWidth().clickable(enabled = ready, role = Role.Button) { open(feature) }
                         .heightIn(min = 56.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(painterResource(feature.icon), null, tint = MaterialTheme.colorScheme.primary)
                         Text(title, Modifier.padding(start = 12.dp), fontWeight = FontWeight.SemiBold)
                     }
+                }, trailing = {
                     if (supported) TextButton({
                         failed = if (pin(feature)) null else feature
                     }, Modifier.semantics { contentDescription = "Pin $title to Home screen" }) { Text("Pin") }
-                }
+                })
             }
             if (failed == feature) Text("Android couldn’t request this shortcut. Try again.",
                 color = MaterialTheme.colorScheme.error)

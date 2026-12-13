@@ -1,5 +1,6 @@
 package com.georgevina.souschef
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -75,8 +76,8 @@ internal fun IdeaInput(selected: String, request: String, working: Boolean, pant
 }
 
 @Composable
-internal fun IntelligenceSettings(kitchen: Kitchen, state: KitchenState, connect: () -> Unit) {
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+internal fun IntelligenceSettings(kitchen: Kitchen, state: KitchenState, scroll: ScrollState, connect: () -> Unit) {
+    Column(Modifier.verticalScroll(scroll).padding(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         SectionTitle("Recipe ideas")
         if (state.serverName == null) {

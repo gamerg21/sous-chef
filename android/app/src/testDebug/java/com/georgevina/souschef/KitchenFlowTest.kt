@@ -497,7 +497,8 @@ class KitchenFlowTest {
 
     @Test fun settingsPreserveNotificationChoiceAndWindow() {
         ui.onNodeWithContentDescription("Settings").performClick()
-        tap("Notifications")
+        ui.onNodeWithText("Notifications").performScrollTo().assertIsDisplayed().performClick()
+        await("Repeat timer sound")
         ui.onNodeWithText("Repeat timer sound").assertIsOff().performScrollTo().performClick()
         ui.onNodeWithText("Daily expiry reminder").assertIsOff()
         tap("7 days")

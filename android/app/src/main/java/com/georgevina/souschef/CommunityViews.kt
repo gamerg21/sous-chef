@@ -30,24 +30,36 @@ import kotlinx.coroutines.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
-internal fun CommunityPreferences(account: CommunityAccount, config: CommunityConfig, showingFilters: Boolean,
-                                  openFilters: () -> Unit) {
+internal fun CommunityPreferences(account: CommunityAccount, config: CommunityConfig, server: ServerCommunity?,
+                                  page: String, open: (String) -> Unit) {
     val status by account.state.collectAsStateWithLifecycle()
     val origin = status.origin
     var address by rememberSaveable(origin) { mutableStateOf(origin.takeUnless { it == COMMUNITY }.orEmpty()) }
     val scroll = rememberScrollState()
-    if (showingFilters) {
+    if (page == "Server filters") {
+        if (server == null) Text("Reconnect the server to manage filters.")
+        else key(server.origin) { CommunityFilters(config, server.origin, server) }
+        return
+    }
+    if (page == "Blocked and hidden") {
         key(origin) { CommunityFilters(config, origin) }
         return
     }
     val valid = communityOrigin(address)
-    Column(Modifier.verticalScroll(scroll).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.imePadding().verticalScroll(scroll).padding(bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (server != null) {
+            SectionTitle("Server Community · ${server.home.name}")
+            Text("Manage your profile from Community. Link accounts on your kitchen server’s website.")
+            OutlinedButton({ open("Server filters") }) { Text("Server filters") }
+            SectionTitle("Direct Community")
+        }
         AccountButton(account)
         Text("Browse and save public recipes without an account. Searches go to the selected service. Direct browsing matches pantry items on this device. Server browsing uses your kitchen server.")
         SectionTitle("Safety")
         val blocked = remember(origin) { config.hidden(true, origin).size }
         val hidden = remember(origin) { config.hidden(false, origin).size }
-        Surface(onClick = openFilters, shape = MaterialTheme.shapes.large) {
+        Surface(onClick = { open("Blocked and hidden") }, shape = MaterialTheme.shapes.large) {
             TrailingDetailRow(Modifier.padding(16.dp), leading = {
                 Column {
                     Text("Blocked cooks and hidden recipes", fontWeight = FontWeight.SemiBold)
@@ -88,11 +100,13 @@ internal fun CommunityFilters(config: CommunityConfig, origin: String, server: S
             refresh++
         }
     }
-    change.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     val blocked = remember(refresh) { config.hidden(true, origin).toList().sortedBy { it.second.lowercase() } }
     val hidden = remember(refresh) { config.hidden(false, origin).toList().sortedBy { it.second.lowercase() } }
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        change.error?.let { message ->
+            item { Text(message, color = MaterialTheme.colorScheme.error) }
+        }
         for (cooks in listOf(true, false)) {
             val rows = if (cooks) blocked else hidden
             item { SectionTitle(if (cooks) "Blocked cooks" else "Hidden recipes") }

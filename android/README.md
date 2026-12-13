@@ -26,7 +26,9 @@ Uninstalling deletes the local kitchen.
   after an undo. Use **Refresh from server** for a companion kitchen or
   **Sync with iCloud** for an enabled iCloud kitchen. iCloud sync can
   also send other pending edits. **Household** and **Companion server**
-  remain available directly from Settings.
+  remain available directly from Settings. Back returns to the section
+  where you opened them. You can also open **Companion server** from
+  **Intelligence and Lookups** and return there with Back.
 - In an enabled iCloud kitchen, tap the refresh icon in the header or
   pull down in Pantry, Recipes or Shopping. **Household sync** shows
   the last confirmed sync on this phone and pending changes. **Verify
@@ -1291,6 +1293,28 @@ to finish. If the result is still `starting`, read it again with
    An entry in the cancellation history is expected.
 7. Remove the test package with `pixel uninstall "$pkg"` and discard the
    emulator. The check uses only generated data and needs no account.
+
+### Isolated Settings check
+
+With the debug app and test APK installed, start on the launcher of an
+unlocked test phone. Select the phone using its Android serial number.
+
+```sh
+adb -s "${ANDROID_SERIAL:?select a test device}" shell am instrument -w \
+  -e class com.georgevina.souschef.SettingsDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The check uses a disposable kitchen with one pending pantry item and a
+synthetic member list. It opens Settings at normal size, doubles text
+inside the test window, checks Back through nested pages, and selects
+seven days without turning on notifications. It verifies the selection
+after reopening and checks the kitchen and item again. It does not pin
+shortcuts or change the phone’s text size.
+
+For a visual check add `-e captureSettings true` before `-e class`.
+The debug app writes PNGs under `cache/settings-fixture-<name>.png`
+for `home`, `storage`, `people`, `days`, `intelligence` and `shortcuts`.
 
 ### Isolated cooking checks
 

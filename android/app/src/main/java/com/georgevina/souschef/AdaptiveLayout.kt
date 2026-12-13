@@ -42,8 +42,9 @@ internal fun TrailingDetailRow(
     }) { children, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val detail = children[1].measure(loose)
-        val remaining = constraints.maxWidth - detail.width - 8.dp.roundToPx()
-        val stack = remaining < (minimumLeadingWidth * fontScale.coerceAtLeast(1f)).roundToPx()
+        val trailingSpace = if (detail.width == 0) 0 else detail.width + 8.dp.roundToPx()
+        val remaining = constraints.maxWidth - trailingSpace
+        val stack = trailingSpace > 0 && remaining < (minimumLeadingWidth * fontScale.coerceAtLeast(1f)).roundToPx()
         val name = children[0].measure(if (stack) loose else loose.copy(maxWidth = remaining))
         val lineGap = 4.dp.roundToPx()
         val height = if (stack) name.height + lineGap + detail.height else maxOf(name.height, detail.height)

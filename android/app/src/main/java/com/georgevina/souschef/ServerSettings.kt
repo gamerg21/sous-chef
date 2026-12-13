@@ -21,7 +21,9 @@ import java.util.Date
 internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: Kitchen? = null,
                             embedded: Boolean = false, send: (ServerCommand) -> Unit) {
     if (state.selected.startsWith("household-")) {
-        Text("Return to your local kitchen before connecting a companion server. Your iCloud household stays separate.")
+        Column(if (embedded) Modifier else Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
+            Text("Return to your local kitchen before connecting a companion server. Your iCloud household stays separate.")
+        }
         return
     }
     val scope = listOf(state.selected, server.host, server.email, server.selected?.id)

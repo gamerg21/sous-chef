@@ -6,7 +6,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -40,16 +39,16 @@ internal fun HouseholdPeople(state: KitchenState) {
     Card(Modifier.fillMaxWidth()) {
         visible.forEachIndexed { index, person ->
             if (index != 0) HorizontalDivider()
-            Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
+            TrailingDetailRow(Modifier.semantics(mergeDescendants = true) {}.padding(16.dp), leading = {
+                Column {
                     Text(person.name, style = MaterialTheme.typography.titleMedium)
                     if (person.invited) Text(listOfNotNull("Waiting to join", person.detail).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall)
                 }
+            }, trailing = {
                 if (person.badge.isNotEmpty()) Text(person.badge, style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary, modifier = Modifier.widthIn(max = 108.dp))
-            }
+                    color = MaterialTheme.colorScheme.primary)
+            })
         }
         if (people.size > 5) TextButton({ expanded = !expanded }, Modifier.fillMaxWidth()) {
             Text(if (expanded) "Show fewer" else "Show all ${people.size} people")

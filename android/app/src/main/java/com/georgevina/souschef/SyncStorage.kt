@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -46,7 +47,8 @@ private fun KitchenState.readyForFiles(server: ServerStatus) =
     !busy && !error && placement != null && !server.syncing
 
 @Composable
-internal fun SyncStorage(kitchen: Kitchen, state: KitchenState, open: (String) -> Unit) {
+internal fun SyncStorage(kitchen: Kitchen, state: KitchenState, scroll: ScrollState = rememberScrollState(),
+                         open: (String) -> Unit) {
     val household = kitchen.currentHousehold
     val server by kitchen.serverStatus
     val companion = state.selected.startsWith("server-")
@@ -146,7 +148,7 @@ internal fun SyncStorage(kitchen: Kitchen, state: KitchenState, open: (String) -
     LaunchedEffect(state.backupScope, review) {
         review?.let { if (it.scope != state.backupScope) kitchen.discardBackup() }
     }
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+    Column(Modifier.verticalScroll(scroll).padding(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionTitle("Current kitchen")
         InfoPanel(destination, when {

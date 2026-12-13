@@ -6,6 +6,9 @@ import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Density
@@ -56,7 +59,7 @@ class SyncStorageFlowTest {
     }
 
     private fun launch(cloud: Boolean = false, kitchenScreen: Boolean = false, review: Boolean = false,
-                       display: (KitchenState) -> KitchenState = { it }): Kitchen {
+                       settingsPage: String? = null, display: (KitchenState) -> KitchenState = { it }): Kitchen {
         val app = ui.activity.application
         val active = if (cloud) HouseholdKey(newId(), newId(), TEST_ZONE, true, "development") else api.session.key(home)
         val secret = javax.crypto.KeyGenerator.getInstance("AES").generateKey()
@@ -102,7 +105,9 @@ class SyncStorageFlowTest {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
                 MaterialTheme(colorScheme = kitchenColors()) {
                     androidx.compose.material3.Surface {
-                        if (kitchenScreen) SousChef(kitchen)
+                        if (settingsPage != null) {
+                            KitchenSettings(kitchen, display(state), remember { PantrySettings(app) }, settingsPage) {}
+                        } else if (kitchenScreen) SousChef(kitchen)
                         else Box(Modifier.padding(horizontal = 20.dp)) { SyncStorage(kitchen, display(state)) {} }
                     }
                 }
@@ -114,6 +119,56 @@ class SyncStorageFlowTest {
     private fun visible(label: String): SemanticsNodeInteraction {
         ui.waitUntil(8_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
         return ui.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+    }
+
+    private fun fullTitle(label: String) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        ui.onNode(hasText(label) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertFalse("Title clipped: $label", layouts.single().hasVisualOverflow)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h360dp-mdpi")
+    fun communityServerSummaryAndDirectControlsShareOneScrollablePage() {
+        launch(settingsPage = "Community")
+        fullTitle("Community")
+        visible("Save address").assertIsNotEnabled()
+        visible("Blocked cooks and hidden recipes").performClick()
+        fullTitle("Blocked and hidden")
+        ui.onNodeWithText("No blocked cooks").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithText("Blocked cooks and hidden recipes").assertIsDisplayed()
+        visible("Server filters").performClick()
+        fullTitle("Server filters")
+        ui.onNodeWithContentDescription("Back").performClick()
+        visible("Save address").assertIsNotEnabled()
+        assertEquals(0, reads)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h360dp-mdpi")
+    fun intelligenceTitleAndConnectionRouteSurviveDoubleText() {
+        launch(settingsPage = "Intelligence and Lookups", cloud = true)
+        fullTitle("Intelligence and Lookups")
+        visible("Companion server").performClick()
+        fullTitle("Companion server")
+        visible("Return to your local kitchen before connecting a companion server. Your iCloud household stays separate.")
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        fullTitle("Intelligence and Lookups")
+        ui.onNodeWithText("Companion server").assertIsDisplayed()
+        visible("Open Food Facts lookups")
+        assertEquals(0, reads)
+    }
+
+    @Test fun serverKitchenHouseholdRouteKeepsItsExplanationAndReturnPath() {
+        launch(settingsPage = "Household")
+        visible("Companion server").performClick()
+        fullTitle("Companion server")
+        ui.onNodeWithContentDescription("Back").performClick()
+        fullTitle("Household")
+        visible("Disconnect the companion server before opening an iCloud household.")
+        assertEquals(0, reads)
     }
 
     @Test fun returningFromFilesUsesLiveReadinessEvenBeforeTheNextFrame() {
