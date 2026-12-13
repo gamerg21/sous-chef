@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Community recipes now show half-star averages, tip dates, one adjustable rating control and a recipe-specific removal confirmation. Long tips keep the prefix that fits the API limit without splitting a grapheme. Added Compose checks and an isolated Pixel test for Android accessibility actions, pending posts, edits and removal.
+
 - Android Settings now returns to the previous screen and keeps the parent’s scroll position when opening kitchen or server details. Server and direct Community controls scroll together. Expiry choices wrap, and member badges and shortcut controls can move below their labels at larger text sizes. Added short-window Compose checks and an isolated Pixel navigation and preference test.
 
 - Android household sync now reuses verified offline photos for unchanged pantry and recipe records. Chrome retains signed URLs and fetches only missing or changed versions after the final page. Write receipts still verify photos immediately. The paired Pixel test counts downloads and checks account changes during transfer, recovery and a clean restore with simulated Apple responses.

@@ -1,12 +1,11 @@
 package com.georgevina.souschef
 
-import androidx.compose.foundation.horizontalScroll
+import android.text.format.DateUtils
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -116,13 +115,15 @@ internal fun RatingCard(social: CommunitySocial, data: PublishedRecipe, changed:
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (made != null) {
-                Text("You made this · ${made.rating} of 5 stars", style = MaterialTheme.typography.titleMedium)
+                TrailingDetailRow(leading = {
+                    Text("You made this", style = MaterialTheme.typography.titleMedium)
+                }, trailing = { RatingStars(made.rating.toDouble()) })
                 if (made.tip.isNotBlank()) Text(made.tip)
             } else Text("Rate this recipe and leave a tip for the next cook.")
             Button({ edit = true }) { Text(if (made == null) "I made this" else "Edit your rating") }
         }
     }
-    if (edit) RatingDialog(made, { edit = false }) {
+    if (edit) RatingDialog(data.listing.title, made, { edit = false }) {
         val updated = social.rate(data, it)
         edit = false
         changed(updated)
@@ -130,35 +131,36 @@ internal fun RatingCard(social: CommunitySocial, data: PublishedRecipe, changed:
 }
 
 @Composable
-private fun RatingDialog(existing: Made?, close: () -> Unit, submit: suspend (Made?) -> Unit) {
+private fun RatingDialog(title: String, existing: Made?, close: () -> Unit, submit: suspend (Made?) -> Unit) {
     var stars by rememberSaveable { mutableIntStateOf(existing?.rating ?: 0) }
     var tip by rememberSaveable { mutableStateOf(existing?.tip.orEmpty()) }
     var confirm by remember { mutableStateOf(false) }
     val action = rememberAction()
     Dialog(onDismissRequest = { if (!action.busy) close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.widthIn(max = 490.dp).fillMaxWidth().padding(12.dp), shape = MaterialTheme.shapes.extraLarge) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+            Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (existing == null) "I made this" else "Edit your rating", style = MaterialTheme.typography.titleLarge)
                 Text("How did it turn out?")
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    for (n in 1..5) IconButton({ stars = n },
-                        Modifier.semantics { selected = stars == n }, enabled = !action.busy) {
-                        Icon(Icons.Filled.Star,
-                            "$n of 5 stars", tint = if (n <= stars) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
+                StarRatingPicker(stars, !action.busy) { stars = it }
                 Text(listOf("Tap a star to rate", "Wouldn’t make it again", "Not for me",
-                    "It was fine", "Really good", "Loved it")[stars])
-                OutlinedTextField(tip, { if (it.characters() <= 280) tip = it }, Modifier.fillMaxWidth(),
+                    "It was fine", "Really good", "Loved it")[stars],
+                    Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(tip, { tip = limitedTip(it) }, Modifier.fillMaxWidth(),
                     enabled = !action.busy, minLines = 3, maxLines = 8, label = { Text("Share a tip (optional)") },
-                    supportingText = { Text("${tip.characters()} of 280") })
+                    supportingText = {
+                        val count = tip.characters()
+                        Text("$count/280", Modifier.clearAndSetSemantics {
+                            contentDescription = "$count of 280 characters"
+                        }, color = if (count == 280) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                    })
                 Text("Your rating and tip are public and show your Community name. Follow the Community guidelines.")
                 if (existing != null) TextButton({ confirm = true }, enabled = !action.busy) {
                     Text("Remove my rating", color = MaterialTheme.colorScheme.error)
                 }
                 if (action.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                action.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                action.error?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.error) }
                 Button({ action.run { submit(Made(stars, tip.trim())) } }, Modifier.fillMaxWidth(),
                     enabled = stars in 1..5 && !action.busy) {
                     Text(if (existing == null) "Post rating" else "Save rating")
@@ -169,7 +171,10 @@ private fun RatingDialog(existing: Made?, close: () -> Unit, submit: suspend (Ma
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
         title = { Text("Remove your rating?") },
-        text = { Text("Your rating and tip will be removed from this recipe.") },
+        text = {
+            Text("Your rating and tip for $title will be removed from Community.",
+                Modifier.verticalScroll(rememberScrollState()))
+        },
         confirmButton = {
             TextButton({ confirm = false; action.run { submit(null) } }) {
                 Text("Remove rating", color = MaterialTheme.colorScheme.error)
@@ -177,6 +182,7 @@ private fun RatingDialog(existing: Made?, close: () -> Unit, submit: suspend (Ma
         }, dismissButton = { TextButton({ confirm = false }) { Text("Keep rating") } })
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CookingTips(client: CommunityClient, data: PublishedRecipe, blocked: Map<String, String>,
                          reported: Set<String>, byCook: (String) -> Unit, report: (PublicTip) -> Unit,
@@ -194,16 +200,26 @@ internal fun CookingTips(client: CommunityClient, data: PublishedRecipe, blocked
     val collapsed = !expanded && all.size > 3
     if (all.isEmpty() && !more) return
     SectionTitle("Cooking tips")
+    val now = System.currentTimeMillis()
     for (tip in if (expanded) all else all.take(3)) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ byCook(tip.author.id) }, Modifier.weight(1f)) { Text(tip.author.name) }
-                    Text("★ ${tip.rating}")
-                }
+                TrailingDetailRow(leading = {
+                    TextButton({ byCook(tip.author.id) }) { Text(tip.author.name) }
+                }, trailing = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        RatingStars(tip.rating.toDouble())
+                        tip.createdAtMillis?.let { time ->
+                            val age = if (now - time in 0L until DateUtils.MINUTE_IN_MILLIS) "Just now"
+                                else DateUtils.getRelativeTimeSpanString(time, now, DateUtils.MINUTE_IN_MILLIS).toString()
+                            Text(age, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                })
                 Text(tip.text)
                 if (!tip.author.own && tip.author.id != client.social?.viewer) {
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    FlowRow {
                         if (tip.id.isNotBlank()) TextButton({ report(tip) }) { Text("Report tip") }
                         TextButton({ block(tip.author) }) { Text("Block cook") }
                     }

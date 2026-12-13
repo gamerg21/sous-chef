@@ -576,6 +576,7 @@ private fun CommunityError(retry: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, client: CommunityClient,
                             blocked: Map<String, String>, open: (String) -> Unit, back: () -> Unit,
@@ -682,13 +683,12 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
                 else TextButton({ byCook(cook.id) }) { Text("By " + cook.name) }
                 CommunityShareLink(data.listing, client.origin)
             }
-            Text(listOfNotNull(recipe.servings?.let { "Serves $it" }, recipe.totalTimeMinutes?.let(::communityTime))
-                .joinToString(" · "), color = MaterialTheme.colorScheme.primary)
+            val details = listOfNotNull(recipe.servings?.let { "Serves $it" }, recipe.totalTimeMinutes?.let(::communityTime))
+            if (details.isNotEmpty()) Text(details.joinToString(" · "), color = MaterialTheme.colorScheme.primary)
             if (!data.legacy) {
                 val listing = actions.listing(data.listing)
-                val likes = if (listing.likes == 1) "1 like" else "${listing.likes} likes"
-                Text("$likes · ${listing.made} made" + (listing.rating?.let { " · ★ ${communityRating(it)}" } ?: ""))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CommunityRatingSummary(listing)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     LikeButton(actions, listing)
                     if (!own) FollowButton(actions, cook.copy(followed = viewer?.following ?: cook.followed))
                 }

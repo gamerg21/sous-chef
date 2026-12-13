@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.HttpUrl
 import org.json.JSONObject
 import java.io.File
+import java.time.Instant
 import kotlin.math.roundToInt
 
 internal const val COMMUNITY = "https://silent-gerbil-530.convex.site"
@@ -98,13 +99,25 @@ internal data class Publication(val id: String, val revision: Int, val author: P
     val likes: Int, val saves: Int, val made: Int, val minutes: Int?, val rating: Double?, val liked: Boolean = false,
     val shareUrl: String? = null, val saved: Boolean = false, val pantry: CommunityMatch? = null,
     val hasLike: Boolean = false)
-internal data class PublicTip(val author: PublicCook, val rating: Int, val text: String, val id: String = "")
+internal data class PublicTip(val author: PublicCook, val rating: Int, val text: String, val id: String = "",
+                             val createdAtMillis: Long? = null)
 internal data class PublishedRecipe(val origin: String, val listing: Publication, val recipe: Recipe,
                                     val image: ByteArray?, val tips: List<PublicTip>, val viewer: RecipeViewer? = null,
                                     val hasPhoto: Boolean = listing.photo.isNotEmpty() || image != null,
                                     val serverRecipeId: String? = null, val legacy: Boolean = false)
 internal data class RecipeViewer(val following: Boolean, val own: Boolean, val made: Made?)
 internal data class Made(val rating: Int, val tip: String)
+
+// The Community API counts code points. Keep the accepted prefix of a
+// paste, ending at a whole character even for a joined emoji.
+internal fun limitedTip(value: String): String {
+    if (value.characters() <= 280) return value
+    val limit = value.offsetByCodePoints(0, 280)
+    val breaks = android.icu.text.BreakIterator.getCharacterInstance()
+    breaks.setText(value)
+    return value.take(if (breaks.isBoundary(limit)) limit else breaks.preceding(limit))
+}
+
 internal data class TipPage(val tips: List<PublicTip>, val cursor: String?)
 internal data class CommunityPage(val rows: List<Publication>, val cursor: String?)
 internal data class Feed(val sort: String = "new", val search: String = "", val author: String = "", val tag: String = "")
@@ -159,7 +172,12 @@ private fun JSONObject.legacyListing(): Publication {
 
 private fun JSONObject.tipRows() = rows("tips", 100) {
     PublicTip(it.getJSONObject("author").cook(), it.getInt("rating").also { n -> require(n in 1..5) },
-        it.text("tip"), it.text("id", 256))
+        it.text("tip"), it.text("id", 256), (it.opt("createdAt") as? String)?.let { date ->
+            // Missing or invalid dates on older servers must not hide an otherwise usable tip.
+            if (date.length in 20..40 && date.first().isDigit())
+                runCatching { Instant.parse(date).toEpochMilli() }.getOrNull()
+            else null
+        })
 }
 internal fun JSONObject.nextCursor(previous: String?) = text("cursor", 16384).takeIf { it.isNotEmpty() && it != previous }
 private fun JSONObject.page(cursor: String?) = CommunityPage(rows("recipes", 50) { it.listing() }, nextCursor(cursor))
@@ -358,7 +376,9 @@ internal class CommunityClient(val origin: String, private val cache: File, val 
         val tips = if (legacy || response.isNull("tips")) emptyList() else response.tipRows()
         val viewer = response.optJSONObject("viewer")?.takeUnless { legacy }?.let { flags ->
             RecipeViewer(flags.getBoolean("following"), flags.getBoolean("own"),
-                flags.optJSONObject("made")?.let { Made(it.getInt("rating"), it.text("tip")) })
+                flags.optJSONObject("made")?.let {
+                    Made(it.getInt("rating").also { n -> require(n in 1..5) }, it.text("tip"))
+                })
         }
         return PublishedRecipe(origin, listing, recipe, image, tips, viewer,
             listing.photo.isNotEmpty() || !snap.isNull("photoDataUrl"), serverId, legacy)

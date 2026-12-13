@@ -5,6 +5,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import kotlinx.coroutines.test.StandardTestDispatcher
 import androidx.lifecycle.ViewModelProvider
@@ -274,13 +276,18 @@ class CommunityFlowTest {
         ui.onNodeWithText("Unlike").assertExists()
         tap("I made this")
         ui.onNodeWithText("Post rating").assertIsNotEnabled()
-        ui.onNodeWithContentDescription("4 of 5 stars").performClick()
+        val picker = ui.onNodeWithContentDescription("Your rating")
+        picker.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not rated"))
+        picker.performSemanticsAction(SemanticsActions.SetProgress) { assertTrue(it(4f)) }
+        picker.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "4 stars out of 5"))
         ui.onNodeWithText("Share a tip (optional)").performTextInput("Ginger")
         tap("Post rating")
         ui.onNodeWithText("Try another tip").assertExists()
         ui.onNode(hasText("Ginger") and hasSetTextAction()).assertExists()
         tap("Post rating")
-        tap("Edit your rating")
+        ui.onNodeWithContentDescription("Rated 4 out of 5 by 1 cook").assertExists()
+        ui.onNodeWithText("Edit your rating").assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Your rating").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "4 stars out of 5"))
         ui.onNode(hasText("Ginger") and hasSetTextAction()).assertExists()
         tap("Remove my rating")
         tap("Keep rating")

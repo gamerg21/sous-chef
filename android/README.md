@@ -146,7 +146,11 @@ Uninstalling deletes the local kitchen.
   state returns. Refresh before retrying if the connection was interrupted.
   See recipes from the cooks you follow in **Following**.
   Open another cook’s recipe and tap **I made this** to post one to five
-  stars and an optional public tip. Edit or remove it from the same page.
+  stars and an optional public tip. Tap a star, use the left and right
+  arrow keys, or adjust **Your rating** with a screen reader. When you
+  paste a long tip, the app keeps as much as fits in the 280-character
+  limit. Review the text before posting. You can edit or remove your
+  rating and tip from the same page.
   These actions require a connection. The app never queues posts offline.
   Deleting a Community account also deletes its shared recipes and social
   activity. Your private kitchen and saved copies stay on the device.
@@ -1293,6 +1297,27 @@ to finish. If the result is still `starting`, read it again with
    An entry in the cancellation history is expected.
 7. Remove the test package with `pixel uninstall "$pkg"` and discard the
    emulator. The check uses only generated data and needs no account.
+
+### Isolated rating check
+
+Install the debug app and test APK on an unlocked test phone and start
+on the launcher. Select the phone using its Android serial number.
+
+```sh
+adb -s "${ANDROID_SERIAL:?select a test device}" shell am instrument -w \
+  -e class com.georgevina.souschef.CommunityRatingDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+This test uses a sample recipe and in-memory Community responses.
+It checks the rating summary at 1.5× text size, adjusts the rating
+through Android’s accessibility actions, posts a tip, edits by touch
+and checks both choices in the removal dialog. It also displays two
+tips, one with a date and one without. No account or network connection
+is required. To save screenshots in the debug app, add
+`-e captureRatings true` before `-e class`. The images are
+`cache/ratings-fixture-average.png`, `cache/ratings-fixture-picker.png`
+and `cache/ratings-fixture-tips.png`.
 
 ### Isolated Settings check
 

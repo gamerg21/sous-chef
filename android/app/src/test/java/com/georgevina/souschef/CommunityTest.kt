@@ -96,6 +96,23 @@ class CommunityTest {
         assertEquals(2, calls.size)
     }
 
+    @Test fun datesSurviveBothTipResponsesAndBadDatesKeepTheTip() = runBlocking {
+        val stamp = "2026-08-15T13:01:00.123Z"
+        val expected = java.time.Instant.parse(stamp).toEpochMilli()
+        var date: Any? = stamp
+        val api = CommunityClient(COMMUNITY, app.cacheDir) {
+            JSONObject(listing).apply { getJSONArray("tips").getJSONObject(0).put("createdAt", date) }
+        }
+        assertEquals(expected, api.detail("public").tips.single().createdAtMillis)
+        assertEquals(expected, api.tips("public").tips.single().createdAtMillis)
+        for (bad in listOf(null, JSONObject.NULL, 42, "unknown", "2026-02-31T00:00:00Z")) {
+            date = bad
+            val tip = api.tips("public").tips.single()
+            assertNull(tip.createdAtMillis)
+            assertEquals("Use cinnamon", tip.text)
+        }
+    }
+
     @Test fun tipCursorAndSignedInFeedStaySeparateFromSearch() = runBlocking {
         val calls = mutableListOf<HttpUrl>()
         val social = CommunitySocial("baker") { path, body ->

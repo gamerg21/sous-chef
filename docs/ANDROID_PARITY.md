@@ -23,6 +23,29 @@ requires a provisioned site and live verification.
 
 ## Evidence and boundaries
 
+- [iOS stars](../ios/SousChef/Features/Community/StarRating.swift)
+  and the [rating sheet](../ios/SousChef/Features/Community/MadeItSheet.swift)
+  use one adjustable control. The [Android picker](../android/app/src/main/java/com/georgevina/souschef/CommunityRating.kt)
+  exposes one range to accessibility services and five 48 dp touch targets.
+  Averages round to half stars at the same quarter-star thresholds.
+  A long paste stops before a partial grapheme. Android counts the
+  Community API’s 280 Unicode code points. Swift counts extended grapheme
+  clusters, so some emoji sequences can reach the Android limit sooner.
+- [Compose tests](../android/app/src/testDebug/java/com/georgevina/souschef/CommunityRatingTest.kt)
+  cover rounding, keyboard controls in both layout directions, range
+  limits and pasted tips. The [isolated Pixel test](../android/README.md#isolated-rating-check)
+  verified Android’s increment, decrement and set-progress actions,
+  disabled controls during submission, editing by touch and both removal
+  choices. The dark-theme captures show a 4.5 average and a four-star
+  selection at 1.5× text size. The test used simulated replies. Spoken
+  TalkBack feedback, physical haptics and live publication remain unverified.
+- As in [iOS tips](../ios/SousChef/Features/Community/CommunityTipsSection.swift),
+  Android shows the age of each tip when the service supplies a valid
+  timestamp. Android uses its system date format for older tips. The
+  Pixel check paired a two-hour-old tip with one missing its date.
+  [Service tests](../android/app/src/test/java/com/georgevina/souschef/CommunityTest.kt)
+  cover recipe details, paginated tips and malformed dates.
+
 - [iOS Settings](../ios/SousChef/Features/Settings/SettingsView.swift)
   opens separate forms for kitchen and feature preferences.
   [Android Settings](../android/app/src/main/java/com/georgevina/souschef/KitchenSettings.kt)
