@@ -54,8 +54,23 @@ Tap the header refresh button or pull down on Pantry, Recipes or Shopping
 to review the selected household. Only **Sync with iCloud** starts the
 verified browser connection. The same confirmation time is visible in
 Household and Sync and Storage. A missing reply takes priority over the
-pending count, even when an undo leaves no differences. A purchase review
-takes priority over the shortcut.
+pending count, even when an undo leaves no differences. Pending purchases, amounts and
+recipe changes take priority over the shortcut, in that order.
+
+When a download leaves a decision in SQLite, Android reloads the selected
+kitchen and reports the type of review on the verified channel. Chrome
+shows **Sync paused**. The page accepts this result only for ordinary sync
+after a complete read. An interrupted download or a failed final request
+still shows a failure. On the phone, **Review now** opens **Sync and Storage**.
+**Later** leaves the decision pending. Review and sync are separate actions.
+
+After success, a pause, cancellation or failure, a paired page offers
+**Return to Sous Chef**. The [Chrome intent](https://developer.chrome.com/docs/android/intents)
+uses the same package as the site's Digital Asset Links entry. The return
+handler is enabled only on builds with the Chrome connection. The link
+opens `souschef://household/return` with no account, invitation, kitchen
+or result. The app ignores any data added to the link. Closing the tab
+also returns to the app.
 
 SQLite schema 17 adds a single confirmation timestamp in each kitchen
 database. Only a successful household exchange or completed personal
@@ -450,6 +465,12 @@ still need a live development check with a disposable invitation.
    The opt-in build flag is `-PsousChefCloudKit=true`.
 
 ### Verification boundaries
+
+On the Pixel, a disposable build opened a local page in a real Chrome
+Custom Tab. After **Cancel**, tapping **Return to Sous Chef** brought
+the same running activity and task back to the foreground. The page
+simulated channel setup and blocked external requests. This checked the
+return gesture independently of site verification and Apple sign-in.
 
 Mobile Chromium tests build both site variants with synthetic settings,
 load Apple's CloudKit JS SDK and intercept account, invitation, photo and

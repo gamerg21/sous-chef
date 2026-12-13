@@ -28,6 +28,12 @@ async function stop(text, reason) {
   el("management").replaceChildren();
   for (const id of ["setup", "actions", "cancel", "apple-sign-in-button"]) el(id).hidden = true;
   status(text);
+  // This is a foreground shortcut only. No result, invite, token or
+  // kitchen identifier travels in the URL. Chrome needs an explicit tap.
+  if (channel) {
+    el("back").href = `intent://household/return#Intent;scheme=souschef;package=${site.appId};end`;
+    el("return").hidden = false;
+  }
   if (reason && channel && !transferring) {
     try {
       await channel.post({ sequence: 0, error: reason });
@@ -366,6 +372,11 @@ async function transfer(target, reviewLocal) {
     creating ? () => !done : undefined,
     ["owner", "remove"].includes(channel.mode) ? { mode: channel.mode, active: () => !done } : undefined,
   );
+  if (exit?.review) {
+    const label = { purchase: "a purchase", amount: "an amount", recipe: "recipe changes" }[exit.review];
+    await stop(`Sync paused. Review ${label} in Sous Chef, then sync again. Your edits are on this phone.`);
+    return;
+  }
   if (exit === "ended") {
     await stop("Shared kitchen access ended. Your local kitchen is open in Sous Chef.");
     return;

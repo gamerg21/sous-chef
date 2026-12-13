@@ -243,11 +243,21 @@ internal class TabExchange(
         return response(if (managing && sequence == 1) 300 else 120).getJSONObject("response")
     }
 
+    override fun finishReview(review: HouseholdReview) {
+        cloudCheck(!leaving && !managing && !preview && !creating && !removing && !restoring &&
+            personalRead == null, "INVALID_SESSION")
+        finish(false, review)
+    }
+
     override fun finish(success: Boolean) {
         personalRead?.let { it.finish(success); return }
+        finish(success, null)
+    }
+
+    private fun finish(success: Boolean, review: HouseholdReview?) {
         if (connected && !messages.closed) {
             connected = false
-            messages.send(JSONObject().put("done", true).put("success", success))
+            messages.send(JSONObject().put("done", true).put("success", success).put("review", review?.wire))
         }
     }
 

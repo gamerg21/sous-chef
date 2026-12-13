@@ -16,11 +16,14 @@ body {
 main {
   width: min(100%, 32rem);
   margin: auto;
-  padding: 2rem 1.4rem;
+  padding: 2rem min(1.4rem, 6vw);
 }
 header {
   display: flex;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
   align-items: center;
   color: #006a47;
 }
@@ -40,11 +43,22 @@ h2 {
   background: #d8f3e3;
   color: #124630;
 }
+#back {
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+#back:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 3px;
+}
+#back,
 button,
 input {
   font: inherit;
   accent-color: #006a47;
 }
+#back,
 button,
 input[type="url"],
 #recipient {
@@ -56,6 +70,7 @@ input[type="url"],
   border-radius: 1.6rem;
   border: 1px solid #006a47;
 }
+#back,
 button {
   background: #006a47;
   color: white;
@@ -100,6 +115,7 @@ label {
   header {
     color: #88dfb5;
   }
+  #back,
   button {
     background: #88dfb5;
     color: #003923;

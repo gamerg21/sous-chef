@@ -30,6 +30,32 @@ class CloudTabTest {
             .put("zone", site.zone).put("shared", shared).put("resume", resume)
             .apply { if (!resume) put("owner", if (shared) "owner" else "me") }
 
+    @Test fun onlyNormalSessionsCanReportAnOfflineReviewAndFinishOnce() {
+        for (kind in HouseholdReview.entries) {
+            val sent = mutableListOf<String>()
+            val wire = TabMessages { sent.add(it) }
+            val exchange = TabExchange(dev, null, wire)
+            wire.accept(frame(0, hello()))
+            assertEquals(guest, exchange.open().key)
+            exchange.finishReview(kind)
+            exchange.finish(true)
+            val receipt = JSONObject(String(Base64.getDecoder().decode(sent.single().substringAfterLast(':'))))
+            assertEquals(setOf("done", "success", "review"), receipt.keys().asSequence().toSet())
+            assertTrue(receipt.getBoolean("done"))
+            assertFalse(receipt.getBoolean("success"))
+            assertEquals(kind.wire, receipt.getString("review"))
+            exchange.close()
+            expect("INVALID_SESSION") {
+                TabExchange(dev, guest, TabMessages {}, leaving = true).finishReview(kind)
+            }
+        }
+        val state = KitchenState(checkoutPending = true, recipePending = true, amountPending = true)
+        assertEquals(HouseholdReview.Purchase, state.householdReview)
+        assertEquals(HouseholdReview.Amount, state.copy(checkoutPending = false).householdReview)
+        assertEquals(HouseholdReview.Recipe, KitchenState(recipePending = true).householdReview)
+        assertNull(KitchenState().householdReview)
+    }
+
     @Test fun invitationIsReleasedOnlyAfterSignInAndBindsTheGuestAccount() {
         val invite = requireNotNull(KitchenInvitation.parse("https://souschefkitchen.app/join#caseSensitive_12"))
         val request = JSONObject().put("sequence", 0).put("account", "me").put("invitation", true)

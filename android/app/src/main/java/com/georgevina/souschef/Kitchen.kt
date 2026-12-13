@@ -285,6 +285,7 @@ class Kitchen internal constructor(
     // Keep uncommitted incoming intents through activity recreation. Once
     // accepted, the kitchen's SQLite inbox owns the text until review.
     internal val incomingRecipes = androidx.compose.runtime.mutableStateListOf<IncomingRecipe>()
+    internal val requestedReview = androidx.compose.runtime.mutableStateOf<String?>(null)
     internal val shareRoute = androidx.compose.runtime.mutableStateOf<ShareRoute?>(null)
     internal val publicationOpen = androidx.compose.runtime.mutableStateOf(false)
 
@@ -1486,7 +1487,15 @@ class Kitchen internal constructor(
                         throw e
                     }
                 }
-                if (leaving == null) withContext(Dispatchers.IO) { runCatching { channel?.finish(reviewNotice == null) } }
+                if (leaving == null) withContext(Dispatchers.IO) {
+                    // A completed download may have left a decision in SQLite.
+                    // Report it only after the selected kitchen was reloaded.
+                    val review = result.householdReview.takeIf { reviewNotice != null }
+                    runCatching {
+                        if (review != null) channel?.finishReview(review)
+                        else channel?.finish(reviewNotice == null)
+                    }
+                }
                 if (personalReview != null) {
                     joiningWithLocal = false
                     transferReview.value = personalReview

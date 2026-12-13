@@ -125,6 +125,18 @@ internal class KitchenSelection(context: Context) {
     }
 }
 
+// Only the type of decision is reported over the verified channel.
+internal enum class HouseholdReview(val wire: String) {
+    Purchase("purchase"), Amount("amount"), Recipe("recipe")
+}
+
+internal val KitchenState.householdReview: HouseholdReview? get() = when {
+    checkoutPending -> HouseholdReview.Purchase
+    amountPending -> HouseholdReview.Amount
+    recipePending -> HouseholdReview.Recipe
+    else -> null
+}
+
 internal interface HouseholdConnection : AutoCloseable {
     val creating: Boolean get() = false
     val removing: Boolean get() = false
@@ -135,6 +147,7 @@ internal interface HouseholdConnection : AutoCloseable {
     // Only a verified, confirmed departure can negotiate this optional second read.
     fun openPersonalAfterExit(): CloudGateway? = null
     fun finish(success: Boolean)
+    fun finishReview(review: HouseholdReview) = finish(false)
 }
 
 internal fun syncMessage(error: Throwable): String = when ((error as? CloudFailure)?.code) {

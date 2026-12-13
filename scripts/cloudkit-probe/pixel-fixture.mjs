@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { marker } from "./probe.mjs";
 
-async function relay(page, origin, socket, first, interrupted) {
+async function relay(page, origin, socket, first, interrupted, review) {
   const lines = createInterface({ input: socket, crlfDelay: Infinity })[Symbol.asyncIterator]();
   const start = (await lines.next()).value;
   assert.deepEqual(JSON.parse(start), {
@@ -39,7 +39,12 @@ async function relay(page, origin, socket, first, interrupted) {
     await page.click(first ? "#join" : "#sync");
   }
   await Promise.all([pump(), signIn()]);
-  await page.getByText(interrupted ? /Sync didn’t finish/ : /Kitchen synced/).waitFor();
+  const expected = review ? "Sync paused. Review " + review : interrupted ? "Sync didn’t finish" : "Kitchen synced";
+  await page.getByText(expected).waitFor();
+  const back = page.getByRole("link", { name: "Return to Sous Chef" });
+  await back.waitFor();
+  assert.equal(await back.getAttribute("href"), "intent://household/return#Intent;scheme=souschef;package=com.georgevina.souschef.debug;end");
+  if (review) assert.doesNotMatch(await page.textContent("#status"), /Kitchen synced|Sync didn’t finish/);
 }
 
 const text = (value) => ({ type: "STRING", value });
@@ -114,7 +119,8 @@ export async function pixelSessions(port, transfer) {
       const amountReview = phase === "amount-review" || phase === "amount-recheck";
       const recipeReview = phase === "recipe-review" || phase === "recipe-recheck";
       const recipeWrite = ["recipe-merge", "recipe-switch", "recipe-confirm"].includes(phase);
-      const reviewing = race || phase === "checkout-review" || amountReview || recipeReview;
+      const review = race || phase === "checkout-review" ? "a purchase"
+        : amountReview ? "an amount" : recipeReview ? "recipe changes" : null;
       if (phase.startsWith("recipe-")) {
         const recipe = [...rows.values()].find((row) => row.recordType === "Recipe");
         const list = steps(recipe.fields);
@@ -160,7 +166,7 @@ export async function pixelSessions(port, transfer) {
         await transfer({
           first: phase === "join",
           run: (page, origin) =>
-            relay(page, origin, socket, phase === "join", interrupted || changed || reviewing),
+            relay(page, origin, socket, phase === "join", interrupted || changed, review),
           switched: () =>
             (phase === "page-switch" && pages > 0) ||
             ((stockOnly || recipeWrite) && changed && writes > 0) ||

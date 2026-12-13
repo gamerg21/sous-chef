@@ -59,6 +59,23 @@ const modify = {
   },
 };
 
+test("reviews require a verified complete snapshot and never represent a successful sync", async () => {
+  const run = (receipt, records = [fixture], commands = [fetchZone]) => {
+    const api = container(records, []);
+    return exchange(api, zoneID, async ({ sequence }) =>
+      commands[sequence] ? { ...commands[sequence], sequence: sequence + 1 } : receipt,
+    "development", "guest");
+  };
+  const done = { done: true, success: false, review: "amount" };
+  for (const review of ["purchase", "amount", "recipe"])
+    assert.deepEqual(await run({ ...done, review }), { review });
+  for (const patch of [{ success: true }, { review: "unknown" }, { reopen: true }, { done: 1 }, { account: "guest" }])
+    await assert.rejects(run({ ...done, ...patch }), /CHECK_PHONE/);
+  await assert.rejects(run(done, []), /CHECK_PHONE/);
+  await assert.rejects(run(done, [fixture], []), /CHECK_PHONE/);
+  await assert.rejects(run(done, [fixture], [fetchZone, { path: "invalid", body: {} }]), /CHECK_PHONE/);
+});
+
 test("browser bridge forwards the checked batch and strips photo URLs", async () => {
   const writes = [];
   const commands = [{ path: "public/users/caller" }, fetchZone, modify, { done: true, success: true }];

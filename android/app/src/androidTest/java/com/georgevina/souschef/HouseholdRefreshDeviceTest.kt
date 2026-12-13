@@ -31,6 +31,7 @@ class HouseholdRefreshDeviceTest {
         val milk = Food(name = "Whole milk", quantity = 10.toBigDecimal(), unit = "L", place = Place.Fridge)
         var server = CloudRecords.food(milk).copy(tag = newId())
         val results = mutableListOf<Boolean>()
+        val reviews = mutableListOf<HouseholdReview>()
         var writes = 0
         val gateway = object : CloudGateway {
             override val key = key
@@ -68,6 +69,10 @@ class HouseholdRefreshDeviceTest {
                         assertEquals(key, requested)
                         object : HouseholdConnection {
                             override fun open() = gateway
+                            override fun finishReview(review: HouseholdReview) {
+                                reviews.add(review)
+                                finish(false)
+                            }
                             override fun finish(success: Boolean) { results.add(success) }
                             override fun close() {}
                         }
@@ -91,13 +96,17 @@ class HouseholdRefreshDeviceTest {
                 ui.onNodeWithContentDescription("Household sync").performClick()
                 tap("Sync with iCloud")
                 await("Household update")
-                ui.onNodeWithText("OK").performClick()
-                await("Review amount")
+                if (interrupted) ui.onNodeWithText("Review now").performClick()
+                else {
+                    ui.onNodeWithText("Later").performClick()
+                    await("Review amount")
+                    ui.onNodeWithText("Review amount").assertIsDisplayed().performClick()
+                }
                 val failed = if (interrupted) listOf(false, false) else listOf(false)
                 assertEquals(failed, results)
+                assertEquals(listOf(HouseholdReview.Amount), reviews)
                 assertEquals(if (interrupted) 1 else 0, writes)
                 assertTrue(kitchen.state.value.amountPending)
-                ui.onNodeWithText("Review amount").assertIsDisplayed().performClick()
                 await("Use household amount")
                 ui.onNodeWithText("Sync with iCloud").assertIsNotEnabled()
                 ui.onNodeWithText(AMOUNT_NOTICE).assertDoesNotExist()
@@ -157,6 +166,7 @@ class HouseholdRefreshDeviceTest {
             .associate { it.id to it.copy(tag = newId()) }.toMutableMap()
         var writes = 0
         val results = mutableListOf<Boolean>()
+        val reviews = mutableListOf<HouseholdReview>()
         val gateway = object : CloudGateway {
             override val key = key
             override fun snapshot() = rows.toMap()
@@ -215,6 +225,10 @@ class HouseholdRefreshDeviceTest {
                         assertEquals(key, requested)
                         object : HouseholdConnection {
                             override fun open() = gateway
+                            override fun finishReview(review: HouseholdReview) {
+                                reviews.add(review)
+                                finish(false)
+                            }
                             override fun finish(success: Boolean) { results.add(success) }
                             override fun close() {}
                         }
@@ -252,12 +266,16 @@ class HouseholdRefreshDeviceTest {
                 assertEquals(localText, state().recipes.single().steps.first().text)
                 val owner = recipe.copy(notes = "Whole wheat", steps = listOf(step.copy(text = ownerText), recipe.steps.last()))
                 rows[recipe.id] = CloudRecords.recipe(owner).copy(tag = newId())
-                ui.onNodeWithContentDescription("Household sync").performClick()
+                if (interrupted) {
+                    ui.onNodeWithContentDescription("Settings").performClick()
+                    tap("Household")
+                } else ui.onNodeWithContentDescription("Household sync").performClick()
                 tap("Sync with iCloud")
                 await("Household update")
-                ui.onNodeWithText("OK").performClick()
-                await("Review recipe changes")
+                ui.onNodeWithText("Review now").performClick()
+                await("Keep both recipes")
                 assertEquals(sent, writes)
+                assertEquals(listOf(HouseholdReview.Recipe), reviews)
                 stop()
                 open()
                 await("Review recipe changes")

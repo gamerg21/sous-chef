@@ -53,6 +53,22 @@ class KitchenFeatureDeviceTest {
         Unit
     }
 
+    @Test fun chromeReturnOnlyResumesTheInstalledAppAndCarriesNoKitchenAction() {
+        val url = "intent://household/return#Intent;scheme=souschef;package=${app.packageName};end"
+        val link = Intent.parseUri(url, Intent.URI_INTENT_SCHEME).addCategory(Intent.CATEGORY_BROWSABLE)
+        fun matching(intent: Intent) = app.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        assertEquals("souschef://household/return", link.dataString)
+        assertEquals(app.packageName, link.`package`)
+        assertNull(link.extras)
+        assertEquals(activity.className, matching(link).single().activityInfo.targetActivity)
+        assertNull(KitchenRequest.from(link))
+        assertNull(AppleCommunity.callback(link))
+        for (other in listOf("souschef://household", "souschef://household/other",
+            "souschef://household/return/sub", "https://household/return", "souschef://other/return")) {
+            assertTrue(matching(Intent(link).setData(Uri.parse(other))).isEmpty())
+        }
+    }
+
     @Test fun installedInvitationFilterTargetsOnlyTheBrandedJoinPaths() {
         val pm = app.packageManager
         fun matching(url: String) = pm.queryIntentActivities(

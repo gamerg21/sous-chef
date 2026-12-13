@@ -722,6 +722,7 @@ export async function exchange(
     ...(removing ? { removing: true } : {}),
   });
   let sequence = 0;
+  let lastError = false;
   while (!next.done) {
     if (next.sequence !== ++sequence) throw new Error("INVALID_SEQUENCE");
     let answer;
@@ -740,7 +741,22 @@ export async function exchange(
         error: /^[A-Z_]{3,60}$/.test(code) ? code : "REQUEST_FAILED",
       };
     }
+    lastError = !!answer.error;
     next = await post(answer);
+  }
+  // Only a normal sync can end with a durable decision on the phone.
+  // Never report a completed transfer or mask a failed read or write.
+  if (Object.hasOwn(next, "review")) {
+    if (
+      next.done !== true ||
+      next.success !== false ||
+      Object.keys(next).length !== 3 ||
+      !["purchase", "amount", "recipe"].includes(next.review) ||
+      !complete || !marked || interrupted || lastError ||
+      leaving || personal || creating || removing || removed || absent
+    )
+      throw new Error("CHECK_PHONE");
+    return { review: next.review };
   }
   if (
     !next.success ||

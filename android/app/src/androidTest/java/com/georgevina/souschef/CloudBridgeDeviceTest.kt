@@ -21,7 +21,7 @@ class CloudBridgeDeviceTest {
     private val key = HouseholdKey("test-guest", "test-owner", TEST_ZONE, true, "development")
 
     private fun exchange(port: Int, first: Boolean = false, interrupted: Boolean = false,
-                         run: (CloudGateway) -> Unit) {
+                         review: HouseholdReview? = null, run: (CloudGateway) -> Unit) {
         Socket().use { socket ->
             socket.connect(InetSocketAddress("127.0.0.1", port), 5000)
             socket.soTimeout = 30000
@@ -54,7 +54,7 @@ class CloudBridgeDeviceTest {
                 val gateway = session.open()
                 assertEquals(key, gateway.key)
                 run(gateway)
-                session.finish(!interrupted)
+                if (review != null) session.finishReview(review) else session.finish(!interrupted)
                 send("finished")
                 reader.get(30, TimeUnit.SECONDS)
             } finally {
@@ -193,7 +193,7 @@ class CloudBridgeDeviceTest {
             // The owner increases the request after we stock it. A second
             // edit races the confirmed delete in the next browser session.
             for (boxes in listOf(3, 4)) {
-                exchange(endpoint, interrupted = true) { api ->
+                exchange(endpoint, review = HouseholdReview.Purchase) { api ->
                     KitchenStore(fixture, key).use { db ->
                         val sync = CloudSync(db, rules)
                         val issue = assertThrows(CheckoutConflict::class.java) { sync.sync(api) }
@@ -234,7 +234,7 @@ class CloudBridgeDeviceTest {
                 db.save(db.items().single { it.name == "Rice" }.copy(quantity = 250.toBigDecimal()))
             }
             for (owner in listOf(225, 175)) {
-                exchange(endpoint, interrupted = true) { api ->
+                exchange(endpoint, review = HouseholdReview.Amount) { api ->
                     KitchenStore(fixture, key).use { db ->
                         val sync = CloudSync(db, rules)
                         assertThrows(AmountConflict::class.java) { sync.sync(api) }
@@ -293,7 +293,7 @@ class CloudBridgeDeviceTest {
             }
             // The same step changes again after the first decision.
             for (minutes in listOf(10, 15)) {
-                exchange(endpoint, interrupted = true) { api ->
+                exchange(endpoint, review = HouseholdReview.Recipe) { api ->
                     KitchenStore(fixture, key).use { db ->
                         assertThrows(RecipeConflict::class.java) { CloudSync(db, rules).sync(api) }
                     }

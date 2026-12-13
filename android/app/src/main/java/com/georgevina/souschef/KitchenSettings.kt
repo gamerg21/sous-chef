@@ -246,6 +246,14 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
     val open: (String) -> Unit = { page ->
         if (page != detail) path = path + page
     }
+    // A sync may have started inside Household or Sync and Storage.
+    // Preserve the existing Settings back stack on a review shortcut.
+    LaunchedEffect(kitchen.requestedReview.value) {
+        if (kitchen.requestedReview.value == state.selected && state.householdReview != null) {
+            open("Sync and Storage")
+            kitchen.requestedReview.value = null
+        }
+    }
     var build by rememberSaveable { mutableStateOf(false) }
     var linkError by remember { mutableStateOf(false) }
     fun link(url: String) {

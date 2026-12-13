@@ -140,6 +140,18 @@ async function transfer(
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage(devices["Pixel 7"]);
+  async function checkReturn() {
+    const link = page.getByRole("link", { name: "Return to Sous Chef" });
+    await link.waitFor();
+    const name = "com.georgevina.souschef" + (production ? "" : ".debug");
+    assert.equal(await link.getAttribute("href"), "intent://household/return#Intent;scheme=souschef;package=" + name + ";end");
+    assert.equal(page.url(), origin + "/");
+    await page.setViewportSize({ width: 320, height: 720 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    const bounds = await link.boundingBox();
+    assert.ok(bounds.height >= 48 && bounds.x >= 0 && bounds.x + bounds.width <= 320);
+  }
   page.setDefaultTimeout(8000);
   if (ownerAction)
     await page.addInitScript(() => {
@@ -896,8 +908,11 @@ async function transfer(
       );
       assert.equal(await page.isVisible("#connect"), false);
       assert.equal(calls.length, 0);
+      assert.equal(await page.isVisible("#return"), false);
+      assert.equal(await page.getAttribute("#back", "href"), null);
       await page.evaluate(() => window.start());
       await page.click("#connect");
+      assert.equal(await page.isVisible("#return"), false);
     } else {
       await page.goto(origin + "/#native=" + pair);
       await page.fill("#token", "fixture");
@@ -1294,6 +1309,7 @@ async function transfer(
         account: "test-guest",
       });
       if (variant !== "invite" && variant !== "invite-open") {
+        await checkReturn();
         assert.equal(
           answer.error,
           variant === "invite-cancel"
@@ -1319,6 +1335,7 @@ async function transfer(
         .getByText(/Sync didn’t finish/)
         .first()
         .waitFor({ timeout: 5000 });
+      await checkReturn();
       const answers = await page.evaluate(() => window.received);
       assert.deepEqual(answers[interruptedAt], {
         sequence: interruptedAt,
@@ -1337,7 +1354,10 @@ async function transfer(
       .getByText(hosted ? /Kitchen synced/ : /Sync finished/)
       .first()
       .waitFor();
-    if (hosted) messages.push(...(await page.evaluate(() => window.received)));
+    if (hosted) {
+      await checkReturn();
+      messages.push(...(await page.evaluate(() => window.received)));
+    }
     assert.deepEqual(errors, []);
     if (nativeInvite) {
       messages.shift();

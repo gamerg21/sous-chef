@@ -13,6 +13,7 @@ if (!["development", "production"].includes(environment) || !destination) {
 const dev = environment === "development";
 const origin = dev ? "https://icloud-dev.souschefkitchen.app" : "https://icloud.souschefkitchen.app";
 const zone = dev ? "SousChefAndroidTest" : "Kitchen";
+const appId = "com.georgevina.souschef" + (dev ? ".debug" : "");
 const fingerprint = process.env.ANDROID_SIGNING_SHA256?.toUpperCase();
 const apiToken = process.env.CLOUDKIT_WEB_API_TOKEN;
 if (!fingerprint || !/^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(fingerprint))
@@ -33,7 +34,7 @@ for (const name of ["native.mjs", "probe.mjs", "owner.mjs"]) {
 }
 await writeFile(
   resolve(target, "site.mjs"),
-  "export const site = Object.freeze(" + JSON.stringify({ environment, origin, zone, apiToken }) + ");\n",
+  "export const site = Object.freeze(" + JSON.stringify({ environment, origin, zone, apiToken, appId }) + ");\n",
 );
 await writeFile(
   resolve(target, ".well-known/assetlinks.json"),
@@ -43,7 +44,7 @@ await writeFile(
         relation: ["delegate_permission/common.use_as_origin"],
         target: {
           namespace: "android_app",
-          package_name: "com.georgevina.souschef" + (dev ? ".debug" : ""),
+          package_name: appId,
           sha256_cert_fingerprints: [fingerprint],
         },
       },

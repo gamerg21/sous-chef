@@ -49,6 +49,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receive(intent: Intent) {
+        // A Chrome return only brings this task forward. The intent
+        // cannot authorize an action or supply any result or kitchen.
+        if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "souschef" &&
+            intent.data?.host == "household") {
+            if (this.intent === intent) setIntent(Intent(Intent.ACTION_MAIN))
+            return
+        }
         AppleCommunity.callback(intent)?.let { callback ->
             if (this.intent === intent) setIntent(Intent(Intent.ACTION_MAIN))
             if (!kitchen.community.returnFromApple(callback)) showMessage("Start Sign in with Apple again in Community.")
@@ -180,9 +187,20 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
                     }
                 }
                 state.householdNotice?.let { notice ->
+                    val review = state.householdReview != null && notice == state.syncStatus && !state.error &&
+                        !state.busy && current == null && kitchen.currentHousehold != null
                     AlertDialog(onDismissRequest = kitchen::dismissHouseholdNotice,
                         title = { Text("Household update") }, text = { Text(notice) },
-                        confirmButton = { TextButton(kitchen::dismissHouseholdNotice) { Text("OK") } })
+                        confirmButton = {
+                            if (review) TextButton({
+                                kitchen.requestedReview.value = state.selected
+                                kitchen.dismissHouseholdNotice()
+                            }) { Text("Review now") }
+                            else TextButton(kitchen::dismissHouseholdNotice) { Text("OK") }
+                        },
+                        dismissButton = {
+                            if (review) TextButton(kitchen::dismissHouseholdNotice) { Text("Later") }
+                        })
                 }
             }
             // Full-screen destinations without a Scaffold must not inherit the
@@ -249,6 +267,18 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
     var showCloudSync by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var initialSettingsPage by rememberSaveable { mutableStateOf("") }
+    val reviewKitchen = kitchen.requestedReview.value
+    LaunchedEffect(reviewKitchen, state.selected) {
+        if (reviewKitchen == null) return@LaunchedEffect
+        if (reviewKitchen != state.selected || state.householdReview == null) {
+            kitchen.requestedReview.value = null
+        } else if (!showSettings) {
+            showCloudSync = false
+            initialSettingsPage = "Sync and Storage"
+            showSettings = true
+            kitchen.requestedReview.value = null
+        }
+    }
     val fold = separatingFold()
     val layout = glanceLayout(page == Page.Pantry, fold)
     var glance by rememberSaveable { mutableStateOf(false) }

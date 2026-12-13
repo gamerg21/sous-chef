@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android now offers a shortcut from a paused household sync to the pending review in Sync and Storage. The Chrome bridge distinguishes purchase, amount and recipe reviews from failures and offers a return link for the paired app. The link carries no household data or sync result. Added protocol, browser, navigation and Pixel checks.
+
 - Android companion kitchens now pause uploads for review when two cooks change the same recipe ingredients or steps. Added optional `recipeReview` and `expectedRecipe` to the SQLite companion API. The server checks ordered lists and pantry links in the existing receipt transaction. Older servers get a separate check before upload. Android preserves independent edits, meal links and paused cooking progress across row replacements. Added SQLite, retry, large-text and two-account Pixel checks.
 
 - Android can now recover an unconfirmed CloudKit upload of recipe ingredients or steps after another cook changes the recipe. Sync and Storage shows the last upload alongside both current versions. The SQLite transaction keeps unrelated edits and preserves the original journal for unsupported batches. Added recovery and cleanup tests, a Pixel restart and copy check, and a browser account switch after the simulated service saves the steps.

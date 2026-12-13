@@ -288,6 +288,12 @@ requires a provisioned site and live verification.
   kitchen and simulated CloudKit gateway. It paused and resumed without
   opening a connection, lost the reply for 500 g of rice, retried from
   the header and downloaded a second household item with one total upload.
+  On the Pixel, **Review now** opened Sync and Storage from the header
+  and from Household settings. **Later** kept the amount review available.
+  The paired browser test distinguished purchase, amount and recipe
+  reviews from failed transfers using simulated Apple responses.
+  A [separate Chrome check](ANDROID_CLOUDKIT_PROBE.md#verification-boundaries)
+  returned to the running app after cancellation on a local test page.
   The [membership checks](../android/app/src/androidTest/java/com/georgevina/souschef/MembershipDeviceTest.kt)
   used the same shortcut and a simulated Chrome channel. Unconfirmed
   membership kept the kitchen available. Switching accounts hid the

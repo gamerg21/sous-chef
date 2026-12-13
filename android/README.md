@@ -1726,6 +1726,12 @@ The site is unprovisioned. An unsuccessful verification keeps the current
 kitchen open. Production sync is disabled by default. Use the USB option
 below for the separate development test.
 
+After a paired session ends, tap **Return to Sous Chef** or close the
+Chrome tab. If sync pauses for a purchase, an amount or recipe changes,
+choose **Review now** to open **Sync and Storage**. **Later** keeps your
+edits on this phone. Tap the review button at the top of the kitchen
+to return to that decision. Resolve the differences, then sync again.
+
 For a [household invitation](../docs/ANDROID_CLOUDKIT_PROBE.md#opening-an-invitation),
 share the branded invitation or Apple share link to **Sous Chef**. If
 Android has verified the branded site, tapping the Sous Chef link can
