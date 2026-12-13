@@ -76,6 +76,52 @@ class KitchenFeatureDeviceTest {
         assertEquals(KitchenFeature.FIND_RECIPE.request("Fixture pears"), KitchenRequest.from(search))
     }
 
+    @Test fun scaledRecipeKeepsItsShortagesAndResumePointAcrossOfflineReopen() {
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        val rules = Placement(app.assets)
+        val dish = Recipe(title = "Test soup", servings = 4, ingredients = listOf(
+            Ingredient("White beans", 400.0, "g"), Ingredient("Olive oil", 2.0, "tbsp")),
+            steps = listOf(RecipeStep("Stir together.")))
+        val beans = Food(name = "White beans", quantity = 450.toBigDecimal(), unit = "g")
+        val scale = 5.0 / 4
+        try {
+            KitchenStore(app, key).use { db ->
+                db.saveRecipe(dish)
+                db.save(beans)
+                val plan = db.planner.plan(dish.ingredients, db.items(), scale)
+                assertEquals(listOf(50.0, 2.5), plan.missing.map { it.quantity })
+                assertEquals(2, db.applyPlan(dish, scale, plan, false, true, rules))
+                assertEquals(0, db.applyPlan(dish, scale, plan, false, true, rules))
+                assertEquals(450, db.items().single { !it.shopping }.quantity.toInt())
+                db.updateSession(CookSession(dish.id, scale, page = 1, showing = false,
+                    gathered = setOf(dish.ingredients.first().id)))
+            }
+            KitchenStore(app, key).use { db ->
+                val saved = requireNotNull(db.cookSession())
+                assertFalse(saved.showing)
+                assertEquals(scale, saved.scale, 0.0)
+                assertEquals(1, saved.page)
+                assertEquals(setOf(dish.ingredients.first().id), saved.gathered)
+                db.updateSession(saved.copy(showing = true, page = 2))
+                val plan = db.planner.plan(dish.ingredients, db.items(), saved.scale)
+                assertEquals(0, db.applyPlan(dish, scale, plan, true, true, rules, keepResult = true))
+                assertThrows(StalePlan::class.java) {
+                    db.applyPlan(dish, scale, plan, true, true, rules, keepResult = true)
+                }
+            }
+            KitchenStore(app, key).use { db ->
+                assertEquals(0, db.cookSession()?.added)
+                assertNotNull(db.recipes().single().lastCookedAt)
+                assertTrue(db.items().all { it.shopping && it.recipeId == dish.id })
+                assertEquals(2, db.items().size)
+                assertEquals(50, db.items().single { it.name == beans.name }.quantity.toInt())
+                assertEquals(2.5, db.items().single { it.name == "Olive oil" }.quantity.toDouble(), 0.0)
+                assertEquals(3, CloudSync(db, rules).pending())
+            }
+        } finally { app.deleteDatabase(key.database) }
+    }
+
     @Test fun offlineLocationAndShoppingActionsUseOnlyTheDisposableCache() {
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         check(!app.getDatabasePath(key.database).exists())

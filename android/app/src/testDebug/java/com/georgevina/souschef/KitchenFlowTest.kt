@@ -1111,7 +1111,7 @@ class KitchenFlowTest {
         }
         open(TimerTarget.forTimer("local", recipe.id, timer))
         await("Step 1 of 1")
-        tap("Close")
+        ui.onNodeWithContentDescription("Close").assertIsDisplayed().performClick()
         await("Unsaved basil")
         tap("Cancel")
         tap("Recipes")

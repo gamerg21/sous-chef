@@ -195,8 +195,17 @@ Uninstalling deletes the local kitchen.
   Tap a metric to filter the library, then tap the selected chip to clear it.
   **Ready to cook** checks ingredient coverage. In the recipe itself, review
   any amount or unit warnings before deducting stock.
-- On wider screens the chart sits beside the list. When a supported fold
-  runs across a narrower screen, the chart can appear above the list.
+- Open a recipe to see **From your pantry**. Use the two portion buttons
+  to recalculate ingredient quantities and shortages. A cart marks what
+  you need. If you have some already, the row shows the amount still
+  missing. **Add missing to shopping** updates the list without using stock.
+  The original recipe keeps its serving count. Tap a linked source to
+  open it in another app.
+- **Start cooking** stays in reach while you scroll. **Resume cooking**
+  returns to the saved portions, checkmarks and step. On wider screens
+  the chart sits beside the list. Use **Expand recipe** to read the
+  summary and instructions in separate panes. A horizontal fold can
+  place the ingredients and steps below the summary.
 - Long press a recipe card to favorite it, add missing ingredients or
   delete it. Deleting a recipe removes its meals from the plan too.
   Undo brings back the recipe and meals without restarting cooking timers.
@@ -225,7 +234,9 @@ Uninstalling deletes the local kitchen.
   within the selected window. Check off ingredients, close and resume a recipe, then
   review stock changes before marking it cooked. A session with progress
   stays available for 12 hours after the last change or timer deadline,
-  whichever comes later. Swipe between steps or tap Back and Next. Tap
+  whichever comes later. Swipe between steps or use the back arrow and
+  **Next**. The top close button sets the cook aside. To clear it and stop
+  its timers, choose **Cooking options → End cooking** and confirm. Tap
   **Update my pantry** once to deduct stock. **Finish** ends the session
   and any timers. **Finish without updating** leaves stock unchanged.
 - Tap a time found in a recipe step, or choose **Add a custom timer** to

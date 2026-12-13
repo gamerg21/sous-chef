@@ -114,8 +114,8 @@ class MainActivity : ComponentActivity() {
 private enum class Page { Pantry, Recipes, Cook, Shopping, Community }
 
 @Composable
-fun SousChef(kitchen: Kitchen = viewModel()) {
-    val colors = if (isSystemInDarkTheme()) darkColorScheme(
+internal fun kitchenColors() =
+    if (isSystemInDarkTheme()) darkColorScheme(
         primary = Color(0xFF88DFB5), inversePrimary = Color(0xFF006A47), onPrimary = Color(0xFF003923),
         primaryContainer = Color(0xFF15523D), onPrimaryContainer = Color(0xFFC2F5D9),
         secondaryContainer = Color(0xFF274C3E), onSecondaryContainer = Color(0xFFCEF3DF),
@@ -126,6 +126,10 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
         onSecondaryContainer = Color(0xFF124630), background = Color(0xFFF7F8F2),
         surface = Color.White, onSurface = Color(0xFF1B3025)
     )
+
+@Composable
+fun SousChef(kitchen: Kitchen = viewModel()) {
+    val colors = kitchenColors()
     val state by kitchen.state.collectAsStateWithLifecycle()
     if (state.placement != null || state.error) key(state.selected) {
         CompositionLocalProvider(LocalPhotos provides if (state.placement == null) null else kitchen.photos) {

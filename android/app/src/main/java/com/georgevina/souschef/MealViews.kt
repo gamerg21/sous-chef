@@ -213,7 +213,7 @@ internal fun CookPlanner(state: KitchenState, today: LocalDate, days: Int, kitch
                 Column { navigation(); timeline() }
             }, main = {
                 if (selected == null) CookList(state, today, days, useItUp, setUseItUp, null, drag, ::cook, open)
-                else key(selected.id) { RecipeDetail(selected, state, kitchen, back, editRecipe) }
+                else key(selected.id) { RecipeDetail(selected, state, kitchen, back, editRecipe, embedded = true) }
             })
         }
     }

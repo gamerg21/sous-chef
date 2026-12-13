@@ -7,6 +7,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -14,6 +18,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -210,13 +217,26 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
         ending = false
         kitchen.session(null)
     }
+    // At accessibility sizes put the title in the scrolling page, so a
+    // long name cannot push the instructions and timer controls off screen.
+    val pageHeading = largeText() && layout == CookLayout.Single
     val header: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(::close, enabled = !state.busy) { Text("Close") }
-            Text(recipe.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Serif)
+            IconButton(::close, enabled = !state.busy) { Icon(Icons.Default.Close, "Close") }
+            if (pageHeading) Text(session.copy(page = page).place(recipe.steps.size),
+                Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            else Text(recipe.title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Serif)
             RecipeChatButton(recipe, state.selected, compact = true)
-            if (session.added == null && !pending) TextButton({ ending = true }, enabled = !state.busy) { Text("End cooking") }
+            if (session.added == null && !pending) Box {
+                var menu by remember { mutableStateOf(false) }
+                IconButton({ menu = true }, enabled = !state.busy) { Icon(Icons.Default.MoreVert, "Cooking options") }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text("End cooking", color = MaterialTheme.colorScheme.error) },
+                        { menu = false; ending = true }, enabled = !state.busy)
+                }
+            }
         }
         LinearProgressIndicator(progress = { (page + 1f) / (last + 1) }, modifier = Modifier.fillMaxWidth())
         if (state.error) Text("Couldn’t update the kitchen. Close and reload before retrying.",
@@ -228,7 +248,8 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
             val number = first + index
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(session.copy(page = number).place(recipe.steps.size),
+                if (pageHeading) Text(recipe.title, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif)
+                else Text(session.copy(page = number).place(recipe.steps.size),
                     color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 when (number) {
                     0 -> Gather(recipe, session, null, !ready, kitchen)
@@ -243,23 +264,37 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
                         }
                     }
                 }
+                // Keep timer permissions reachable without letting the notice
+                // consume the step viewport at large text sizes.
+                if (layout == CookLayout.Single && session.timers.any { it.ends > System.currentTimeMillis() })
+                    AlertOptions(kitchen)
             }
         }
     }
     val controls: @Composable () -> Unit = {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            OutlinedButton({ scope.launch { pager.animateScrollToPage(pager.settledPage - 1) } },
-                enabled = ready && page > first) { Text("Back") }
-            when {
-                page < last -> Button({ scope.launch { pager.animateScrollToPage(pager.settledPage + 1) } },
-                    enabled = ready) { Text("Next") }
-                pending -> Button({ kitchen.server(ServerCommand.CheckCook) },
-                    enabled = ready && !kitchen.serverStatus.value.syncing) {
-                    Text(if (state.serverCook == ServerCookState.Refreshing) "Refresh pantry" else "Check result")
+        val checking = page == last && pending
+        val label = when {
+            page < last -> "Next"
+            checking -> if (state.serverCook == ServerCookState.Refreshing) "Refresh pantry" else "Check result"
+            session.added != null || mealChanged -> "Finish"
+            else -> "Update my pantry"
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            OutlinedIconButton({ scope.launch { pager.animateScrollToPage(pager.settledPage - 1) } },
+                enabled = ready && page > first) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            Button(onClick = {
+                when {
+                    page < last -> scope.launch { pager.animateScrollToPage(pager.settledPage + 1) }
+                    checking -> kitchen.server(ServerCommand.CheckCook)
+                    session.added != null || mealChanged -> kitchen.session(null)
+                    state.serverName == null -> cookLocally()
+                    else -> choosing = true
                 }
-                session.added != null || mealChanged -> Button({ kitchen.session(null) }, enabled = ready) { Text("Finish") }
-                else -> Button({ if (state.serverName == null) cookLocally() else choosing = true },
-                    enabled = ready) { Text("Update my pantry") }
+            }, enabled = ready && (!checking || !kitchen.serverStatus.value.syncing),
+                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+                Text(label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             }
         }
     }
@@ -294,7 +329,7 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
     } else {
         Column(frame, verticalArrangement = gap) {
             header()
-            TimerStrip(session, kitchen, !ready)
+            TimerStrip(session, kitchen, !ready, showOptions = false)
             pages()
             controls()
         }

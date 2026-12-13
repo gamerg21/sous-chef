@@ -1,6 +1,5 @@
 package com.georgevina.souschef
 
-import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -8,12 +7,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -98,48 +95,6 @@ internal fun CookList(state: KitchenState, today: LocalDate, days: Int, soonOnly
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-internal fun RecipeActions(recipe: Recipe, scale: Double, state: KitchenState, kitchen: Kitchen) {
-    val plan = remember(recipe, state.items, scale) { kitchen.preview(recipe, scale, state.items) }
-    val session = state.session
-    val resume = session?.recipeId == recipe.id
-    val context = LocalContext.current
-    var planning by rememberSaveable { mutableStateOf(false) }
-    if (planning) MealEditor(recipe, LocalDate.now(), null, state, kitchen, { planning = false }) {
-        planning = false
-        Toast.makeText(context, "Meal added for $it", Toast.LENGTH_SHORT).show()
-    }
-    var replace by rememberSaveable { mutableStateOf(false) }
-    fun start() = kitchen.session(CookSession(recipe.id, scale))
-    if (replace) ConfirmRemoval("End the current cook and start ${recipe.title}?", "Start over", { replace = false }) {
-        replace = false
-        start()
-    }
-    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(20.dp)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(plan.label, style = MaterialTheme.typography.titleMedium)
-            plan.missing.forEach { Text("Need · " + it.line()) }
-            plan.checks.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-            if (plan.missing.isNotEmpty()) OutlinedButton(onClick = {
-                kitchen.applyPlan(recipe, scale, plan, cook = false, addMissing = true) { count ->
-                    val message = if (count == 0) "Already on your list" else "Updated $count shopping items"
-                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                }
-            }, enabled = !state.busy) { Text("Add missing to shopping") }
-            Button(onClick = {
-                when {
-                    resume -> kitchen.session(requireNotNull(session).copy(showing = true))
-                    session?.keep == true -> replace = true
-                    else -> start()
-                }
-            }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-                Text(if (resume) "Resume cooking" else "Start cooking")
-            }
-            TextButton({ planning = true }, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("Add to meal plan") }
         }
     }
 }

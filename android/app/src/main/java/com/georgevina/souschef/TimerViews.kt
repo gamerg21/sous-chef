@@ -48,7 +48,8 @@ private fun timerClock(timers: List<CookTimer>, kitchen: Kitchen): Long {
 }
 
 @Composable
-internal fun TimerStrip(session: CookSession, kitchen: Kitchen, busy: Boolean, board: Boolean = false) {
+internal fun TimerStrip(session: CookSession, kitchen: Kitchen, busy: Boolean, board: Boolean = false,
+                        showOptions: Boolean = true) {
     if (session.timers.isEmpty()) return
     val now = timerClock(session.timers, kitchen)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -90,7 +91,7 @@ internal fun TimerStrip(session: CookSession, kitchen: Kitchen, busy: Boolean, b
                 }
             }
         }
-        if (session.timers.any { it.ends > now }) AlertOptions(kitchen)
+        if (showOptions && session.timers.any { it.ends > now }) AlertOptions(kitchen)
     }
 }
 

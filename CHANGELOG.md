@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android recipe details now show pantry coverage, scaled shortages, source links and a pinned Start or Resume cooking action. Wide screens can expand the recipe into two scrolling panes. Cooking keeps the step visible at larger text sizes, moves End cooking into the options menu and gives pantry actions more room. Added Compose layout and interaction coverage and isolated Pixel tests for scaled shopping, session recovery and duplicate deduction prevention.
+
 - Fixed Android household sync treating a time-zone change as an edit to a pantry expiry. SQLite snapshots and pending receipts now retain the calendar day. The CloudKit adapter also retains the original timestamp and sends local noon for a new date. Companion sync continues to send calendar dates. Added Pixel coverage for lost replies, travel, independent household edits and date removal using a simulated Apple zone and a disposable SQLite server.
 
 - Android can sync a recipe with more linked meals and groceries than fit in one CloudKit or companion request. The batch planner orders recipe creation before dependents and removal after them, keeping cooks, purchases, duplicate grocery merges and reviewed copies together. Companion requests use the confirmed recipe ID from SQLite across batches. Added recovery tests for dropped replies, offline edits and deletion on the Pixel with a simulated CloudKit zone and a disposable companion server.
