@@ -200,6 +200,25 @@ class WeekPlannerDeviceTest {
                 ui.onNodeWithText(button).performScrollTo().assertIsDisplayed()
                 ui.onNodeWithText("1 already on your list").assertIsDisplayed()
                 capture("before")
+                ui.runOnIdle { requireNotNull(current.value).undo.showButton(true) }
+                val mealRow = ui.onNodeWithTag("agenda-${planned.id}")
+                mealRow.performScrollTo().performTouchInput {
+                    swipe(center, center.copy(x = width * .88f), 360)
+                }
+                ui.onNodeWithContentDescription("Cook ${recipe.title}").assertIsDisplayed()
+                val close = ui.onNodeWithContentDescription("Close actions for ${recipe.title}")
+                close.assertTextContains("Lunch · Serves 4").assertTextContains("Bring fruit")
+                capture("cook")
+                close.performTouchInput { click() }
+                assertNull(state().session)
+                mealRow.performTouchInput { swipe(center, center.copy(x = width * .12f), 360) }
+                ui.onNodeWithContentDescription("Remove ${recipe.title}").assertIsDisplayed().performTouchInput { click() }
+                ready()
+                assertTrue(state().meals.isEmpty())
+                tap("Undo")
+                ready()
+                assertEquals(planned, state().meals.single())
+                ui.onNodeWithText(button).performScrollTo()
                 tap(button)
                 ready()
                 val saved = state().items.associateBy { it.id }
@@ -234,6 +253,9 @@ class WeekPlannerDeviceTest {
                 ready()
                 ui.onNodeWithText("No meals left to shop for").assertExists()
                 assertNotNull(state().meals.single().cookedAt)
+                mealRow.performScrollTo().performTouchInput { swipeRight() }
+                ui.onNodeWithContentDescription("Cook ${recipe.title}").assertDoesNotExist()
+                assertNull(state().session)
                 assertEquals(saved, state().items.associateBy { it.id })
             } finally {
                 stop()

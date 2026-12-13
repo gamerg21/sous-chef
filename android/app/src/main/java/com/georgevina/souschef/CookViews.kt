@@ -2,6 +2,7 @@ package com.georgevina.souschef
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,7 +44,9 @@ internal fun CookList(state: KitchenState, kitchen: Kitchen, now: java.time.Loca
     val next = state.recipes.find { it.id == tonight?.recipeId }
     val planned = tonight != null && next != null
     val planFirst = planned && largeText()
-    LazyColumn(Modifier.testTag("cookList"), verticalArrangement = Arrangement.spacedBy(10.dp),
+    val scroll = rememberLazyListState()
+    val swipes = rememberRowSwipes(scroll, state.selected, ranked, soonOnly, state.busy, state.session, drag?.active)
+    LazyColumn(Modifier.testTag("cookList"), state = scroll, verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 24.dp)) {
         fun summary() {
             if (ranked.isNotEmpty()) item("summary") {
@@ -103,7 +106,7 @@ internal fun CookList(state: KitchenState, kitchen: Kitchen, now: java.time.Loca
         for ((title, rows) in sections) {
             if (rows.isNotEmpty()) item { SectionTitle(title) }
             items(rows, key = { it.recipe.id }) { row ->
-                CookSuggestion(row, state, kitchen, today, drag, open)
+                CookSuggestion(row, state, kitchen, today, drag, swipes, open)
             }
         }
     }
@@ -156,13 +159,24 @@ private fun CookSummary(hour: Int, ready: Int, usingUp: Int, soonOnly: Boolean, 
 
 @Composable
 private fun CookSuggestion(row: Suggestion, state: KitchenState, kitchen: Kitchen,
-                           today: LocalDate, drag: PlanDrag?, open: (Recipe) -> Unit) {
+                           today: LocalDate, drag: PlanDrag?, swipes: RowSwipes, open: (Recipe) -> Unit) {
     val recipe = row.recipe
     val start = recipeCookingAction(recipe, 1.0, state, kitchen)
     val shop = if (row.plan.missing.isEmpty() || state.busy) null
         else recipeShoppingAction(recipe, 1.0, row.plan, kitchen, state.selected)
-    val label = if (state.session?.recipeId == recipe.id) "Resume cooking" else "Cook"
-    SwipeActions(!state.busy, shop, start?.let { label }, { start?.invoke() }, trailingLabel = "Add to list") {
+    val resume = state.session?.recipeId == recipe.id
+    val label = if (resume) "Resume cooking" else "Cook"
+    val missing = row.plan.missing
+    val shortage = if (missing.isEmpty()) null else missing.take(3).joinToString(
+        prefix = "Need ", postfix = if (missing.size > 3) "…" else "") { it.name }
+    SwipeActions(swipes, recipe.id, recipe.title, !state.busy,
+        leading = listOfNotNull(start?.let { cookAction(recipe.title, it, resume) }),
+        trailing = listOfNotNull(shop?.let { shoppingAction("Add to list", "Add missing for ${recipe.title}", it) }),
+        summaryContent = { showIcon ->
+            SwipeRecipeSummary(recipe, recipe.title, shortage ?: row.soon.takeIf { it.isNotEmpty() }?.let {
+                row.expirySummary(today)
+            }, showIcon)
+        }) {
         Surface(onClick = { open(recipe) }, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()
             .planSource(drag, PlanSource.Recipe(recipe.id)).testTag("planRecipe-${recipe.id}").semantics {
                 customActions = buildList {
@@ -176,9 +190,8 @@ private fun CookSuggestion(row: Suggestion, state: KitchenState, kitchen: Kitche
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(recipe.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                         maxLines = if (largeText()) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
-                    val missing = row.plan.missing
-                    if (missing.isNotEmpty()) {
-                        Text(missing.take(3).joinToString(prefix = "Need ", postfix = if (missing.size > 3) "…" else "") { it.name },
+                    if (shortage != null) {
+                        Text(shortage,
                             color = insightOrange(), style = MaterialTheme.typography.bodySmall)
                     } else recipe.totalTimeMinutes?.let { minutes ->
                         CookCaption(R.drawable.timer, "$minutes min", MaterialTheme.colorScheme.onSurfaceVariant)

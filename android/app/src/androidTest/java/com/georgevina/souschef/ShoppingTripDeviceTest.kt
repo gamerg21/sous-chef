@@ -90,6 +90,38 @@ class ShoppingTripDeviceTest {
                     ui.onNodeWithText("Sparkling water").assertIsDisplayed()
                 ui.onNodeWithText("Put away (0)").assertDoesNotExist()
                 capture("open")
+                ui.runOnIdle { kitchen.undo.showButton(true) }
+                val lemons = ui.onNodeWithText("Lemons")
+                fun reveal() {
+                    lemons.performTouchInput { swipe(center, center.copy(x = width * .12f), 380) }
+                    ui.waitForIdle()
+                    ui.onNodeWithContentDescription("Delete Lemons").assertIsDisplayed()
+                }
+                lemons.performTouchInput {
+                    down(center.copy(x = width * .95f))
+                    moveTo(center.copy(x = width * .05f), 350)
+                    cancel()
+                }
+                ready()
+                ui.onNodeWithContentDescription("Delete Lemons").assertDoesNotExist()
+                reveal()
+                capture("delete")
+                androidx.test.espresso.Espresso.pressBack()
+                ui.onNodeWithContentDescription("Delete Lemons").assertDoesNotExist()
+                assertEquals(7, ShoppingList(kitchen.state.value.items).all.size)
+                reveal()
+                ui.onNodeWithContentDescription("Delete Lemons").performTouchInput { click() }
+                ready()
+                assertEquals(groceries.drop(1), ShoppingList(kitchen.state.value.items).all)
+                tap("Undo")
+                ready()
+                assertEquals(groceries, ShoppingList(kitchen.state.value.items).all)
+                actions()
+                tap("Select items")
+                lemons.performTouchInput { swipeLeft() }
+                ui.onNodeWithContentDescription("Delete Lemons").assertDoesNotExist()
+                ui.onNodeWithContentDescription("Select Lemons").assertIsOff()
+                tap("Done")
                 ui.onNodeWithContentDescription("Bought Lemons").assertIsOff().performClick()
                 ready()
                 ui.onNodeWithText("1 of 7 bought").assertExists()

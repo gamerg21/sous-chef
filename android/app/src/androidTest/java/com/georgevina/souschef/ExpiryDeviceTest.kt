@@ -187,13 +187,28 @@ class ExpiryDeviceTest {
                 }
                 val buttons = card.cardActions()
                 assertEquals(listOf("Resume cooking", "Add missing to shopping"), buttons.map { it.label })
-                card.performTouchInput { swipeLeft() }
+                row(other).performTouchInput { swipeLeft() }
+                ui.onNodeWithContentDescription("Add missing for Warm milk").assertDoesNotExist()
+                card.performScrollTo().performTouchInput { swipe(center, center.copy(x = width * .12f), 380) }
+                ui.onNodeWithContentDescription("Add missing for Berry oats").assertIsDisplayed()
+                ui.onNodeWithContentDescription("Close actions for Berry oats").assertTextContains("Need Blueberries")
+                assertEquals("20 g", state().items.single { it.id == open.id }.amount)
+                if (androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("captureCookList") == "true") {
+                    val bitmap = ui.onRoot().captureToImage().asAndroidBitmap()
+                    java.io.File(host.cacheDir, "cook-list-fixture-add.png").outputStream().use {
+                        check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                }
+                ui.onNodeWithContentDescription("Add missing for Berry oats").performTouchInput { click() }
                 ready()
                 assertEquals("70 g", state().items.single { it.id == open.id }.amount)
                 val updated = state().items.toSet()
                 val topUp = updated.single { it.id == open.id }
                 assertEquals(0, topUp.quantity.compareTo(70.toBigDecimal()))
                 assertEquals(setOf(milk, berries, open.copy(quantity = topUp.quantity), manual, checked), updated)
+                row(recipe).performTouchInput { swipeLeft() }
+                ready()
+                assertEquals(updated, state().items.toSet())
                 val repeat = row(recipe).cardActions().last()
                 ui.runOnIdle { assertTrue(repeat.action()) }
                 ready()
@@ -206,7 +221,8 @@ class ExpiryDeviceTest {
                 ui.onNodeWithText("Stop and switch").assertIsEnabled()
                 ui.onNodeWithText("Keep cooking").performClick()
                 assertEquals(paused, state().session)
-                row(recipe).performTouchInput { swipeRight() }
+                row(recipe).performTouchInput { swipe(center, center.copy(x = width * .88f), 380) }
+                ui.onNodeWithContentDescription("Resume Berry oats").assertIsDisplayed().performTouchInput { click() }
                 ui.waitUntil(10_000) { ui.waitForIdle(); state().session?.showing == true }
                 ui.onNodeWithText("Step 2 of 2").assertExists()
                 val resumed = requireNotNull(state().session)

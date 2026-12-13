@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -238,7 +239,9 @@ internal fun CookPlanner(state: KitchenState, now: java.time.LocalDateTime, days
                             timeline()
                         }
                     } else key(first) {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp),
+                        val agenda = rememberLazyListState()
+                        val swipes = rememberRowSwipes(agenda, state.selected, week, state.busy, state.session, editing, adding)
+                        LazyColumn(state = agenda, verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 32.dp)) {
                             item { WeekSummary(week, false, state.busy, shop) }
                             for (day in week.days) {
@@ -255,7 +258,7 @@ internal fun CookPlanner(state: KitchenState, now: java.time.LocalDateTime, days
                                     }
                                 }
                                 items(meals, key = { it.id }) { meal ->
-                                    PlannedMealRow(meal, recipes[meal.recipeId], state, kitchen, { cook(meal) },
+                                    PlannedMealRow(meal, recipes[meal.recipeId], state, kitchen, swipes, { cook(meal) },
                                         { editing = meal.id }, open)
                                 }
                                 item(key = "add-$day") {
@@ -307,9 +310,11 @@ internal fun CookPlanner(state: KitchenState, now: java.time.LocalDateTime, days
     state.meals.find { it.id == managing }?.let { current ->
         val target = PlanTarget(current.day, current.slot)
         PlanDialog("${current.slot.name} · ${current.day.label()}", "Done", ::cancel) {
-            LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val list = rememberLazyListState()
+            val swipes = rememberRowSwipes(list, state.selected, week, state.busy, state.session, target)
+            LazyColumn(Modifier.weight(1f, fill = false), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(week.slots[target].orEmpty(), key = { it.id }) { meal ->
-                    PlannedMealRow(meal, recipes[meal.recipeId], state, kitchen,
+                    PlannedMealRow(meal, recipes[meal.recipeId], state, kitchen, swipes,
                         { cancel(); cook(meal) }, { cancel(); editing = meal.id }, { cancel(); open(it) })
                 }
             }
@@ -382,7 +387,7 @@ private fun PlanRecipePicker(day: LocalDate, slot: MealSlot, select: (MealSlot) 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun PlannedMealRow(meal: PlannedMeal, recipe: Recipe?, state: KitchenState, kitchen: Kitchen,
-                           cook: () -> Unit, edit: () -> Unit, open: (Recipe) -> Unit) {
+                           swipes: RowSwipes, cook: () -> Unit, edit: () -> Unit, open: (Recipe) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val canCook = recipe != null && meal.cookedAt == null
     val readiness = remember(recipe, meal.servings, canCook, state.items) {
@@ -395,8 +400,15 @@ private fun PlannedMealRow(meal: PlannedMeal, recipe: Recipe?, state: KitchenSta
         kitchen.commitMeal(state.selected, meal, next, recipeWasMissing = recipe == null)
     }
     val enabled = recipe != null && state.canStartCook(recipe, meal)
-    SwipeActions(!state.busy, ::remove, if (enabled) "Cook" else null, cook) {
-        Surface(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+    val title = recipe?.title ?: "Recipe unavailable"
+    val shape = RoundedCornerShape(18.dp)
+    val detail = listOfNotNull(meal.slot.name, meal.servings?.let { "Serves $it" },
+        if (meal.cookedAt != null) "Cooked" else null).joinToString(" · ")
+    SwipeActions(swipes, meal.id, title, !state.busy, shape = shape,
+        trailing = listOf(removeAction(title, ::remove, "Remove")),
+        leading = if (enabled) listOf(cookAction(title, cook)) else emptyList(),
+        summaryContent = { showIcon -> SwipeRecipeSummary(recipe, title, detail, showIcon, meal.note) }) {
+        Surface(shape = shape, modifier = Modifier.fillMaxWidth().testTag("agenda-${meal.id}")) {
             Column(Modifier.combinedClickable(enabled = !state.busy, onLongClickLabel = "Meal actions",
                 onLongClick = { menu = true }, onClick = { if (recipe != null) open(recipe) else edit() })
                 .padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -404,10 +416,8 @@ private fun PlannedMealRow(meal: PlannedMeal, recipe: Recipe?, state: KitchenSta
                     if (recipe != null) RecipeImage(recipe, Modifier.padding(end = 12.dp).size(56.dp)
                         .alpha(if (meal.cookedAt == null) 1f else .5f), 200)
                     Column(Modifier.weight(1f)) {
-                        Text(listOfNotNull(meal.slot.name, meal.servings?.let { "Serves $it" },
-                            if (meal.cookedAt != null) "Cooked" else null).joinToString(" · "),
-                            color = MaterialTheme.colorScheme.primary)
-                        Text(recipe?.title ?: "Recipe unavailable", style = MaterialTheme.typography.titleMedium,
+                        Text(detail, color = MaterialTheme.colorScheme.primary)
+                        Text(title, style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
                             color = if (meal.cookedAt == null) MaterialTheme.colorScheme.onSurface
                                 else MaterialTheme.colorScheme.onSurfaceVariant)

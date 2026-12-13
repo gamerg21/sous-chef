@@ -344,6 +344,57 @@ class KitchenDisplayTest {
         assertEquals(lemon.copy(checked = false), kitchen.state.value.items.single { it.id == lemon.id })
     }
 
+    @Test fun groceriesRevealOnlyDeleteAndDropStaleActionsInBothDirections() {
+        val app = ui.activity.application
+        val milk = Food(name = "Milk", shopping = true, unit = "ml", quantity = 300.toBigDecimal())
+        val oats = Food(name = "Oats", shopping = true, checked = true)
+        KitchenStore(app).use { it.save(milk); it.save(oats) }
+        val kitchen = ui.runOnIdle {
+            ViewModelProvider(ui.activity, ViewModelProvider.AndroidViewModelFactory(app))[Kitchen::class.java]
+                .also { it.setup.complete() }
+        }
+        var rtl by androidx.compose.runtime.mutableStateOf(false)
+        ui.setContent {
+            CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalLayoutDirection provides
+                    if (rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr,
+                LocalDensity provides Density(LocalDensity.current.density, if (rtl) 2f else 1f),
+            ) { SousChef(kitchen) }
+        }
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ready()
+        ui.runOnIdle { kitchen.navigate(KitchenRequest(KitchenLink.Shopping, kitchen = "local")) }
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("Milk").fetchSemanticsNodes().isNotEmpty() }
+        fun reveal(name: String, right: Boolean) {
+            ui.onNodeWithText(name).performScrollTo().performTouchInput {
+                swipe(center, center.copy(x = width * if (right) .88f else .12f), 400)
+            }
+            ui.waitForIdle()
+        }
+        val remove = ui.onNodeWithContentDescription("Delete Milk")
+        reveal("Milk", true)
+        remove.assertDoesNotExist()
+        reveal("Milk", false)
+        remove.assertIsDisplayed()
+        reveal("Oats", false)
+        remove.assertDoesNotExist()
+        ui.onNodeWithContentDescription("Delete Oats").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Close actions for Oats").performClick()
+        reveal("Milk", false)
+        val changed = milk.copy(quantity = 600.toBigDecimal())
+        ui.runOnIdle { kitchen.save(changed) }
+        ready()
+        remove.assertDoesNotExist()
+        assertEquals(setOf(changed, oats), kitchen.state.value.items.toSet())
+        ui.runOnIdle { rtl = true }
+        reveal("Milk", false)
+        remove.assertDoesNotExist()
+        reveal("Milk", true)
+        remove.assertIsDisplayed().performClick()
+        ready()
+        assertEquals(listOf(oats), kitchen.state.value.items)
+    }
+
     @Test fun partialPantrySwipeOffersBothChoicesAndReversesInRtl() {
         val app = ui.activity.application
         val milk = Food(name = "Milk", unit = "ml", quantity = 300.toBigDecimal(), expires = LocalDate.now())

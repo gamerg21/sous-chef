@@ -13,6 +13,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -100,6 +101,8 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
     BackHandler(selecting || insights || aisle != null) {
         if (selecting) stop() else if (insights) insights = false else aisle = null
     }
+    val scroll = rememberLazyListState()
+    val swipes = rememberRowSwipes(scroll, state.selected, list, ready, selecting, aisle, insights, menu)
     removal?.let { (mode, rows) ->
         val changed = mode.rows(list, selected) != rows
         if (changed) {
@@ -204,7 +207,7 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
                 TextButton({ aisle = null }) { Text("Show all") }
             }
             val titles = remember(state.recipes) { state.recipes.associate { it.id to it.title } }
-            LazyColumn(Modifier.weight(1f).testTag("shoppingList"), contentPadding = PaddingValues(bottom = 10.dp)) {
+            LazyColumn(Modifier.weight(1f).testTag("shoppingList"), state = scroll, contentPadding = PaddingValues(bottom = 10.dp)) {
                 if (list.all.isEmpty()) item {
                     InfoPanel("What do you need?", "Add groceries below, or add what a recipe is missing from its page.")
                 }
@@ -213,9 +216,22 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
                     item { GroceryHeading(name, cart) }
                     itemsIndexed(rows, key = { _, row -> if (cart) "cart-${row.id}" else "open-${row.id}" }) { index, row ->
                         val remove = { kitchen.delete(row, state.selected) }
-                        SwipeActions(ready && !selecting, remove) {
+                        val last = index == rows.lastIndex && !checkout
+                        val top = if (index == 0) 22.dp else 0.dp
+                        val bottom = if (last) 22.dp else 0.dp
+                        val shape = RoundedCornerShape(top, top, bottom, bottom)
+                        SwipeActions(swipes, row.id, row.name, ready && !selecting,
+                            trailing = listOf(removeAction(row.name, remove)), shape = shape,
+                            summaryContent = {
+                                Text(row.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    textDecoration = if (row.checked) TextDecoration.LineThrough else null)
+                                if (!largeText() && row.shoppingAmount.isNotBlank()) {
+                                    Text(row.shoppingAmount, Modifier.widthIn(max = 92.dp), maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }) {
                             GroceryRow(row, titles[row.recipeId], ready, selecting, row.id in selectedIds,
-                                first = index == 0, last = index == rows.lastIndex && !checkout, remove,
+                                shape, last, remove,
                                 { if (selecting) toggle(row) else edit(row.id) },
                                 { if (selecting) toggle(row) else kitchen.markBought(state.selected, row) })
                         }
@@ -271,12 +287,10 @@ private fun GroceryHeading(name: String, cart: Boolean) {
 
 @Composable
 private fun GroceryRow(row: Food, recipe: String?, ready: Boolean, selecting: Boolean, selected: Boolean,
-                       first: Boolean, last: Boolean, remove: () -> Unit, open: () -> Unit, toggle: () -> Unit) {
+                       shape: RoundedCornerShape, last: Boolean, remove: () -> Unit, open: () -> Unit, toggle: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val top = if (first) 22.dp else 0.dp
-    val bottom = if (last) 22.dp else 0.dp
     val checked = if (selecting) selected else row.checked
-    Surface(shape = RoundedCornerShape(top, top, bottom, bottom), modifier = Modifier.fillMaxWidth(),
+    Surface(shape = shape, modifier = Modifier.fillMaxWidth(),
         color = if (selecting && selected) colors.primaryContainer else colors.surface) {
         Column {
             Row(Modifier.clickable(enabled = ready, onClick = open, onClickLabel = if (selecting) null else "Edit item")

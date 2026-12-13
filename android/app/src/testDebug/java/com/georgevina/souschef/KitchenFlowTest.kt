@@ -277,6 +277,15 @@ class KitchenFlowTest {
         ui.onNodeWithContentDescription("Back to recipes").assertExists()
     }
 
+    private fun awaitBackupPicker(kitchen: Kitchen) {
+        // Export preparation and launching Files finish on different frames.
+        val shadow = org.robolectric.Shadows.shadowOf(ui.activity)
+        ui.waitUntil(10_000) {
+            ui.waitForIdle()
+            !kitchen.state.value.busy && shadow.peekNextStartedActivityForResult() != null
+        }
+    }
+
     @Test fun backupSettingsNavigateReviewRotateCancelAndSavePortableRecipes() {
         await("What’s in your kitchen?")
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
@@ -299,7 +308,7 @@ class KitchenFlowTest {
         fun pick(export: Boolean = false, cancel: Boolean = false) {
             val label = if (export) "Export recipes" else "Import recipes"
             ui.onNodeWithText(label).performScrollTo().assertIsEnabled().performClick()
-            if (export) ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+            awaitBackupPicker(kitchen)
             ui.runOnIdle {
                 val shadow = org.robolectric.Shadows.shadowOf(ui.activity)
                 val provider = org.robolectric.Shadows.shadowOf(ui.activity.contentResolver)
@@ -355,7 +364,7 @@ class KitchenFlowTest {
         val shadow = org.robolectric.Shadows.shadowOf(ui.activity)
         fun export(): android.content.Intent {
             ui.onNodeWithText("Export recipes").performScrollTo().performClick()
-            ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+            awaitBackupPicker(kitchen)
             return ui.runOnIdle { shadow.nextStartedActivityForResult.intent }
         }
         val cancelled = export()

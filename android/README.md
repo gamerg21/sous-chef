@@ -333,9 +333,11 @@ Uninstalling deletes the local kitchen.
   needs no personal photos.
 - In **Cook**, choose **All recipes** for readiness or **Use it up** to
   prioritize the most expiring food, then the earliest date. Each suggestion
-  shows up to three dated ingredients. Swipe a suggestion right to start or
-  resume cooking. Swipe left on a recipe with shortages to add them to
-  Shopping. The app tops up open groceries linked to that recipe and leaves
+  shows up to three dated ingredients. Swipe partway right for **Cook**
+  or **Resume**. Swipe partway left on a recipe with shortages for
+  **Add to list**. Tap the button or use a full swipe in the same
+  direction. Tap the recipe summary or press Back to close the actions.
+  The app tops up open groceries linked to that recipe and leaves
   manual entries and checked purchases alone. You can also choose these
   actions from your screen reader’s actions menu. The time of day and
   planned meal can change while Cook stays open. A planned dinner has
@@ -412,9 +414,10 @@ Uninstalling deletes the local kitchen.
   meal** under a date. Find a recipe with or without accents. **Edit meal**
   lets you type servings or use the plus and minus buttons. Cook a planned
   meal to deduct its scaled ingredients. Mark a meal cooked in the
-  editor to leave stock unchanged. Swipe a planned meal right to cook or
-  left to remove it. Long press to change its meal slot, adjust portions
-  or mark it cooked without using stock.
+  editor to leave stock unchanged. Swipe a planned meal partway right
+  for **Cook** or left for **Remove**. Check the slot and servings before
+  tapping. A full swipe acts immediately. Long press to change its meal
+  slot, adjust portions or mark it cooked without using stock.
 - When editing a meal, choosing **Save and mark cooked without using stock**
   also saves your notes and portions. If another cook moves the same meal,
   compare both schedules before saving. **Use household changes** and
@@ -442,7 +445,9 @@ Uninstalling deletes the local kitchen.
   share the unchecked list, select items, clear checked purchases or
   clear the list. If a grocery in a removal confirmation changes, tap
   **Back to list** and check the latest items before trying again.
-  Swipe left to remove one item. With undo enabled, restoring a batch
+  Swipe partway left on a grocery to reveal **Delete**, or all the way
+  left to remove it. Back closes the action. Swipes are off while
+  selecting items. With undo enabled, restoring a batch
   brings back all missing rows with their original checkmarks.
 - Tap a grocery to edit it. Saving keeps another cook’s checkmark and
   changes to other fields. If you both changed the same detail, compare
@@ -1232,10 +1237,11 @@ adb shell am instrument -w -e class com.georgevina.souschef.ExpiryDeviceTest \
 
 The test sends both reminder actions to a foreground test activity using a
 disposable kitchen. It does not request permission or post a notification.
-The second check swipes two recipe cards, tops up one grocery, cancels a
-replacement cook and resumes a paused recipe with a timer. Pass
-`-e captureCookList true` before the runner to save a synthetic preview at
-`cache/cook-list-fixture.png` in the debug app.
+The second check tops up one grocery using the revealed **Add to list**
+button, repeats the full swipe, cancels a replacement cook and resumes
+a paused recipe with a timer. Pass `-e captureCookList true` before the
+runner to save the synthetic list and revealed action in
+`cache/cook-list-fixture*.png` in the debug app.
 
 For real delivery on an unlocked test phone, set `serial` to its USB serial.
 Use a fresh, separate package. The opt-in build has no Internet permission,
@@ -1474,6 +1480,8 @@ adb shell am instrument -w -e class com.georgevina.souschef.ShoppingTripDeviceTe
 ```
 
 The test uses seven sample groceries in a disposable offline kitchen.
+It cancels a drag, dismisses **Delete** with Back, deletes and restores
+one row and checks that a swipe during selection leaves the row alone.
 It simulates a second shopper adding an item and editing a checked item
 during removal confirmation. It then puts away the checked item at
 double text size, reopens SQLite and verifies the list and pantry.
@@ -1491,9 +1499,11 @@ adb shell am instrument -w -e class com.georgevina.souschef.WeekPlannerDeviceTes
   com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-The agenda test checks the totals before and after reopening. Pass
-`-e captureWeek true` before the runner to capture the two planner screens
-with synthetic ingredients in `cache/week-fixture-*.png`. The Shopping test
+The agenda test reveals **Cook**, removes and restores a lunch with
+its serving count and note, then checks the totals before and after
+reopening. Pass `-e captureWeek true` before the runner to capture the
+planner screens with synthetic ingredients in `cache/week-fixture-*.png`.
+The Shopping test
 simulates an owner’s independent grocery note and an interrupted CloudKit
 write, reopens SQLite and checks that recovery sends no duplicate changes.
 The meal editor test simulates an owner changing the time and servings

@@ -1,6 +1,5 @@
 package com.georgevina.souschef
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -40,9 +39,7 @@ internal fun PantryList(
         if (searching || soon) emptyList() else rows.expiring(today, settings.days)
     }
     val tally = if (!split && !searching && !soon && (!paired || place == null)) state.outcomes.tally(today) else null
-    val swipes = remember(state.selected, ready, rows, paired, today, searching, soon) { PantrySwipes() }
-    BackHandler(swipes.row != null) { swipes.close() }
-    LaunchedEffect(scroll.isScrollInProgress) { if (scroll.isScrollInProgress) swipes.close() }
+    val swipes = rememberRowSwipes(scroll, state.selected, ready, rows, paired, today, searching, soon)
     fun LazyListScope.foodRows(foods: List<Food>, section: String, showPlace: Boolean) {
         val columns = if (paired) 2 else 1
         items(count = (foods.size + columns - 1) / columns, key = { "$section-${foods[it * columns].id}" }) { index ->
@@ -117,7 +114,7 @@ internal fun PantryList(
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun PantryRow(scope: String, item: Food, today: LocalDate, ready: Boolean, kitchen: Kitchen,
-                      section: String, showPlace: Boolean, swipes: PantrySwipes, swipe: Boolean, edit: () -> Unit) {
+                      section: String, showPlace: Boolean, swipes: RowSwipes, swipe: Boolean, edit: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     var askedVersion by rememberSaveable(item.id) { mutableStateOf<String?>(null) }

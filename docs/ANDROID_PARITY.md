@@ -14,7 +14,7 @@ requires a provisioned site and live verification.
 | Recipes | Adaptive grid, grouped add menu, accent-insensitive search with position recovery, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, searchable ingredient links, draft recovery after conflicting edits, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares with offline lookup of saved pages, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook camera capture, live companion provider output and physical folding display review |
 | Cook | Today’s planned meal with scaled cooking and a refreshed review after household edits, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, Stop and Open alerts, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold, audible alerts and physical-device exact alarm timing, real shared household changes during cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, accent-insensitive recipe search, drag to add and move, serving steppers, notes, snacks, review of concurrent changes, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries with separate addition and top-up counts, `souschef://plan` | Physical folding display review and live household sync |
-| Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, removal review across household edits, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts, review of competing offline purchases and updated iCloud and server requests | Live iOS and Android checkouts and physical folding layout checks |
+| Shopping | Partial and full swipes to delete, quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, removal review across household edits, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts, review of competing offline purchases and updated iCloud and server requests | Live iOS and Android checkouts and physical folding layout checks |
 | Community | Branded recipe links, guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email and Apple sign-in, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Site association for direct taps, TalkBack review, Apple Services ID setup and real Chrome return, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with a header shortcut, pull-down review, per-kitchen confirmation times, isolated offline caches and batched uploads, field and recipe line merges, recipe, amount and unit review, and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
 | Companion server | [HTTPS and confirmed local HTTP](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, separate opt-in HTTPS background sync, pull-to-refresh, offline edits, field merge, recipe, amount and unit review, purchase review, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Overnight delivery, reboot recovery, home Wi-Fi connections and public certificate chains. Public HTTP stays blocked. |
@@ -125,12 +125,13 @@ requires a provisioned site and live verification.
   size. The wide planner test still dragged a recipe into a lunch slot.
 - On the [Pixel](../android/app/src/androidTest/java/com/georgevina/souschef/ExpiryDeviceTest.kt)
   a reminder opened matching recipes and a swipe started cooking. In a
-  separate offline kitchen, swiping left topped up a recipe’s open blueberry
-  entry from 20 g to 70 g. Repeating the accessibility action left it at
+  separate offline kitchen, tapping **Add to list** after a partial swipe
+  topped up a recipe’s open blueberry entry from 20 g to 70 g. Repeating
+  with a full swipe and the accessibility action left it at
   70 g and preserved the note, personal groceries and checked items.
   Swiping another recipe prompted before replacing the paused session.
-  Canceling and swiping the original recipe resumed step two at double
-  portions with the same checkmark and timer. Physical TalkBack remains
+  Canceling and tapping the original recipe’s **Resume** action reopened
+  step two at double portions with the same checkmark and timer. Physical TalkBack remains
   unverified.
 - [Starting or switching a cook](../android/app/src/main/java/com/georgevina/souschef/CookStart.kt)
   follows [the iOS resume prompt](../ios/SousChef/Features/Cook/CookResume.swift).
@@ -932,6 +933,24 @@ requires a provisioned site and live verification.
   The Pixel test changes density only within the test app, checks the
   menu after a swipe and returns to single rows. This exercises list
   resizing. Physical hinge and posture transitions remain unverified.
+- [Android row actions](../android/app/src/main/java/com/georgevina/souschef/SwipeActions.kt)
+  follow [Shopping](../ios/SousChef/Features/Shopping/ShoppingView.swift),
+  [Cook](../ios/SousChef/Features/Cook/CookView.swift) and
+  [planned meals](../ios/SousChef/Features/Plan/PlannedMealRow.swift)
+  on iOS. A partial swipe exposes a button. A full swipe from a closed
+  row performs its first action. Android Back, scrolling and list changes
+  close the buttons. Compose checks cover a changed amount while Delete
+  is visible, right-to-left gestures, double text and dragging recipes
+  into the wide planner.
+- In a disposable kitchen on the Pixel, a canceled drag and Back left
+  seven groceries intact. Tapping **Delete** removed only the lemons.
+  Undo restored their quantity, aisle and order. A full swipe during
+  selection left the grocery unselected. In the
+  [agenda test](../android/app/src/androidTest/java/com/georgevina/souschef/WeekPlannerDeviceTest.kt)
+  the revealed **Cook** action kept the lunch slot, four servings and
+  note visible. Removing the meal and undoing restored the same entry.
+  Marking it cooked disabled the cooking gesture. These tests used
+  local data. A shared checkout with a live iOS device remains open.
 - Compared [Shopping on iOS](../ios/SousChef/Features/Shopping/ShoppingView.swift)
   in an iPhone 17 Pro simulator with [Android Shopping](../android/app/src/main/java/com/georgevina/souschef/ShoppingViews.kt)
   on a Pixel 9 Pro XL. All seven sample groceries fit at standard text

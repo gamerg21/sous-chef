@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Two Android recipe backup tests now wait for the Files request after export preparation, covering the gap between finishing the write and opening the picker.
+
+- Android Shopping, Cook and Meal Plan now share Pantry’s partial and full swipe behavior. A short swipe reveals an action alongside the grocery quantity, recipe shortage or planned servings. Changing rows, scrolling or pressing Back dismisses it. Added Compose and isolated Pixel checks for canceled gestures, right-to-left layouts, selection, Undo, meal notes and repeat grocery additions.
+
 - Android now offers a shortcut from a paused household sync to the pending review in Sync and Storage. The Chrome bridge distinguishes purchase, amount and recipe reviews from failures and offers a return link for the paired app. The link carries no household data or sync result. Added protocol, browser, navigation and Pixel checks.
 
 - Android companion kitchens now pause uploads for review when two cooks change the same recipe ingredients or steps. Added optional `recipeReview` and `expectedRecipe` to the SQLite companion API. The server checks ordered lists and pantry links in the existing receipt transaction. Older servers get a separate check before upload. Android preserves independent edits, meal links and paused cooking progress across row replacements. Added SQLite, retry, large-text and two-account Pixel checks.
