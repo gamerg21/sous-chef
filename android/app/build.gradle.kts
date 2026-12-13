@@ -16,6 +16,19 @@ val foodAssets = tasks.register<Sync>("prepareFoodStorage") {
     into(layout.buildDirectory.dir("generated/foodAssets"))
 }
 
+// Keep explicit App Actions in the installed variant, even when the release
+// package is also installed. The activity class stays in the base namespace.
+val debugActions = tasks.register<Sync>("prepareDebugActions") {
+    from("src/main/res") {
+        include("xml/shortcuts.xml")
+        filter { line: String ->
+            line.replace("android:targetPackage=\"com.georgevina.souschef\"",
+                "android:targetPackage=\"com.georgevina.souschef.debug\"")
+        }
+    }
+    into(layout.buildDirectory.dir("generated/debugActions"))
+}
+
 android {
     namespace = "com.georgevina.souschef"
     compileSdk = 35
@@ -42,6 +55,7 @@ android {
     }
     sourceSets.getByName("main").assets.srcDir(foodAssets)
     sourceSets.getByName("debug").assets.srcDir(probeAssets)
+    sourceSets.getByName("debug").res.srcDir(layout.buildDirectory.dir("generated/debugActions"))
     buildFeatures {
         compose = true
         buildConfig = true
@@ -52,6 +66,8 @@ android {
     }
     testOptions.unitTests.isIncludeAndroidResources = true
 }
+
+tasks.matching { it.name == "preDebugBuild" }.configureEach { dependsOn(debugActions) }
 
 kotlin { jvmToolchain(17) }
 

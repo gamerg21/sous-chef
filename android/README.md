@@ -498,12 +498,44 @@ the screen.
   and looks ahead one to 30 days. **Shopping list** shows open items.
 - **What can I cook?** uses the same ranking as Cook and shows up to three
   recipes that use your stock. **Find recipe** searches titles, ingredients
-  and tags. Tap a recipe to cook or add its missing ingredients.
+  and tags. A search also shows matching pantry items and open groceries.
+  Tap a recipe to cook or add its missing ingredients.
 
 Typing works offline. **Speak** opens your device’s speech service and
 requests offline recognition. The service may use a network connection.
 A speech result only fills the field. **Read aloud** looks for an installed
 offline English voice. The app does not request microphone permission.
+
+## Kitchen shortcuts
+
+Open **Settings → Shortcuts**. Tap an action to try it in the current
+kitchen. To create a Home screen shortcut, tap **Pin** and approve the
+request in your launcher. If your launcher doesn’t support pinning, you
+can still open the actions in Settings. Pinned shortcuts contain a fixed
+action name. They follow the kitchen selected when you tap them and never
+store a household ID, search term or recipe name.
+
+For a direct link, append one of these names to `souschef://assistant/`.
+For example, `souschef://assistant/fridge` shows food in the fridge.
+
+| Group | Link names |
+| --- | --- |
+| Groceries | `add-groceries`, `check-off`, `ran-out`, `shopping-list` |
+| Food on hand | `on-hand`, `pantry`, `fridge`, `freezer`, `expiring` |
+| Recipes | `suggest`, `find-recipe`, `recipe-ideas`, `import-link`, `import-text` |
+| Plan and cook | `plan`, `use-it-up`, `cook-now` |
+
+**Suggest a recipe** looks through saved recipes. **Recipe ideas** opens
+a draft request for review. **Resume cooking** returns to an active session
+or opens Cook. Import actions open an empty form. Grocery edits still need
+review and confirmation. If an editor is open, finish it first.
+
+The app declares [Android App Actions](https://developer.android.com/develop/devices/assistant/get-started)
+for opening these features and searching your kitchen. Search terms are
+matched on the device. Your voice service may process spoken requests
+online. Live voice routing and placement on a physical launcher still need
+verification. The installed debug build can use the Settings actions and
+links independently.
 
 ## Home screen
 

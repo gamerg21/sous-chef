@@ -1,0 +1,105 @@
+package com.georgevina.souschef
+
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.xmlpull.v1.XmlPullParser
+
+@RunWith(AndroidJUnit4::class)
+class KitchenFeatureDeviceTest {
+    private val app get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val activity get() = ComponentName(app, MainActivity::class.java)
+
+    @Test fun installedInventoryResolvesEachFeatureAndSearchInThisVariant() {
+        val pm = app.packageManager
+        val info = pm.getActivityInfo(activity, PackageManager.GET_META_DATA)
+        val ns = "http://schemas.android.com/apk/res/android"
+        val features = mutableSetOf<String>()
+        val names = mutableSetOf<String>()
+        val actions = mutableListOf<String>()
+        val parameters = mutableMapOf<String, String>()
+        var capability = ""
+        requireNotNull(info.loadXmlMetaData(pm, "android.app.shortcuts")).use { xml ->
+            while (xml.next() != XmlPullParser.END_DOCUMENT) {
+                if (xml.eventType != XmlPullParser.START_TAG) continue
+                fun attr(key: String) = requireNotNull(xml.getAttributeValue(ns, key))
+                when (xml.name) {
+                    "capability" -> capability = attr("name")
+                    "intent" -> {
+                        assertEquals(app.packageName, attr("targetPackage"))
+                        assertEquals(activity.className, attr("targetClass"))
+                        actions.add(attr("action"))
+                    }
+                    "parameter" -> {
+                        parameters[capability] = attr("name") + "/" + attr("key")
+                    }
+                    "shortcut" -> assertTrue(features.add(attr("shortcutId")))
+                    "capability-binding" -> assertEquals("actions.intent.OPEN_APP_FEATURE", attr("key"))
+                    "parameter-binding" -> {
+                        assertEquals("feature", attr("key"))
+                        val labels = app.resources.getStringArray(xml.getAttributeResourceValue(ns, "value", 0))
+                        assertTrue(labels.isNotEmpty())
+                        for (label in labels) assertTrue(label.isNotBlank() && names.add(label.lowercase()))
+                    }
+                }
+            }
+        }
+        assertEquals(mapOf("actions.intent.OPEN_APP_FEATURE" to "feature/feature",
+            "actions.intent.GET_THING" to "thing.name/query"), parameters)
+        assertEquals(listOf(KitchenRequest.OPEN_FEATURE, KitchenRequest.OPEN_FEATURE, Intent.ACTION_SEARCH), actions)
+        assertEquals(KitchenFeature.entries.map { it.name }.toSet(), features)
+        for (id in features) {
+            val intent = Intent(actions.first()).setComponent(activity).putExtra("feature", id)
+            assertEquals(activity, intent.resolveActivity(pm))
+            val request = requireNotNull(KitchenRequest.from(intent))
+            val feature = requireNotNull(request.feature)
+            assertEquals(id, feature.name)
+            // Construct the launcher request without changing the user's Home screen.
+            val pin = KitchenShortcuts.shortcut(app, feature)
+            assertTrue(names.contains(pin.shortLabel.toString().lowercase()))
+            val launch = requireNotNull(pin.intent)
+            assertEquals(activity, launch.component)
+            assertEquals(setOf("feature"), launch.extras?.keySet())
+            assertEquals(request, KitchenRequest.from(launch))
+            val link = Intent(Intent.ACTION_VIEW, Uri.parse("souschef://assistant/${feature.path}"))
+                .setPackage(app.packageName)
+            assertEquals(activity, link.resolveActivity(pm))
+            assertEquals(request, KitchenRequest.from(link))
+        }
+        val search = Intent(actions.last()).setComponent(activity).putExtra("query", "Fixture pears")
+        assertEquals(KitchenFeature.FIND_RECIPE.request("Fixture pears"), KitchenRequest.from(search))
+    }
+
+    @Test fun offlineLocationAndShoppingActionsUseOnlyTheDisposableCache() {
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        val old = Food(name = "Fixture berries", place = Place.Freezer)
+        val fresh = Food(name = "Fixture greens", place = Place.Fridge)
+        val buy = Food(name = "Fixture oats", shopping = true)
+        fun route(id: String) = requireNotNull(KitchenRequest.from(
+            Intent(KitchenRequest.OPEN_FEATURE).setComponent(activity).putExtra("feature", id))?.feature)
+        try {
+            KitchenStore(app, key).use { db ->
+                listOf(old, fresh, buy).forEach { db.save(it) }
+            }
+            KitchenStore(app, key).use { db ->
+                val state = KitchenState(items = db.items(), placement = Placement(app.assets), selected = db.scopeId)
+                val fridge = route("FRIDGE")
+                assertEquals(KitchenAction.Stock, fridge.action)
+                assertEquals(listOf(fresh.id), state.onHand(fridge.place).map { it.id })
+                assertEquals(listOf(old.id), state.onHand(route("FREEZER").place).map { it.id })
+                assertEquals(KitchenAction.List, route("SHOPPING_LIST").action)
+                assertEquals(listOf(buy.id), ShoppingList(state.items).open.map { it.id })
+                val review = state.reviewAction(requireNotNull(route("CHECK_OFF").action), buy.name, java.time.LocalDate.now())
+                assertEquals(buy.id, requireNotNull(review).checks.single().id)
+                assertEquals(state.items, db.items())
+            }
+        } finally { app.deleteDatabase(key.database) }
+    }
+}

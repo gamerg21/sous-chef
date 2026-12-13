@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android adds 17 actions under Settings → Shortcuts, optional Home screen pin requests and matching assistant links. Fixed App Actions target each build’s package. Search checks saved recipes, pantry items and unchecked groceries locally. Deferred requests stay scoped to the active kitchen and grocery writes still require review. Pixel tests verify installed routing with isolated data. Live voice and launcher confirmation remain unverified.
+
 - Android can reopen a member’s personal iCloud kitchen after a confirmed departure or removal. The verified Chrome connection offers this by default and rechecks the account before a read-only refresh. Local storage remains selected if the refresh fails. Private edits and uncertain uploads wait for an explicit sync. Browser and Android tests use simulated responses. Live verification remains open.
 
 - Android household members can preview a personal iCloud kitchen through a separate read-only Chrome connection. The review stays in memory until confirmed. The shared offline cache saves copies with source-specific IDs and receipts, preserving existing local import history. Tests cover a changed account or zone, declined reviews, interrupted writes, linked meals across batches and photo validation. Apple service responses are simulated. Live hosted verification remains open.

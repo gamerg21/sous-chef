@@ -107,6 +107,103 @@ class KitchenFlowTest {
         assertEquals(3, ShoppingList(kitchen.state.value.items).open.size)
     }
 
+    private fun dispatch(intent: android.content.Intent) = ui.runOnIdle {
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(
+            ui.activity, intent)
+    }
+
+    private fun feature(id: String) = dispatch(android.content.Intent(KitchenRequest.OPEN_FEATURE)
+        .putExtra("feature", id))
+
+    @Test fun shortcutsSettingsOpensTheSelectedActionWithoutPinningIt() {
+        await("What’s in your kitchen?")
+        ui.onNodeWithContentDescription("Settings").performClick()
+        ui.onNodeWithText("Shortcuts").performScrollTo().performClick()
+        ui.onNodeWithText("Freezer").performScrollTo().performClick()
+        await("Kitchen assistant")
+        ui.onNodeWithText("On hand").assertIsSelected()
+        ui.onNodeWithText("Freezer").assertIsSelected()
+        tap("Done")
+        ui.onNodeWithContentDescription("Kitchen assistant").performClick()
+        await("Which groceries?")
+    }
+
+    @Test fun featureDispatchWaitsForDraftAndNeverConfirmsAWrite() {
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        await("What’s in your kitchen?")
+        ui.onNodeWithContentDescription("Add food").performClick()
+        ui.onNodeWithText("Food name").performTextInput("Keep my draft")
+        feature("ADD_GROCERIES")
+        ui.onNodeWithText("Keep my draft").assertExists()
+        tap("Cancel")
+        await("Which groceries?")
+        ui.onNode(hasSetTextAction()).performTextInput("Rice and beans")
+        tap("Review")
+        await("Confirm changes")
+        feature("RAN_OUT")
+        ui.activityRule.scenario.recreate()
+        await("Rice and beans")
+        ui.onNodeWithText("Confirm changes").assertDoesNotExist()
+        tap("Done")
+        await("What did you run out of?")
+        tap("Done")
+        feature("CHECK_OFF")
+        await("What did you buy?")
+        tap("Done")
+        feature("IMPORT_LINK")
+        await("Recipe link")
+        ui.onNodeWithText("From a link").assertIsSelected()
+        tap("Cancel")
+        feature("IMPORT_TEXT")
+        await("Recipe text")
+        tap("Cancel")
+        feature("RECIPE_IDEAS")
+        await("Recipe ideas")
+        tap("Cancel")
+        assertEquals(0, kitchen.state.value.items.size)
+        assertEquals(0, kitchen.state.value.recipes.size)
+    }
+
+    @Test fun featureDispatchFiltersLocationsAndSearchesOnlyThisKitchen() {
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        val recipe = Recipe(title = "Pea soup", ingredients = listOf(Ingredient("Green peas")))
+        await("What’s in your kitchen?")
+        ui.runOnIdle { kitchen.saveRecipe(recipe) }
+        ready()
+        for (food in listOf(Food(name = "Green peas", place = Place.Fridge),
+            Food(name = "Ice", place = Place.Freezer), Food(name = "Pea shoots", shopping = true),
+            Food(name = "Checked peas", shopping = true, checked = true))) {
+            ui.runOnIdle { kitchen.save(food) }
+            ready()
+        }
+        val before = kitchen.state.value.items
+        feature("FRIDGE")
+        await("On hand")
+        ui.onNodeWithText("Fridge").assertIsSelected()
+        ui.onNodeWithText("Green peas ·", substring = true).assertExists()
+        ui.onNodeWithText("Ice ·", substring = true).assertDoesNotExist()
+        ui.activityRule.scenario.recreate()
+        ui.onNodeWithText("Fridge").assertIsSelected()
+        tap("Done")
+        dispatch(android.content.Intent(android.content.Intent.ACTION_SEARCH).putExtra("query", "pea"))
+        await("pea")
+        ui.onNodeWithText("Green peas ·", substring = true).assertExists()
+        ui.onNodeWithText("Pea shoots ·", substring = true).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Checked peas ·", substring = true).assertDoesNotExist()
+        ui.onNode(hasSetTextAction()).performTextReplacement("soup")
+        ui.activityRule.scenario.recreate()
+        await("soup")
+        ui.onNodeWithText("Pea soup ·", substring = true).performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Back to recipes").assertExists()
+        assertEquals(before, kitchen.state.value.items)
+        ui.runOnIdle {
+            kitchen.navigation.value = KitchenFeature.FREEZER.request().copy(kitchen = "different")
+        }
+        ui.waitUntil(8_000) { ui.waitForIdle(); kitchen.navigation.value == null }
+        ui.onNodeWithContentDescription("Back to recipes").assertExists()
+    }
+
     @Test fun settingsPreserveNotificationChoiceAndWindow() {
         ui.onNodeWithContentDescription("Settings").performClick()
         tap("Notifications")

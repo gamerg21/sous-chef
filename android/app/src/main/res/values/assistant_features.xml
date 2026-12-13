@@ -1,0 +1,87 @@
+<resources>
+    <string-array name="feature_add_groceries">
+        <item>Add groceries</item>
+        <item>Add to shopping list</item>
+        <item>Grocery entry</item>
+    </string-array>
+    <string-array name="feature_check_off">
+        <item>Check off</item>
+        <item>Check off groceries</item>
+        <item>Mark purchases</item>
+    </string-array>
+    <string-array name="feature_ran_out">
+        <item>Ran out</item>
+        <item>Used up</item>
+        <item>Mark food as used up</item>
+    </string-array>
+    <string-array name="feature_on_hand">
+        <item>On hand</item>
+        <item>Check inventory</item>
+        <item>Food on hand</item>
+    </string-array>
+    <string-array name="feature_pantry">
+        <item>Pantry</item>
+        <item>Check pantry</item>
+        <item>Pantry inventory</item>
+    </string-array>
+    <string-array name="feature_fridge">
+        <item>Fridge</item>
+        <item>Refrigerator</item>
+        <item>Fridge inventory</item>
+    </string-array>
+    <string-array name="feature_freezer">
+        <item>Freezer</item>
+        <item>Freezer inventory</item>
+    </string-array>
+    <string-array name="feature_expiring">
+        <item>Use soon</item>
+        <item>Expiring soon</item>
+        <item>Expiring food</item>
+    </string-array>
+    <string-array name="feature_shopping_list">
+        <item>Shopping list</item>
+        <item>Grocery list</item>
+        <item>Shopping</item>
+    </string-array>
+    <string-array name="feature_suggest">
+        <item>Suggest a recipe</item>
+        <item>Recipe suggestions</item>
+        <item>What can I cook</item>
+    </string-array>
+    <string-array name="feature_find_recipe">
+        <item>Find recipe</item>
+        <item>Saved recipes</item>
+        <item>Shop for a recipe</item>
+        <item>Open recipe</item>
+        <item>Start cooking</item>
+    </string-array>
+    <string-array name="feature_recipe_ideas">
+        <item>Recipe ideas</item>
+        <item>New recipe idea</item>
+        <item>Create a recipe</item>
+    </string-array>
+    <string-array name="feature_import_link">
+        <item>Import recipe</item>
+        <item>Save recipe</item>
+        <item>Recipe link</item>
+    </string-array>
+    <string-array name="feature_import_text">
+        <item>Recipe text</item>
+        <item>Paste recipe</item>
+        <item>Save recipe from text</item>
+    </string-array>
+    <string-array name="feature_plan">
+        <item>Meal plan</item>
+        <item>Meal planner</item>
+        <item>Weekly plan</item>
+    </string-array>
+    <string-array name="feature_use_it_up">
+        <item>Use it up</item>
+        <item>Use up ingredients</item>
+    </string-array>
+    <string-array name="feature_cook_now">
+        <item>Resume cooking</item>
+        <item>Kitchen timers</item>
+        <item>Cooking timers</item>
+    </string-array>
+</resources>

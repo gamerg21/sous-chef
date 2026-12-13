@@ -227,6 +227,18 @@ class Kitchen internal constructor(application: Application, private val compani
     constructor(application: Application) : this(application, CompanionServer(application))
 
     internal val navigation = androidx.compose.runtime.mutableStateOf<KitchenRequest?>(null)
+
+    internal fun navigate(request: KitchenRequest) {
+        val current = state.value
+        if (request.destination == KitchenLink.Cooking && current.session?.showing == true) return
+        // Scope deferred searches to the kitchen selected at delivery, including
+        // a cold start when SQLite is still loading. Never carry them across accounts.
+        if (request.feature != null) {
+            if (current.syncing) return
+            navigation.value = request.copy(kitchen = store.scopeId)
+        } else navigation.value = request
+    }
+
     // Keep uncommitted incoming intents through activity recreation. Once
     // accepted, the kitchen's SQLite inbox owns the text until review.
     internal val incomingRecipes = androidx.compose.runtime.mutableStateListOf<String>()

@@ -1,0 +1,106 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <capability android:name="actions.intent.OPEN_APP_FEATURE">
+        <intent android:action="com.georgevina.souschef.OPEN_FEATURE"
+            android:targetPackage="com.georgevina.souschef"
+            android:targetClass="com.georgevina.souschef.MainActivity">
+            <parameter android:name="feature" android:key="feature" android:required="true"/>
+        </intent>
+        <intent android:action="com.georgevina.souschef.OPEN_FEATURE"
+            android:targetPackage="com.georgevina.souschef"
+            android:targetClass="com.georgevina.souschef.MainActivity"/>
+    </capability>
+    <capability android:name="actions.intent.GET_THING">
+        <intent android:action="android.intent.action.SEARCH"
+            android:targetPackage="com.georgevina.souschef"
+            android:targetClass="com.georgevina.souschef.MainActivity">
+            <parameter android:name="thing.name" android:key="query"/>
+        </intent>
+    </capability>
+
+    <!-- Fixed feature names only. Never publish household content as shortcuts. -->
+    <shortcut android:shortcutId="ADD_GROCERIES">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_add_groceries"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="CHECK_OFF">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_check_off"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="RAN_OUT">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_ran_out"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="ON_HAND">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_on_hand"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="PANTRY">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_pantry"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="FRIDGE">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_fridge"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="FREEZER">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_freezer"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="EXPIRING">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_expiring"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="SHOPPING_LIST">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_shopping_list"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="SUGGEST">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_suggest"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="FIND_RECIPE">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_find_recipe"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="RECIPE_IDEAS">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_recipe_ideas"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="IMPORT_LINK">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_import_link"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="IMPORT_TEXT">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_import_text"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="PLAN">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_plan"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="USE_IT_UP">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_use_it_up"/>
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="COOK_NOW">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/feature_cook_now"/>
+        </capability-binding>
+    </shortcut>
+</shortcuts>

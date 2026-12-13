@@ -9,7 +9,7 @@ requires a provisioned site and live verification.
 
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
-| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Undo and About, light and dark colors | Live model verification, large text in secondary screens, physical TalkBack and visual review |
+| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Live model verification, large text in secondary screens, physical TalkBack and visual review |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, live label inference and physical folding display review |
 | Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library and detail views, on-device recipe chat | Physical cookbook verification, live provider and on-device output, physical folding display review |
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, saved timers, notifications, stock preview, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, unlocked Pixel cooking UI |
@@ -18,8 +18,8 @@ requires a provisioned site and live verification.
 | Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service | Apple-only accounts, live login and recovery, production report delivery and companion moderation sync |
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and batched uploads, field merges, photo transfer, member list, owner controls in Chrome, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner share changes and migration |
 | Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Unlocked Pixel gesture and lifecycle verification, HTTP home servers and live HTTPS device verification |
-| Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | System-level voice invocation, live speech recognition and audio verification |
-| Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four launcher shortcuts and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen equivalents and background household refresh |
+| Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
+| Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen equivalents and background household refresh |
 
 ## Evidence and boundaries
 
@@ -621,8 +621,26 @@ requires a provisioned site and live verification.
   recipes, recipe/UUID, cook, cook/use-it-up, cook/now, plan and community.
   Android also supports shopping/add and recipes/import. Only the active
   kitchen can resolve a widget recipe. Launcher actions open editors or
-  filtered views. Spoken queries and background writes from iOS App Intents
-  still need Android equivalents.
+  filtered views. [Kitchen shortcuts](../android/README.md#kitchen-shortcuts)
+  add 17 direct actions under Settings and `souschef://assistant/`.
+- [iOS shortcuts](../ios/SousChef/Intents/SousChefShortcuts.swift)
+  cover inventory, expiry, groceries, suggestions, recipe creation, import
+  and saved recipes. Android maps fixed names to
+  [OPEN_APP_FEATURE](https://developer.android.com/develop/devices/assistant/inline-inventory)
+  and handles [GET_THING](https://developer.android.com/develop/devices/assistant/get-started)
+  with a local search for recipes, pantry rows and open groceries.
+  For a named recipe the user selects a result to cook or review
+  shortages. Adding, checking off or depleting stock still requires
+  confirmation. Voice-driven background edits are not implemented.
+- [Routing tests](../android/app/src/test/java/com/georgevina/souschef/KitchenFeatureTest.kt)
+  check the fixed inventory, variant targets, input limits and unrecognized
+  links. Compose covers deferred navigation, recreation, location selection,
+  private search, a mismatched kitchen, import modes and launcher rejection.
+  The [installed Pixel test](../android/app/src/androidTest/java/com/georgevina/souschef/KitchenFeatureDeviceTest.kt)
+  read the packaged action metadata, resolved each link, built explicit
+  pin intents and checked fridge, freezer and shopping results in a
+  disposable offline database. No pins were placed. Live voice delivery,
+  launcher confirmation and the unlocked walkthrough remain open.
 - On the Pixel, [WidgetHostTest](../android/app/src/androidTest/java/com/georgevina/souschef/WidgetHostTest.kt)
   loaded all three installed providers into Android’s native widget host
   with a disposable database. It checked compact and wide content and

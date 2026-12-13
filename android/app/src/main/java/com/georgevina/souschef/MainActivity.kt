@@ -58,10 +58,7 @@ class MainActivity : ComponentActivity() {
 
     private fun receive(intent: Intent) {
         kitchen.setup.onLaunch(intent.action)
-        KitchenRequest.from(intent)?.let {
-            if (it.destination != KitchenLink.Cooking || kitchen.state.value.session?.showing != true)
-                kitchen.navigation.value = it
-        }
+        KitchenRequest.from(intent)?.let(kitchen::navigate)
         if (intent.action == Intent.ACTION_SEND) {
             val text = intent.recipeInput()
             when {
@@ -174,7 +171,12 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                            settings: PantrySettings) {
     var page by rememberSaveable { mutableStateOf(Page.Pantry) }
     var recipeId by rememberSaveable { mutableStateOf<String?>(null) }
-    var assistant by rememberSaveable { mutableStateOf(false) }
+    var assistant by rememberSaveable { mutableStateOf<KitchenFeature?>(null) }
+    var assistantSearch by remember { mutableStateOf("") }
+    fun closeAssistant() {
+        assistant = null
+        assistantSearch = ""
+    }
     var reviewing by rememberSaveable { mutableStateOf(false) }
     var useItUp by rememberSaveable { mutableStateOf(false) }
     var planning by rememberSaveable { mutableStateOf(false) }
@@ -199,7 +201,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         LaunchedEffect(state.selected, state.busy, server.loaded) {
             if (!server.loaded && !state.busy) kitchen.server(ServerCommand.Restore)
         }
-        if (server.automatic && server.importReview == null && !kitchen.mealEditorOpen.value && editing == null && !writing && !reviewing && !assistant &&
+        if (server.automatic && server.importReview == null && !kitchen.mealEditorOpen.value && editing == null && !writing && !reviewing && assistant == null &&
             importing == null && state.sharedRecipe == null && state.session?.keep != true && !state.error) {
             ServerSyncLifecycle(state.selected, kitchen.autoSync)
         }
@@ -217,15 +219,16 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             return@MaterialTheme
         }
         val ideas: () -> Unit = {
-            assistant = false
+            closeAssistant()
             importing = RecipeInput.Ideas
         }
-        if (assistant && state.placement != null) {
-            KitchenAssistantScreen(state, today, kitchen::applyReview, { assistant = false }, {
-                assistant = false
+        val feature = assistant
+        if (feature != null && state.placement != null) {
+            KitchenAssistantScreen(state, today, kitchen::applyReview, ::closeAssistant, {
+                closeAssistant()
                 page = Page.Recipes
                 recipeId = it.id
-            }, idea = ideas)
+            }, idea = ideas, initial = feature, initialSearch = assistantSearch)
             return@MaterialTheme
         }
         val shared = if (importing != null) null else state.sharedRecipe
@@ -245,8 +248,10 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         // or a kitchen exchange is open. A link never writes a kitchen row.
         val request = kitchen.navigation.value
         if (request != null && !state.busy && !state.error && state.placement != null &&
-            editing == null && !reviewing && !showSettings && !writing && importing == null) {
+            editing == null && !reviewing && !showSettings && !writing && importing == null &&
+            !kitchen.mealEditorOpen.value && server.importReview == null && kitchen.transferReview.value == null) {
             LaunchedEffect(request) {
+                if (request != kitchen.navigation.value) return@LaunchedEffect
                 kitchen.navigation.value = null
                 if (request.kitchen != null && request.kitchen != state.selected) return@LaunchedEffect
                 val target = request.destination
@@ -267,9 +272,12 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                 when (target) {
                     KitchenLink.Cooking -> state.session?.takeIf { it.active(System.currentTimeMillis()) }
                         ?.let { kitchen.session(it.copy(showing = true)) }
-                    KitchenLink.Assistant -> assistant = true
+                    KitchenLink.Assistant -> {
+                        assistantSearch = request.search
+                        assistant = request.feature ?: KitchenFeature.ADD_GROCERIES
+                    }
                     KitchenLink.AddShopping -> editing = "new"
-                    KitchenLink.Import -> importing = RecipeInput.Text
+                    KitchenLink.Import -> importing = request.feature?.input ?: RecipeInput.Text
                     else -> Unit
                 }
             }
@@ -393,14 +401,14 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             color = colors.primary, style = MaterialTheme.typography.labelMedium)
                         if (canAdd && compact) FilledIconButton(add) { Icon(Icons.Default.Add, addLabel) }
-                        IconButton({ assistant = true }, enabled = ready) {
+                        IconButton({ assistant = KitchenFeature.ADD_GROCERIES }, enabled = ready) {
                             Icon(painterResource(R.drawable.assistant), "Kitchen assistant")
                         }
                         IconButton({ showSettings = true }) { Icon(Icons.Default.Settings, "Settings") }
                     }
                     if (shopping && !state.error) {
                         tabs.SaveableStateProvider("shopping") {
-                            ShoppingScreen(state, kitchen, today, { reviewing = true }, { editing = it }, { assistant = true })
+                            ShoppingScreen(state, kitchen, today, { reviewing = true }, { editing = it }, { assistant = KitchenFeature.ADD_GROCERIES })
                         }
                         return@ServerRefresh
                     }

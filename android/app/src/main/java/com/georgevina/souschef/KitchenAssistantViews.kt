@@ -30,11 +30,12 @@ import java.time.format.FormatStyle
 @Composable
 internal fun KitchenAssistantScreen(state: KitchenState, today: LocalDate,
     apply: (KitchenReview, () -> Unit, () -> Unit) -> Unit, close: () -> Unit, open: (Recipe) -> Unit,
-    idea: (() -> Unit)? = null) {
-    var action by rememberSaveable { mutableStateOf(KitchenAction.Add) }
-    var place by rememberSaveable { mutableStateOf<Place?>(null) }
+    idea: (() -> Unit)? = null, initial: KitchenFeature = KitchenFeature.ADD_GROCERIES,
+    initialSearch: String = "") {
+    var action by rememberSaveable { mutableStateOf(requireNotNull(initial.action)) }
+    var place by rememberSaveable { mutableStateOf(initial.place) }
     var days by rememberSaveable { mutableIntStateOf(3) }
-    var search by rememberSaveable { mutableStateOf("") }
+    var search by rememberSaveable { mutableStateOf(initialSearch) }
     var groceries by rememberSaveable { mutableStateOf("") }
     var purchase by rememberSaveable { mutableStateOf("") }
     var depleted by rememberSaveable { mutableStateOf("") }
@@ -113,8 +114,24 @@ internal fun KitchenAssistantScreen(state: KitchenState, today: LocalDate,
                             ActionInput(action, state.selected, search, message, !state.busy && !state.error,
                                 update = { search = it; message = null }, report = { message = it }, submit = null)
                         }
-                        val matches = state.recipes.filter { it.matches(search.trimEnd('.', '?', '!')) }
+                        val term = search.trim().trimEnd('.', '?', '!').trimEnd()
+                        val matches = state.recipes.filter { it.matches(term) }
                             .sortedWith(compareByDescending<Recipe> { it.favorited }.thenBy { it.title.lowercase() })
+                        if (term.isNotBlank()) {
+                            val pantry = pantryRows(state.items, term, null, false, PantrySort.Expiry, today, days)
+                            val shopping = ShoppingList(state.items).open.filter {
+                                it.name.contains(term, true) || it.category.contains(term, true)
+                            }
+                            if (pantry.isNotEmpty()) {
+                                item { SectionTitle("In the pantry") }
+                                items(pantry, key = { "stock-${it.id}" }) { Text(it.description()) }
+                            }
+                            if (shopping.isNotEmpty()) {
+                                item { SectionTitle("Still to buy") }
+                                items(shopping, key = { "shop-${it.id}" }) { Text(it.description()) }
+                            }
+                            if (pantry.isNotEmpty() || shopping.isNotEmpty()) item { SectionTitle("Saved recipes") }
+                        }
                         if (matches.isEmpty()) item { Text("No matching saved recipes.") }
                         items(matches, key = { it.id }) { recipe ->
                             OutlinedButton({ open(recipe) }, Modifier.fillMaxWidth()) {
@@ -142,7 +159,7 @@ private fun ActionInput(action: KitchenAction, selected: String, draft: String, 
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         Text(when (action) {
             KitchenAction.Add -> "Separate foods with commas, line breaks or “and”. Try “milk, eggs and 2 loaves of bread”."
-            KitchenAction.Find -> "Choose a saved recipe to start cooking or add missing ingredients to your shopping list."
+            KitchenAction.Find -> "Search your kitchen. Choose a recipe to cook or add missing ingredients to your list."
             KitchenAction.Check -> "Enter one food to check off every matching item on your list."
             else -> "Enter one food to mark its batches as used up and put it on your shopping list."
         })

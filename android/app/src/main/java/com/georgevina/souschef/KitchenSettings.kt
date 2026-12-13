@@ -22,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -231,6 +233,10 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                 "Intelligence and Lookups" -> IntelligenceSettings(kitchen, state) { detail = "Companion server" }
                 "Notifications" -> Notifications(prefs)
                 "Community" -> CommunityPreferences(kitchen.community)
+                "Shortcuts" -> ShortcutSettings(!state.busy && !state.error) {
+                    kitchen.navigate(it.request())
+                    close()
+                }
                 "Welcome" -> Welcome(prefs, back)
                 else -> Column(Modifier.verticalScroll(listScroll).padding(bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -243,6 +249,7 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                         detail = "Companion server"
                     }
                     SettingRow("Intelligence and Lookups", "Recipe ideas, privacy and barcode lookups") { detail = "Intelligence and Lookups" }
+                    SettingRow("Shortcuts", "Open kitchen actions or pin them to your Home screen") { detail = "Shortcuts" }
                     UndoSettings(kitchen.undo)
                     SectionTitle("About Sous Chef")
                     if (WhatsNew.features(BuildConfig.VERSION_NAME).isNotEmpty()) {
@@ -260,6 +267,54 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                     if (linkError) Text("No app can open this link.")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ShortcutSettings(ready: Boolean, open: (KitchenFeature) -> Unit) {
+    val context = LocalContext.current
+    var supported by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(context) {
+        supported = KitchenShortcuts.canPin(context)
+        onPauseOrDispose {}
+    }
+    ShortcutList(ready, supported, { KitchenShortcuts.pin(context, it) }, open)
+}
+
+@Composable
+internal fun ShortcutList(ready: Boolean, supported: Boolean,
+                          pin: (KitchenFeature) -> Boolean, open: (KitchenFeature) -> Unit) {
+    var failed by remember { mutableStateOf<KitchenFeature?>(null) }
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Tap an action to open it in your current kitchen. You review changes before saving.")
+        Text(if (supported) "Pin adds a shortcut to your Home screen after you approve it in Android."
+            else "Your Home screen doesn’t support pinning shortcuts.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        for (feature in KitchenFeature.entries) {
+            when (feature) {
+                KitchenFeature.ADD_GROCERIES -> SectionTitle("Groceries")
+                KitchenFeature.ON_HAND -> SectionTitle("Food on hand")
+                KitchenFeature.SUGGEST -> SectionTitle("Recipes")
+                KitchenFeature.PLAN -> SectionTitle("Plan and cook")
+                else -> Unit
+            }
+            val title = androidx.compose.ui.res.stringArrayResource(feature.names).first()
+            Surface(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).clickable(enabled = ready, role = Role.Button) { open(feature) }
+                        .heightIn(min = 56.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(painterResource(feature.icon), null, tint = MaterialTheme.colorScheme.primary)
+                        Text(title, Modifier.padding(start = 12.dp), fontWeight = FontWeight.SemiBold)
+                    }
+                    if (supported) TextButton({
+                        failed = if (pin(feature)) null else feature
+                    }, Modifier.semantics { contentDescription = "Pin $title to Home screen" }) { Text("Pin") }
+                }
+            }
+            if (failed == feature) Text("Android couldn’t request this shortcut. Try again.",
+                color = MaterialTheme.colorScheme.error)
         }
     }
 }
