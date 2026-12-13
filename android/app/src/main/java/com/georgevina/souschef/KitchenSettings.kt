@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.TimePickerDialog
 import android.content.*
 import android.os.Build
-import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,6 +11,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -28,10 +29,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -82,7 +85,7 @@ private fun notificationRequest(result: (Boolean) -> Unit): () -> Unit {
     }
     return {
         if (ExpiryAlerts.available(context)) result(true)
-        else if (Build.VERSION.SDK_INT >= 33) launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else if (Build.VERSION.SDK_INT >= 33 && context.needsNotificationPermission()) launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
         else result(false)
     }
 }
@@ -178,16 +181,11 @@ private fun SettingRow(title: String, description: String, page: SettingPage? = 
 }
 
 @Composable
-private fun Notifications(settings: PantrySettings) {
+private fun Notifications(settings: PantrySettings, kitchen: Kitchen) {
     val context = LocalContext.current
-    var allowed by remember { mutableStateOf(ExpiryAlerts.available(context)) }
+    val controls = rememberAlertControls(kitchen)
     var denied by rememberSaveable { mutableStateOf(false) }
-    LifecycleResumeEffect(Unit) {
-        allowed = ExpiryAlerts.available(context)
-        onPauseOrDispose {}
-    }
     val request = notificationRequest {
-        allowed = it
         denied = !it
         if (it) settings.notifications(true)
     }
@@ -196,6 +194,8 @@ private fun Notifications(settings: PantrySettings) {
         set(Calendar.MINUTE, settings.minute % 60)
     }.time)
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        AlertPermissions(controls, settings.remind)
+        SectionTitle("Expiry reminders")
         Row(Modifier.fillMaxWidth().toggleable(settings.remind, role = Role.Switch) {
             if (it) request() else settings.notifications(false)
         }, verticalAlignment = Alignment.CenterVertically) {
@@ -203,7 +203,10 @@ private fun Notifications(settings: PantrySettings) {
             Switch(settings.remind, null)
         }
         Text("Only on days with food to use up. Delivery may be delayed by Android power saving.")
-        if (!allowed && (settings.remind || denied)) Text("Android is blocking reminders.", color = MaterialTheme.colorScheme.error)
+        if (!controls.access.canRemind && (settings.remind || denied)) {
+            Text("Android is blocking reminders.", color = MaterialTheme.colorScheme.error)
+            OutlinedButton({ controls.open(AlertDestination.Expiry) }) { Text("Check reminder access") }
+        }
         SettingRow("Remind me around", time) {
             TimePickerDialog(context, { _, h, m -> settings.at(h * 60 + m) }, settings.minute / 60,
                 settings.minute % 60, DateFormat.is24HourFormat(context)).show()
@@ -227,8 +230,7 @@ private fun Notifications(settings: PantrySettings) {
         Text("Ask Android to repeat the sound for up to five minutes. Opening notifications may silence it. " +
             "Stop silences the alert and leaves the timer in Cook. Sound depends on your phone settings.")
         SettingRow("Android notification settings", "Cooking timers and expiry reminders") {
-            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            controls.open(AlertDestination.App)
         }
     }
 }
@@ -251,6 +253,7 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                 detail = "Sync and Storage"
                 fromStorage = false
             }
+            detail == "Blocked and hidden" -> detail = "Community"
             detail.isEmpty() -> close()
             else -> {
                 if (detail == "Sync and Storage") kitchen.discardBackup()
@@ -269,8 +272,12 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                Text(detail.ifEmpty { "Settings" }, style = MaterialTheme.typography.headlineMedium,
-                    fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+                val title = detail.ifEmpty { "Settings" }
+                BasicText(title, Modifier.semantics { heading() },
+                    maxLines = if (' ' in title) 2 else 1,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 28.sp, stepSize = 1.sp),
+                    style = MaterialTheme.typography.headlineMedium.copy(color = LocalContentColor.current,
+                        fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold))
             }
             when (detail) {
                 "Sync and Storage" -> SyncStorage(kitchen, state) {
@@ -290,8 +297,10 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                     ServerSettings(state, server, kitchen::server)
                 }
                 "Intelligence and Lookups" -> IntelligenceSettings(kitchen, state) { detail = "Companion server" }
-                "Notifications" -> Notifications(prefs)
-                "Community" -> CommunityPreferences(kitchen.community)
+                "Notifications" -> Notifications(prefs, kitchen)
+                "Community", "Blocked and hidden" -> CommunityPreferences(
+                    kitchen.community, kitchen.communityConfig, detail == "Blocked and hidden"
+                ) { detail = "Blocked and hidden" }
                 "Shortcuts" -> ShortcutSettings(!state.busy && !state.error) {
                     kitchen.navigate(it.request())
                     close()
@@ -311,13 +320,9 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                     val open: (String) -> Unit = { detail = it }
                     SettingLink(SettingPage.Storage, state.storageLabel(kitchen.currentHousehold, server), open)
                     SettingLink(SettingPage.Household, state.householdOptions(), open)
-                    var blocked by remember { mutableStateOf(false) }
-                    LifecycleResumeEffect(prefs.remind) {
-                        blocked = !TimerAlerts.enabled(context) || (prefs.remind && !ExpiryAlerts.available(context))
-                        onPauseOrDispose {}
-                    }
-                    SettingLink(SettingPage.Notifications, if (blocked) "Needs attention · Check permissions"
-                        else "Expiry reminders and cooking timers", open)
+                    val alerts by rememberAlertAccess()
+                    SettingLink(SettingPage.Notifications, alerts.warning(prefs.remind)?.let { "Needs attention · $it" }
+                        ?: "Expiry reminders and cooking timers", open)
                     SettingLink(SettingPage.Server, if (state.selected.startsWith("server-"))
                         "Refresh or change your server kitchen" else "Connect a self-hosted kitchen", open)
                     SectionTitle("Features")

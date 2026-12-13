@@ -1,11 +1,8 @@
 package com.georgevina.souschef
 
-import android.Manifest
 import android.app.*
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.content.edit
 import java.time.*
 import java.time.temporal.ChronoUnit
@@ -54,13 +51,7 @@ internal object ExpiryAlerts {
     const val CHANNEL = "pantry-expiry"
     private const val ID = 301
 
-    fun available(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED) return false
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
-        return manager.areNotificationsEnabled() &&
-            manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
-    }
+    fun available(context: Context) = context.alertAccess().canRemind
 
     fun sync(context: Context, deliver: Boolean = false) {
         try { refresh(context, deliver, ZonedDateTime.now()) }

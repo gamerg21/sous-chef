@@ -32,6 +32,38 @@ class TimerNotificationDeviceTest {
         } finally { parcel.recycle() }
     }
 
+    @Test fun accessMatchesAndroidWithoutPostingOrChangingChannels() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val manager = requireNotNull(app.getSystemService(android.app.NotificationManager::class.java))
+        val before = manager.notificationChannels.associate { it.id to (it.importance to it.sound) }
+        val access = app.alertAccess()
+        val allowed = manager.areNotificationsEnabled() && (android.os.Build.VERSION.SDK_INT < 33 ||
+            app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED)
+        assertEquals(allowed, access.notifications)
+        assertEquals(android.os.Build.VERSION.SDK_INT < 31 ||
+            app.getSystemService(android.app.AlarmManager::class.java)!!.canScheduleExactAlarms(), access.exact)
+        for ((id, destination, enabled) in listOf(
+                Triple(TimerAlerts.DONE, AlertDestination.Finish, access.canFinish),
+                Triple(TimerAlerts.RUNNING, AlertDestination.Countdown, access.canCountDown),
+                Triple(ExpiryAlerts.CHANNEL, AlertDestination.Expiry, access.canRemind))) {
+            assertEquals(allowed && before[id]?.first != android.app.NotificationManager.IMPORTANCE_NONE, enabled)
+            val settings = access.destination(destination).intent(app)
+            assertEquals(app.packageName, settings.getStringExtra(android.provider.Settings.EXTRA_APP_PACKAGE))
+            if (allowed && id in before) {
+                assertEquals(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, settings.action)
+                assertEquals(id, settings.getStringExtra(android.provider.Settings.EXTRA_CHANNEL_ID))
+            } else assertEquals(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS, settings.action)
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            val exact = AlertDestination.Exact.intent(app)
+            assertEquals(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, exact.action)
+            assertEquals("package:${app.packageName}", exact.dataString)
+        }
+        assertEquals(before, manager.notificationChannels.associate { it.id to (it.importance to it.sound) })
+        assertEquals(access, app.alertAccess())
+    }
+
     // Build and inflate the real platform notification from an isolated cache.
     // Never post it, change notification settings or switch the active kitchen.
     @Test fun restoredTimersMoveBetweenLiveCountdownAndDoneAcrossDeadlines() {

@@ -289,6 +289,92 @@ class KitchenFlowTest {
         ui.onNodeWithText("Import recipes").assertIsEnabled()
     }
 
+    @Test fun alertSettingsRefreshOnReturnAndLinkToTheCorrectChannelWithoutEnablingReminders() {
+        val app = ui.activity.application
+        val manager = app.getSystemService(android.app.NotificationManager::class.java)!!
+        val system = org.robolectric.Shadows.shadowOf(app)
+        system.denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        ui.onNodeWithContentDescription("Settings").performClick()
+        await("Needs attention · Notifications are off")
+        tap("Notifications")
+        ui.onNodeWithText("Allow notifications").performScrollTo().assertIsEnabled()
+        ui.onNodeWithText("Daily expiry reminder").assertIsOff()
+        ui.onNodeWithText("App notifications").performScrollTo().performClick()
+        val appIntent = system.nextStartedActivity
+        assertEquals(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS, appIntent.action)
+        assertEquals(app.packageName, appIntent.getStringExtra(android.provider.Settings.EXTRA_APP_PACKAGE))
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        system.grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        org.robolectric.Shadows.shadowOf(manager).setNotificationsEnabled(true)
+        manager.createNotificationChannel(android.app.NotificationChannel(TimerAlerts.DONE, "Finish",
+            android.app.NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) })
+        manager.createNotificationChannel(android.app.NotificationChannel(ExpiryAlerts.CHANNEL, "Expiry",
+            android.app.NotificationManager.IMPORTANCE_NONE))
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        await("Silent")
+        ui.onNodeWithText("Allow notifications").assertDoesNotExist()
+        ui.onNodeWithText("Daily expiry reminder").performScrollTo().assertIsOff().performClick()
+        await("Android is blocking reminders.")
+        ui.onNodeWithText("Check reminder access").performScrollTo().performClick()
+        assertEquals(ExpiryAlerts.CHANNEL, system.nextStartedActivity.getStringExtra(android.provider.Settings.EXTRA_CHANNEL_ID))
+        ui.onNodeWithText("Finished timers").performScrollTo().performClick()
+        val channel = system.nextStartedActivity
+        assertEquals(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, channel.action)
+        assertEquals(TimerAlerts.DONE, channel.getStringExtra(android.provider.Settings.EXTRA_CHANNEL_ID))
+        ui.onNodeWithText("Exact alarms").performScrollTo().performClick()
+        val alarms = system.nextStartedActivity
+        assertEquals(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, alarms.action)
+        assertEquals("package:${app.packageName}", alarms.dataString)
+        ui.onNodeWithContentDescription("Back").performClick()
+        await("Needs attention · Timer sound is off")
+        assertTrue(!PantrySettings(app).remind)
+    }
+
+    @Test fun communitySafetyPreservesDraftAndOnlyUnhidesTheSelectedCommunity() {
+        val config = CommunityConfig(ui.activity)
+        val other = "https://other.example.org"
+        config.select(other)
+        config.hide(true, "cook", "Another cook")
+        config.hide(false, "recipe", "Other recipe")
+        config.select(COMMUNITY)
+        config.hide(true, "cook", "Orchard")
+        config.hide(false, "recipe", "Quince jam")
+        ui.onNodeWithContentDescription("Settings").performClick()
+        ui.onNodeWithText("Community").performScrollTo().performClick()
+        await("Safety")
+        ui.onNodeWithText("Community guidelines").performScrollTo().performClick()
+        val system = org.robolectric.Shadows.shadowOf(ui.activity.application)
+        val web = system.nextStartedActivity
+        assertEquals(android.content.Intent.ACTION_VIEW, web.action)
+        assertEquals(COMMUNITY_GUIDELINES, web.dataString)
+        ui.onNodeWithText("Contact Sous Chef").performScrollTo().performClick()
+        val mail = system.nextStartedActivity
+        assertEquals(android.content.Intent.ACTION_SENDTO, mail.action)
+        assertEquals("mailto:$REPORT_EMAIL", mail.dataString)
+        assertTrue(mail.extras == null || mail.extras!!.isEmpty)
+        val draft = "https://draft.example.org"
+        ui.onNodeWithText("Custom community address").performScrollTo().performTextInput(draft)
+        ui.onNodeWithText("Blocked cooks and hidden recipes").performScrollTo().performClick()
+        await("Blocked and hidden")
+        ui.activityRule.scenario.recreate()
+        await("Blocked and hidden")
+        ui.onNodeWithContentDescription("Unblock Orchard").performScrollTo().performClick()
+        await("No blocked cooks")
+        assertTrue(config.hidden(true).isEmpty())
+        assertEquals("Quince jam", config.hidden(false)["recipe"])
+        ui.onNodeWithContentDescription("Unhide Quince jam").performScrollTo().performClick()
+        await("No hidden recipes")
+        ui.onNodeWithContentDescription("Back").performClick()
+        await("Safety")
+        ui.onNodeWithText(draft).assertExists()
+        assertEquals(COMMUNITY, config.origin)
+        assertTrue(config.hidden(false).isEmpty())
+        config.select(other)
+        assertEquals("Another cook", config.hidden(true)["cook"])
+        assertEquals("Other recipe", config.hidden(false)["recipe"])
+    }
+
     @Test fun settingsPreserveNotificationChoiceAndWindow() {
         ui.onNodeWithContentDescription("Settings").performClick()
         tap("Notifications")

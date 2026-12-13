@@ -128,6 +128,35 @@ class KitchenDisplayTest {
     @Config(qualifiers = "w390dp-h844dp-mdpi")
     @Test fun settingsPhone() = settingsTour(1f)
 
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    @Test fun alertAndSafetySettingsAtDoubleTextSize() = controlsTour(2f)
+
+    @Config(qualifiers = "w390dp-h844dp-mdpi")
+    @Test fun alertAndSafetySettings() = controlsTour(1f)
+
+    private fun controlsTour(scale: Float) {
+        val kitchen = display(scale)
+        val config = kitchen.communityConfig
+        config.hide(true, "author", "A cook with a long name")
+        config.hide(false, "recipe", "Vegetable and white bean soup")
+        ui.onNodeWithContentDescription("Settings").performClick()
+        ui.onNodeWithText("Notifications").performScrollTo().performClick()
+        singleLine(ui.onNodeWithText("Notifications"))
+        for (label in listOf("App notifications", "Finished timers", "Live countdowns", "Expiry notifications",
+                "Exact alarms", "Daily expiry reminder", "Repeat timer sound", "Android notification settings")) {
+            ui.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+        }
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithText("Community").performScrollTo().performClick()
+        singleLine(ui.onNodeWithText("Community"))
+        ui.onNodeWithText("Contact Sous Chef").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Blocked cooks and hidden recipes").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Unblock A cook with a long name").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("Unhide Vegetable and white bean soup").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithText("Safety").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun locationSelectionScopesNewFoodAndTogglesOff() {
         display(2f)
         val freezer = ui.onNodeWithText("Freezer · 1")

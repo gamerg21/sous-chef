@@ -276,6 +276,47 @@ class TimerTest {
         assertTrue(prefs.getStringSet("recent", null)!!.isEmpty())
     }
 
+    @Test fun blockedFinishChannelPreservesCountdownUntilDeadlineWithoutPostingALateAlert() {
+        val manager = allow()
+        val alarm = shadowOf(app.getSystemService(AlarmManager::class.java)!!)
+        manager.createNotificationChannel(android.app.NotificationChannel(TimerAlerts.DONE, "Disabled",
+            NotificationManager.IMPORTANCE_NONE))
+        KitchenStore(app).use { db ->
+            db.saveRecipe(recipe)
+            db.updateSession(CookSession(recipe.id, 1.0, showing = false).add(timer))
+        }
+        assertFalse(app.alertAccess().canFinish)
+        TimerAlerts.refresh(app, now)
+        assertEquals(timer.ends, alarm.scheduledAlarms.single().triggerAtMs)
+        assertEquals(TimerAlerts.RUNNING, manager.activeNotifications.single().notification.channelId)
+        TimerAlerts.refresh(app, timer.ends)
+        assertTrue(alarm.scheduledAlarms.isEmpty())
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertEquals(ChannelState.Off, app.alertAccess().finished)
+        val recent = app.getSharedPreferences("cook-notices", Context.MODE_PRIVATE).getStringSet("recent", null)
+        assertEquals(setOf("${timer.ends}|${tag(timer)}"), recent)
+        KitchenStore(app).use { db -> assertEquals(listOf(timer), db.cookSession(timer.ends)!!.timers) }
+    }
+
+    @Test fun blockedCountdownStillSchedulesAndDeliversTheFinishedTimer() {
+        val manager = allow()
+        val alarm = shadowOf(app.getSystemService(AlarmManager::class.java)!!)
+        manager.createNotificationChannel(android.app.NotificationChannel(TimerAlerts.RUNNING, "Disabled",
+            NotificationManager.IMPORTANCE_NONE))
+        KitchenStore(app).use { db ->
+            db.saveRecipe(recipe)
+            db.updateSession(CookSession(recipe.id, 1.0, showing = false).add(timer))
+        }
+        TimerAlerts.refresh(app, now)
+        assertEquals(timer.ends, alarm.scheduledAlarms.single().triggerAtMs)
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertEquals(ChannelState.Off, app.alertAccess().countdown)
+        assertEquals(ChannelState.On, app.alertAccess().finished)
+        TimerAlerts.refresh(app, timer.ends)
+        assertEquals(TimerAlerts.DONE, manager.activeNotifications.single().notification.channelId)
+        assertTrue(alarm.scheduledAlarms.isEmpty())
+    }
+
     @Test fun deniedNotificationPermissionPreservesOfflineTimersAndInexactModeHasAFallback() {
         val manager = app.getSystemService(NotificationManager::class.java)!!
         val alarm = shadowOf(app.getSystemService(AlarmManager::class.java)!!)

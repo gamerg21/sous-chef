@@ -29,6 +29,15 @@ Uninstalling deletes the local kitchen.
   asks for confirmation before bringing back the most recent deletion.
   Shake again after restoring to work back through earlier deletions.
   Switching kitchens or ending the app process clears this history.
+- **Settings → Notifications** shows whether Android allows finished
+  timer alerts, live countdowns and expiry notifications. Tap **Allow
+  notifications** or **App notifications** to review access. This leaves
+  the daily reminder switch alone. After first use, tap a category to
+  open its Android settings. You can keep a running countdown visible
+  with finished alerts off, or turn off countdowns and keep alerts.
+  Android controls the sound and lock screen visibility.
+- If **Exact alarms** is off, tap that row to review access. Timers still
+  count down in the app. Android may deliver background alerts late.
 - In **Settings → Notifications**, choose the reminder time and how many
   days ahead to look. The same window applies to Pantry and Cook. The
   daily reminder is optional. It includes items through the day after
@@ -50,8 +59,11 @@ Uninstalling deletes the local kitchen.
   version. **Update → Replace my copy** replaces edits to the listed fields,
   including ingredients and steps. Your notes, nutrition, favorite, cooking
   history and meal links stay. Finish cooking the recipe before updating it.
-- **Settings → Community** manages blocked cooks, hidden recipes and a
-  custom public HTTPS service. Clear the address to restore the default.
+- **Settings → Community → Safety** includes the Community guidelines,
+  an email link for the Sous Chef team and **Blocked cooks and hidden
+  recipes**. Choose **Unblock** or **Unhide** to undo a filter for this
+  service on this device. An email link opens a draft for you to review.
+- **Settings → Community** accepts a custom public HTTPS service. Clear the address to restore the default.
   Requests include searches and public content identifiers. Photos can
   load from a separate public image host. Pantry matching runs locally.
   Sign out before switching services.

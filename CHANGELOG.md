@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Settings shows notification access, silent timer alerts, exact alarms and independently controlled countdowns and expiry notifications. Blocking the finished timer channel no longer hides running countdowns. Community settings add safety contacts, guidelines, a filter count and an accessible list scoped to the selected service. Settings headings adapt to larger text.
+
 - Android adds Sync and Storage with kitchen and sync status, notification access warnings, Community account status and portable recipe backups. The Android document picker reads and writes the iOS and web JSON format. Import previews stay scoped to the selected kitchen, use fresh IDs and commit recipes and photos in one SQLite transaction. Confirmed copies follow existing offline sync rules.
 
 - Android owners can restore missing records from a retained offline kitchen to an existing or newly created private kitchen. The app checks the account before reading or creating the zone, retains record IDs and recipe links, and queues only reviewed batches. Repeated local imports use stable IDs across owner database revisions. Live iCloud recovery remains unverified.

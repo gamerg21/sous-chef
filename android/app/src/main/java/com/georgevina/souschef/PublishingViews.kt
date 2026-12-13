@@ -17,7 +17,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -58,12 +57,11 @@ internal fun ConfirmUnpublish(title: String, dismiss: () -> Unit, confirm: () ->
 
 @Composable
 internal fun Guidelines(guest: Boolean = false, agree: () -> Unit) {
-    val links = LocalUriHandler.current
     SectionTitle("Community guidelines")
     Text("Share recipes you have the right to publish. Anyone who can open your recipe can save a copy.")
     Text("No hateful, harassing, sexual, violent or illegal content. No spam, scams or misleading food safety advice.")
     Text("Report a recipe or tip from the recipe page. Moderators can remove recipes and ban cooks who break the rules.")
-    TextButton({ links.openUri("https://souschefkitchen.app/community-guidelines/") }) { Text("Read the full guidelines") }
+    CommunityResource("Read the full guidelines", COMMUNITY_GUIDELINES)
     Text("By continuing, you agree to the guidelines. Saved recipes are checked for updates using their Community IDs. Saves count once per installation.")
     Button(agree, Modifier.fillMaxWidth()) { Text(if (guest) "Browse without an account" else "Agree and continue") }
 }

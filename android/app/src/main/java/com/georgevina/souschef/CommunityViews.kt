@@ -17,6 +17,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -24,17 +26,38 @@ import kotlinx.coroutines.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
-internal fun CommunityPreferences(account: CommunityAccount) {
-    val context = LocalContext.current
-    val config = remember { CommunityConfig(context) }
+internal fun CommunityPreferences(account: CommunityAccount, config: CommunityConfig, showingFilters: Boolean,
+                                  openFilters: () -> Unit) {
     val status by account.state.collectAsStateWithLifecycle()
     val origin = status.origin
-    var address by rememberSaveable { mutableStateOf(origin.takeUnless { it == COMMUNITY }.orEmpty()) }
-    var refresh by remember { mutableIntStateOf(0) }
+    var address by rememberSaveable(origin) { mutableStateOf(origin.takeUnless { it == COMMUNITY }.orEmpty()) }
+    val scroll = rememberScrollState()
+    if (showingFilters) {
+        key(origin) { CommunityFilters(config, origin) }
+        return
+    }
     val valid = communityOrigin(address)
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.verticalScroll(scroll).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AccountButton(account)
         Text("Browse and save public recipes without an account. Searches go to the selected service. Pantry matching stays on this device.")
+        SectionTitle("Safety")
+        val blocked = remember(origin) { config.hidden(true, origin).size }
+        val hidden = remember(origin) { config.hidden(false, origin).size }
+        Surface(onClick = openFilters, shape = MaterialTheme.shapes.large) {
+            TrailingDetailRow(Modifier.padding(16.dp), leading = {
+                Column {
+                    Text("Blocked cooks and hidden recipes", fontWeight = FontWeight.SemiBold)
+                    if (blocked == 0) Text("No blocked cooks", style = MaterialTheme.typography.bodyMedium)
+                    if (hidden == 0) Text("No hidden recipes", style = MaterialTheme.typography.bodyMedium)
+                }
+            }, trailing = {
+                if (blocked + hidden > 0) Badge { Text((blocked + hidden).toString()) }
+            })
+        }
+        Text("Report a recipe or tip from its menu. Blocking a cook hides their recipes and tips on this device.")
+        CommunityResource("Community guidelines", COMMUNITY_GUIDELINES)
+        CommunityResource("Contact Sous Chef", "mailto:$REPORT_EMAIL")
+        SectionTitle("Community address")
         if (status.profile != null) Text("Sign out before switching communities.")
         OutlinedTextField(address, { if (it.length <= 512) address = it }, Modifier.fillMaxWidth(),
             label = { Text("Custom community address") }, placeholder = { Text("https://…") },
@@ -43,21 +66,35 @@ internal fun CommunityPreferences(account: CommunityAccount) {
         Button({ account.select(origin, address) }, enabled = valid != null && valid != origin && !status.busy && status.profile == null) {
             Text("Save address")
         }
-        SectionTitle("Blocked cooks and hidden recipes")
-        Text("Showing a recipe again doesn’t withdraw a report.")
-        Text("These filters apply on this device for the selected community.")
-        key(origin, refresh) {
-            for (cooks in listOf(true, false)) {
-                val rows = remember { config.hidden(cooks) }
-                if (rows.isEmpty()) Text(if (cooks) "No blocked cooks" else "No hidden recipes")
-                rows.forEach { (id, name) ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(name, Modifier.weight(1f))
-                        TextButton({ config.hide(cooks, id, null); refresh++ }) {
-                            Text(if (cooks) "Unblock" else "Show again")
+    }
+}
+
+@Composable
+private fun CommunityFilters(config: CommunityConfig, origin: String) {
+    var refresh by remember { mutableIntStateOf(0) }
+    val blocked = remember(refresh) { config.hidden(true, origin).toList().sortedBy { it.second.lowercase() } }
+    val hidden = remember(refresh) { config.hidden(false, origin).toList().sortedBy { it.second.lowercase() } }
+    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        for (cooks in listOf(true, false)) {
+            val rows = if (cooks) blocked else hidden
+            item { SectionTitle(if (cooks) "Blocked cooks" else "Hidden recipes") }
+            if (rows.isEmpty()) item { Text(if (cooks) "No blocked cooks" else "No hidden recipes") }
+            items(rows, key = { "$cooks-${it.first}" }) { (id, name) ->
+                val action = if (cooks) "Unblock" else "Unhide"
+                TrailingDetailRow(leading = { Text(name) }, trailing = {
+                    TextButton({
+                        if (config.origin == origin) {
+                            config.hide(cooks, id, null, origin)
+                            refresh++
                         }
-                    }
-                }
+                    }, Modifier.semantics { contentDescription = "$action $name" }) { Text(action) }
+                })
+            }
+            item {
+                Text(if (cooks) "Recipes and tips from blocked cooks are hidden."
+                    else "Hiding applies to this community on this device. Unhiding a recipe doesn’t withdraw a report.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -107,8 +144,8 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
     var filters by remember { mutableIntStateOf(0) }
     var tags by remember { mutableStateOf<List<Pair<String, Int>>>(emptyList()) }
     var retry by remember { mutableIntStateOf(0) }
-    val blocked = remember(filters) { config.hidden(true) }
-    val hidden = remember(filters) { config.hidden(false) }
+    val blocked = remember(filters) { config.hidden(true, client.origin) }
+    val hidden = remember(filters) { config.hidden(false, client.origin) }
     val focus = LocalFocusManager.current
     fun reset() { author = ""; search = ""; draft = ""; tag = "" }
     fun submit() {
@@ -179,7 +216,7 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
                     if (following && !cook.followed) rows = rows.filterNot { it.author.id == cook.id }
                 }, back = { selected = "" }, byCook = { reset(); author = it; selected = "" },
                 hide = { cooks, id, label ->
-                    config.hide(cooks, id, label)
+                    config.hide(cooks, id, label, client.origin)
                     filters++
                     if (cooks && author == id) reset()
                     selected = ""

@@ -53,13 +53,13 @@ internal class CommunityConfig(context: Context, preferences: String = "communit
         }
     }
 
-    fun hidden(cooks: Boolean): Map<String, String> {
-        val prefix = "$origin|$cooks|"
+    fun hidden(cooks: Boolean, service: String = origin): Map<String, String> {
+        val prefix = "$service|$cooks|"
         return prefs.all.filterKeys { it.startsWith(prefix) }.mapKeys { it.key.removePrefix(prefix) }
             .mapValues { it.value.toString() }
     }
-    fun hide(cooks: Boolean, id: String, label: String?) {
-        val key = "$origin|$cooks|$id"
+    fun hide(cooks: Boolean, id: String, label: String?, service: String = origin) {
+        val key = "$service|$cooks|$id"
         prefs.edit { if (label == null) remove(key) else putString(key, label) }
     }
 }

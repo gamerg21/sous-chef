@@ -1,11 +1,5 @@
 package com.georgevina.souschef
 
-import android.Manifest
-import android.content.Intent
-import android.os.Build
-import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,7 +11,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -25,9 +18,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
@@ -54,48 +45,6 @@ private fun timerClock(timers: List<CookTimer>, kitchen: Kitchen): Long {
         }
     }
     return now
-}
-
-@Composable
-private fun AlertOptions(kitchen: Kitchen) {
-    val context = LocalContext.current
-    var enabled by remember { mutableStateOf(TimerAlerts.enabled(context)) }
-    var exact by remember { mutableStateOf(TimerAlerts.exact(context)) }
-    var requested by rememberSaveable { mutableStateOf(false) }
-    var unavailable by remember { mutableStateOf(false) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        enabled = TimerAlerts.enabled(context)
-        kitchen.refreshTimers()
-    }
-    LifecycleResumeEffect(context) {
-        enabled = TimerAlerts.enabled(context)
-        exact = TimerAlerts.exact(context)
-        onPauseOrDispose {}
-    }
-    if (enabled && exact) return
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(when {
-            unavailable -> "Check timer permissions in Android settings."
-            !enabled -> "Alerts are off. Check your timers in Sous Chef."
-            else -> "Background alerts may be late without exact alarms."
-        }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-        if (!unavailable) TextButton({
-            when {
-                !enabled && Build.VERSION.SDK_INT >= 33 && !requested &&
-                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED -> {
-                    requested = true
-                    permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
-                else -> {
-                    val intent = if (enabled && Build.VERSION.SDK_INT >= 31)
-                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, ("package:" + context.packageName).toUri())
-                    else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    try { context.startActivity(intent) } catch (_: android.content.ActivityNotFoundException) { unavailable = true }
-                }
-            }
-        }) { Text(if (enabled) "Exact alarms" else "Enable alerts") }
-    }
 }
 
 @Composable

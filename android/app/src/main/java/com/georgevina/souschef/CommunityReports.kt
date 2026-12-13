@@ -8,6 +8,7 @@ internal enum class ReportReason(val label: String) {
     Spam("Spam or scam"), Dangerous("Dangerous or unsafe food advice"), Copyright("Copyright"), Other("Other")
 }
 
+internal const val COMMUNITY_GUIDELINES = "https://souschefkitchen.app/community-guidelines/"
 internal const val REPORT_EMAIL = "community@souschefkitchen.app"
 internal enum class ReportOutcome { Received, Email }
 

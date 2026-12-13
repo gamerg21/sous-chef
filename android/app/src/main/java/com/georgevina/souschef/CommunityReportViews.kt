@@ -21,6 +21,34 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 @Composable
+internal fun CommunityResource(title: String, target: String) {
+    val context = LocalContext.current
+    val mail = target.startsWith("mailto:")
+    val address = target.removePrefix("mailto:")
+    var failed by remember(target) { mutableStateOf(false) }
+    Surface(onClick = {
+        failed = false
+        try {
+            context.startActivity(Intent(if (mail) Intent.ACTION_SENDTO else Intent.ACTION_VIEW, target.toUri()))
+        } catch (_: android.content.ActivityNotFoundException) {
+            failed = true
+        } catch (_: SecurityException) {
+            failed = true
+        }
+    }, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
+        Column(Modifier.padding(16.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+            if (mail) Text(address, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    if (failed) {
+        Text(if (mail) "No email app available. Copy this address to contact the team."
+            else "No browser available. Copy the link to read the guidelines.")
+        SelectionContainer { Text(address) }
+    }
+}
+
+@Composable
 internal fun ConfirmBlock(cook: PublicCook, dismiss: () -> Unit, block: () -> Unit) {
     AlertDialog(onDismissRequest = dismiss, title = { Text("Block ${cook.name}?") },
         text = { Text("Their recipes and tips will be hidden on this device. You can unblock them in Settings.") },

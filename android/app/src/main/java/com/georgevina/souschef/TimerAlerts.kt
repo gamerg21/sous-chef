@@ -1,6 +1,5 @@
 package com.georgevina.souschef
 
-import android.Manifest
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -9,7 +8,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.net.Uri
@@ -46,15 +44,6 @@ internal object TimerAlerts {
     const val RUNNING = "cook-countdown"
     private const val COUNTDOWN_ID = 201
     private const val ALERT_ID = 202
-
-    fun enabled(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-            return false
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
-        return manager.areNotificationsEnabled() &&
-            manager.getNotificationChannel(DONE)?.importance != NotificationManager.IMPORTANCE_NONE
-    }
 
     fun exact(context: Context) = Build.VERSION.SDK_INT < 31 ||
         context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
@@ -141,6 +130,7 @@ internal object TimerAlerts {
     @Synchronized
     fun refresh(context: Context, now: Long = System.currentTimeMillis()) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val access = context.alertAccess()
         val elapsed = android.os.SystemClock.elapsedRealtime()
         val alarm = context.getSystemService(AlarmManager::class.java) ?: return
         val tick = PendingIntent.getBroadcast(context, 0, Intent(context, TimerReceiver::class.java).setAction(TICK),
@@ -160,7 +150,7 @@ internal object TimerAlerts {
         val timers = try {
             val key = KitchenSelection(context).current()
             val file = context.getDatabasePath(key?.database ?: "kitchen.db")
-            if (!file.exists() || !enabled(context)) emptyList() else KitchenStore(context, key).use { db ->
+            if (!file.exists() || (!access.canFinish && !access.canCountDown)) emptyList() else KitchenStore(context, key).use { db ->
                 val session = db.cookSession(now) ?: return@use emptyList()
                 if (session.timers.isEmpty()) return@use emptyList()
                 scope = db.scopeId
@@ -177,38 +167,46 @@ internal object TimerAlerts {
         val done = timers.filter { it.ends <= now }
         fun target(timer: CookTimer) = TimerTarget.forTimer(scope, recipe, timer)
         val finished = done.associateWith { target(it) }
-        val ids = finished.values.mapTo(mutableSetOf()) { it.address.toString() }
+        val ids = if (access.canFinish) finished.values.mapTo(mutableSetOf()) { it.address.toString() }
+            else emptySet()
         for (id in delivered - ids) manager.cancel(id, ALERT_ID)
         val next = timers.firstOrNull { it.ends > now }
+        if (next == null || !access.canCountDown) manager.cancel(COUNTDOWN_ID)
         if (next == null) {
             alarm.cancel(tick)
-            manager.cancel(COUNTDOWN_ID)
         } else {
             // One pending alarm for the nearest deadline. The receiver drains
             // all due timers before scheduling the next one.
             try {
-                if (exact(context)) alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.ends, tick)
+                if (access.exact) alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.ends, tick)
                 else alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.ends, tick)
             } catch (_: SecurityException) {
                 alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.ends, tick)
             }
         }
         if (timers.isNotEmpty()) {
-            manager.createNotificationChannel(NotificationChannel(RUNNING, "Cooking countdowns",
-                NotificationManager.IMPORTANCE_LOW))
-            manager.createNotificationChannel(NotificationChannel(DONE, "Finished cooking timers",
-                NotificationManager.IMPORTANCE_HIGH).apply {
-                enableVibration(true)
-                setSound(Settings.System.DEFAULT_ALARM_ALERT_URI,
-                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
-            })
-            if (next != null) {
+            if (access.countdown == ChannelState.Default) {
+                manager.createNotificationChannel(NotificationChannel(RUNNING, "Cooking countdowns",
+                    NotificationManager.IMPORTANCE_LOW))
+            }
+            if (access.finished == ChannelState.Default) {
+                manager.createNotificationChannel(NotificationChannel(DONE, "Finished cooking timers",
+                    NotificationManager.IMPORTANCE_HIGH).apply {
+                    enableVibration(true)
+                    setSound(Settings.System.DEFAULT_ALARM_ALERT_URI,
+                        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+                })
+            }
+            if (next != null && access.canCountDown) {
                 val notification = countdownNotice(context, title, timers, target(next), now, elapsed)
                 manager.notify(COUNTDOWN_ID, notification)
             }
             for ((timer, target) in finished) {
                 val tag = target.address.toString()
                 if (now - timer.ends > WINDOW || !seen.add("${timer.ends}|$tag")) continue
+                // A disabled finish channel must not ring retroactively
+                // when re-enabled after a countdown reached its deadline.
+                if (!access.canFinish) continue
                 // Migrate the previous version's timer-ID-only delivery records.
                 if (tag in delivered || timer.id in delivered) continue
                 manager.notify(tag, ALERT_ID, finishedNotice(context, timer, title, target, now))

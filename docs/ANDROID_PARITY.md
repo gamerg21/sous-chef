@@ -402,6 +402,24 @@ requires a provisioned site and live verification.
   deadline. Expanding shows the finish time and up to two more rows, with
   an overflow count when needed. Running timers appear soonest first,
   followed by completed timers newest first. Large type uses one extra row.
+- [iOS alert permissions](../ios/SousChef/Features/Settings/AlertPermissionsSection.swift)
+  correspond to [Android notification settings](../android/app/src/main/java/com/georgevina/souschef/AlertSettings.kt).
+  Android checks app access, the finished timer sound, countdowns, expiry
+  notifications and exact alarms on return to the app. App permission
+  requests leave reminder enrollment alone. Settings opens the relevant
+  [Android notification channel](https://developer.android.com/develop/ui/compose/notifications/channels)
+  after first use or the app notification settings before then.
+  [Exact alarms](https://developer.android.com/develop/background-work/services/alarms)
+  have a separate system screen on Android 12 and later. Without access,
+  the scheduler uses an inexact alarm. The live countdown can remain
+  visible with finish alerts blocked and vice versa.
+  [Tests](../android/app/src/test/java/com/georgevina/souschef/AlertAccessTest.kt)
+  cover app denial, independently disabled channels, silent timers, missing
+  settings screens and an unchanged reminder preference. A separate
+  [Compose test](../android/app/src/testDebug/java/com/georgevina/souschef/KitchenFlowTest.kt)
+  verifies refresh on return. On the Pixel the access snapshot matched
+  the operating system and the app, channel and alarm intents resolved.
+  No permission prompt, settings change or notification post was made.
 - Finished timers use a separate alert channel. **Stop** cancels one alert
   and **Open** returns to the matching session. Each action is scoped to
   the kitchen, recipe, timer and deadline. Legacy open links match the
@@ -561,6 +579,19 @@ requires a provisioned site and live verification.
   Tests cover shared iOS examples, full hidden pages and ingredient notes.
   On the Pixel, the client skipped a filtered first page and returned the
   second page’s recipe from a synthetic feed.
+- [Community settings](../android/app/src/main/java/com/georgevina/souschef/CommunityViews.kt)
+  mirror the [iOS safety section](../ios/SousChef/Features/Settings/OtherSettingsViews.swift).
+  The filter count opens separate lists for blocked cooks and hidden
+  recipes. Guidelines and the contact address open an external browser
+  or an empty email draft. Compose tests inspect both intents, verify that
+  a draft service address survives navigation and recreation, and check
+  actions at double font size. An [isolated Pixel test](../android/app/src/androidTest/java/com/georgevina/souschef/CommunitySettingsDeviceTest.kt)
+  checked identical IDs across two services after reopening preferences.
+  Filters stay local to each Community service. The [iOS client](../ios/SousChef/Server/CommunityClient.swift)
+  also routes Community requests through a connected server and checks
+  its capabilities before sending the selected household ID. Android
+  still uses a separate Community connection. Server-backed accounts,
+  browsing, publishing, saving, updates and moderation sync remain open.
 - Reports support all seven iOS reasons, guest and signed-in submission
   and optional notes. The device tracks the most recent 500 reported tip
   IDs per service. A recipe report hides the recipe independently of
