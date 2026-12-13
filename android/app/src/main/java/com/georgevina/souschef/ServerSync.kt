@@ -112,6 +112,34 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
         }
     }
 
+    // The server resolves recipeLocalId only within the current transaction.
+    // For earlier pages use the ID from their persisted acknowledgments. Never
+    // infer it from titles, pending requests or the latest editable tables.
+    private fun SQLiteDatabase.resolveRecipeLinks(ops: JSONArray) {
+        val local = mutableSetOf<String>()
+        val acknowledged = mutableMapOf<String, String>()
+        for (index in 0 until ops.length()) {
+            val op = ops.getJSONObject(index)
+            if (op.getString("kind") == CloudType.Recipe.name && !op.optBoolean("deleted"))
+                local.add(op.getString("localId"))
+            val link = op.optString("recipeLocalId")
+            if (link.isEmpty() || link in local) continue
+            val remoteId = acknowledged.getOrPut(link) {
+                rawQuery("SELECT remoteId,fields FROM server_base WHERE id=?", arrayOf(link)).use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val row = CloudRecords.fromWire(JSONObject(cursor.getString(1)))
+                        if (row.type == CloudType.Recipe && row.id == link) return@getOrPut cursor.getString(0)
+                    }
+                    throw ServerIssue("The linked recipe isn’t confirmed. Refresh your kitchen before syncing.")
+                }
+            }
+            ops.put(index, JSONObject(op.toString()).apply {
+                remove("recipeLocalId")
+                getJSONObject("fields").put("recipeId", remoteId)
+            })
+        }
+    }
+
     private fun prepare(store: KitchenStore, changes: List<ServerChange>, cook: JSONObject? = null,
                         session: CookSession? = null, importReview: ServerImportReview? = null,
                         photoSource: KitchenStore = store): JSONObject {
@@ -122,12 +150,16 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
         val request = JSONObject().put("householdId", home.id).put("device", device)
             .put("sequence", sequence).put("changes", JSONArray(changes.map { it.op })).put("cook", cook)
             .put("importRevision", importReview?.revision)
-        // Never split a cook, restock, or linked recipe across transactions.
+        // Never split a cook, restock or reviewed import across transactions.
         if (changes.size > SYNC_BATCH_LIMIT || request.toString().toByteArray().size > 950_000)
             throw ServerIssue("Too many changes for one sync. Your offline changes are still on this device.")
+        // Use the remaining request budget for server IDs (recipe or photo,
+        // at most one per change). Same-page recipe links keep their UUIDs.
+        db.resolveRecipeLinks(request.getJSONArray("changes"))
         val uploads = mutableMapOf<String, String>()
-        for ((op, _, photo) in changes) if (photo != null) {
-            op.put("photoId", uploads.getOrPut(photo) {
+        for ((index, change) in changes.withIndex()) {
+            val photo = change.photo ?: continue
+            request.getJSONArray("changes").getJSONObject(index).put("photoId", uploads.getOrPut(photo) {
                 val data = photoSource.photos.read(photo) ?: throw ServerIssue("A photo is missing. Reattach it before syncing.")
                 if (photoDigest(data) != photo) throw ServerIssue("A photo changed. Review it before syncing.")
                 api.upload(data)

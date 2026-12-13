@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android can sync a recipe with more linked meals and groceries than fit in one CloudKit or companion request. The batch planner orders recipe creation before dependents and removal after them, keeping cooks, purchases, duplicate grocery merges and reviewed copies together. Companion requests use the confirmed recipe ID from SQLite across batches. Added recovery tests for dropped replies, offline edits and deletion on the Pixel with a simulated CloudKit zone and a disposable companion server.
+
 - Android Community adds public cook statistics, a profile block menu and unblock action, guest prompts for likes, follows and ratings, and a combined accessibility description for recipe cards. Likes and follows update immediately across cards, details and profiles. Requests ignore duplicate taps and stale reads and restore the previous state on failure. Account changes clear pending display state and rebuild the grid. Expanded direct and companion Pixel checks with disposable accounts.
 
 - Android Community now ranks recipes by the ingredients on hand and lists missing ingredients. Direct browsing ranks up to 100 recipes locally and responds to offline stock changes. Companion kitchens use the selected server kitchen’s matches. The adaptive grid supports pull to refresh, quick likes and long-press safety actions. Added Compose, SQLite and isolated Pixel coverage.

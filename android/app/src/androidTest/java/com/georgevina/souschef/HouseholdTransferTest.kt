@@ -310,7 +310,11 @@ class HouseholdTransferTest {
         }
     }
 
-    @Test fun offlinePagesKeepConfirmedWorkAndRecoverInterruptedSecondPage() {
+    @Test fun offlinePagesKeepConfirmedWorkAndRecoverInterruptedSecondPage() = interruptedPages(plan = false)
+
+    @Test fun longMealPlanKeepsOneRecipeThroughInterruptedSecondPage() = interruptedPages(plan = true)
+
+    private fun interruptedPages(plan: Boolean) {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         check(!app.getDatabasePath(key.database).exists())
@@ -318,6 +322,8 @@ class HouseholdTransferTest {
         val zone = JSONObject().put("zoneName", key.zone).put("ownerRecordName", key.owner)
         val marker = CloudRecords.food(Food(name = TEST_MARKER)).copy(tag = "m")
         val rows = linkedMapOf(marker.id to marker)
+        val recipe = Recipe(title = "Test risotto", ingredients = listOf(Ingredient("Rice")),
+            steps = listOf(RecipeStep("Stir.")))
         val sizes = mutableListOf<Int>()
         val created = mutableSetOf<String>()
         var interrupted = ""
@@ -359,6 +365,12 @@ class HouseholdTransferTest {
                         reply.put(saved.wire())
                         if (sizes.size == 2) interrupted = record.id
                     }
+                    if (plan) {
+                        assertEquals(1, rows.values.count { it.type == CloudType.Recipe })
+                        val meals = rows.values.filter { it.type == CloudType.PlannedMeal }
+                        assertEquals(created.size - 1, meals.size)
+                        assertTrue(meals.all { it.string("recipeUUID") == recipe.id })
+                    }
                     if (sizes.size == 2) throw java.io.IOException("Simulated lost receipt")
                     JSONObject().put("records", reply)
                 }
@@ -369,7 +381,11 @@ class HouseholdTransferTest {
             KitchenStore(app, key).use { db ->
                 db.writableDatabase.beginTransaction()
                 try {
-                    repeat(401) { db.save(Food(name = "Offline $it")) }
+                    if (plan) {
+                        db.saveRecipe(recipe)
+                        val day = java.time.LocalDate.now()
+                        repeat(400) { db.saveMeal(PlannedMeal(recipe.id, day.plusDays(it.toLong()))) }
+                    } else repeat(401) { db.save(Food(name = "Offline $it")) }
                     db.writableDatabase.setTransactionSuccessful()
                 } finally { db.writableDatabase.endTransaction() }
                 val sync = CloudSync(db, placement)
@@ -377,7 +393,8 @@ class HouseholdTransferTest {
                 assertEquals(listOf(200, 200), sizes)
                 assertEquals(201, sync.pending())
                 assertTrue(sync.awaitingReceipt())
-                db.save(db.items().single { it.id == interrupted }.copy(note = "Edited while offline"))
+                if (plan) db.saveMeal(db.meals().single { it.id == interrupted }.copy(note = "Edited while offline"))
+                else db.save(db.items().single { it.id == interrupted }.copy(note = "Edited while offline"))
             }
             KitchenStore(app, key).use { db ->
                 val sync = CloudSync(db, placement)
@@ -385,11 +402,16 @@ class HouseholdTransferTest {
                 assertEquals(5, callers)
                 assertEquals(listOf(200, 200, 2), sizes)
                 assertEquals(401, created.size)
-                assertEquals("Edited while offline", rows.getValue(interrupted).string("notes"))
+                assertEquals("Edited while offline", rows.getValue(interrupted).string(if (plan) "note" else "notes"))
                 assertFalse(sync.awaitingReceipt())
                 assertEquals(0, sync.pending())
                 assertEquals(0, sync.sync(CloudKitGateway(key, transport)))
-                assertEquals(402, db.items().size)
+                if (plan) {
+                    assertEquals(recipe, db.recipes().single())
+                    assertEquals(400, db.meals().count { it.recipeId == recipe.id })
+                    assertEquals("Edited while offline", db.meals().single { it.id == interrupted }.note)
+                    assertEquals(marker.id, db.items().single().id)
+                } else assertEquals(402, db.items().size)
             }
         } finally {
             app.deleteDatabase(key.database)

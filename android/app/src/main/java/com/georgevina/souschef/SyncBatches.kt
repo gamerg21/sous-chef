@@ -63,9 +63,10 @@ internal data class SyncBatches<T>(val pages: List<List<T>>, val through: Long) 
     }
 }
 
-// Plan the whole immutable snapshot before sending anything. A recipe must
-// travel with dependent creations/deletions, and overlapping local actions
-// must stay together. Preserve the original operation order inside each page.
+// Keep overlapping edits, reviewed imports and duplicate grocery merges
+// atomic. Prefer sending a recipe with all its dependents. A large plan
+// may instead span requests, with the recipe created first or deleted last.
+// Resolve the entire snapshot before the first write.
 internal fun <T> SQLiteDatabase.syncBatches(
     changes: List<T>, before: Map<String, CloudRecord>, maxBytes: Int,
     record: (T) -> CloudRecord, deleted: (T) -> Boolean,
@@ -121,13 +122,32 @@ internal fun <T> SQLiteDatabase.syncBatches(
     val groceries = mutableMapOf<Pair<String, String>, Int>()
     for ((i, row) in rows.withIndex()) {
         for (version in listOfNotNull(row, before[row.id])) {
-            positions[version.string("recipeUUID")]?.let { join(i, it) }
             if (version.type == CloudType.ShoppingItem && version.number("checked")?.toLong() != 1L) {
                 val key = normalizeName(version.string("name")) to normalizeName(version.string("unit"))
                 join(i, groceries.getOrPut(key) { i })
             }
         }
     }
+
+    // Capture the indivisible components before combining recipe families.
+    // A recipe reference alone does not make every meal one atomic action.
+    val atomic = IntArray(rows.size, ::root)
+    val dependencies = mutableMapOf<Int, MutableSet<Int>>()
+    for ((i, row) in rows.withIndex()) {
+        for (version in listOfNotNull(row, before[row.id])) {
+            val recipe = positions[version.string("recipeUUID")] ?: continue
+            if (rows[recipe].type != CloudType.Recipe || atomic[i] == atomic[recipe]) continue
+            join(i, recipe)
+            val removing = deleted(changes[recipe])
+            val first = if (removing) atomic[i] else atomic[recipe]
+            val last = if (removing) atomic[recipe] else atomic[i]
+            dependencies.getOrPut(first) { mutableSetOf() }.add(last)
+        }
+    }
+
+    fun fits(group: List<Int>) = group.size <= SYNC_BATCH_LIMIT &&
+        group.sumOf { costs[it] } <= maxBytes &&
+        group.mapNotNull { photos[it] }.toMap().values.sum() <= photoLimit
 
     val pages = mutableListOf<List<T>>()
     var indices = mutableListOf<Int>()
@@ -139,17 +159,43 @@ internal fun <T> SQLiteDatabase.syncBatches(
         bytes = 0
         staged.clear()
     }
-    for (group in rows.indices.groupBy(::root).values) {
+    fun append(group: List<Int>) {
         val cost = group.sumOf { costs[it] }
         val assets = group.mapNotNull { photos[it] }.toMap()
-        if (group.size > SYNC_BATCH_LIMIT || cost > maxBytes || assets.values.sum() > photoLimit)
-            throw SyncGroupTooLarge()
         if (indices.size + group.size > SYNC_BATCH_LIMIT || bytes + cost > maxBytes ||
             (staged + assets).values.sum() > photoLimit) flush()
         staged.putAll(assets)
         indices.addAll(group)
         bytes += cost
     }
+    for (family in rows.indices.groupBy(::root).values) {
+        if (fits(family)) {
+            append(family)
+            continue
+        }
+        val groups = family.groupBy { atomic[it] }
+        if (groups.values.any { !fits(it) }) throw SyncGroupTooLarge()
+        for (id in dependencyOrder(groups.keys, dependencies)) append(groups.getValue(id))
+    }
     flush()
     return SyncBatches(pages, through)
+}
+
+// Order atomic groups, not individual rows. An offline cook may touch
+// several recipes via the same ingredient. Never guess an order for a cycle.
+private fun dependencyOrder(groups: Set<Int>, edges: Map<Int, Set<Int>>): List<Int> {
+    val incoming = groups.associateWith { 0 }.toMutableMap()
+    for (id in groups) for (child in edges[id].orEmpty())
+        incoming[child] = incoming.getValue(child) + 1
+    val order = groups.filterTo(mutableListOf()) { incoming[it] == 0 }
+    var index = 0
+    while (index < order.size) {
+        for (child in edges[order[index++]].orEmpty()) {
+            val count = incoming.getValue(child) - 1
+            incoming[child] = count
+            if (count == 0) order.add(child)
+        }
+    }
+    if (order.size != groups.size) throw SyncGroupTooLarge()
+    return order
 }

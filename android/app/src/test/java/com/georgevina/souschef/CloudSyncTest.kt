@@ -1,6 +1,7 @@
 package com.georgevina.souschef
 
 import android.app.Application
+import androidx.core.database.sqlite.transaction
 import java.io.IOException
 import java.time.LocalDate
 import org.json.JSONArray
@@ -494,11 +495,107 @@ class CloudSyncTest {
         }
     }
 
-    @Test fun oversizedRelatedGroupIsRejectedBeforeWritingAnyPage() {
+    @Test fun longPlanSendsRecipeFirstAndDeletesItLastWithRestartAfterLostReceipt() {
+        val meals = List(406) { PlannedMeal(recipe.id, date.plusDays(it.toLong())) }
+        val pages = mutableListOf<List<CloudOperation>>()
+        val gateway = object : CloudGateway by remote {
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                pages.add(operations)
+                assertTrue(operations.size <= SYNC_BATCH_LIMIT)
+                val result = remote.commit(operations)
+                // At every committed boundary, any visible meal has its recipe.
+                for (row in result.values.filter { it.type == CloudType.PlannedMeal })
+                    assertEquals(CloudType.Recipe, result[row.string("recipeUUID")]?.type)
+                if (pages.size == 2 || pages.size == 4) throw IOException("Lost receipt")
+                return result
+            }
+        }
+        KitchenStore(app, key).use { db ->
+            db.saveRecipe(recipe)
+            meals.forEach(db::saveMeal)
+            val sync = CloudSync(db, placement)
+            assertThrows(IOException::class.java) { sync.sync(gateway) }
+            assertTrue(sync.awaitingReceipt())
+            assertTrue(pages.first().any { it.record.id == recipe.id })
+            assertEquals(400, remote.rows.size)
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(7, sync.sync(gateway))
+            assertEquals(407, remote.rows.size)
+            assertEquals(0, sync.pending())
+            db.deleteRecipe(db.recipes().single())
+            assertThrows(IOException::class.java) { sync.sync(gateway) }
+            assertTrue(sync.awaitingReceipt())
+            assertTrue(recipe.id in remote.rows)
+            assertEquals(207, remote.rows.size)
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(207, sync.sync(gateway))
+            assertTrue(pages.last().any { it.record.id == recipe.id })
+            assertTrue(remote.rows.isEmpty())
+            assertFalse(sync.awaitingReceipt())
+            assertEquals(0, sync.pending())
+            assertEquals(0, sync.sync(gateway))
+        }
+        assertEquals(listOf(200, 200, 7, 200, 200, 7), pages.map { it.size })
+        assertTrue(pages.flatten().groupBy { it.record.id }.values.all { ops ->
+            ops.map { it.kind } == listOf("create", "delete")
+        })
+    }
+
+    @Test fun largePlanPreservesTheCookAndItsStockAndOutcomeOnTheSamePage() {
+        val flour = Food(name = "AP flour", quantity = 1.5.toBigDecimal(), unit = "cups", expires = date)
+        val first = PlannedMeal(recipe.id, date)
+        remote.set(CloudRecords.food(flour))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.saveRecipe(recipe)
+            db.saveMeal(first)
+            repeat(220) { db.saveMeal(PlannedMeal(recipe.id, date.plusDays(it + 1L))) }
+            db.updateSession(CookSession(recipe.id, 1.0, mealId = first.id))
+            val preview = db.planner.plan(recipe.ingredients, db.items(), 1.0)
+            db.applyPlan(recipe, 1.0, preview, true, true, placement)
+            val action = setOf(first.id, recipe.id, flour.id, db.outcomes().single().id) + db.items().map { it.id }
+            val pages = mutableListOf<Set<String>>()
+            val gateway = object : CloudGateway by remote {
+                override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                    pages.add(operations.map { it.record.id }.toSet())
+                    return remote.commit(operations)
+                }
+            }
+            sync.sync(gateway)
+            assertEquals(2, pages.size)
+            assertTrue(pages.first().containsAll(action))
+            assertTrue(pages.last().intersect(action).isEmpty())
+            assertEquals(0, sync.pending())
+        }
+    }
+
+    @Test fun byteLimitedPlanKeepsTwoRecipesAheadOfOneSharedActionAndReversesForRemoval() {
+        val parents = listOf(recipe, recipe.copy(id = newId(), title = "Second")).map(CloudRecords::recipe)
+        val children = parents.map { CloudRecords.meal(PlannedMeal(it.id, date)) }
+        KitchenStore(app, key).use { db ->
+            val sql = db.writableDatabase
+            sql.transaction { db.linkEdits(children.map { it.id }) }
+            fun plan(rows: List<CloudRecord>, deleting: Boolean) = sql.syncBatches(
+                rows, if (deleting) rows.associateBy { it.id } else emptyMap(), 10, { it }, { deleting }
+            ) { 4 }.pages
+            assertEquals(listOf(parents, children), plan(children + parents, false))
+            assertEquals(listOf(children, parents), plan(parents + children, true))
+        }
+    }
+
+    @Test fun oversizedAtomicGroupIsRejectedBeforeWritingAnyPage() {
         KitchenStore(app, key).use { db ->
             repeat(202) { db.save(Food(name = "Independent $it")) }
             db.saveRecipe(recipe)
             repeat(200) { db.saveMeal(PlannedMeal(recipe.id, date.plusDays(it.toLong()))) }
+            db.writableDatabase.transaction {
+                db.linkEdits(listOf(recipe.id) + db.meals().map { it.id })
+            }
             val sync = CloudSync(db, placement)
             assertEquals("BATCH_TOO_LARGE", assertThrows(CloudFailure::class.java) { sync.sync(remote) }.code)
             assertEquals(0, remote.requests)

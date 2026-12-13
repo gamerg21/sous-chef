@@ -480,11 +480,17 @@ Android plans these requests before writing, using a 7 MB target for record
 data and a 22 MB budget for distinct staged photos per batch. Each request
 checks the caller again and sends disjoint record IDs. Only the current
 request enters the SQLite journal. Confirmed batches advance the baseline
-immediately. If a linked group cannot fit, the phone stops before sending
-anything. A [Pixel test](../android/app/src/androidTest/java/com/georgevina/souschef/HouseholdTransferTest.kt)
-used a simulated shared zone to commit two batches of 200, drop the second
-receipt, close the database and recover. The next sync sent just one
-remaining creation and one later edit. The browser tests exercised two
+immediately. A large meal plan can span batches. Android saves the
+recipe before or with new dependents and removes meals before or with
+their recipe. If a single cook, purchase, grocery merge or reviewed copy
+cannot fit, the phone stops before sending anything.
+
+[Pixel tests](../android/app/src/androidTest/java/com/georgevina/souschef/HouseholdTransferTest.kt)
+used a simulated shared zone with 401 pantry rows and, separately, one
+recipe with 400 meals. Each run committed two batches of 200, dropped
+the second receipt and reopened the database after an offline edit.
+The next sync sent just one remaining creation and one later edit.
+All 400 meals kept the same recipe. The browser tests exercised two
 photo-bearing requests against simulated Apple responses.
 
 Unattended sync, permanent sign-in and production access remain outstanding.

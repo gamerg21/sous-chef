@@ -89,11 +89,14 @@ requires a provisioned site and live verification.
   schema 16 adds a list of related IDs for cooks, stock changes with
   outcomes, purchases and reviewed household copies. Older kitchens with
   pending stock changes lack these links, so Android conservatively groups
-  potentially related older edits until confirmed. A linked group that
-  exceeds a single request remains a limitation. Uploads use one snapshot
-  and acknowledge each batch separately. Later local edits keep their own
-  links. A server cook runs in the last batch and resolves previously
-  uploaded recipes or meals by their new server IDs.
+  potentially related older edits until confirmed. A recipe and its meals
+  and groceries stay together when they fit. Larger plans send a new
+  recipe before its dependents and remove affected meals before deleting
+  their recipe. Android stops before any upload if an indivisible action
+  exceeds the limit or the required order has a cycle. Each batch has its
+  own receipt. Edits made during upload keep their own links. Later
+  companion batches resolve recipe IDs from confirmed SQLite records.
+  A server cook runs in the last batch.
 - The [Pixel server test](../android/app/src/androidTest/java/com/georgevina/souschef/ServerCookDeviceTest.kt)
   used a disposable standalone instance. It saved 405 pantry items, one
   recipe, a planned meal and a grocery. The second 200-row commit lost
@@ -101,7 +104,11 @@ requires a provisioned site and live verification.
   The final nine operations included one later edit. A concurrent 50 g
   server deduction and a 25 g offline deduction left 425 g of the original
   500 g. All three linked rows kept their identities. Another sync sent
-  no writes. [CloudKit queue verification](ANDROID_CLOUDKIT_PROBE.md#native-debug-sync-over-usb)
+  no writes. A separate run lost the first reply for a recipe with 405
+  planned meals. After an offline note edit and database reopen, all 405
+  meals referenced the same recipe, the note survived and a repeat sync
+  sent no writes. Deletion completed in batches of 200, 200 and 6 records.
+  [CloudKit queue verification](ANDROID_CLOUDKIT_PROBE.md#native-debug-sync-over-usb)
   used simulated Apple responses.
 - On a Pixel 9 Pro XL the opt-in instrumentation test used the real standalone
   web backend over a debug-only loopback connection with disposable data.

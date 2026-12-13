@@ -371,6 +371,98 @@ class ServerSyncTest {
         }
     }
 
+    @Test fun longPlanResolvesRecipeIdsAcrossPagesAndSettlesWithoutRepeatingChildren() {
+        val api = Api()
+        val sync = ServerSync(api, home)
+        val meals = List(404) { PlannedMeal(porridge.id, LocalDate.now().plusDays(it.toLong())) }
+        val remoteId = "srv-${porridge.id}"
+        val created = mutableSetOf<String>()
+        KitchenStore(app, key).use { db ->
+            db.saveRecipe(porridge)
+            meals.forEach(db::saveMeal)
+            api.answer = { batch ->
+                val first = batch.getInt("sequence") == 1
+                val changes = batch.getJSONArray("changes")
+                assertEquals(200, changes.length())
+                for (i in 0 until changes.length()) {
+                    val op = changes.getJSONObject(i)
+                    assertTrue(created.add(op.getString("localId")))
+                    if (first && i == 0) assertEquals(porridge.id, op.getString("localId"))
+                    else if (first) assertEquals(porridge.id, op.getString("recipeLocalId"))
+                    else {
+                        assertFalse(op.has("recipeLocalId"))
+                        assertEquals(remoteId, op.getJSONObject("fields").getString("recipeId"))
+                    }
+                }
+                if (!first) throw IOException("Dropped second reply")
+                acknowledge(batch)
+            }
+            assertThrows(IOException::class.java) { sync.run(db, rules, true) }
+            assertEquals(200, db.serverBase().size)
+        }
+        KitchenStore(app, key).use { db ->
+            val pending = api.batches.last().getJSONArray("changes")
+            val editedId = pending.getJSONObject(0).getString("localId")
+            db.saveMeal(meals.single { it.id == editedId }.copy(note = "After interruption"))
+            api.answer = { batch ->
+                val ops = batch.getJSONArray("changes")
+                if (batch.optBoolean("settle")) {
+                    assertEquals(2, batch.getInt("sequence"))
+                    assertEquals(pending.toString(), ops.toString())
+                } else {
+                    assertEquals(3, batch.getInt("sequence"))
+                    assertEquals(6, ops.length())
+                    for (i in 0 until ops.length()) {
+                        val op = ops.getJSONObject(i)
+                        if (op.has("remoteId")) {
+                            assertEquals("srv-$editedId", op.getString("remoteId"))
+                            assertEquals("After interruption", op.getJSONObject("fields").getString("note"))
+                        } else {
+                            assertTrue(created.add(op.getString("localId")))
+                            assertEquals(remoteId, op.getJSONObject("fields").getString("recipeId"))
+                        }
+                    }
+                }
+                acknowledge(batch)
+            }
+            sync.run(db, rules, true)
+            assertEquals(405, created.size)
+            assertEquals(4, api.batches.size)
+            assertTrue(serverChanges(db.serverBase(), db.serverRows()).isEmpty())
+            assertEquals(404, db.meals().count { it.recipeId == porridge.id })
+            assertEquals("After interruption", db.meals().single { it.id == editedId }.note)
+        }
+    }
+
+    @Test fun laterGroceryPageUsesTheConfirmedRecipeEvenIfTheLocalRecipeChanges() {
+        val api = Api()
+        KitchenStore(app, key).use { db ->
+            db.saveRecipe(porridge)
+            repeat(201) { db.save(Food(name = "Ingredient $it", shopping = true, recipeId = porridge.id)) }
+            api.answer = { batch ->
+                val changes = batch.getJSONArray("changes")
+                if (batch.getInt("sequence") == 1) {
+                    assertEquals(200, changes.length())
+                    assertEquals(porridge.id, changes.getJSONObject(1).getString("recipeLocalId"))
+                    db.saveRecipe(porridge.copy(title = "Edited during upload"))
+                } else {
+                    assertEquals(2, changes.length())
+                    for (i in 0 until changes.length()) {
+                        val grocery = changes.getJSONObject(i)
+                        assertEquals("ShoppingItem", grocery.getString("kind"))
+                        assertFalse(grocery.has("recipeLocalId"))
+                        assertEquals("srv-${porridge.id}", grocery.getJSONObject("fields").getString("recipeId"))
+                    }
+                }
+                acknowledge(batch)
+            }
+            ServerSync(api, home).run(db, rules, true)
+            assertEquals(2, api.batches.size)
+            val next = serverChanges(db.serverBase(), db.serverRows()).single().op
+            assertEquals("Edited during upload", next.getJSONObject("fields").getString("title"))
+        }
+    }
+
     @Test fun largeCookSendsTheDeductionOnlyOnceAndResolvesEarlierRecipe() {
         val api = Api()
         KitchenStore(app, key).use { db ->

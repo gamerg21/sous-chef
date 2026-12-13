@@ -393,11 +393,12 @@ earlier request without sending later edits.
 Large uploads run in batches of up to 200 records and about 950 KB of
 change data each, excluding photos. Other members can see earlier batches
 even if a later one fails. Retry sync to confirm the outstanding request
-and send the remaining edits. A cook, a purchase and its pantry update,
-or a new recipe and its linked meals stay together. If one linked group
-alone exceeds the limit, syncing stops before sending any batches.
-A server unit change
-can block a relative quantity edit. Review the amount and unit before
+and send the remaining edits. For a long plan, Android sends a new recipe
+before or with its meals and groceries. It deletes affected meals before
+or with their recipe. A cook or a purchase stays together with its pantry
+changes. If one such action cannot fit, sync stops before sending anything.
+
+A server unit change can block a relative quantity edit. Review the amount and unit before
 retrying. If another member deleted a row you changed, save a new copy
 of any edits you want to keep and remove the obsolete row before retrying.
 Production builds require HTTPS.
@@ -598,13 +599,12 @@ and `HOSTNAME=127.0.0.1`. With debug and instrumentation APKs
 installed, forward only this port to the device. The test creates a random
 account and two test kitchens, uses a separate Android Keystore alias and
 database filenames, and verifies sign-out. Keep the screen unlocked for
-the Compose test. The second test runs without a visible activity and
-exercises the foreground scheduler against a separate disposable account.
-The third covers shared cooking, receipt recovery, an offline refill and
-a three-batch upload that loses its second reply.
-The fourth imports from a disposable local database into a populated
-server kitchen, drops the reply and verifies recovery after reopening.
-All four tests require the opt-in argument.
+the Compose test. The other three test classes run without a visible
+activity. They cover the foreground scheduler, shared cooking, offline
+refills, interrupted uploads and imports into a populated kitchen.
+One test drops the first reply for a recipe and 405 planned meals, adds
+a note offline, reopens the database, checks the recipe links and removes
+the test plan. All four classes require the opt-in argument.
 
 ```sh
 adb reverse --no-rebind tcp:18064 tcp:18064
@@ -884,9 +884,11 @@ copies to iCloud where other members of that kitchen can see them.
 
 Android sends independent edits in batches of up to 200 records. A failed
 connection leaves confirmed batches in place. Sync again to check the
-last request and send the remaining changes. A linked group too large for
-one batch stays on the device. Reviewed imports still need a separate
-confirmation for each group of copies.
+last request and send the remaining changes. A long meal plan can span
+batches. A single cook, purchase or reviewed import must fit in one batch.
+If it does not fit, Android keeps the edits on the phone and stops before
+uploading. Reviewed imports need a separate confirmation for each group
+of copies.
 
 **Settings → Household → People** shows the owner, members and pending
 invitations that iCloud returns during sync. Tap **Show all** on larger

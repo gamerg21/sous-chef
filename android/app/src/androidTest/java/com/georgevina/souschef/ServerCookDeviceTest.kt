@@ -120,6 +120,75 @@ class ServerCookDeviceTest {
         }
     }
 
+    @Test fun recoverRecipeReceiptAndResolveAPlanAcrossPages() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val client = CompanionClient.authenticate("http://127.0.0.1:18064",
+            "plan-${newId().lowercase()}@example.org", newId(), true, "Fixture")
+        var file: String? = null
+        try {
+            val home = client.homes().single()
+            val key = client.session.key(home)
+            check(!app.getDatabasePath(key.database).exists())
+            file = key.database
+            val rules = Placement(app.assets)
+            val dish = Recipe(title = "Test risotto", servings = 3,
+                ingredients = listOf(Ingredient("Rice", 1.0, "cup")), steps = listOf(RecipeStep("Stir.")))
+            val day = LocalDate.now()
+            val plan = List(405) { PlannedMeal(dish.id, day.plusDays(it.toLong()), servings = 3) }
+            val sizes = mutableListOf<Int>()
+            fun recipes() = client.rows(home, "recipes:list").getJSONArray("recipes")
+            fun meals() = client.rows(home, "mealPlan:list").getJSONArray("entries")
+            val writer = object : ServerWriter by client {
+                override fun commit(batch: JSONObject): JSONObject {
+                    val changes = batch.getJSONArray("changes")
+                    sizes.add(changes.length())
+                    val reply = client.commit(batch)
+                    if (sizes.size == 1) throw IOException("Lost recipe receipt")
+                    return reply
+                }
+            }
+            val sync = ServerSync(writer, home)
+            KitchenStore(app, key).use { db ->
+                ServerMirror(client, home).refresh(db, rules)
+                assertTrue(db.recipes().isEmpty() && db.meals().isEmpty())
+                db.writableDatabase.beginTransaction()
+                try {
+                    db.saveRecipe(dish)
+                    plan.forEach(db::saveMeal)
+                    db.writableDatabase.setTransactionSuccessful()
+                } finally { db.writableDatabase.endTransaction() }
+                assertThrows(IOException::class.java) { sync.run(db, rules, true) }
+                assertEquals(1, recipes().length())
+                assertEquals(199, meals().length())
+                db.saveMeal(plan.first().copy(note = "Extra herbs"))
+            }
+            KitchenStore(app, key).use { db ->
+                sync.run(db, rules, true)
+                assertEquals(listOf(200, 200, 200, 7), sizes)
+                assertEquals(1, recipes().length())
+                val remote = recipes().getJSONObject(0).getString("id")
+                val entries = meals()
+                assertEquals(405, entries.length())
+                assertTrue((0 until entries.length()).all { entries.getJSONObject(it).getString("recipeId") == remote })
+                assertEquals(plan.map { it.id }, db.meals().map { it.id })
+                assertEquals("Extra herbs", db.meals().first().note)
+                assertTrue(db.meals().all { it.recipeId == dish.id })
+                assertTrue(serverChanges(db.serverBase(), db.serverRows()).isEmpty())
+                sync.run(db, rules, true)
+                assertEquals(4, sizes.size)
+                db.deleteRecipe(db.recipes().single())
+                sync.run(db, rules, true)
+                assertEquals(listOf(200, 200, 6), sizes.drop(4))
+                assertEquals(0, recipes().length())
+                assertEquals(0, meals().length())
+                assertTrue(db.meals().isEmpty() && db.recipes().isEmpty())
+            }
+        } finally {
+            try { client.signOut() } finally { file?.let { app.deleteDatabase(it) } }
+        }
+    }
+
     @Test fun recoverTheSecondOfThreePagesAndMergeIndependentChanges() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext
