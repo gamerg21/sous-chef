@@ -152,7 +152,10 @@ class HouseholdRefreshDeviceTest {
 
     @Test fun lostRecipeReplyShowsSubmittedAndLaterVersionsAfterRestart() = reviewBread(true)
 
-    private fun reviewBread(interrupted: Boolean) {
+    @Test fun lostAmountAndRecipeReplyPausesBothReviewsUntilTheNextExplicitSync() =
+        reviewBread(interrupted = true, withMilk = true)
+
+    private fun reviewBread(interrupted: Boolean, withMilk: Boolean = false) {
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         val step = RecipeStep("Rest for 5 minutes.")
         val recipe = Recipe(title = "Pita bread", ingredients = listOf(Ingredient("Flour", 300.0, "g")),
@@ -162,7 +165,10 @@ class HouseholdRefreshDeviceTest {
         val localText = if (interrupted) "Rest for 12 minutes." else uploadedText
         val sent = if (interrupted) 1 else 0
         val ownerText = "Rest for 15 minutes."
-        val rows = listOf(CloudRecords.recipe(recipe), CloudRecords.meal(meal))
+        val milk = Food(name = "Milk", quantity = 10.toBigDecimal(), unit = "L", place = Place.Fridge)
+        val householdMilk = milk.copy(quantity = 7.toBigDecimal(), note = "Opened")
+        val rows = listOfNotNull(CloudRecords.recipe(recipe), CloudRecords.meal(meal),
+            if (withMilk) CloudRecords.food(milk) else null)
             .associate { it.id to it.copy(tag = newId()) }.toMutableMap()
         var writes = 0
         val results = mutableListOf<Boolean>()
@@ -173,8 +179,15 @@ class HouseholdRefreshDeviceTest {
             override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
                 if (interrupted && writes == 0) {
                     writes++
-                    val op = operations.single()
-                    assertEquals(recipe.id, op.record.id)
+                    assertEquals(if (withMilk) 2 else 1, operations.size)
+                    if (withMilk) {
+                        val amount = operations.single { it.record.id == milk.id }
+                        assertEquals(setOf("quantity"), amount.keys)
+                        assertEquals(rows[milk.id]?.tag, amount.record.tag)
+                        assertEquals("9 L", CloudRecords.toFood(amount.record).amount)
+                        rows[milk.id] = amount.record.copy(tag = newId())
+                    }
+                    val op = operations.single { it.record.id == recipe.id }
                     assertEquals(rows[recipe.id]?.tag, op.record.tag)
                     assertEquals(uploadedText, CloudRecords.toRecipe(op.record).steps.first().text)
                     rows[recipe.id] = op.record.copy(tag = newId())
@@ -235,6 +248,11 @@ class HouseholdRefreshDeviceTest {
                     }) { current?.let { SousChef(it) } }
                 }
                 open()
+                if (withMilk) {
+                    await("10 L")
+                    ui.onNodeWithTag("stock-${milk.id}").performTouchInput { swipeRight() }
+                    await("9 L")
+                }
                 ui.runOnIdle { current!!.navigate(KitchenRequest(KitchenLink.Recipe, recipe.id, key.database)) }
                 val actions = ui.onNodeWithContentDescription("Recipe actions")
                 fun detail() = ui.waitUntil(12_000) {
@@ -247,7 +265,7 @@ class HouseholdRefreshDeviceTest {
                 ui.onNodeWithText("Save").performClick()
                 detail()
                 ui.onNodeWithContentDescription("Back to recipes").performClick()
-                await("1 pending")
+                await(if (withMilk) "2 pending" else "1 pending")
                 if (interrupted) {
                     ui.onNodeWithContentDescription("Household sync").performClick()
                     tap("Sync with iCloud")
@@ -256,6 +274,7 @@ class HouseholdRefreshDeviceTest {
                     await("Verify sync")
                     stop()
                     KitchenStore(app, key).use { db ->
+                        if (withMilk) db.save(milk.copy(quantity = 8.toBigDecimal()))
                         val currentRecipe = db.recipes().single()
                         db.saveRecipeEdit(currentRecipe, currentRecipe.copy(steps = listOf(
                             currentRecipe.steps.first().copy(text = localText), currentRecipe.steps.last())))
@@ -266,6 +285,7 @@ class HouseholdRefreshDeviceTest {
                 assertEquals(localText, state().recipes.single().steps.first().text)
                 val owner = recipe.copy(notes = "Whole wheat", steps = listOf(step.copy(text = ownerText), recipe.steps.last()))
                 rows[recipe.id] = CloudRecords.recipe(owner).copy(tag = newId())
+                if (withMilk) rows[milk.id] = CloudRecords.food(householdMilk).copy(tag = newId())
                 if (interrupted) {
                     ui.onNodeWithContentDescription("Settings").performClick()
                     tap("Household")
@@ -273,9 +293,23 @@ class HouseholdRefreshDeviceTest {
                 tap("Sync with iCloud")
                 await("Household update")
                 ui.onNodeWithText("Review now").performClick()
+                if (withMilk) {
+                    await("Use household amount")
+                    assertTrue(state().amountPending && state().recipePending)
+                    ui.onNodeWithText("Sync with iCloud").assertIsNotEnabled()
+                    ui.onNodeWithText("Keep both recipes").assertDoesNotExist()
+                    for (line in listOf("Last upload · 9 L", "This device · 8 L", "Household · 7 L"))
+                        ui.onNodeWithText(line).performScrollTo().assertIsDisplayed()
+                    tap("Use household amount")
+                    ui.onNodeWithText("Confirm amount").performClick()
+                    await("Amount saved. Review the recipe changes next.")
+                    assertFalse(state().amountPending)
+                    assertTrue(state().recipePending)
+                    ui.onNodeWithText("Sync with iCloud").assertIsNotEnabled()
+                }
                 await("Keep both recipes")
                 assertEquals(sent, writes)
-                assertEquals(listOf(HouseholdReview.Recipe), reviews)
+                assertEquals(listOf(if (withMilk) HouseholdReview.Amount else HouseholdReview.Recipe), reviews)
                 stop()
                 open()
                 await("Review recipe changes")
@@ -316,6 +350,10 @@ class HouseholdRefreshDeviceTest {
                 assertEquals(sent + 1, writes)
                 assertEquals(2, db.recipes().size)
                 assertEquals(meal, db.meals().single())
+                if (withMilk) {
+                    assertEquals(householdMilk, db.items().single())
+                    assertTrue(db.amountReviews().isEmpty())
+                }
                 assertTrue(db.recipeReviews().isEmpty())
                 val original = requireNotNull(db.storedRecipe(recipe.id))
                 assertEquals(ownerText, original.steps.first().text)

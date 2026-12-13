@@ -1586,6 +1586,9 @@ runner to save both synthetic reviews in `cache/amount-fixture.png` and
 `cache/lost-amount-fixture.png`. The recipe tests edit one instruction,
 reopen the kitchen after a conflict, cancel a decision and save both
 versions. One test loses an upload reply before both cooks edit again.
+A combined test interrupts a milk adjustment and a pita recipe edit in
+one upload. It keeps the household’s milk amount and both versions of
+the recipe. Sync stays disabled until both decisions are saved.
 Add `-e captureRecipeReview true` to save the comparisons in
 `cache/recipe-review-fixture.png` and `cache/lost-recipe-review-fixture.png`.
 
@@ -1873,12 +1876,17 @@ Cancel leaves the choice open. Review any other items, then sync again.
 Choosing an amount keeps independent edits such as a new note. It does
 not convert units or send anything on its own.
 
-If an upload changed only amounts and the connection dropped, another
-cook may have changed the same items since then. **Last upload** shows
+If the connection dropped while sending amounts, another cook may
+have changed the same items since then. **Last upload** shows
 what this phone tried to send. Check the actual quantity and choose the
 current device or household amount. If the household changes it again
-before your choice uploads, you may need to review it again. Sync stays
-paused when Android cannot verify other changes in the same upload.
+before your choice uploads, you may need to review it again.
+
+When an interrupted upload includes amounts and recipe ingredients or
+steps, review the amounts first. Recipe changes appear next. You can
+close the app between decisions. Once you’ve saved both, tap **Sync
+with iCloud**. If the upload included other changes that Android can’t
+verify, it keeps the entire request on the phone and pauses sync.
 
 For iCloud pantry items Android remembers the expiry day it first read
 and keeps it while the Apple timestamp is unchanged. On a first download

@@ -596,13 +596,19 @@ and [record change tags](https://developer.apple.com/documentation/cloudkit/ckre
 When another row changed, a missing creation, an unchanged guard or
 matching content under a newer tag cannot establish rejection. If the
 result is still uncertain, keep the journal and pause the upload unless
-the entire page qualifies for amount or recipe review.
+every operation qualifies for amount or recipe review.
 
-For amount review, every operation must change only quantity or unit on
+One upload can contain both kinds of update. Android validates the food
+and recipe groups inside the same SQLite transaction. Either group can
+reject the entire upload. If both need decisions, Android reports the
+amount review to Chrome first. Sync and Storage shows the recipe choices
+after the last amount. No choice triggers another iCloud request.
+
+For amount review, every food update must change only quantity or unit on
 an existing food with a new household tag. The original tag must match
 the submitted tag. Check the ID, type, creation time and name against
-the saved, sent, local and household versions. A missing row, mixed edit
-or duplicate cleanup leaves the entire journal intact.
+the saved, sent, local and household versions. A missing row, unrelated
+field in the food update or duplicate cleanup leaves the entire journal intact.
 
 For an eligible page, merge independent fields and preserve both current
 measurements. Save the formatted last upload as local `attemptedAmount`
@@ -631,8 +637,8 @@ copy. The original keeps its linked meals and paused cooking session.
 These decisions apply to Android’s iCloud path. The iOS client still
 merges each encoded list as one field.
 
-For recipe review after a lost reply, every operation must update at
-least one list of an existing recipe. Only the lists and `updatedAt` may
+For recipe review after a lost reply, each recipe update must change
+at least one list of an existing recipe. Only the lists and `updatedAt` may
 have changed in the upload. Check the ID, type, creation time, title
 and tags as for amount review. If two current lists differ and that
 section was submitted, hold it even if a cook has since undone the edit.
@@ -641,8 +647,9 @@ An empty list uses JSON null. Preserve independent changes and replace
 the journal with the review in one transaction. Remove the metadata at
 confirmation or when both lists match. It never goes to CloudKit.
 
-Missing recipes, mixed operations and receipts that would push a cached
-row over 1,800,000 bytes keep the original journal and pause sync.
+Missing recipes, creates, deletes, unsupported updates and recipe receipts
+that would push a cached row over 1,800,000 bytes keep the original journal
+and pause sync.
 
 On a shopping update the app combines duplicate open rows using the same
 name, unit, oldest identity, largest quantity and first filled metadata
@@ -983,7 +990,7 @@ attached to the browser host, run this from the repository root in Bash.
 )
 ```
 
-Check both the Android result and all 23 browser phases.
+Check both the Android result and all 27 browser phases.
 
 1. **Join** reads two pages. Offline, the Pixel uses 100 g of 500 g of
    rice, checks off oats and saves a recipe with a generated JPEG.
@@ -1037,6 +1044,16 @@ Check both the Android result and all 23 browser phases.
     latest change tag. The updated photo is checked on the receipt.
 23. **Recipe readback** verifies both instructions and the original
     photo bytes with no more writes or downloads.
+24. **Mixed switch** saves 220 g of rice and a six-minute rest in the same
+    request. The account changes before Android can confirm either write.
+25. **Mixed review** compares the submitted pair with 210 g and seven
+    minutes on the Pixel and 190 g and nine minutes in the household.
+    The phone keeps both decisions through separate database opens.
+26. **Mixed confirm** sends 210 g and seven minutes in one atomic request
+    with both new tags. The browser checks the exact changed fields and
+    confirms the local review metadata is absent.
+27. **Mixed readback** checks the rice, owner’s note, steps and photo
+    without sending another change or downloading the same photo.
 
 In a separate local compatibility run, a temporary Mac harness compiled
 `Ingredient` and `RecipeStep` from the [iOS models](../ios/SousChef/Models/Models.swift).
@@ -1046,6 +1063,17 @@ Swift decoded `ingredientsJSON` and `stepsJSON` at merge, confirmation
 and final readback. The edited texts, two stable step IDs and 50 g rice
 pantry link survived. This exercised the Swift serialization used by the
 app, with simulated delivery and no Apple Account.
+
+For the mixed upload, a second local run used the iOS models and
+[CloudRecordMapping](../ios/SousChef/Cloud/CloudRecordMapping.swift)
+in a temporary Mac program. A test adapter converted the simulated
+service fields to in-memory CloudKit records. SwiftData read 220 g and
+six minutes from the Pixel, then Swift supplied 190 g and nine minutes
+as the competing edit. After Android saved the chosen changes, a fresh
+in-memory store read 210 g, the owner’s note and a seven-minute rest.
+Both record IDs, both step IDs and the 50 g rice ingredient’s ID and
+pantry link survived. Pixel tests checked photo bytes separately. This
+exercise used no Apple Account or real household.
 
 The iOS reference points are [invitation links](../ios/SousChef/Cloud/HouseholdInvites.swift),
 [zone sharing](../ios/SousChef/Cloud/HouseholdSharing.swift) and

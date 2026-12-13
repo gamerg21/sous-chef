@@ -988,6 +988,113 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun interruptedPageReviewsMilkAndBreadTogetherWithoutReplayingEitherChange() {
+        val sent = recipe.copy(steps = listOf(RecipeStep("Mix slowly")))
+        val mine = recipe.copy(steps = listOf(RecipeStep("Fold")))
+        val owner = recipe.copy(steps = listOf(RecipeStep("Knead")), notes = "Cover")
+        remote.set(CloudRecords.recipe(recipe))
+        remote.set(CloudRecords.food(food))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.writableDatabase.execSQL("UPDATE cloud_status SET confirmed=45")
+            db.save(food.copy(quantity = 8.toBigDecimal()))
+            db.saveRecipeEdit(recipe, sent)
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            assertEquals(2, db.readableDatabase.rawQuery("SELECT * FROM cloud_attempt", null).use { it.count })
+            db.save(food.copy(quantity = 6.toBigDecimal()))
+            db.saveRecipeEdit(sent, mine)
+        }
+        remote.interrupted = false
+        remote.set(CloudRecords.food(food.copy(quantity = 7.toBigDecimal(), brand = "Farmhouse")))
+        remote.set(CloudRecords.recipe(owner))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertThrows(AmountConflict::class.java) { sync.sync(remote) }
+            assertFalse(sync.awaitingReceipt())
+            assertEquals(45L, sync.lastConfirmed())
+            val overview = requireNotNull(db.syncOverview(placement))
+            assertEquals("8 L", overview.amounts.single().attempted)
+            assertEquals("7 L", overview.amounts.single().theirs.amount)
+            assertEquals("Farmhouse", overview.amounts.single().mine.brand)
+            assertEquals(sent.steps, overview.recipes.single().attempted!!.steps)
+            assertEquals(mine.copy(notes = "Cover"), overview.recipes.single().mine)
+            assertEquals(owner, overview.recipes.single().theirs)
+            db.resolveAmount(overview.amounts.single(), true)
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertThrows(RecipeConflict::class.java) { sync.sync(remote) }
+            assertTrue(db.amountReviews().isEmpty())
+            assertEquals(1, remote.requests)
+            assertEquals(45L, sync.lastConfirmed())
+            val review = db.recipeReviews().single()
+            assertEquals(sent.steps, review.attempted!!.steps)
+            db.resolveRecipe(review, RecipeChoice.Household)
+            assertEquals(1, sync.sync(remote))
+            assertEquals(0, sync.sync(remote))
+            assertEquals(2, remote.requests)
+            assertEquals("6 L", CloudRecords.toFood(remote.rows.getValue(food.id)).amount)
+            assertEquals(owner, db.storedRecipe(recipe.id))
+            assertEquals(0, sync.pending())
+            assertTrue(db.recipeReviews().isEmpty())
+        }
+    }
+
+    @Test fun interruptedShoppingAndRecipeWithConvergedAmountOnlyAsksAboutIngredients() {
+        val tea = Food(name = "Tea", shopping = true, quantity = 1.toBigDecimal(), unit = "box")
+        val sent = recipe.copy(ingredients = emptyList())
+        val owner = recipe.copy(ingredients = listOf(Ingredient("Yeast")))
+        remote.set(CloudRecords.recipe(recipe))
+        remote.set(CloudRecords.food(tea))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.save(tea.copy(quantity = 2.toBigDecimal()))
+            db.saveRecipeEdit(recipe, sent)
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            remote.set(CloudRecords.recipe(owner))
+            remote.set(CloudRecords.food(tea.copy(quantity = 2.toBigDecimal(), note = "Decaf")))
+            assertThrows(RecipeConflict::class.java) { sync.sync(remote) }
+            assertFalse(sync.awaitingReceipt())
+            assertTrue(db.amountReviews().isEmpty())
+            assertEquals("Decaf", db.items().single().note)
+            val review = db.recipeReviews().single()
+            assertEquals(emptyList<Ingredient>(), review.attempted!!.ingredients)
+            db.resolveRecipe(review, RecipeChoice.Household)
+            assertEquals(0, sync.sync(remote))
+            assertEquals(1, remote.requests)
+            assertEquals(owner, db.storedRecipe(recipe.id))
+        }
+    }
+
+    @Test fun interruptedPageRejectsAnUnrelatedRecipeEditWithoutAdvancingTheAmount() {
+        val unsupported = recipe.copy(steps = emptyList(), notes = "My notes")
+        remote.set(CloudRecords.food(food))
+        remote.set(CloudRecords.recipe(recipe))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            val original = db.readableDatabase.cloudBaseline()
+            db.save(food.copy(quantity = 8.toBigDecimal()))
+            db.saveRecipeEdit(recipe, unsupported)
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            remote.set(CloudRecords.food(food.copy(quantity = 7.toBigDecimal(), brand = "Farmhouse")))
+            remote.set(CloudRecords.recipe(recipe.copy(steps = listOf(RecipeStep("Bake")))))
+            assertEquals("UNCONFIRMED_WRITE", assertThrows(CloudFailure::class.java) { sync.sync(remote) }.code)
+            assertEquals(original, db.readableDatabase.cloudBaseline())
+            assertTrue(db.amountReviews().isEmpty())
+            assertTrue(db.recipeReviews().isEmpty())
+            assertEquals("Farm", db.items().single().brand)
+            assertEquals(unsupported, db.storedRecipe(recipe.id))
+            assertEquals(2, db.readableDatabase.rawQuery("SELECT * FROM cloud_attempt", null).use { it.count })
+            assertEquals(1, remote.requests)
+        }
+    }
+
     @Test fun interruptedMixedPageKeepsItsWholeJournalAndNeverCreatesPartialReviews() {
         val tea = Food(name = "Tea", shopping = true, unit = "box")
         remote.set(CloudRecords.food(food))

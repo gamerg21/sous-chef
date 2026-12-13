@@ -459,11 +459,19 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             }
             if (!missed && attempt.keys.any { before[it]?.tag != remote[it]?.tag }) {
                 cloudCheck(groceries.isEmpty(), "UNCONFIRMED_WRITE")
-                val review = if (attempt.values.all { it?.type == CloudType.Recipe }) {
-                    if (reviewInterruptedRecipes(attempt, before, remote)) RecipeConflict() else null
-                } else if (reviewInterruptedAmounts(attempt, before, remote)) AmountConflict() else null
+                // One atomic request can include both kinds of edit. Stage both
+                // reviews in reconcile's transaction before retiring the journal.
+                // An unsupported operation in either group rolls back both.
+                val recipes = attempt.filterValues { it?.type == CloudType.Recipe }
+                val foods = attempt - recipes.keys
+                val holdAmounts = foods.isNotEmpty() && reviewInterruptedAmounts(foods, before, remote)
+                val holdRecipes = recipes.isNotEmpty() && reviewInterruptedRecipes(recipes, before, remote)
                 database.delete("cloud_attempt", null, null)
-                return review
+                return when {
+                    holdAmounts -> AmountConflict()
+                    holdRecipes -> RecipeConflict()
+                    else -> null
+                }
             }
         }
         database.delete("cloud_attempt", null, null)
@@ -504,10 +512,9 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
     }
 
     // A later write may have replaced the uploaded amount. Never guess
-    // whether to subtract it again. Only an entire page of measurement
-    // updates to surviving items can be converted to absolute choices.
-    // Any other operation rolls back the whole transaction and keeps the
-    // original journal, including a create or deletion in the same page.
+    // whether to subtract it again. Only measurement updates to surviving
+    // items can be converted to absolute choices. Reject anything else,
+    // including creates, deletes and operations on meals or outcomes.
     private fun reviewInterruptedAmounts(
         attempt: Map<String, CloudRecord?>, before: MutableMap<String, CloudRecord>,
         remote: Map<String, CloudRecord>,
@@ -520,12 +527,13 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             val observed = remote[id] ?: throw CloudFailure("UNCONFIRMED_WRITE")
             val food = foods[id] ?: throw CloudFailure("UNCONFIRMED_WRITE")
             val mine = CloudRecords.food(food)
-            cloudCheck(!old.tag.isNullOrBlank() && old.tag == sent.tag && !observed.tag.isNullOrBlank() &&
+            cloudCheck((old.type == CloudType.PantryItem || old.type == CloudType.ShoppingItem) &&
+                !old.tag.isNullOrBlank() && old.tag == sent.tag && !observed.tag.isNullOrBlank() &&
                 old.tag != observed.tag && !sent.sameAmount(old) &&
                 (old.fields.keys + sent.fields.keys).all {
                     it == "quantity" || it == "unit" || old.fields[it] == sent.fields[it]
                 } && listOf(mine, sent, observed).all {
-                    it.type == old.type && it.fields["createdAt"] == old.fields["createdAt"] &&
+                    it.id == id && it.type == old.type && it.fields["createdAt"] == old.fields["createdAt"] &&
                         it.string("name") == old.string("name")
                 }, "UNCONFIRMED_WRITE")
             var hold = false

@@ -234,6 +234,14 @@ requires a provisioned site and live verification.
   after the first decision. The Pixel requested a second review and sent
   the chosen 250 g exactly once. Live Apple delivery and iOS handling of
   the reverse conflict still need verification.
+- When a single iCloud upload loses confirmation for both an amount and
+  a recipe list, [Android recovery](../android/app/src/main/java/com/georgevina/souschef/CloudSync.kt)
+  now saves both reviews together. The Pixel kept the household’s 7 L of
+  milk, reopened the pita recipe decision and saved both versions with the
+  original meal link intact. The [paired browser check](ANDROID_CLOUDKIT_PROBE.md#paired-pixel-and-browser-check)
+  simulated a change of Apple Account after the write. On reconnect,
+  both device choices went in one guarded request. A second read sent no
+  further edits. An unsupported change still holds the entire request.
 - [Cooking progress](../android/app/src/main/java/com/georgevina/souschef/CookSession.kt)
   follows the page, checkmarks, timer and resume rules in the
   [iOS session](../ios/SousChef/Features/Cook/CookSession.swift).

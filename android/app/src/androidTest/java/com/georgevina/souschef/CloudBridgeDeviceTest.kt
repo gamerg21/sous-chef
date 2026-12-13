@@ -317,6 +317,59 @@ class CloudBridgeDeviceTest {
                     assertEquals(0, sync.pending())
                 }
             }
+
+            // One interrupted page covers a measurement and instructions.
+            // Both need decisions even though Chrome reports just the first.
+            fun changeBoth(grams: Int, minutes: Int) = KitchenStore(fixture, key).use { db ->
+                db.save(db.items().single { it.name == "Rice" }.copy(quantity = grams.toBigDecimal()))
+                val next = recipe.copy(steps = listOf(recipe.steps.first(),
+                    recipe.steps.last().copy(text = "Rest $minutes minutes.")))
+                db.saveRecipeEdit(recipe, next)
+                recipe = next
+            }
+            changeBoth(220, 6)
+            exchange(endpoint, interrupted = true) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals("ACCOUNT_CHANGED", assertThrows(CloudFailure::class.java) { sync.sync(api) }.code)
+                    assertTrue(sync.awaitingReceipt())
+                }
+            }
+            changeBoth(210, 7)
+            exchange(endpoint, review = HouseholdReview.Amount) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertThrows(AmountConflict::class.java) { sync.sync(api) }
+                    assertFalse(sync.awaitingReceipt())
+                }
+            }
+            KitchenStore(fixture, key).use { db ->
+                val review = requireNotNull(db.syncOverview(rules))
+                assertEquals("220 g", review.amounts.single().attempted)
+                assertEquals("190 g", review.amounts.single().theirs.amount)
+                assertEquals("210 g", review.amounts.single().mine.amount)
+                assertEquals("Rest 6 minutes.", review.recipes.single().attempted!!.steps.last().text)
+                db.resolveAmount(review.amounts.single(), true)
+            }
+            KitchenStore(fixture, key).use { db ->
+                val decision = db.recipeReviews().single()
+                assertEquals("Rest 9 minutes.", decision.theirs.steps.last().text)
+                assertEquals(recipe, decision.mine)
+                db.resolveRecipe(decision, RecipeChoice.Device)
+            }
+            for (writes in listOf(2, 0)) exchange(endpoint) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals(writes, sync.sync(api))
+                    assertEquals("210 g", db.items().single { it.name == "Rice" }.amount)
+                    assertEquals(recipe, db.recipes().single())
+                    assertArrayEquals(bytes, db.photos.read(requireNotNull(recipe.photo)))
+                    assertTrue(db.amountReviews().isEmpty())
+                    assertTrue(db.recipeReviews().isEmpty())
+                    assertFalse(sync.awaitingReceipt())
+                    assertEquals(0, sync.pending())
+                }
+            }
         }
     }
 }
