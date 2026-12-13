@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 internal val KitchenState.kitchenLabel get() = when {
+    offline -> "Offline kitchen"
     selected == "local" -> "On this device"
     selected.startsWith("server-") -> serverName ?: "Server kitchen"
     BuildConfig.DEBUG -> "Test kitchen"
@@ -60,6 +61,13 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
     val current = kitchen.currentHousehold
     val development = CloudSite.current == CloudSite.Development
     val ready = !state.busy && state.placement != null && !state.error
+    if (state.offline) {
+        InfoPanel("Offline kitchen", "This copy is saved on this phone. Changes here stay separate from iCloud.")
+        state.syncStatus?.let { Text(it) }
+        OutlinedButton({ kitchen.useLocal() }, enabled = ready) { Text("Switch to local kitchen") }
+        Text("Reopen this copy from Household in your local kitchen.", style = MaterialTheme.typography.bodySmall)
+        return
+    }
     if (current == null) {
         InfoPanel("Local kitchen", if (BuildConfig.CLOUD_TAB)
             "This kitchen stays on your phone. Connecting opens a separate copy of your iCloud kitchen. You can choose to copy local items after connecting."
@@ -106,6 +114,20 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
                 dismissButton = { TextButton({ asking = false }) { Text("Cancel") } })
         }
     } else Text("iCloud connection is unavailable in this build.")
+    if (current == null) {
+        val copies by produceState(emptyList<OfflineKitchen>(), kitchen) { value = kitchen.offlineKitchens() }
+        if (copies.isNotEmpty()) {
+            Text("Offline kitchens", style = MaterialTheme.typography.titleMedium)
+            Text("Saved on this phone when iCloud sync ended.", style = MaterialTheme.typography.bodySmall)
+            for ((index, copy) in copies.withIndex()) {
+                val date = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,
+                    java.text.DateFormat.SHORT).format(java.util.Date(copy.savedAt))
+                OutlinedButton({ kitchen.openOffline(copy) }, enabled = ready) {
+                    Text("Open copy ${copies.size - index} · $date")
+                }
+            }
+        }
+    }
     if (current != null) {
         if (!current.shared && BuildConfig.CLOUD_TAB && CloudSite.current.accepts(current)) {
             OwnerControls(ready) {
@@ -130,6 +152,24 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
         OutlinedButton({ kitchen.useLocal() }, enabled = ready) { Text("Switch to local kitchen") }
         Text("Switching keeps pending changes on this phone. Reconnect with the same account and household to sync them.",
             style = MaterialTheme.typography.bodySmall)
+        if (!current.shared && BuildConfig.CLOUD_TAB && CloudSite.current.accepts(current)) {
+            var asking by rememberSaveable { mutableStateOf(false) }
+            val label = if (development) "Remove test kitchen from iCloud" else "Remove kitchen from iCloud"
+            TextButton({ asking = true }, enabled = canCopy,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                Text(label)
+            }
+            if (!canCopy && ready) Text("Sync your changes before removing this kitchen.")
+            if (asking) AlertDialog(onDismissRequest = { asking = false },
+                title = { Text("$label?") },
+                text = { Text("This deletes the kitchen from iCloud on all devices. Everyone sharing it loses access. " +
+                    "This phone keeps an editable offline copy. You’ll confirm again in Chrome.") },
+                confirmButton = { TextButton({
+                    asking = false
+                    kitchen.exchange(CloudTab(context, current, removing = true).start())
+                }, enabled = canCopy) { Text("Continue in Chrome") } },
+                dismissButton = { TextButton({ asking = false }) { Text("Cancel") } })
+        }
         if (BuildConfig.CLOUD_TAB && CloudSite.current.accepts(current) && current.shared) {
             LeaveHousehold(state, ready) {
                 kitchen.exchange(CloudTab(context, current, leaving = true).start(), leaving = current)

@@ -27,7 +27,7 @@ internal fun Household(kitchen: Kitchen, state: KitchenState) {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         val local = state.selected == "local"
         CloudHousehold(kitchen, state)
-        if (state.syncing) return@Column
+        if (state.syncing || state.offline) return@Column
         HorizontalDivider()
         Text("USB test", style = MaterialTheme.typography.titleLarge)
         Text("Use the development test page on your Mac over USB. Only the separate Android test kitchen can sync.")

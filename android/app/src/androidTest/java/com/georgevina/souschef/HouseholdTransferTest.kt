@@ -491,6 +491,98 @@ class HouseholdTransferTest {
         }
     }
 
+    @Test fun ownerRemovalLostReceiptReopensOfflineWithLinkedMealAndPhotoInSeparateDatabase() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val folder = java.io.File(app.cacheDir, "removal-${newId()}")
+        check(folder.mkdir())
+        val isolated = object : ContextWrapper(app) {
+            override fun getApplicationContext() = this
+            override fun getNoBackupFilesDir() = folder
+        }
+        val account = newId()
+        val key = HouseholdKey(account, account, TEST_ZONE, false, "development")
+        val next = key.copy(revision = 1)
+        check(!app.getDatabasePath(key.database).exists() && !app.getDatabasePath(next.database).exists())
+        val rules = Placement(app.assets)
+        val image = Bitmap.createBitmap(220, 220, Bitmap.Config.ARGB_8888)
+        image.eraseColor(0xff334567.toInt())
+        val bytes = PhotoCodec.encode(image)
+        image.recycle()
+        val digest = photoDigest(bytes)
+        val recipe = Recipe(title = "Stored recipe", photo = digest)
+        val meal = PlannedMeal(recipe.id, java.time.LocalDate.parse("2032-05-02"))
+        val records = listOf(CloudRecords.food(Food(name = TEST_MARKER)), CloudRecords.recipe(recipe),
+            CloudRecords.meal(meal)).map { it.copy(tag = newId()) }
+        val selection = KitchenSelection(isolated)
+        var sent = 0
+        val gateway = object : CloudGateway {
+            override val key = key
+            override fun snapshot() = records.associateBy { it.id }
+            override fun downloadPhoto(digest: String) = bytes
+            override fun commit(operations: List<CloudOperation>) = error("Unexpected upload")
+            override fun removePersonal() {
+                sent++
+                assertTrue(selection.current() is OfflineKitchen)
+                throw CloudFailure("CHANNEL_CLOSED")
+            }
+        }
+        try {
+            // Simulate death after the marker is durable, before Android
+            // rewrites the selection. Never touch real widgets or preferences.
+            java.io.File(folder, "selected-kitchen").writeText(JSONObject().put("account", account)
+                .put("owner", account).put("environment", "development").put("zone", TEST_ZONE)
+                .put("shared", false).toString())
+            assertEquals(key, selection.current())
+            KitchenStore(isolated, key).use { db ->
+                val sync = CloudSync(db, rules)
+                assertEquals(0, sync.sync(gateway))
+                fun blocked(reason: String) {
+                    val failure = assertThrows(CloudFailure::class.java) {
+                        sync.removePersonal(gateway) { error("Must keep sync active") }
+                    }
+                    assertEquals(reason, failure.code)
+                    assertEquals(0, sent)
+                    assertEquals(key, selection.current())
+                }
+                db.writableDatabase.execSQL("UPDATE photos SET image=? WHERE digest=?",
+                    arrayOf<Any>(byteArrayOf(1, 2, 3), digest))
+                blocked("PHOTO_MISMATCH")
+                db.writableDatabase.delete("photos", "digest=?", arrayOf(digest))
+                blocked("PHOTO_UNAVAILABLE")
+                db.photos.attach(db.photos.stage(bytes))
+                val exception = assertThrows(CloudFailure::class.java) {
+                    sync.removePersonal(gateway) { selection.retain(key) }
+                }
+                assertEquals("REMOVAL_UNCONFIRMED", exception.code)
+                assertEquals("OFFLINE_KITCHEN", assertThrows(CloudFailure::class.java) { sync.sync(gateway) }.code)
+            }
+            val restarted = KitchenSelection(isolated)
+            val offline = restarted.current() as OfflineKitchen
+            assertEquals(listOf(offline), restarted.copies())
+            assertEquals(next, restarted.bind(gateway).key)
+            KitchenStore(isolated, next).use { db ->
+                assertTrue(db.recipes().isEmpty())
+                assertNull(db.photos.read(digest))
+                db.save(Food(name = "Fresh"))
+            }
+            KitchenStore(isolated, offline).use { db ->
+                assertNull(db.household)
+                assertEquals(recipe.id, db.recipes().single().id)
+                assertEquals(recipe.id, db.meals().single().recipeId)
+                assertArrayEquals(bytes, db.photos.read(digest))
+                db.save(Food(name = "Keep offline"))
+            }
+            KitchenStore(isolated, offline).use { db ->
+                assertEquals(setOf(TEST_MARKER, "Keep offline"), db.items().map { it.name }.toSet())
+            }
+            assertEquals(1, sent)
+        } finally {
+            app.deleteDatabase(key.database)
+            app.deleteDatabase(next.database)
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun newOwnerSetupVerifiesTheMarkerAndRefusesToOverwriteAfterRestart() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val account = newId()

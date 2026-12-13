@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android owners can confirm removal of the current private kitchen through the verified Chrome connection. The phone preserves an editable offline copy before requesting removal and when owner sync confirms removal on another device. Recreated kitchens use separate databases. Chromium and Pixel fixtures covered account changes, concurrent updates, lost replies and offline recovery. Live removal remains unverified. The legacy Apple mirroring zone is untouched.
+
 - Android adds explicit owner setup through the verified Chrome connection. Only a confirmed missing private zone can be created. Owners can review local copies before a separate sync. The original stays on the phone. Chromium and Pixel tests cover interrupted setup, account changes, existing data and upload recovery with simulated Apple responses. Hosted verification is pending and production sync remains off by default.
 
 - Android cooking notifications show multiple live clocks, finish time and completed timers. Finished alerts offer Stop and Open, scoped to a single kitchen and deadline. Delivery history avoids replay on a kitchen switch or update. Optional repeating sound defaults off and times out after five minutes. The Pixel rendered the platform templates with isolated data. Live delivery and sound remain unverified.

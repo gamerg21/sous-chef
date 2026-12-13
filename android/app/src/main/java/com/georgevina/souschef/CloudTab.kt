@@ -116,11 +116,13 @@ internal class TabExchange(
     private val managing: Boolean = false,
     private val preview: Boolean = false,
     override val creating: Boolean = false,
+    override val removing: Boolean = false,
     private val disconnect: () -> Unit = {},
 ) : HouseholdConnection, CloudTransport {
     init {
         require(current == null || site.accepts(current))
         require(!creating || current == null)
+        require(!removing || current?.shared == false && !managing && !preview && !leaving)
         require(!leaving || current?.shared == true)
         require(!managing || current?.shared == false)
         require(!preview || current?.shared == false && !leaving && !managing)
@@ -135,6 +137,7 @@ internal class TabExchange(
         .put("protocol", "souschef.cloudkit.1")
         .put("environment", environment)
         .put("mode", when {
+            removing -> "remove"
             creating -> "create"
             preview -> "personal"
             managing -> "manage"
@@ -160,7 +163,7 @@ internal class TabExchange(
             "WRONG_HOUSEHOLD")
         cloudCheck(hello.optBoolean("leaving") == leaving && hello.optBoolean("managing") == managing &&
             hello.optBoolean("personal") == preview && hello.optBoolean("creating") == creating &&
-            (!hello.has("reopen") || current?.shared == true),
+            hello.optBoolean("removing") == removing && (!hello.has("reopen") || current?.shared == true),
             "WRONG_HOUSEHOLD")
         val account = hello.getString("account")
         cloudCheck(account.isNotBlank() && account != "_defaultOwner", "MISSING_IDENTITY")
@@ -176,7 +179,8 @@ internal class TabExchange(
             cloudCheck(owner.isNotBlank() && owner != "_defaultOwner" && shared == (owner != account), "WRONG_HOUSEHOLD")
             HouseholdKey(account, owner, site.zone, shared, environment)
         }
-        return CloudKitGateway(key, this, leaving, managing, creating).also {
+        val owner = current?.shared == false && !managing && !preview
+        return CloudKitGateway(key, this, leaving, managing, creating, removing, ownerSession = owner).also {
             if (current?.shared == true && hello.opt("reopen") == true) departure = it
         }
     }
@@ -195,8 +199,9 @@ internal class TabExchange(
 
     override fun request(path: String, body: JSONObject): JSONObject {
         cloudCheck(connected && personalRead == null, "INVALID_SESSION")
-        if (creating) {
-            cloudCheck(path in setOf("public/users/caller", "private/household/create", "private/changes/zone"),
+        if (creating || removing) {
+            val action = if (creating) "create" else "remove"
+            cloudCheck(path in setOf("public/users/caller", "private/household/$action", "private/changes/zone"),
                 "INVALID_REQUEST")
             body.remove("includePeople")
         }
@@ -224,7 +229,8 @@ internal class TabExchange(
 }
 
 internal class CloudTab(context: Context, current: HouseholdKey?, leaving: Boolean = false,
-                        managing: Boolean = false, preview: Boolean = false, creating: Boolean = false) {
+                        managing: Boolean = false, preview: Boolean = false, creating: Boolean = false,
+                        removing: Boolean = false) {
     private val app = context.applicationContext
     private val site = CloudSite.current
     private val origin = site.origin.toUri()
@@ -237,7 +243,7 @@ internal class CloudTab(context: Context, current: HouseholdKey?, leaving: Boole
     private val messages = TabMessages { data ->
         cloudCheck(session?.postMessage(data, null) == CustomTabsService.RESULT_SUCCESS, "CHANNEL_CLOSED")
     }
-    private val exchange = TabExchange(site, current, messages, leaving, managing, preview, creating) { main.post { release() } }
+    private val exchange = TabExchange(site, current, messages, leaving, managing, preview, creating, removing) { main.post { release() } }
     private val timeout = Runnable { if (!ready) messages.fail("SITE_UNAVAILABLE") }
 
     private fun release() {

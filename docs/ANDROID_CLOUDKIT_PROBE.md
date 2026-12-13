@@ -83,6 +83,50 @@ to check setup, restart, offline edits and copying linked records with a
 photo after an interrupted sync. Live creation still needs the verified
 site and a disposable account with no Android test zone.
 
+### Removing a personal kitchen
+
+**Settings → Household → Remove kitchen from iCloud** is for an already
+connected owner. Debug labels it **Remove test kitchen from iCloud**.
+It is separate from leaving as a member and from stopping sharing.
+Everyone sharing the kitchen loses access if removal succeeds. The
+verified Chrome connection requires confirmation in the app and a
+separate acknowledgement and removal action after Apple sign-in.
+
+- Pending edits or uncertain uploads must sync first. Android checks the
+  complete current snapshot against the saved records and change tags.
+  It checks that referenced photos are available and readable.
+- The phone marks the selected database as an offline copy before it
+  requests removal. A restart reads that marker even if the selection
+  file still points to iCloud. A new connection to the same owner and
+  zone gets a different database. Existing installations keep their
+  original database names until a copy is detached.
+- Chrome checks the current account and checks for changes since the
+  snapshot. New changes stop the request. The last read and deletion
+  are separate requests, so a concurrent edit can still race removal.
+  Chrome sends one [zone deletion](https://developer.apple.com/documentation/cloudkitjs/cloudkit.database/deleterecordzones)
+  for the fixed private zone. Debug requires the test marker and targets
+  only `SousChefAndroidTest`. Production targets only `Kitchen`. Android
+  leaves the legacy SwiftData mirroring zone untouched.
+- Confirmation requires a matching deletion receipt and a separate
+  lookup showing that the same zone is missing. An ordinary owner sync
+  also checks a scoped missing-zone error with a separate lookup before
+  detaching. Ambiguous errors, other accounts and missing photos cannot
+  confirm removal. A lost reply after a request leaves the copy offline.
+  Reconnect from the local kitchen to check the cloud state. Deletion
+  never retries automatically.
+- **Switch to local kitchen** opens the original on-device kitchen.
+  **Offline kitchens** lists retained copies by date on that phone.
+  These copies remain editable without signing in. Their edits stay in
+  the selected copy. They do not join a later sync automatically.
+
+Automated tests use intercepted Apple responses. They cover the exact
+delete operation, new edits, changed accounts, invalid receipts, missing
+zones, a failed local save and repeated requests. The Pixel fixture uses
+a temporary selection file and generated database names. Live owner
+removal, production access and Apple device behavior after removal have
+not been tested. Use only a newly created, disposable development kitchen
+for any future live test.
+
 ### People in a household
 
 Android requests participant details with the kitchen snapshot. The

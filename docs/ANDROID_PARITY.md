@@ -16,7 +16,7 @@ requires a provisioned site and live verification.
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | Live model and physical folding layout checks |
 | Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service | Apple-only accounts, live login and recovery, production report delivery and companion moderation sync |
-| Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and batched uploads, field merges, photo transfer, member list, owner setup and controls in Chrome, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration and owner removal of a private kitchen |
+| Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and batched uploads, field merges, photo transfer, member list, owner setup, controls and removal with an editable offline copy, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and legacy mirroring data |
 | Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Unlocked Pixel gesture and lifecycle verification, HTTP home servers and live HTTPS device verification |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
 | Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen delivery, silent mode behavior and background household refresh |
@@ -261,10 +261,15 @@ requires a provisioned site and live verification.
   cover cancel, retry, decline, reopening the review and blocking creation
   over unsent edits. Chromium and Pixel fixtures used simulated service
   responses. The verified site and live owner setup are still pending.
-  [Sync and Storage on iOS](../ios/SousChef/Features/Settings/SyncSettingsView.swift)
-  also lets the owner remove a private kitchen from iCloud. Android can
-  switch to its original local kitchen and retain the offline copy. It does
-  not yet offer removal or automatically turn off sync after a remote deletion.
+- [Sync and Storage on iOS](../ios/SousChef/Features/Settings/SyncSettingsView.swift)
+  lets an owner remove a kitchen from iCloud. Android now offers
+  [owner removal](ANDROID_CLOUDKIT_PROBE.md#removing-a-personal-kitchen)
+  with a second confirmation in Chrome. Verified removal elsewhere during
+  owner sync also turns off sync and keeps local edits. A Pixel fixture
+  checked a lost reply, a new database for a recreated kitchen and an
+  editable offline copy with its recipe photo and meal link intact.
+  Android leaves the older Apple mirroring zone alone. Live removal and
+  bringing a retained copy back into a new kitchen are still unverified.
 - [Household details on iOS](../ios/SousChef/Features/Settings/HouseholdView.swift)
   show the owner, accepted members and outstanding invitations. Android
   displays the [people returned during sync](ANDROID_CLOUDKIT_PROBE.md#people-in-a-household)

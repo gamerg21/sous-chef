@@ -73,6 +73,8 @@ internal class CloudKitGateway(
     private val leaving: Boolean = false,
     private val managing: Boolean = false,
     private val creating: Boolean = false,
+    private val removing: Boolean = false,
+    private val ownerSession: Boolean = false,
 ) : CloudGateway {
     private val scope = if (key.shared) "shared" else "private"
     private fun zoneId() = JSONObject().put("zoneName", key.zone).apply {
@@ -160,6 +162,17 @@ internal class CloudKitGateway(
         return action
     }
 
+    private var removalSent = false
+    override fun removePersonal() {
+        cloudCheck(removing && ownerSession && !key.shared && verified && !removalSent, "WRONG_HOUSEHOLD")
+        removalSent = true
+        verified = false
+        verifyCaller()
+        val reply = transport.request("private/household/remove", JSONObject().put("zoneID", zoneId())).checked()
+        cloudCheck(reply.opt("removed") == true && reply.optString("account") == key.account &&
+            reply.getJSONObject("zoneID").toString() == zoneId().toString(), "REMOVAL_UNCONFIRMED")
+    }
+
     private var setupSent = false
     private var created = false
 
@@ -174,7 +187,7 @@ internal class CloudKitGateway(
     }
 
     override fun snapshot(): Map<String, CloudRecord> {
-        cloudCheck(!leaving && !managing && (!creating || created), "WRONG_HOUSEHOLD")
+        cloudCheck(!removalSent && !leaving && !managing && (!creating || created), "WRONG_HOUSEHOLD")
         verified = false
         people = null
         committed.clear()
@@ -190,6 +203,13 @@ internal class CloudKitGateway(
             val body = JSONObject().put("zones", JSONArray().put(request)).put("includePeople", true)
             val response = try {
                 val reply = transport.request("$scope/changes/zone", body)
+                if (ownerSession && !key.shared && reply.opt("absent") == true) {
+                    cloudCheck(!reply.has("zones") && !reply.has("serverErrorCode") &&
+                        reply.optString("account") == key.account &&
+                        reply.getJSONObject("zoneID").toString() == zoneId().toString())
+                    verifyCaller()
+                    throw PersonalZoneRemoved()
+                }
                 val zones = reply.optJSONArray("zones")
                 if (zones?.length() == 1) zones.optJSONObject(0)?.optJSONObject("zoneID")?.let(::checkZone)
                 reply.only("zones")
@@ -233,14 +253,14 @@ internal class CloudKitGateway(
     }
 
     override fun uploadPhoto(digest: String, bytes: ByteArray) {
-        cloudCheck(verified && !creating, "SNAPSHOT_REQUIRED")
+        cloudCheck(verified && !creating && !removing, "SNAPSHOT_REQUIRED")
         val body = JSONObject().put("digest", digest).put("data", Base64.getEncoder().encodeToString(bytes))
         val reply = transport.request("$scope/photos/stage", body).checked()
         cloudCheck(reply.getString("digest") == digest, "PHOTO_MISMATCH")
     }
 
     override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
-        cloudCheck(!creating && verified && operations.isNotEmpty() && operations.size <= SYNC_BATCH_LIMIT, "SNAPSHOT_REQUIRED")
+        cloudCheck(!creating && !removing && verified && operations.isNotEmpty() && operations.size <= SYNC_BATCH_LIMIT, "SNAPSHOT_REQUIRED")
         verified = false
         cloudCheck(operations.all { committed.add(it.record.id) }, "RECORD_COLLISION")
         verifyCaller()

@@ -177,6 +177,7 @@ export async function exchange(
   leaving = false,
   personal = false,
   setupActive,
+  ownerSession,
 ) {
   if (!["production", "development"].includes(environment)) throw new Error("INVALID_ENVIRONMENT");
   const production = environment === "production";
@@ -186,6 +187,18 @@ export async function exchange(
   if (expectedAccount && account !== expectedAccount) throw new Error("ACCOUNT_CHANGED");
   const creating = typeof setupActive === "function";
   if (creating && (zone !== null || leaving || personal || !expectedAccount))
+    throw new Error("INVALID_SESSION");
+  const removing = ownerSession?.mode === "remove";
+  if (
+    ownerSession &&
+    (!["owner", "remove"].includes(ownerSession.mode) ||
+      !expectedAccount ||
+      zone !== null ||
+      creating ||
+      leaving ||
+      personal ||
+      typeof ownerSession.active !== "function")
+  )
     throw new Error("INVALID_SESSION");
   const resume = zone === "resume";
   const shared = !!zone;
@@ -427,9 +440,63 @@ export async function exchange(
     }
   }
 
+  // A failed record or asset request is never evidence of a removed zone.
+  // Require a separate scoped lookup by the same, previously connected owner.
+  const privateID = { zoneName };
+  let absent = false;
+  let removalRequested = false;
+  let finalToken;
+  async function ownerCheck() {
+    await checkCaller();
+    if (!ownerSession.active()) throw new Error("CANCELLED");
+  }
+  async function confirmMissing() {
+    await ownerCheck();
+    const lookup = await db.fetchRecordZones([privateID]);
+    const error = lookup.errors?.[0];
+    if (
+      lookup.zones?.length ||
+      lookup.errors?.length !== 1 ||
+      !["ZONE_NOT_FOUND", "USER_DELETED_ZONE"].includes(error?.serverErrorCode)
+    )
+      throw new Error("REMOVAL_UNCONFIRMED");
+    verify(error.zoneID);
+    await ownerCheck();
+    absent = true;
+  }
+  async function removePersonal(body) {
+    if (
+      removalRequested ||
+      !complete ||
+      !marked ||
+      !finalToken ||
+      Object.keys(body).length !== 1 ||
+      body.zoneID?.zoneName !== zoneName ||
+      Object.keys(body.zoneID).length !== 1
+    )
+      throw new Error("INVALID_REQUEST");
+    removalRequested = true;
+    await ownerCheck();
+    const changes = await readPage({ zoneID: privateID, syncToken: finalToken });
+    if (changes.moreComing !== false || changes.records?.length !== 0) throw new Error("KITCHEN_CHANGED");
+    await ownerCheck();
+    const result = check(await db.deleteRecordZones([privateID]));
+    if (result.zones?.length !== 1) throw new Error("REMOVAL_UNCONFIRMED");
+    const receipt = check(result.zones[0]);
+    verify(receipt.zoneID);
+    if (receipt.deleted !== true) throw new Error("REMOVAL_UNCONFIRMED");
+    await confirmMissing();
+    return { removed: true, account, zoneID: privateID };
+  }
+
   async function execute(path, body) {
     if (removed) throw new Error("INVALID_REQUEST");
     if (path === "public/users/caller") return checkCaller();
+    if (absent) throw new Error("INVALID_REQUEST");
+    if (removing) {
+      if (path === "private/household/remove") return removePersonal(body);
+      if (path !== "private/changes/zone") throw new Error("INVALID_REQUEST");
+    }
     if (creating) {
       if (path === "private/household/create") return createPersonal(body);
       if (!created || path !== "private/changes/zone") throw new Error("INVALID_REQUEST");
@@ -442,21 +509,57 @@ export async function exchange(
       if (body.zones?.length !== 1 || complete) throw new Error("INVALID_REQUEST");
       const request = body.zones[0];
       verify(request.zoneID);
-      const page = await readPage(request);
+      let page;
+      if (removing) {
+        if (request.syncToken !== finalToken) throw new Error("INVALID_REQUEST");
+        await ownerCheck();
+      }
+      try {
+        if (removing) {
+          // Inspect the entire zone, including any newly introduced record types.
+          page = await readPage({
+            zoneID: privateID,
+            resultsLimit: 10,
+            ...(finalToken && { syncToken: finalToken }),
+          });
+          if (
+            !page.syncToken ||
+            typeof page.syncToken !== "string" ||
+            page.records.some(
+              (r) => !r.deleted && !kinds.has(r.recordType) && r.recordType !== "cloudkit.share",
+            )
+          )
+            throw new Error("KITCHEN_CHANGED");
+          finalToken = page.syncToken;
+        } else page = await readPage(request);
+      } catch (error) {
+        if (
+          !ownerSession ||
+          !["ZONE_NOT_FOUND", "USER_DELETED_ZONE"].includes(error.serverErrorCode) ||
+          !error.zoneID
+        )
+          throw error;
+        verify(error.zoneID);
+        await confirmMissing();
+        return { absent: true, account, zoneID: privateID };
+      }
       if (creating) await setupCheck();
       if (personal) await checkCaller();
       // Only a failed zone read can end membership. A record or asset
       // error inside a successful page must never discard the local cache.
-      const records = await projectAll(page.records).catch((error) => {
+      const visible = removing
+        ? page.records.filter((row) => row.recordType !== "cloudkit.share")
+        : page.records;
+      const records = await projectAll(visible).catch((error) => {
         if (["ZONE_NOT_FOUND", "USER_DELETED_ZONE"].includes(error.serverErrorCode || error.ckErrorCode))
           throw new Error("INCOMPLETE_SNAPSHOT");
         throw error;
       });
-      if (records.some((r) => r.recordType === "PantryItem" && r.fields.name?.value === marker))
+      if (records.some((r) => !r.deleted && r.recordType === "PantryItem" && r.fields.name?.value === marker))
         marked = true;
       complete = page.moreComing === false;
       const people =
-        !personal && !creating && complete && marked && body.includePeople === true
+        !personal && !creating && !removing && complete && marked && body.includePeople === true
           ? await readPeople(request.zoneID)
           : undefined;
       return {
@@ -518,6 +621,7 @@ export async function exchange(
     ...(leaving ? { leaving: true } : {}),
     ...(personal ? { personal: true } : {}),
     ...(creating ? { creating: true } : {}),
+    ...(removing ? { removing: true } : {}),
   });
   let sequence = 0;
   while (!next.done) {
@@ -537,10 +641,12 @@ export async function exchange(
   if (
     !next.success ||
     (leaving && !left) ||
+    (removing && !absent) ||
     (creating && !created) ||
     ((personal || creating) && (!complete || !marked))
   )
     throw new Error("CHECK_PHONE");
+  if (absent) return "offline";
   // The app can acknowledge a verified exit and request another handshake.
   // Never carry a shared zone, asset map or permissions into the next read.
   if (next.reopen === true && next.success === true && (left || removed)) return left ? "left" : "removed";

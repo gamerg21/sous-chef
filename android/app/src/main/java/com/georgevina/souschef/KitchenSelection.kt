@@ -14,9 +14,52 @@ internal data class ServerKey(override val database: String) : KitchenSource {
     init { require(database.matches(Regex("""server-[a-f0-9]{64}\.db"""))) }
 }
 
+// Keep the exact database in place. A fresh cloud zone with the same name
+// must never reconcile against the previous zone's records or receipts.
+internal data class OfflineKitchen(override val database: String, val savedAt: Long) : KitchenSource {
+    init { require(filename.matches(database) && savedAt > 0) }
+    companion object { val filename = Regex("""household-[a-f0-9]{64}(-[1-9][0-9]*)?\.db""") }
+}
+
 internal class KitchenSelection(context: Context) {
     private val app = context.applicationContext
     private val file = AtomicFile(File(context.noBackupFilesDir, "selected-kitchen"))
+
+    private val retained = File(app.noBackupFilesDir, "offline-kitchens")
+    private fun marker(name: String) = File(retained, name)
+
+    private fun saved(name: String): OfflineKitchen? {
+        val file = marker(name)
+        if (!file.exists()) return null
+        return OfflineKitchen(name, file.lastModified())
+    }
+
+    fun detached(key: HouseholdKey) = !key.shared && marker(key.database).exists()
+
+    fun copies(): List<OfflineKitchen> = synchronized(KitchenWidgets) {
+        retained.list().orEmpty().mapNotNull { name ->
+            runCatching { saved(name) }.getOrNull()?.takeIf { app.getDatabasePath(it.database).isFile }
+        }.sortedByDescending { it.savedAt }
+    }
+
+    // The marker is the commit point. Even process death before updating
+    // the selection will reopen this kitchen offline on the next launch.
+    fun retain(key: HouseholdKey): OfflineKitchen = synchronized(KitchenWidgets) {
+        require(!key.shared && app.getDatabasePath(key.database).isFile)
+        check(retained.isDirectory || retained.mkdirs())
+        val file = marker(key.database)
+        check(file.createNewFile() || file.isFile)
+        requireNotNull(saved(key.database))
+    }
+
+    fun bind(gateway: CloudGateway): CloudGateway = synchronized(KitchenWidgets) {
+        if (gateway.key.shared) return@synchronized gateway
+        var active = gateway.key.copy(revision = 0)
+        while (marker(active.database).exists()) active = active.copy(revision = active.revision + 1)
+        if (active == gateway.key) gateway else object : CloudGateway by gateway {
+            override val key = active
+        }
+    }
 
     fun current(): KitchenSource? = synchronized(KitchenWidgets) { readSelection() }
 
@@ -24,8 +67,14 @@ internal class KitchenSelection(context: Context) {
         if (!file.baseFile.exists()) return null
         val value = JSONObject(String(file.readFully(), Charsets.UTF_8))
         if (value.has("server")) return ServerKey(value.getString("server"))
-        return HouseholdKey(value.getString("account"), value.getString("owner"), value.getString("zone"),
-            value.getBoolean("shared"), value.getString("environment"))
+        if (value.has("offline")) {
+            val name = value.getString("offline")
+            require(OfflineKitchen.filename.matches(name))
+            return requireNotNull(saved(name))
+        }
+        val key = HouseholdKey(value.getString("account"), value.getString("owner"), value.getString("zone"),
+            value.getBoolean("shared"), value.getString("environment"), value.optInt("revision"))
+        return if (key.shared) key else saved(key.database) ?: key
     }
 
     fun select(key: KitchenSource?) = synchronized(KitchenWidgets) {
@@ -41,9 +90,14 @@ internal class KitchenSelection(context: Context) {
             return
         }
         val value = when (key) {
+            is OfflineKitchen -> {
+                require(saved(key.database) == key)
+                JSONObject().put("offline", key.database)
+            }
             is ServerKey -> JSONObject().put("server", key.database)
             is HouseholdKey -> JSONObject().put("account", key.account).put("owner", key.owner)
                 .put("zone", key.zone).put("shared", key.shared).put("environment", key.environment)
+                .put("revision", key.revision)
         }
         val stream = file.startWrite()
         try {
@@ -58,6 +112,7 @@ internal class KitchenSelection(context: Context) {
 
 internal interface HouseholdConnection : AutoCloseable {
     val creating: Boolean get() = false
+    val removing: Boolean get() = false
     fun open(): CloudGateway
     // Only a verified, confirmed departure can negotiate this optional second read.
     fun openPersonalAfterExit(): CloudGateway? = null
@@ -66,6 +121,8 @@ internal interface HouseholdConnection : AutoCloseable {
 
 internal fun syncMessage(error: Throwable): String = when ((error as? CloudFailure)?.code) {
     "ACCOUNT_CHANGED", "WRONG_HOUSEHOLD" -> "This is a different Apple Account or household. No changes sent."
+    "KITCHEN_CHANGED" -> "The kitchen changed. Sync and review it again before removing it."
+    "REMOVAL_UNCONFIRMED" -> "Couldn’t verify removal. Your offline copy is safe. Reconnect from your local kitchen to check iCloud."
     "UNSENT_CHANGES" -> "Sync pending changes and verify the last update before leaving."
     "KITCHEN_IN_USE" -> "Finish cooking or reviewing shared recipes before leaving."
     "SHARE_CHANGED" -> "Household membership changed. Sync and review the latest list."

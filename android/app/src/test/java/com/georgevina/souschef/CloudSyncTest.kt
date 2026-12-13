@@ -289,6 +289,69 @@ class CloudSyncTest {
         assertEquals(CloudRecords.recipe(recipe), CloudRecords.canonical(CloudRecords.fromWire(row)))
     }
 
+    @Test fun removalNeedsExactRemoteSnapshotAndDurableRetentionBeforeSubmission() {
+        val owner = key.personalKey()
+        val source = Server(owner)
+        source.set(CloudRecords.food(food))
+        var attempts = 0
+        val selection = KitchenSelection(app)
+        val api = object : CloudGateway by source {
+            override fun removePersonal() {
+                check(selection.current() is OfflineKitchen)
+                attempts++
+                throw IOException("Lost receipt")
+            }
+        }
+        KitchenStore(app, owner).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(api)
+            selection.select(owner)
+            fun blocked(reason: String, gateway: CloudGateway = api) {
+                assertEquals(reason, assertThrows(CloudFailure::class.java) {
+                    sync.removePersonal(gateway) { error("Must not detach") }
+                }.code)
+            }
+            blocked("WRONG_HOUSEHOLD", remote)
+            db.save(food.copy(note = "Local"))
+            blocked("UNSENT_CHANGES")
+            db.save(food)
+            source.set(CloudRecords.food(food.copy(note = "Changed")))
+            blocked("KITCHEN_CHANGED")
+            sync.sync(api)
+            assertThrows(IOException::class.java) { sync.removePersonal(api) { throw IOException("Disk full") } }
+            assertEquals(0, attempts)
+            assertEquals(owner, selection.current())
+            assertEquals("REMOVAL_UNCONFIRMED", assertThrows(CloudFailure::class.java) {
+                sync.removePersonal(api) { selection.retain(owner) }
+            }.code)
+            assertEquals("OFFLINE_KITCHEN", assertThrows(CloudFailure::class.java) { sync.sync(api) }.code)
+            blocked("OFFLINE_KITCHEN")
+            assertEquals(1, attempts)
+        }
+        val restored = KitchenSelection(app)
+        val copy = restored.current() as OfflineKitchen
+        assertEquals(listOf(copy), restored.copies())
+        KitchenStore(app, copy).use { db ->
+            assertEquals("Changed", db.items().single().note)
+            assertThrows(IllegalArgumentException::class.java) { CloudSync(db, placement) }
+        }
+        val fresh = restored.bind(api)
+        assertEquals(owner.copy(revision = 1), fresh.key)
+        assertEquals(remote, restored.bind(remote))
+        assertThrows(IllegalArgumentException::class.java) { restored.retain(key) }
+        KitchenStore(app, fresh.key).use { db ->
+            assertTrue(db.items().isEmpty())
+            restored.select(fresh.key)
+            assertEquals(fresh.key, restored.current())
+            restored.retain(fresh.key)
+        }
+        assertEquals(2, restored.copies().size)
+        assertEquals(owner.copy(revision = 2), restored.bind(api).key)
+        restored.select(copy)
+        assertEquals(copy, restored.current())
+        assertThrows(IllegalArgumentException::class.java) { OfflineKitchen("../kitchen.db", 1) }
+    }
+
     @Test fun partialOrMisroutedSnapshotsDoNotDropData() {
         remote.set(CloudRecords.food(food))
         KitchenStore(app, key).use { db ->

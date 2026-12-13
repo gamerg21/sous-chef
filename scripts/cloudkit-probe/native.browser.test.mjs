@@ -40,6 +40,11 @@ for (const setup of ["development", "production", "existing", "deleted", "change
     transfer(t, setup === "production" ? setup : "development", false, null, false, null, setup),
   );
 
+for (const removal of ["development", "production", "changed", "remote", "uncertain", "other-account"])
+  test("private zone removal through Apple SDK " + removal, (t) =>
+    transfer(t, removal === "production" ? removal : "development", false, null, false, null, null, removal),
+  );
+
 async function transfer(
   t,
   variant,
@@ -48,6 +53,7 @@ async function transfer(
   personal = false,
   exit = null,
   setup = null,
+  removal = null,
 ) {
   const hosted = variant !== "usb";
   const production = variant === "production";
@@ -276,6 +282,19 @@ async function transfer(
           ]),
     );
   }
+  const remoteRemoval = removal === "remote";
+  const succeeded = remoteRemoval || ["development", "production"].includes(removal);
+  if (removal) {
+    commands.splice(
+      0,
+      commands.length,
+      { path: "public/users/caller", body: {} },
+      { path: "private/changes/zone", body: { zones: [{ zoneID: privateZone }] } },
+      { path: "public/users/caller", body: {} },
+      ...(remoteRemoval ? [] : [{ path: "private/household/remove", body: { zoneID: privateZone } }]),
+      { done: true, success: succeeded },
+    );
+  }
   let testItem;
   const canCreate = setup === "development" || setup === "production";
   if (setup) {
@@ -384,6 +403,11 @@ async function transfer(
               redirectURL: popup,
             },
           });
+        if (
+          removal === "other-account" &&
+          calls.filter((c) => c.path === "private/changes/zone").length === 2
+        )
+          return route.fulfill({ headers, json: { userRecordName: "another-owner" } });
         if (setup === "changed" && calls.some((call) => call.path === "private/zones/lookup"))
           return route.fulfill({
             headers,
@@ -405,11 +429,40 @@ async function transfer(
         return route.fulfill({ headers, json: { zones: [current] } });
       }
       case "private/zones/modify":
+        if (removal)
+          return route.fulfill({
+            headers,
+            json: { zones: [{ zoneID: privateZone, deleted: removal !== "uncertain" }] },
+          });
         return route.fulfill({
           headers,
           json: { zones: [{ zoneID: privateZone }] },
         });
       case "private/changes/zone":
+        if (removal) {
+          const cursor = body.zones[0].syncToken;
+          const records = cursor
+            ? removal === "changed"
+              ? [change]
+              : []
+            : [
+                {
+                  recordName: name,
+                  recordType: "PantryItem",
+                  recordChangeTag: "one",
+                  fields: { name: { type: "STRING", value: marker } },
+                },
+                {
+                  ...share.share,
+                  recordChangeTag: "share",
+                  fields: { secret: { type: "STRING", value: "hidden" } },
+                },
+              ];
+          const page = remoteRemoval
+            ? { zoneID: privateZone, serverErrorCode: "USER_DELETED_ZONE" }
+            : { zoneID: privateZone, syncToken: "latest", records, moreComing: false };
+          return route.fulfill({ headers, json: { zones: [page] } });
+        }
         if (setup)
           return route.fulfill({
             headers,
@@ -591,24 +644,28 @@ async function transfer(
     if (hosted) {
       await page.goto(origin + "/");
       await page.evaluate(
-        ({ environment, commands, leaving, ownerAction, personal, exit, setup }) => {
+        ({ environment, commands, leaving, ownerAction, personal, exit, setup, removal }) => {
           const pair = (name) => {
             const bus = new MessageChannel();
             window.postMessage(
               JSON.stringify({
                 protocol: "souschef.cloudkit.1",
                 environment: name,
-                mode: setup
-                  ? "create"
-                  : exit === "removed"
-                    ? "guest"
-                    : personal
-                      ? "personal"
-                      : ownerAction
-                        ? "manage"
-                        : leaving
-                          ? "leave"
-                          : "connect",
+                mode: removal
+                  ? removal === "remote"
+                    ? "owner"
+                    : "remove"
+                  : setup
+                    ? "create"
+                    : exit === "removed"
+                      ? "guest"
+                      : personal
+                        ? "personal"
+                        : ownerAction
+                          ? "manage"
+                          : leaving
+                            ? "leave"
+                            : "connect",
               }),
               location.origin,
               [bus.port2],
@@ -640,7 +697,7 @@ async function transfer(
             };
           };
         },
-        { environment, commands, leaving, ownerAction, personal, exit, setup },
+        { environment, commands, leaving, ownerAction, personal, exit, setup, removal },
       );
       await page.evaluate(
         () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
@@ -655,6 +712,55 @@ async function transfer(
       await page.click("#start");
     }
     await page.click("#apple-sign-in-button .apple-auth-button");
+    if (removal) {
+      if (remoteRemoval) await page.click("#sync");
+      else {
+        await page.waitForSelector("#remove");
+        assert.equal(await page.isVisible("#sync"), false);
+        assert.equal(await page.isVisible("#invitation"), false);
+        assert.equal(await page.isDisabled("#remove"), true);
+        assert.equal(
+          calls.some((c) => c.path.startsWith("private/")),
+          false,
+        );
+        await page.check("#understand");
+        await page.click("#remove");
+      }
+      await page.waitForFunction((count) => window.received.length >= count, remoteRemoval ? 4 : 5);
+      const responses = await page.evaluate(() => window.received);
+      assert.deepEqual(errors, []);
+      assert.equal(responses[0].removing, remoteRemoval ? undefined : true);
+      if (remoteRemoval) {
+        assert.deepEqual(responses[2].response, { account: "test-guest", zoneID: privateZone, absent: true });
+      } else {
+        assert.equal(responses[2].response.zones[0].records.length, 1);
+        assert.equal(
+          responses[4].error,
+          {
+            changed: "KITCHEN_CHANGED",
+            uncertain: "REMOVAL_UNCONFIRMED",
+            "other-account": "ACCOUNT_CHANGED",
+          }[removal],
+        );
+        if (succeeded) assert.equal(responses[4].response.removed, true);
+      }
+      await page.getByText(succeeded ? /offline copy is in Sous Chef/ : /didn’t finish/).waitFor();
+      const writes = calls.filter((c) => c.path.endsWith("/modify"));
+      assert.deepEqual(
+        writes,
+        ["development", "production", "uncertain"].includes(removal)
+          ? [
+              {
+                path: "private/zones/modify",
+                body: { operations: [{ operationType: "delete", zone: { zoneID: privateZone } }] },
+              },
+            ]
+          : [],
+      );
+      assert.equal(calls.filter((c) => c.path === "private/zones/lookup").length, succeeded ? 1 : 0);
+      assert.equal(uploads, 0);
+      return;
+    }
     if (setup) {
       await page
         .getByRole("button", {

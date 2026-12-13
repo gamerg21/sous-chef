@@ -22,7 +22,7 @@ export function openPort(event, site) {
   if (
     config?.protocol !== protocol ||
     config.environment !== site.environment ||
-    !["owner", "guest", "connect", "leave", "manage", "personal", "create"].includes(config.mode)
+    !["owner", "guest", "connect", "leave", "manage", "personal", "create", "remove"].includes(config.mode)
   )
     return null;
   return { mode: config.mode, ...messages(event.ports[0]) };

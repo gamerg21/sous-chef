@@ -13,8 +13,10 @@ internal data class HouseholdKey(
     val zone: String,
     val shared: Boolean,
     val environment: String,
+    val revision: Int = 0,
 ) : KitchenSource {
     init {
+        require(revision >= 0 && (!shared || revision == 0))
         require(account.isNotBlank() && owner.isNotBlank() && owner != "_defaultOwner")
         require(shared == (owner != account))
         require(environment == "development" || environment == "production")
@@ -28,7 +30,8 @@ internal data class HouseholdKey(
             digest.update(it.toByteArray())
             digest.update(0)
         }
-        return "household-" + digest.digest().joinToString("") { "%02x".format(it) } + ".db"
+        val suffix = if (revision == 0) "" else "-$revision"
+        return "household-" + digest.digest().joinToString("") { "%02x".format(it) } + suffix + ".db"
     }
 }
 

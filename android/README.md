@@ -706,6 +706,14 @@ These actions leave your pantry, recipes, shopping list and plan intact.
 uses intercepted responses so far. Use the Apple app for live changes
 until the development site and real CloudKit behavior are verified.
 
+**Remove test kitchen from iCloud** is a separate experimental owner
+action. Confirming in Chrome would remove the development kitchen for
+everyone. Sync pending work first. An [offline copy](../docs/ANDROID_CLOUDKIT_PROBE.md#removing-a-personal-kitchen)
+stays editable on this phone even if the reply is lost. After switching
+to the local kitchen, find saved copies under **Household → Offline kitchens**.
+A new kitchen on the same account starts separately. Tests use simulated
+Apple responses. Do not use a real household for this test.
+
 After a member first opens a shared kitchen, **Start fresh with theirs**
 keeps both kitchens separate. To share a copy instead, review the list and
 choose **Copy to household**. This includes notes, labels, photos, favorites

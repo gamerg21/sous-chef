@@ -59,6 +59,12 @@ function pair(event) {
   el("setup").hidden = el("cancel").hidden = false;
   const development = site.environment === "development";
   el("scope").textContent = development ? "Development" : "Household";
+  if (channel.mode === "remove") {
+    el("title").textContent = development ? "Remove test kitchen?" : "Remove kitchen from iCloud?";
+    el("explain").textContent = "Sign in with the Apple Account that owns this kitchen.";
+    status("You’ll confirm before the kitchen is removed.");
+    return;
+  }
   if (channel.mode === "create") {
     el("title").textContent = development ? "Create a test kitchen" : "Create your iCloud kitchen";
     el("explain").textContent = "Sign in as the owner. Your local items stay on your phone.";
@@ -229,6 +235,21 @@ action("connect", async () => {
     );
     return;
   }
+  if (channel.mode === "remove") {
+    el("sync").hidden = true;
+    el("removal").hidden = false;
+    el("understand").checked = false;
+    el("understand").onchange = () => {
+      el("remove").disabled = !el("understand").checked;
+    };
+    status(
+      (site.environment === "development"
+        ? "This permanently removes only the separate Android test kitchen from iCloud."
+        : "This permanently removes your current kitchen and photos from iCloud across devices.") +
+        " Your phone keeps an offline copy.",
+    );
+    return;
+  }
   if (channel.mode === "create") {
     const test = site.environment === "development";
     el("sync").textContent = test ? "Create test kitchen" : "Create empty kitchen";
@@ -267,7 +288,9 @@ async function transfer(target) {
       : leaving
         ? "Leaving the household"
         : "Syncing with this phone";
-  status(action + ". Keep this tab open.");
+  status(
+    (channel.mode === "remove" ? "Checking your kitchen before removal" : action) + ". Keep this tab open.",
+  );
   const reopen = (leaving || channel.mode === "guest") && el("reopen").checked;
   async function post(message) {
     transferring = true;
@@ -287,6 +310,7 @@ async function transfer(target) {
     leaving,
     personal,
     creating ? () => !done : undefined,
+    ["owner", "remove"].includes(channel.mode) ? { mode: channel.mode, active: () => !done } : undefined,
   );
   if (exit && reopen) {
     const reason = exit === "left" ? "You left the household." : "Shared kitchen access ended.";
@@ -316,6 +340,10 @@ async function transfer(target) {
     }
     return;
   }
+  if (exit === "offline") {
+    await stop("Kitchen removed from iCloud. Your offline copy is in Sous Chef.");
+    return;
+  }
   const result = creating
     ? "Kitchen created"
     : personal
@@ -330,6 +358,10 @@ action("sync", () => {
   if (!["connect", "guest", "owner", "personal", "create"].includes(channel.mode))
     throw new Error("INVALID_SESSION");
   return transfer(channel.mode === "guest" ? "resume" : null);
+});
+action("remove", () => {
+  if (channel.mode !== "remove" || !el("understand").checked) throw new Error("INVALID_SESSION");
+  return transfer(null);
 });
 action("leave", () => {
   if (channel.mode !== "leave") throw new Error("INVALID_SESSION");

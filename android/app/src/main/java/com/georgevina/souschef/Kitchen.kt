@@ -67,6 +67,8 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
                             val deletions: DeletionHistory = DeletionHistory(source)) :
     SQLiteOpenHelper(context, source?.database ?: "kitchen.db", null, 16) {
     val household get() = source as? HouseholdKey
+    private val cacheSelection by lazy { KitchenSelection(context) }
+    fun isDetached() = household?.let { cacheSelection.detached(it) } == true
     val scopeId get() = source?.database ?: "local"
 
     val photos by lazy { Photos(writableDatabase) }
@@ -208,6 +210,7 @@ data class KitchenState(
     val error: Boolean = false,
     val placement: Placement? = null,
     val selected: String = "local",
+    val offline: Boolean = false,
     val pending: Int = 0,
     val awaitingReceipt: Boolean = false,
     val serverName: String? = null,
@@ -470,7 +473,7 @@ class Kitchen internal constructor(application: Application, private val compani
         return KitchenState(items, recipes, plans, db.cookSession(), db.meals(), db.outcomes(), placement = rules,
             serverName = if (db.source is ServerKey) db.serverHome()?.name else null,
             serverCook = db.serverCookState(),
-            selected = db.scopeId, sharedRecipe = db.nextImport(), copies = db.communityCopies(),
+            selected = db.scopeId, offline = db.source is OfflineKitchen, sharedRecipe = db.nextImport(), copies = db.communityCopies(),
             deletion = db.deletions.latest,
             people = mutable.value.takeIf { it.selected == db.household?.database }?.people,
             pending = sync?.pending() ?: 0, awaitingReceipt = sync?.awaitingReceipt() == true)
@@ -533,7 +536,7 @@ class Kitchen internal constructor(application: Application, private val compani
     internal fun server(command: ServerCommand) {
         val before = mutable.value
         val rules = before.placement ?: return
-        if (before.busy || serverStatus.value.syncing || store.household != null || before.selected != store.scopeId) return
+        if (before.busy || serverStatus.value.syncing || store.household != null || store.source is OfflineKitchen || before.selected != store.scopeId) return
         val review = serverStatus.value.importReview
         if (command == ServerCommand.CancelImport) {
             serverStatus.value = serverStatus.value.copy(importReview = null)
@@ -718,9 +721,9 @@ class Kitchen internal constructor(application: Application, private val compani
             // the original exchange, including a failed sync after removal.
             var success = left
             try {
-                val api = channel.openPersonalAfterExit() ?: return@withContext local
+                val api = channel.openPersonalAfterExit()?.let(selection::bind) ?: return@withContext local
                 success = false
-                val personal = member.personalKey()
+                val personal = member.personalKey().copy(revision = api.key.revision)
                 cloudCheck(api.key.account == personal.account, "ACCOUNT_CHANGED")
                 cloudCheck(api.key == personal, "WRONG_HOUSEHOLD")
                 val db = KitchenStore(app, personal)
@@ -755,6 +758,47 @@ class Kitchen internal constructor(application: Application, private val compani
         }
     }
 
+    internal suspend fun offlineKitchens() = withContext(Dispatchers.IO) { selection.copies() }
+
+    internal fun openOffline(copy: OfflineKitchen) {
+        val before = mutable.value
+        val rules = before.placement ?: return
+        if (before.busy || before.error || store.source != null) return
+        mutable.value = before.copy(busy = true)
+        viewModelScope.launch {
+            mutable.value = withContext(Dispatchers.IO) {
+                runCatching {
+                    require(copy in selection.copies())
+                    selectOffline(copy, rules)
+                }.getOrElse { before.copy(householdNotice = "Couldn’t open this saved kitchen.") }
+            }
+            undo.dismiss()
+            refreshTimers()
+        }
+    }
+
+    private fun selectOffline(copy: OfflineKitchen, rules: Placement): KitchenState {
+        val db = KitchenStore(getApplication<Application>(), copy)
+        return try {
+            val next = load(db, rules)
+            selection.select(copy)
+            store.close()
+            store = db
+            next
+        } catch (e: Exception) {
+            db.close()
+            throw e
+        }
+    }
+
+    private fun keepOffline(owner: HouseholdKey, rules: Placement, confirmed: Boolean): KitchenState {
+        val copy = selection.retain(owner)
+        val message = if (confirmed)
+            "Kitchen removed from iCloud. Your copy stays editable on this phone. Sync is off."
+        else syncMessage(CloudFailure("REMOVAL_UNCONFIRMED"))
+        return selectOffline(copy, rules).copy(syncStatus = message, householdNotice = message)
+    }
+
     internal fun exchange(channel: HouseholdConnection?, leaving: HouseholdKey? = null, managing: HouseholdKey? = null,
                           previewing: HouseholdKey? = null) {
         val before = mutable.value
@@ -763,7 +807,16 @@ class Kitchen internal constructor(application: Application, private val compani
             channel?.close()
             return
         }
+        val removing = channel?.removing == true
         val creating = channel?.creating == true
+        val owner = store.household
+        if ((store.source is OfflineKitchen && channel != null) ||
+            (removing && (creating || leaving != null || managing != null || previewing != null ||
+                owner?.shared != false || owner.database != before.selected || before.error ||
+                before.pending != 0 || before.awaitingReceipt))) {
+            channel?.close()
+            return
+        }
         if (creating && (before.error || before.selected != "local" || store.source != null ||
                 previewing != null || managing != null || leaving != null)) {
             channel?.close()
@@ -794,7 +847,15 @@ class Kitchen internal constructor(application: Application, private val compani
             try {
                 var offerCopy = false
                 var personalReview: KitchenTransferReview? = null
-                val result = if (previewing != null) {
+                val result = if (removing) {
+                    withContext(Dispatchers.IO) {
+                        val key = requireNotNull(owner)
+                        val api = selection.bind(requireNotNull(channel).open())
+                        cloudCheck(api.key == key, "WRONG_HOUSEHOLD")
+                        CloudSync(store, rules).removePersonal(api) { selection.retain(key) }
+                        keepOffline(key, rules, confirmed = true)
+                    }
+                } else if (previewing != null) {
                     personalReview = withContext(Dispatchers.IO) {
                         val api = requireNotNull(channel).open()
                         KitchenTransfer.previewPersonal(api, store, rules)
@@ -802,7 +863,7 @@ class Kitchen internal constructor(application: Application, private val compani
                     before.copy(syncStatus = null)
                 } else if (managing != null) {
                     withContext(Dispatchers.IO) {
-                        val api = requireNotNull(channel).open()
+                        val api = selection.bind(requireNotNull(channel).open())
                         cloudCheck(api.key == managing, "WRONG_HOUSEHOLD")
                         val message = when (api.manage()) {
                             "invite" -> "Invitation saved. Use Chrome to share the private link."
@@ -822,14 +883,14 @@ class Kitchen internal constructor(application: Application, private val compani
                     }
                     afterMembershipEnded(leaving, rules, requireNotNull(channel), left = true)
                 } else withContext(Dispatchers.IO) {
-                    val api = channel?.open()
+                    val api = channel?.open()?.let(selection::bind)
                     val key = api?.key
                     val previous = store.household
                     if (key != null && previous != null) {
                         cloudCheck(key.account == previous.account, "ACCOUNT_CHANGED")
                         cloudCheck(key == previous, "WRONG_HOUSEHOLD")
                     }
-                    val history = if (previous == key) store.deletions else DeletionHistory(key)
+                    val history = if (store.source == key) store.deletions else DeletionHistory(key)
                     val app = getApplication<Application>()
                     offerCopy = previous == null && key != null &&
                         (before.items.isNotEmpty() || before.recipes.isNotEmpty() ||
@@ -867,7 +928,15 @@ class Kitchen internal constructor(application: Application, private val compani
                 val key = store.household
                 val revoked = previewing == null && e is SharedZoneRemoved &&
                     e.household == key && key?.shared == true
-                val result = if (revoked) {
+                val detached = key?.shared == false && previewing == null && managing == null &&
+                    (e is PersonalZoneRemoved || removing && selection.detached(key))
+                val result = if (detached) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { keepOffline(requireNotNull(key), rules, confirmed = e is PersonalZoneRemoved) }
+                            .getOrElse { before.copy(error = true, people = null,
+                                householdNotice = "Couldn’t reopen the offline kitchen. Restart Sous Chef to try again.") }
+                    }
+                } else if (revoked) {
                     afterMembershipEnded(requireNotNull(key), rules, requireNotNull(channel), left = false)
                 } else if (key != null && code == "ACCOUNT_CHANGED") {
                     returnToLocal(key, rules, false,
@@ -887,7 +956,9 @@ class Kitchen internal constructor(application: Application, private val compani
                         else runCatching { load(store, rules) }.getOrDefault(before).copy(people = null, syncStatus = message)
                     }
                 }
-                if (!revoked) withContext(Dispatchers.IO) { runCatching { channel?.finish(false) } }
+                if (!revoked) withContext(Dispatchers.IO) {
+                    runCatching { channel?.finish(detached && e is PersonalZoneRemoved) }
+                }
                 mutable.value = result
             } finally {
                 channel?.close()

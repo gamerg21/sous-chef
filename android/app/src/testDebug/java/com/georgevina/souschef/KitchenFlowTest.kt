@@ -1149,6 +1149,107 @@ class KitchenFlowTest {
         ui.onNodeWithText("Waiting to join · bea@example.org").assertDoesNotExist()
     }
 
+    @Test fun ownerRemovalKeepsOfflineCopySeparateFromRecreatedKitchen() = ownerRemoval("confirmed")
+    @Test fun ownerRemovalLostReplyDoesNotResendOrEraseTheCopy() = ownerRemoval("lost")
+    @Test fun ownerRemovalElsewhereKeepsPendingLocalEdits() = ownerRemoval("elsewhere")
+
+    private fun ownerRemoval(scenario: String) {
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val account = newId()
+        val owner = HouseholdKey(account, account, TEST_ZONE, false, "development")
+        val fruit = Food(name = "Offline apples")
+        val milk = Food(name = "New kitchen milk")
+        val unsent = Food(name = "Offline carrots")
+        var remote = fruit
+        var removes = 0
+        var missing = false
+        val selection = KitchenSelection(ui.activity)
+        fun session(remove: Boolean = false) = object : HouseholdConnection {
+            override val removing = remove
+            override fun open() = object : CloudGateway {
+                override val key = owner
+                override fun snapshot(): Map<String, CloudRecord> {
+                    if (missing) throw PersonalZoneRemoved()
+                    return mapOf(remote.id to CloudRecords.food(remote).copy(tag = "live"))
+                }
+                override fun removePersonal() {
+                    check(remove)
+                    removes++
+                    assertTrue(selection.current() is OfflineKitchen)
+                    if (scenario == "lost") throw CloudFailure("TIMEOUT")
+                }
+                override fun commit(operations: List<CloudOperation>) = error("Unexpected upload")
+            }
+            override fun finish(success: Boolean) = Unit
+            override fun close() = Unit
+        }
+        fun ready() = ui.waitUntil(10000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        fun household() {
+            ui.onNodeWithContentDescription("Settings").performClick()
+            tap("Household")
+        }
+        ui.runOnIdle { kitchen.exchange(session()) }
+        ready()
+        household()
+        val label = "Remove test kitchen from iCloud"
+        ui.onNodeWithText(label).performScrollTo().performClick()
+        await("$label?")
+        tap("Cancel")
+        assertEquals(0, removes)
+        assertEquals(owner, selection.current())
+        if (scenario == "elsewhere") {
+            ui.runOnIdle { kitchen.save(unsent) }
+            ready()
+            ui.onNodeWithText(label).assertIsNotEnabled()
+            ui.runOnIdle { kitchen.exchange(session(true)) }
+            assertEquals(0, removes)
+            missing = true
+        }
+        ui.runOnIdle { kitchen.exchange(session(!missing)) }
+        await("Household update")
+        if (scenario == "lost") assertTrue(kitchen.state.value.syncStatus!!.contains("Couldn’t verify removal"))
+        tap("OK")
+        ready()
+        val copy = selection.current() as OfflineKitchen
+        assertEquals(owner.database, copy.database)
+        assertTrue(kitchen.state.value.offline)
+        assertEquals(null, kitchen.currentHousehold)
+        assertEquals(0, kitchen.state.value.pending)
+        val expected = if (missing) setOf(fruit.id, unsent.id) else setOf(fruit.id)
+        assertEquals(expected, kitchen.state.value.items.map { it.id }.toSet())
+        ui.onNodeWithText("Sync with iCloud").assertDoesNotExist()
+        ui.onNodeWithText("Switch to local kitchen").performScrollTo().performClick()
+        ready()
+        assertTrue(kitchen.state.value.items.isEmpty())
+        assertEquals(null, kitchen.state.value.deletion)
+        val temporary = Food(name = "Local only")
+        ui.runOnIdle { kitchen.save(temporary) }
+        ready()
+        ui.runOnIdle { kitchen.delete(temporary) }
+        ready()
+        val notice = requireNotNull(kitchen.state.value.deletion)
+        ui.runOnIdle { kitchen.undoDelete(notice) }
+        ready()
+        assertEquals(temporary, kitchen.state.value.items.single())
+        ui.runOnIdle { kitchen.delete(temporary) }
+        ready()
+        remote = milk
+        missing = false
+        ui.runOnIdle { kitchen.exchange(session()) }
+        ready()
+        assertEquals(owner.copy(revision = 1), selection.current())
+        assertEquals(milk, kitchen.state.value.items.single())
+        ui.runOnIdle { kitchen.useLocal() }
+        ready()
+        household()
+        await("Offline kitchens")
+        ui.onNodeWithText("Open copy 1", substring = true).performScrollTo().performClick()
+        ready()
+        assertEquals(copy, selection.current())
+        assertEquals(expected, kitchen.state.value.items.map { it.id }.toSet())
+        assertEquals(if (scenario == "elsewhere") 0 else 1, removes)
+    }
+
     @Test fun ownerSetupKeepsOriginalUntilReviewedAndCannotReplaceAnOfflineCopy() {
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
         val own = Food(name = "Local dates")

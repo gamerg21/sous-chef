@@ -9,6 +9,7 @@ import org.json.JSONObject
 private const val CLOUD_PAGE_BYTES = 7_000_000
 
 internal open class CloudFailure(val code: String) : IOException(code)
+internal class PersonalZoneRemoved : CloudFailure("PERSONAL_ZONE_REMOVED")
 internal class SharedZoneRemoved(val household: HouseholdKey) : CloudFailure("SHARED_ZONE_REMOVED")
 internal fun cloudCheck(condition: Boolean, code: String = "INVALID_RESPONSE") {
     if (!condition) throw CloudFailure(code)
@@ -30,6 +31,7 @@ internal interface CloudGateway {
     val people: List<HouseholdPerson>? get() = null
     // Return the whole zone or throw. Partial pages must never become deletions.
     fun snapshot(): Map<String, CloudRecord>
+    fun removePersonal(): Unit = throw CloudFailure("WRONG_HOUSEHOLD")
     fun createPersonal(): Unit = throw CloudFailure("WRONG_HOUSEHOLD")
     fun manage(): String = throw CloudFailure("WRONG_HOUSEHOLD")
     fun leave(): Unit = throw CloudFailure("WRONG_HOUSEHOLD")
@@ -116,6 +118,8 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
     private val database get() = store.writableDatabase
     init { require(store.household != null) }
 
+    private fun requireActive() = cloudCheck(!store.isDetached(), "OFFLINE_KITCHEN")
+
     private fun local(): Map<String, CloudRecord> = buildMap {
         fun include(record: CloudRecord) {
             cloudCheck(put(record.id, record) == null, "RECORD_COLLISION")
@@ -143,6 +147,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         .use { it.moveToFirst() }
 
     fun createPersonal(gateway: CloudGateway) {
+        requireActive()
         cloudCheck(!gateway.key.shared && gateway.key == store.household, "WRONG_HOUSEHOLD")
         // A failed initial connection may have initialized SQLite. Only a
         // pristine cache may be used to open a newly created zone.
@@ -153,6 +158,29 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         }, "PREVIOUS_KITCHEN")
         gateway.createPersonal()
         cloudCheck(restorePersonal(gateway), "SETUP_UNCONFIRMED")
+    }
+
+    fun removePersonal(gateway: CloudGateway, retain: () -> Unit) {
+        requireActive()
+        cloudCheck(!gateway.key.shared && gateway.key == store.household, "WRONG_HOUSEHOLD")
+        cloudCheck(!awaitingReceipt() && pending() == 0, "UNSENT_CHANGES")
+        val snapshot = gateway.snapshot()
+        cloudCheck(snapshot == baseline() && !awaitingReceipt() && pending() == 0, "KITCHEN_CHANGED")
+        for (digest in snapshot.values.mapNotNull { it.fields["photo"] as? String }.distinct()) {
+            val bytes = store.photos.read(digest) ?: throw CloudFailure("PHOTO_UNAVAILABLE")
+            cloudCheck(photoDigest(bytes) == digest, "PHOTO_MISMATCH")
+            PhotoCodec.decode(bytes, 200).recycle()
+        }
+        // Detach before the destructive request. A dropped receipt must
+        // never allow another sync to erase this phone's last good copy.
+        retain()
+        try {
+            gateway.removePersonal()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            throw CloudFailure("REMOVAL_UNCONFIRMED")
+        }
     }
 
     fun leave(gateway: CloudGateway) {
@@ -292,6 +320,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
     // outstanding edits. Only an explicit sync may resolve an uncertain
     // write, merge a deletion or send the user's private offline work.
     fun restorePersonal(gateway: CloudGateway): Boolean {
+        requireActive()
         cloudCheck(store.household == gateway.key && !gateway.key.shared, "WRONG_HOUSEHOLD")
         val remote = gateway.snapshot()
         if (awaitingReceipt() || pending() != 0) return false
@@ -306,6 +335,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
     }
 
     fun sync(gateway: CloudGateway): Int {
+        requireActive()
         cloudCheck(store.household == gateway.key, "WRONG_HOUSEHOLD")
         val remote = gateway.snapshot()
         downloadPhotos(gateway, remote)

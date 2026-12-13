@@ -140,6 +140,68 @@ class CloudTabTest {
         }
     }
 
+    @Test fun removalChecksOwnerModeFreshSnapshotAndExactReceipt() {
+        val owner = guest.personalKey()
+        for (scenario in listOf("ok", "missing", "wrong", "changed", "unconfirmed", "plain")) {
+            val paths = mutableListOf<String>()
+            val removing = scenario !in setOf("plain", "missing")
+            lateinit var input: TabMessages
+            input = TabMessages { raw ->
+                val cmd = JSONObject(String(Base64.getDecoder().decode(raw.substringAfterLast(':'))))
+                val i = cmd.getInt("sequence")
+                val path = cmd.getString("path")
+                val body = cmd.getJSONObject("body")
+                paths += path
+                val id = JSONObject().put("zoneName", TEST_ZONE)
+                val answer = when (path) {
+                    "public/users/caller" -> JSONObject().put("userRecordName",
+                        if (scenario == "changed" && i > 2) "other" else "me")
+                    "private/changes/zone" -> {
+                        if (scenario == "missing") JSONObject().put("zoneID", id).put("absent", true).put("account", "me")
+                        else {
+                            val marker = CloudRecords.food(Food(name = TEST_MARKER)).copy(tag = "m")
+                            JSONObject().put("zones", JSONArray().put(JSONObject().put("zoneID", id)
+                                .put("records", JSONArray().put(marker.wire())).put("moreComing", false)))
+                        }
+                    }
+                    "private/household/remove" -> {
+                        assertEquals(JSONObject().put("zoneID", id).toString(), body.toString())
+                        JSONObject().put("account", "me").put("removed", scenario != "unconfirmed")
+                            .put("zoneID", if (scenario == "wrong") id.put("ownerRecordName", "foreign") else id)
+                    }
+                    else -> error("Unexpected path")
+                }
+                input.accept(frame(i, JSONObject().put("sequence", i).put("response", answer)))
+            }
+            val channel = TabExchange(dev, owner, input, removing = removing)
+            assertEquals(if (removing) "remove" else "owner", JSONObject(channel.startMessage()).getString("mode"))
+            input.accept(frame(0, hello(dev, false).put("removing", removing)))
+            val gateway = channel.open()
+            expect("WRONG_HOUSEHOLD") { gateway.removePersonal() }
+            if (scenario == "missing") {
+                assertThrows(PersonalZoneRemoved::class.java) { gateway.snapshot() }
+                assertEquals("public/users/caller", paths.last())
+            } else {
+                gateway.snapshot()
+                when (scenario) {
+                    "plain" -> expect("WRONG_HOUSEHOLD") { gateway.removePersonal() }
+                    "changed" -> expect("ACCOUNT_CHANGED") { gateway.removePersonal() }
+                    "wrong", "unconfirmed" -> expect("REMOVAL_UNCONFIRMED") { gateway.removePersonal() }
+                    else -> gateway.removePersonal()
+                }
+            }
+            expect("WRONG_HOUSEHOLD") { gateway.removePersonal() }
+            if (removing) expect("INVALID_REQUEST") { channel.request("private/records/modify", JSONObject()) }
+            assertEquals(if (removing && scenario != "changed") 1 else 0, paths.count { it.endsWith("/remove") })
+            channel.close()
+        }
+        assertThrows(IllegalArgumentException::class.java) { TabExchange(dev, guest, TabMessages {}, removing = true) }
+        assertThrows(IllegalArgumentException::class.java) { TabExchange(dev, null, TabMessages {}, removing = true) }
+        val mismatch = TabMessages { error("Unexpected command") }
+        mismatch.accept(frame(0, hello(dev, false)))
+        expect("WRONG_HOUSEHOLD") { TabExchange(dev, owner, mismatch, removing = true).open() }
+    }
+
     @Test fun setupNeedsExplicitPrivateHandshakeAndOneVerifiedReceiptBeforeRead() {
         for (shared in listOf(false, true)) {
             val messages = TabMessages { error("No request") }

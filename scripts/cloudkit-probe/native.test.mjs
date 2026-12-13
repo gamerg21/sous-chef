@@ -549,3 +549,115 @@ test("owner setup refuses unscoped failures, altered targets, cancellation and u
     assert.equal(saves, ["lost", "foreign", "partial"].includes(scenario) ? 1 : 0);
   }
 });
+
+test("only two matching scoped owner reads can detach a missing private zone", async () => {
+  const target = { zoneName: "SousChefAndroidTest" };
+  for (const issue of ["unscoped", "foreign", "denied", "exists", "account", "unbound", "missing"]) {
+    let looked = false;
+    const fake = {
+      fetchCurrentUserIdentity: async () => ({
+        userRecordName: looked && issue === "account" ? "other" : "me",
+      }),
+      privateCloudDatabase: {
+        fetchRecordZoneChanges: async () => {
+          throw { serverErrorCode: "ZONE_NOT_FOUND", zoneID: issue === "unscoped" ? undefined : target };
+        },
+        fetchRecordZones: async () => {
+          looked = true;
+          if (issue === "exists") return { zones: [{ zoneID: target }] };
+          const zoneID = issue === "foreign" ? { ...target, ownerRecordName: "another" } : target;
+          const serverErrorCode = issue === "denied" ? "PERMISSION_FAILURE" : "ZONE_NOT_FOUND";
+          return { zones: [], errors: [{ zoneID, serverErrorCode }] };
+        },
+      },
+    };
+    let reply;
+    const post = async (message) => {
+      if (message.sequence === 0)
+        return { sequence: 1, path: "private/changes/zone", body: { zones: [{ zoneID: target }] } };
+      reply = message;
+      return { done: true, success: issue === "missing" };
+    };
+    const mode = issue === "unbound" ? undefined : { mode: "owner", active: () => true };
+    const run = exchange(fake, null, post, "development", "me", false, false, undefined, mode);
+    if (issue === "missing") {
+      assert.equal(await run, "offline");
+      assert.deepEqual(reply.response, { absent: true, zoneID: target, account: "me" });
+    } else {
+      await assert.rejects(run, /CHECK_PHONE/);
+      assert.equal(reply.response, undefined);
+      assert.ok(reply.error);
+    }
+    assert.equal(looked, !["unscoped", "unbound"].includes(issue));
+  }
+});
+
+test("removal refuses invalid markers, extra targets, sign-out, replays and incomplete readback", async () => {
+  const target = { zoneName: "SousChefAndroidTest" };
+  for (const issue of [
+    "marker",
+    "other",
+    "unknown",
+    "cancel",
+    "missing-token",
+    "foreign-receipt",
+    "still-there",
+  ]) {
+    let deleted = 0;
+    let active = true;
+    const fake = {
+      fetchCurrentUserIdentity: async () => ({ userRecordName: "me" }),
+      privateCloudDatabase: {
+        fetchRecordZoneChanges: async ([request]) => {
+          if (request.syncToken && issue === "cancel") active = false;
+          const records =
+            request.syncToken || issue === "marker"
+              ? []
+              : [{ ...fixture, recordName: id, recordType: issue === "unknown" ? "NewType" : "PantryItem" }];
+          return {
+            zones: [
+              {
+                zoneID: target,
+                records,
+                moreComing: false,
+                syncToken: issue === "missing-token" ? null : "next",
+              },
+            ],
+          };
+        },
+        deleteRecordZones: async (zones) => {
+          assert.deepEqual(zones, [target]);
+          deleted++;
+          return {
+            zones: [
+              { zoneID: issue === "foreign-receipt" ? { zoneName: "Kitchen" } : target, deleted: true },
+            ],
+          };
+        },
+        fetchRecordZones: async () => ({ zones: [{ zoneID: target }] }),
+      },
+    };
+    const replies = [];
+    const post = async (message) => {
+      replies.push(message);
+      if (!message.sequence)
+        return { sequence: 1, path: "private/changes/zone", body: { zones: [{ zoneID: target }] } };
+      if (message.sequence === 3) return { done: true, success: false };
+      return {
+        sequence: message.sequence + 1,
+        path: "private/household/remove",
+        body: issue === "other" ? { zoneID: target, otherZone: "Kitchen" } : { zoneID: target },
+      };
+    };
+    await assert.rejects(
+      exchange(fake, null, post, "development", "me", false, false, undefined, {
+        mode: "remove",
+        active: () => active,
+      }),
+      /CHECK_PHONE/,
+    );
+    assert.equal(deleted, ["foreign-receipt", "still-there"].includes(issue) ? 1 : 0, issue);
+    assert.ok(replies[2].error);
+    assert.equal(replies[3].error, "INVALID_REQUEST");
+  }
+});

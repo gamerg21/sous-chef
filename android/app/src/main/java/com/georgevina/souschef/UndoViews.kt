@@ -106,7 +106,7 @@ internal fun UndoEvents(kitchen: Kitchen, state: KitchenState) {
     if (undo.confirmation == notice) {
         AlertDialog(onDismissRequest = undo::dismiss,
             title = { Text("Bring back ${notice.name}?") },
-            text = { Text(if (!state.selected.startsWith("household-")) "It comes back as it was."
+            text = { Text(if (state.offline || !state.selected.startsWith("household-")) "It comes back as it was."
                 else "Your household will see it again after sync.") },
             confirmButton = { TextButton({ kitchen.undoDelete(notice) }) { Text("Undo delete") } },
             dismissButton = { TextButton(undo::dismiss) { Text("Cancel") } })
