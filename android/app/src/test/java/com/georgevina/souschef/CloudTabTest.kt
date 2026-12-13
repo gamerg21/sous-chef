@@ -154,6 +154,47 @@ class CloudTabTest {
         reject(JSONObject().put("sequence", 0).put("error", "CANCELLED"), "CANCELLED")
     }
 
+    @Test fun anAtomicRejectionRequiresEveryRecordAndNoEvidenceOfSuccess() {
+        val marker = CloudRecords.food(Food(name = TEST_MARKER)).copy(tag = "marker")
+        val a = CloudRecords.food(Food(name = "Rice")).copy(tag = "a")
+        val b = CloudRecords.food(Food(name = "Tea")).copy(tag = "b")
+        val changes = listOf(a, b).map { CloudOperation(it, "update", setOf("quantity")) }
+        fun failure(row: CloudRecord, code: String) = JSONObject().put("recordName", row.id).put("serverErrorCode", code)
+        val stale = failure(a, "CONFLICT")
+        val sibling = failure(b, "ATOMIC_ERROR")
+        val denied = failure(a, "PERMISSION_FAILURE")
+        val unknown = failure(b, "NETWORK_UNAVAILABLE")
+        fun checkReply(first: JSONObject, last: JSONObject, reason: String, topError: Boolean = false) {
+            for (order in listOf(listOf(first, last), listOf(last, first))) {
+                val api = CloudKitGateway(guest, object : CloudTransport {
+                    override val environment = guest.environment
+                    override fun request(path: String, body: JSONObject) = when (path) {
+                        "public/users/caller" -> JSONObject().put("userRecordName", guest.account)
+                        "shared/changes/zone" -> {
+                            val zone = body.getJSONArray("zones").getJSONObject(0)
+                            zone.put("records", JSONArray(listOf(marker.wire(), a.wire(), b.wire()))).put("moreComing", false)
+                            JSONObject().put("zones", JSONArray().put(zone))
+                        }
+                        "shared/records/modify" -> JSONObject().put("records", JSONArray(order)).apply {
+                            if (topError) put("serverErrorCode", "CONFLICT")
+                        }
+                        else -> error("Unexpected bridge request")
+                    }
+                })
+                api.snapshot()
+                expect(reason) { api.commit(changes) }
+                expect("SNAPSHOT_REQUIRED") { api.commit(changes) }
+            }
+        }
+        checkReply(stale, sibling, "CONFLICT")
+        checkReply(denied, sibling, "WRITE_DENIED")
+        checkReply(stale, b.wire(), "UNCONFIRMED_WRITE")
+        checkReply(a.wire(), b.wire(), "UNCONFIRMED_WRITE", topError = true)
+        checkReply(stale, unknown, "UNCONFIRMED_WRITE")
+        checkReply(denied, stale, "UNCONFIRMED_WRITE") // Duplicate ID, no receipt for Tea.
+        checkReply(denied, b.wire().put("serverErrorCode", "ATOMIC_ERROR"), "UNCONFIRMED_WRITE")
+    }
+
     @Test fun ownerAndGuestSnapshotsUseExpectedZoneAndDevelopmentRequiresMarker() {
         for (site in CloudSite.entries) for (shared in listOf(true, false)) for (resume in listOf(true, false)) {
             val key = HouseholdKey("me", if (shared) "owner" else "me", site.zone, shared, site.environment)

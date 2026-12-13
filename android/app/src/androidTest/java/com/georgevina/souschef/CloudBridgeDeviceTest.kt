@@ -79,9 +79,9 @@ class CloudBridgeDeviceTest {
             ingredients = listOf(Ingredient("Rice", 50.0, "g", mappingLabel = "Rice")),
             steps = listOf(RecipeStep("Mix.")))
 
-        fun verify(db: KitchenStore) {
+        fun verify(db: KitchenStore, expected: String) {
             val rice = db.items().single { it.name == "Rice" }
-            assertEquals("350 g", rice.amount)
+            assertEquals(expected, rice.amount)
             assertEquals("Owner edit", rice.note)
             val oats = db.items().single { it.shopping }
             assertTrue(oats.checked)
@@ -109,6 +109,19 @@ class CloudBridgeDeviceTest {
                 db.photos.stage(bytes)
                 db.saveRecipe(recipe)
             }
+            // The browser changes accounts while reading the first page.
+            // No partial snapshot or queued edits should cross that boundary.
+            exchange(endpoint, interrupted = true) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals("ACCOUNT_CHANGED", assertThrows(CloudFailure::class.java) { sync.sync(api) }.code)
+                    assertEquals(3, sync.pending())
+                    assertFalse(sync.awaitingReceipt())
+                    assertEquals("400 g", db.items().single { it.name == "Rice" }.amount)
+                    assertTrue(db.items().single { it.shopping }.checked)
+                    assertArrayEquals(bytes, db.photos.read(requireNotNull(recipe.photo)))
+                }
+            }
             exchange(endpoint, interrupted = true) { api ->
                 KitchenStore(fixture, key).use { db ->
                     val sync = CloudSync(db, rules)
@@ -122,7 +135,29 @@ class CloudBridgeDeviceTest {
                     val sync = CloudSync(db, rules)
                     assertTrue(sync.awaitingReceipt())
                     assertEquals(3, sync.sync(api))
-                    verify(db)
+                    verify(db, "350 g")
+                    db.save(db.items().single { it.name == "Rice" }.copy(quantity = 325.toBigDecimal()))
+                }
+            }
+            // A second identity change occurs after Apple accepted the write.
+            exchange(endpoint, interrupted = true) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals("ACCOUNT_CHANGED", assertThrows(CloudFailure::class.java) { sync.sync(api) }.code)
+                    assertTrue(sync.awaitingReceipt())
+                }
+            }
+            KitchenStore(fixture, key).use { db ->
+                val rice = db.items().single { it.name == "Rice" }
+                assertEquals("325 g", rice.amount)
+                db.save(rice.copy(quantity = 300.toBigDecimal()))
+            }
+            exchange(endpoint) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertTrue(sync.awaitingReceipt())
+                    assertEquals(1, sync.sync(api))
+                    verify(db, "300 g")
                 }
             }
         }
@@ -132,7 +167,7 @@ class CloudBridgeDeviceTest {
                     assertTrue(db.items().isEmpty())
                     assertTrue(db.recipes().isEmpty())
                     assertEquals(0, CloudSync(db, rules).sync(api))
-                    verify(db)
+                    verify(db, "300 g")
                 }
             }
         }

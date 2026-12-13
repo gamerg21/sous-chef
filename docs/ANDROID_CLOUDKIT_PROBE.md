@@ -548,6 +548,24 @@ The native engine checks all pages before applying a zone snapshot. It
 derives pending changes from a per-household SQLite baseline, sends changed
 fields with record change tags and journals an attempted atomic write.
 
+The browser checks the Apple Account before each page and after reading
+the records, assets and optional roster. Each request must start with the
+previous page’s continuation token. The first page starts without one.
+Missing or repeated tokens on unfinished pages stop the read. These checks
+apply to the initial snapshot and the retry after a conflict. Photo reads
+check the caller before and after loading the image. Staging and committing
+each verify the caller, and a successful write checks the caller again
+before returning the receipt.
+
+A detected account switch or contradictory write result ends the transfer
+and discards the browser’s staged photos and asset URLs. Reconnect with the
+original account in a new session. If a record was already submitted, Android
+retains the journal. A failed check after submission cannot establish that
+the changes were rejected. A response containing saved records and errors,
+unknown failures mixed with a conflict, or duplicate receipt IDs also leaves
+the journal intact. The phone checks every operation before accepting a
+per-record rejection for the whole batch.
+
 After a lost receipt, compare the journal for that one page with the
 complete household snapshot. A changed row or deletion still at its
 original tagged version proves the batch did not apply. Android then
@@ -862,14 +880,22 @@ attached to the browser host, run this from the repository root in Bash.
 )
 ```
 
-Check both the Android result and all four browser phases. The guest
-joins and reads two pages. Offline, the Pixel uses 100 g of 500 g of
-rice, checks off oats and saves a recipe with a generated JPEG. The
-fixture returns an empty write receipt and changes the owner’s rice to
-450 g. The guest adds a grocery note. After reopening, Android merges to
-350 g, preserving both notes and the checked state. The final session
-downloads the recipe into an empty cache, compares the JPEG byte for
-byte and verifies there are no pending writes.
+Check both the Android result and all seven browser phases.
+
+1. **Join** reads two pages. Offline, the Pixel uses 100 g of 500 g of
+   rice, checks off oats and saves a recipe with a generated JPEG.
+2. **Page switch** changes the simulated account during the first page.
+   No second page or write follows. The phone keeps all three edits.
+3. **Interrupt** returns an empty write receipt and changes the owner’s
+   rice to 450 g. The guest adds a grocery note.
+4. **Recover** reopens SQLite and merges to 350 g, preserving both notes
+   and the checked state.
+5. **Receipt switch** changes the simulated account after accepting a
+   25 g deduction. The phone keeps its unconfirmed write across a restart.
+6. **Confirm** reconnects with the original account. Another offline 25 g
+   deduction updates the confirmed 325 g to 300 g in one write.
+7. **Restore** downloads the recipe into an empty cache, compares the
+   JPEG byte for byte and verifies 300 g of rice with no pending writes.
 
 The iOS reference points are [invitation links](../ios/SousChef/Cloud/HouseholdInvites.swift),
 [zone sharing](../ios/SousChef/Cloud/HouseholdSharing.swift) and

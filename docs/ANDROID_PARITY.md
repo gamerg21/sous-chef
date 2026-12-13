@@ -30,6 +30,14 @@ requires a provisioned site and live verification.
   Chromium ran the built page and Apple SDK. The test used a loopback
   relay and simulated Apple responses. Hosted Chrome and live iCloud
   participation still require separate verification.
+- The browser checks the signed-in account across page and photo reads
+  and before returning write receipts. Simulated account changes during
+  the first page and after a save stopped the paired Pixel transfer.
+  Reconnecting preserved the offline edits and applied each deduction
+  once. A separate [Pixel receipt test](../android/app/src/androidTest/java/com/georgevina/souschef/HouseholdTransferTest.kt)
+  returned a conflict and a saved row together. Android kept the journal
+  through a restart. The two edits used 75 g and 25 g from 500 g, leaving
+  400 g with the owner’s note and checked grocery intact.
 
 - [Shared recipe links](../android/app/src/main/java/com/georgevina/souschef/CommunityLink.kt)
   follow the [iOS Community navigation](../ios/SousChef/Features/Community/CommunityView.swift)

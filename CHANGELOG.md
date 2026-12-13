@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android household sync now checks the Apple Account across paginated reads, photo transfers and write confirmation. The browser rejects missing, repeated and substituted continuation tokens. Mixed write receipts keep the SQLite journal so a later offline change can sync without replaying a previous deduction. Added simulated account changes and interrupted writes to browser and Pixel coverage.
+
 - Android’s live barcode scanner now reads the CameraX preview crop and highlights detected bars while checking a second frame. Camera discovery and preview startup have separate timeouts. Barcode and photo actions wrap onto extra rows at large text sizes. New tests cover two products in one YUV frame, rotated highlights, cancellation and narrow screens.
 
 - Android recipe backup checks the current kitchen when Files returns. A quick export can now finish before the screen redraws. Switching kitchens or starting a conflicting sync still blocks access. A Compose regression covers both timing windows, and an Android Files round trip on the Pixel verified the reimported recipe and photo.

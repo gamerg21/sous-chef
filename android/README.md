@@ -1529,6 +1529,11 @@ Owners can choose **Keep separate** or **Copy to iCloud** after connecting.
 The original stays on the phone. The next manual sync sends confirmed
 copies to iCloud where other members of that kitchen can see them.
 
+If the Apple Account changes during a transfer, reconnect with the
+original account. Android keeps its offline edits. If the switch happened
+during a save, sync again to verify that save before repeating an edit.
+A mixed response from iCloud also pauses the transfer for verification.
+
 Android sends independent edits in batches of up to 200 records. A failed
 connection leaves confirmed batches in place. Sync again to check the
 last request and send the remaining changes. A long meal plan can span

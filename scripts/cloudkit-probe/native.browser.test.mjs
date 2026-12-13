@@ -12,6 +12,9 @@ import { containerIdentifier, marker } from "./probe.mjs";
 import { pixelSessions } from "./pixel-fixture.mjs";
 const { chromium, devices } = createRequire(import.meta.url)("playwright");
 
+for (const variant of ["page-switch", "receipt-switch", "mixed-receipt"])
+  test(variant + " withholds unverifiable data on the phone channel", (t) => transfer(t, variant));
+
 test("a conflict through the Apple SDK requires a fresh snapshot and new upload", (t) =>
   transfer(t, "conflict"));
 
@@ -307,6 +310,9 @@ async function transfer(
             { done: true, success: true },
           ];
   if (nativeInvite) commands.unshift({ invitation: "native_test_link" });
+  const interruptedAt =
+    variant === "page-switch" ? 2 : ["receipt-switch", "mixed-receipt"].includes(variant) ? 6 : null;
+  if (interruptedAt) commands.splice(interruptedAt, commands.length, { done: true, success: false });
   if (variant === "grocery") {
     const [caller, snapshot] = commands;
     const guard = { ...change, fields: { updatedAt: { type: "TIMESTAMP", value: 1750000000000 } } };
@@ -486,6 +492,12 @@ async function transfer(
               redirectURL: popup,
             },
           });
+        if (
+          pixel?.switched() ||
+          (variant === "page-switch" && calls.some((c) => c.path === "shared/changes/zone")) ||
+          (variant === "receipt-switch" && calls.some((c) => c.path === "shared/records/modify"))
+        )
+          return route.fulfill({ headers, json: { userRecordName: "another-account" } });
         if (
           removal === "other-account" &&
           calls.filter((c) => c.path === "private/changes/zone").length === 2
@@ -682,7 +694,8 @@ async function transfer(
             zones: [
               {
                 zoneID,
-                moreComing: false,
+                moreComing: variant === "page-switch",
+                ...(variant === "page-switch" && { syncToken: "second-page" }),
                 records: [
                   ...(variant === "grocery" ? groceries() : []),
                   ...(variant === "conflict"
@@ -735,6 +748,17 @@ async function transfer(
         });
       case "shared/records/modify":
         if (pixel) return route.fulfill({ headers, json: pixel.modify(body, zoneID, photo) });
+        if (variant === "mixed-receipt")
+          return route.fulfill({
+            headers,
+            json: {
+              records: [
+                { ...change, recordChangeTag: "v4" },
+                { recordName: remove, serverErrorCode: "CONFLICT" },
+                { recordName: recipe.recordName, serverErrorCode: "ATOMIC_ERROR" },
+              ],
+            },
+          });
         if (variant === "grocery")
           return route.fulfill({
             headers,
@@ -1147,8 +1171,10 @@ async function transfer(
         await page.getByText(removed ? /Shared kitchen access ended/ : /Sync didn’t finish/).waitFor();
         const answers = await page.evaluate(() => window.received);
         assert.deepEqual(errors, []);
-        assert.deepEqual(calls.map((c) => c.path).filter((path) => !path.startsWith("public/")),
-          ["shared/changes/zone", "shared/zones/lookup"]);
+        assert.deepEqual(
+          calls.map((c) => c.path).filter((path) => !path.startsWith("public/")),
+          ["shared/changes/zone", "shared/zones/lookup"],
+        );
         if (removed) {
           assert.equal(answers[0].reopen, undefined);
           assert.deepEqual(answers[2].response, { membershipEnded: true, account: "test-guest", zoneID });
@@ -1287,6 +1313,25 @@ async function transfer(
       await page.fill(hosted ? "#link" : "#invite", "https://souschefkitchen.app/join#test_fixture");
       await page.click(hosted ? "#verify" : "#inspect");
       await page.click("#join");
+    }
+    if (interruptedAt) {
+      await page
+        .getByText(/Sync didn’t finish/)
+        .first()
+        .waitFor({ timeout: 5000 });
+      const answers = await page.evaluate(() => window.received);
+      assert.deepEqual(answers[interruptedAt], {
+        sequence: interruptedAt,
+        error: variant === "mixed-receipt" ? "UNCONFIRMED_WRITE" : "ACCOUNT_CHANGED",
+      });
+      assert.equal(answers.length, interruptedAt + 1);
+      assert.equal(calls.filter((c) => c.path === "shared/changes/zone").length, 1);
+      assert.equal(
+        calls.filter((c) => c.path === "shared/records/modify").length,
+        interruptedAt === 2 ? 0 : 1,
+      );
+      assert.deepEqual(errors, []);
+      return;
     }
     await page
       .getByText(hosted ? /Kitchen synced/ : /Sync finished/)

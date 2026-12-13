@@ -278,28 +278,48 @@ internal class CloudKitGateway(
         val body = JSONObject().put("zoneID", zoneId()).put("atomic", true)
             .put("operations", JSONArray(operations.map { it.wire(now) }))
         val response = try {
-            transport.request("$scope/records/modify", body).checked().getJSONArray("records")
+            val reply = transport.request("$scope/records/modify", body)
+            // An ambiguous result must keep the page journal. In particular, never
+            // classify the whole page by an error that happens to arrive first.
+            if (reply.has("records")) cloudCheck(!reply.has("serverErrorCode") && !reply.has("ckErrorCode") &&
+                !reply.optBoolean("hasErrors") && (reply.optJSONArray("errors")?.length() ?: 0) == 0,
+                "UNCONFIRMED_WRITE")
+            reply.checked().getJSONArray("records")
         } catch (e: CloudFailure) {
             if (e.code == "WRITE_CONFLICT") throw CloudWriteConflict()
             throw e
         }
         val expected = operations.associateBy { it.record.id }.toMutableMap()
         val saved = mutableMapOf<String, CloudRecord>()
+        val failures = mutableListOf<String>()
         cloudCheck(response.length() == operations.size, "UNCONFIRMED_WRITE")
         for (i in 0 until response.length()) {
             val record = response.getJSONObject(i)
-            if (record.has("serverErrorCode")) throw CloudFailure(when (record.getString("serverErrorCode")) {
-                "CONFLICT", "SERVER_RECORD_CHANGED" -> "CONFLICT"
-                "PERMISSION_FAILURE" -> "WRITE_DENIED"
-                else -> "ATOMIC_REJECTED"
-            })
             record.optJSONObject("zoneID")?.let(::checkZone)
-            val id = record.getString("recordName")
+            val id = record.optString("recordName")
             val operation = expected.remove(id) ?: throw CloudFailure("UNCONFIRMED_WRITE")
-            if (operation.kind == "delete") cloudCheck(record.optBoolean("deleted"), "UNCONFIRMED_WRITE")
-            else saved[id] = decode(record)
+            when {
+                record.has("serverErrorCode") || record.has("ckErrorCode") -> {
+                    cloudCheck(!record.has("fields") && record.opt("deleted") != true, "UNCONFIRMED_WRITE")
+                    failures.add(record.optString("serverErrorCode", record.optString("ckErrorCode")))
+                }
+                operation.kind == "delete" -> cloudCheck(record.opt("deleted") == true, "UNCONFIRMED_WRITE")
+                else -> {
+                    cloudCheck(!record.optBoolean("deleted"), "UNCONFIRMED_WRITE")
+                    saved[id] = decode(record)
+                }
+            }
         }
         cloudCheck(expected.isEmpty(), "UNCONFIRMED_WRITE")
+        if (failures.isNotEmpty()) {
+            val rejected = setOf("CONFLICT", "SERVER_RECORD_CHANGED", "PERMISSION_FAILURE", "ATOMIC_ERROR")
+            cloudCheck(failures.size == operations.size && failures.all { it in rejected }, "UNCONFIRMED_WRITE")
+            throw CloudFailure(when {
+                "PERMISSION_FAILURE" in failures -> "WRITE_DENIED"
+                failures.any { it != "ATOMIC_ERROR" } -> "CONFLICT"
+                else -> "ATOMIC_REJECTED"
+            })
+        }
         // Later pages use disjoint IDs from the same complete snapshot.
         // A failed receipt keeps this channel closed to further writes.
         verified = true

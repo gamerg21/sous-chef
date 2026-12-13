@@ -67,20 +67,32 @@ export async function pixelSessions(port, transfer) {
   await once(server, "listening");
   console.log("Ready for CloudBridgeDeviceTest");
   try {
-    for (const phase of ["join", "interrupt", "recover", "restore"]) {
+    for (const phase of [
+      "join",
+      "page-switch",
+      "interrupt",
+      "recover",
+      "receipt-switch",
+      "confirm",
+      "restore",
+    ]) {
       const {
         value: [socket],
       } = await connections.next();
       socket.setTimeout(30000, () => socket.destroy());
       const interrupted = phase === "interrupt";
-      const writing = interrupted || phase === "recover";
+      const changed = phase === "page-switch" || phase === "receipt-switch";
+      const stockOnly = phase === "receipt-switch" || phase === "confirm";
+      const writing = interrupted || phase === "recover" || stockOnly;
       let pages = 0,
         writes = 0,
         uploads = 0;
       try {
         await transfer({
           first: phase === "join",
-          run: (page, origin) => relay(page, origin, socket, phase === "join", interrupted),
+          run: (page, origin) => relay(page, origin, socket, phase === "join", interrupted || changed),
+          switched: () =>
+            (phase === "page-switch" && pages > 0) || (phase === "receipt-switch" && writes > 0),
           photo: () => jpeg,
           upload(data) {
             uploads++;
@@ -108,9 +120,29 @@ export async function pixelSessions(port, transfer) {
             };
           },
           modify(body, zoneID, photo) {
-            assert.ok(writing && ++writes === 1 && uploads === 1 && pages === 2);
+            assert.ok(writing && ++writes === 1 && pages === 2);
+            assert.equal(uploads, stockOnly ? 0 : 1);
             assert.deepEqual(body.zoneID, zoneID);
             assert.equal(body.atomic, true);
+            if (stockOnly) {
+              // The first write succeeds immediately before the caller changes.
+              // Only the next 25 g deduction belongs in the subsequent update.
+              assert.equal(body.operations.length, 1);
+              const [{ operationType, record }] = body.operations;
+              const before = rows.get(rice.recordName);
+              assert.equal(operationType, "update");
+              assert.equal(record.recordName, rice.recordName);
+              assert.equal(record.recordChangeTag, before.recordChangeTag);
+              assert.equal(record.fields.quantity.value, phase === "receipt-switch" ? 325 : 300);
+              assert.equal(record.fields.notes, undefined);
+              const saved = {
+                ...record,
+                fields: { ...before.fields, ...record.fields },
+                recordChangeTag: phase,
+              };
+              rows.set(record.recordName, saved);
+              return { records: [saved] };
+            }
             assert.equal(body.operations.length, 3);
             const saved = body.operations.map(({ operationType, record }) => {
               const old = rows.get(record.recordName);
@@ -143,9 +175,9 @@ export async function pixelSessions(port, transfer) {
             return { records: saved };
           },
         });
-        assert.equal(pages, 2);
+        assert.equal(pages, phase === "page-switch" ? 1 : 2);
         assert.equal(writes, Number(writing));
-        assert.equal(uploads, Number(writing));
+        assert.equal(uploads, Number(writing && !stockOnly));
         console.log("Verified", phase);
         socket.end("complete\n");
       } catch (error) {

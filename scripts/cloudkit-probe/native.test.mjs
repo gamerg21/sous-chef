@@ -84,6 +84,9 @@ test("only a confirmed conflict permits one fresh read of the same household", a
   for (const [scenario, result, expected] of [
     ["twice", { errors: [stale] }, "WRITE_CONFLICT"],
     ["mixed", { errors: [stale], records: [item] }, "UNCONFIRMED_WRITE"],
+    ["inline", { records: [item, stale] }, "UNCONFIRMED_WRITE"],
+    ["thrown mixed", Object.assign(new Error(), stale, { records: [item] }), "UNCONFIRMED_WRITE"],
+    ["unknown", { errors: [stale, { serverErrorCode: "NETWORK_UNAVAILABLE" }] }, "UNCONFIRMED_WRITE"],
     ["denied", { errors: [stale, denied] }, "WRITE_DENIED"],
     ["offline", new Error("NETWORK_UNAVAILABLE"), "NETWORK_UNAVAILABLE"],
     ["marker", { errors: [{ ckErrorCode: "SERVER_RECORD_CHANGED" }] }, "WRITE_CONFLICT"],
@@ -265,27 +268,34 @@ test("ambiguous missing zones and identity errors never become removal receipts"
     const db = api.sharedCloudDatabase;
     let checks = 0;
     db.fetchRecordZoneChanges = async () => {
-      if (scenario === "identity") api.fetchCurrentUserIdentity = async () => { throw failure; };
+      if (scenario === "identity")
+        api.fetchCurrentUserIdentity = async () => {
+          throw failure;
+        };
       throw failure;
     };
     db.fetchRecordZones = async () => {
       checks++;
       if (scenario === "offline") throw new Error("NETWORK_UNAVAILABLE");
-      if (scenario === "other") return { errors: [{ ...failure, zoneID: { ...zoneID, ownerRecordName: "other" } }] };
+      if (scenario === "other")
+        return { errors: [{ ...failure, zoneID: { ...zoneID, ownerRecordName: "other" } }] };
       if (scenario === "switched") api.fetchCurrentUserIdentity = async () => ({ userRecordName: "other" });
       if (scenario === "active") return { zones: [{ zoneID }] };
       if (scenario === "mixed") return { errors: [{ zoneID, ...failure }], zones: [{ zoneID }] };
       if (scenario === "missing") return { errors: [failure] };
       return { errors: [{ zoneID, ...failure }] };
     };
-    await assert.rejects(nativeSync(api, "fixture", scenario === "join" ? zoneID : "resume", async (_, data) => {
-      if (!data.sequence) return { ...fetchZone, sequence: 1 };
-      assert.equal(data.response, undefined, scenario);
-      assert.ok(data.error, scenario);
-      if (scenario === "switched") assert.equal(data.error, "ACCOUNT_CHANGED");
-      if (scenario === "other") assert.equal(data.error, "UNEXPECTED_ZONE");
-      return { done: true, success: false };
-    }), /CHECK_PHONE/);
+    await assert.rejects(
+      nativeSync(api, "fixture", scenario === "join" ? zoneID : "resume", async (_, data) => {
+        if (!data.sequence) return { ...fetchZone, sequence: 1 };
+        assert.equal(data.response, undefined, scenario);
+        assert.ok(data.error, scenario);
+        if (scenario === "switched") assert.equal(data.error, "ACCOUNT_CHANGED");
+        if (scenario === "other") assert.equal(data.error, "UNEXPECTED_ZONE");
+        return { done: true, success: false };
+      }),
+      /CHECK_PHONE/,
+    );
     assert.equal(checks, ["identity", "join"].includes(scenario) ? 0 : 1, scenario);
   }
 });
@@ -485,7 +495,8 @@ test("only a confirmed loss of the selected shared zone ends membership", async 
         async (message) => {
           if (!message.sequence) return { ...fetchZone, sequence: 1 };
           if (!message.error && scenario === "write") return { ...modify, sequence: 2 };
-          if (!reason) assert.deepEqual(message.response, { membershipEnded: true, account: "guest", zoneID });
+          if (!reason)
+            assert.deepEqual(message.response, { membershipEnded: true, account: "guest", zoneID });
           failure = message.error;
           return { done: true, success: false };
         },
@@ -514,7 +525,9 @@ async function householdSnapshot({ guest = true, marked = true, fetch, changed =
   });
   const pages = paginated ? [true, false] : [false];
   db.fetchRecordZoneChanges = async () => ({
-    zones: [{ zoneID: zone, records: marked ? [fixture] : [item], moreComing: pages.shift() }],
+    zones: [
+      { zoneID: zone, records: marked ? [fixture] : [item], moreComing: pages.shift(), syncToken: "next" },
+    ],
   });
   db.fetchRecords = async (names, options) => {
     lookups++;
@@ -527,18 +540,24 @@ async function householdSnapshot({ guest = true, marked = true, fetch, changed =
     body: { zones: [{ zoneID: zone }], includePeople: true },
   };
   const messages = [];
-  await exchange(
+  const run = exchange(
     api,
     guest ? "resume" : null,
     async (message) => {
       messages.push(message);
-      if (message.sequence === 0 || (paginated && message.sequence === 1))
-        return { ...command, sequence: message.sequence + 1 };
+      if (message.sequence === 0) return { ...command, sequence: 1 };
+      if (paginated && message.sequence === 1) {
+        const next = structuredClone(command);
+        next.body.zones[0].syncToken = message.response.zones[0].syncToken;
+        return { ...next, sequence: 2 };
+      }
       return { done: true, success: true };
     },
     "development",
     account,
   );
+  if (changed) await assert.rejects(run, /CHECK_PHONE/);
+  else await run;
   return { messages, lookups, people: messages.at(-1).response?.zones[0].people };
 }
 
@@ -826,4 +845,205 @@ test("removal refuses invalid markers, extra targets, sign-out, replays and inco
     assert.ok(replies[2].error);
     assert.equal(replies[3].error, "INVALID_REQUEST");
   }
+});
+
+test("a changed account cannot release a page or reuse the transfer after switching back", async () => {
+  for (const guest of [true, false]) {
+    for (const at of ["between", "during", "final", "commit"]) {
+      const api = container([], []);
+      const db = api.sharedCloudDatabase;
+      if (!guest) api.privateCloudDatabase = db;
+      const zone = guest ? zoneID : { zoneName: zoneID.zoneName };
+      const scope = guest ? "shared" : "private";
+      let account = "guest",
+        reads = 0,
+        commits = 0;
+      api.fetchCurrentUserIdentity = async () => ({ userRecordName: account });
+      db.fetchRecordZoneChanges = async () => {
+        const first = ++reads === 1;
+        if ((at === "during" && first) || (at === "final" && !first)) account = "other";
+        return {
+          zones: [
+            { zoneID: zone, records: [fixture, item], moreComing: first, syncToken: first ? "p2" : "end" },
+          ],
+        };
+      };
+      db.newRecordsBatch = () => ({
+        update() {},
+        commit: async () => {
+          commits++;
+          if (at === "commit") account = "other";
+          return { records: [item] };
+        },
+      });
+      const page = (syncToken) => ({
+        path: scope + "/changes/zone",
+        body: { zones: [{ zoneID: zone, syncToken }] },
+      });
+      const write = { path: scope + "/records/modify", body: { ...modify.body, zoneID: zone } };
+      const commands = [page(), page("p2"), write, write];
+      const replies = [];
+      await assert.rejects(
+        exchange(
+          api,
+          guest ? zoneID : null,
+          async (message) => {
+            replies.push(message);
+            if (at === "between" && message.sequence === 1) account = "other";
+            if (message.error) account = "guest";
+            const cmd = commands[message.sequence];
+            return cmd ? { ...cmd, sequence: message.sequence + 1 } : { done: true, success: false };
+          },
+          "development",
+          "guest",
+        ),
+        /CHECK_PHONE/,
+      );
+      const blocked = at === "during" ? 1 : at === "commit" ? 3 : 2;
+      assert.deepEqual(replies[blocked], { sequence: blocked, error: "ACCOUNT_CHANGED" }, at);
+      for (const answer of replies.slice(blocked)) assert.equal(answer.response, undefined, at);
+      assert.equal(reads, at === "during" || at === "between" ? 1 : 2);
+      assert.equal(commits, at === "commit" ? 1 : 0);
+    }
+  }
+});
+
+test("initial reads reject skipped, missing or repeated continuation tokens", async () => {
+  for (const issue of ["skipped", "missing", "repeated"]) {
+    const api = container([], []);
+    let reads = 0;
+    api.sharedCloudDatabase.fetchRecordZoneChanges = async () => {
+      reads++;
+      return {
+        zones: [
+          {
+            zoneID,
+            records: [fixture],
+            moreComing: true,
+            syncToken: issue === "missing" ? undefined : "p2",
+          },
+        ],
+      };
+    };
+    const page = structuredClone(fetchZone);
+    page.body.zones[0].syncToken = issue === "skipped" ? "different" : "p2";
+    const replies = [];
+    const commands = [fetchZone, page];
+    await assert.rejects(
+      exchange(
+        api,
+        zoneID,
+        async (message) => {
+          replies.push(message);
+          const cmd = commands[message.sequence];
+          return cmd ? { ...cmd, sequence: message.sequence + 1 } : { done: true, success: false };
+        },
+        "development",
+        "guest",
+      ),
+      /CHECK_PHONE/,
+    );
+    assert.equal(
+      replies[issue === "missing" ? 1 : 2].error,
+      issue === "skipped" ? "INVALID_REQUEST" : "INCOMPLETE_SNAPSHOT",
+      issue,
+    );
+    assert.equal(reads, issue === "repeated" ? 2 : 1);
+  }
+});
+
+test("photo requests stop at an identity switch, including after an asynchronous read", async () => {
+  for (const action of ["stage", "read", "during-read"]) {
+    const api = container([fixture], []);
+    let calls = 0;
+    const replies = [];
+    const photo = {
+      path: "shared/photos/" + (action === "stage" ? "stage" : "read"),
+      body: { digest: "0".repeat(64), data: btoa("image") },
+    };
+    const original = globalThis.fetch;
+    try {
+      globalThis.fetch = async () => new Response(new Uint8Array([1, 2, 3]));
+      api.sharedCloudDatabase.fetchRecordZoneChanges = async () => ({
+        zones: [
+          {
+            zoneID,
+            records: [
+              fixture,
+              {
+                ...item,
+                recordType: "Recipe",
+                fields: {
+                  photo: {
+                    type: "ASSET",
+                    value: { downloadURL: "https://fixture.icloud-content.com/image" },
+                  },
+                },
+              },
+            ],
+            moreComing: false,
+          },
+        ],
+      });
+      await assert.rejects(
+        exchange(
+          api,
+          zoneID,
+          async (message) => {
+            replies.push(message);
+            if (!message.sequence) return { ...fetchZone, sequence: 1 };
+            if (message.sequence === 1) {
+              photo.body.digest = message.response.zones[0].records[1].fields.photo.value;
+              api.fetchCurrentUserIdentity = async () => ({
+                userRecordName: ++calls === 1 && action === "during-read" ? "guest" : "other",
+              });
+              return { ...photo, sequence: 2 };
+            }
+            return { done: true, success: true };
+          },
+          "development",
+          "guest",
+        ),
+        /CHECK_PHONE/,
+      );
+      assert.deepEqual(replies[2], { sequence: 2, error: "ACCOUNT_CHANGED" });
+      assert.equal(calls, action === "during-read" ? 2 : 1);
+    } finally {
+      globalThis.fetch = original;
+    }
+  }
+});
+
+test("an identity lookup failure after a successful commit cannot be replayed as a conflict", async () => {
+  const api = container([fixture], []);
+  let commits = 0;
+  api.sharedCloudDatabase.newRecordsBatch = () => ({
+    update() {},
+    commit: async () => {
+      commits++;
+      api.fetchCurrentUserIdentity = async () => {
+        throw { serverErrorCode: "CONFLICT" };
+      };
+      return { records: [item] };
+    },
+  });
+  const commands = [fetchZone, modify, modify];
+  const replies = [];
+  await assert.rejects(
+    exchange(
+      api,
+      zoneID,
+      async (message) => {
+        replies.push(message);
+        const cmd = commands[message.sequence];
+        return cmd ? { ...cmd, sequence: message.sequence + 1 } : { done: true, success: true };
+      },
+      "development",
+      "guest",
+    ),
+    /CHECK_PHONE/,
+  );
+  assert.deepEqual(replies[2], { sequence: 2, error: "UNCONFIRMED_WRITE" });
+  assert.deepEqual(replies[3], { sequence: 3, error: "INVALID_REQUEST" });
+  assert.equal(commits, 1);
 });

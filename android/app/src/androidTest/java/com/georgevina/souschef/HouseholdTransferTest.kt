@@ -385,6 +385,86 @@ class HouseholdTransferTest {
         } finally { app.deleteDatabase(key.database) }
     }
 
+    @Test fun mixedCloudReceiptPreservesLaterStockEditAcrossReopen() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        val rules = Placement(app.assets)
+        val zone = JSONObject().put("zoneName", key.zone).put("ownerRecordName", key.owner)
+        val marker = CloudRecords.food(Food(name = TEST_MARKER)).copy(tag = "m")
+        val rice = Food(name = "Rice", unit = "g", quantity = 500.toBigDecimal())
+        val grocery = Food(name = "Oats", shopping = true)
+        var stock = CloudRecords.food(rice).copy(tag = "v1")
+        var line = CloudRecords.food(grocery).copy(tag = "g1")
+        var writes = 0
+        val bridge = object : CloudTransport {
+            override val environment = key.environment
+            override fun request(path: String, body: JSONObject): JSONObject = when (path) {
+                "public/users/caller" -> JSONObject().put("userRecordName", key.account)
+                "shared/changes/zone" -> JSONObject().put("zones", JSONArray().put(JSONObject().put("zoneID", zone)
+                    .put("records", JSONArray().put(marker.wire()).put(stock.wire()).put(line.wire()))
+                    .put("moreComing", false)))
+                "shared/records/modify" -> {
+                    assertTrue(body.getBoolean("atomic"))
+                    val ops = body.getJSONArray("operations")
+                    val changes = (0 until ops.length()).map { ops.getJSONObject(it).getJSONObject("record") }
+                        .associateBy { it.getString("recordName") }
+                    val edit = changes.getValue(rice.id)
+                    assertEquals(stock.tag, edit.getString("recordChangeTag"))
+                    val amount = edit.getJSONObject("fields").getJSONObject("quantity").getDouble("value")
+                    when (++writes) {
+                        1 -> {
+                            assertEquals(setOf(rice.id, grocery.id), changes.keys)
+                            assertEquals(425.0, amount, 0.0)
+                            stock = CloudRecords.food(rice.copy(quantity = 425.toBigDecimal())).copy(tag = "v2")
+                            line = CloudRecords.food(grocery.copy(checked = true)).copy(tag = "g2")
+                            // Both changes landed, but a contradictory response cannot prove either outcome.
+                            val error = JSONObject().put("recordName", rice.id).put("serverErrorCode", "CONFLICT")
+                            JSONObject().put("records", JSONArray().put(error).put(line.wire()))
+                        }
+                        2 -> {
+                            assertEquals(setOf(rice.id), changes.keys)
+                            assertEquals(400.0, amount, 0.0)
+                            stock = stock.copy(tag = "v4", fields = stock.fields + ("quantity" to amount))
+                            JSONObject().put("records", JSONArray().put(stock.wire()))
+                        }
+                        else -> error("Stock was sent twice")
+                    }
+                }
+                else -> error("Unexpected cloud operation")
+            }
+        }
+        try {
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                sync.sync(CloudKitGateway(key, bridge))
+                db.save(rice.copy(quantity = 425.toBigDecimal()))
+                db.save(grocery.copy(checked = true))
+                val issue = assertThrows(CloudFailure::class.java) { sync.sync(CloudKitGateway(key, bridge)) }
+                assertEquals("UNCONFIRMED_WRITE", issue.code)
+                assertTrue(sync.awaitingReceipt())
+                assertEquals(1, writes)
+            }
+            stock = stock.copy(tag = "v3", fields = stock.fields + ("notes" to "Owner note"))
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                assertTrue(sync.awaitingReceipt())
+                db.save(rice.copy(quantity = 400.toBigDecimal()))
+                assertEquals(1, sync.sync(CloudKitGateway(key, bridge)))
+                assertFalse(sync.awaitingReceipt())
+            }
+            KitchenStore(app, key).use { db ->
+                val sync = CloudSync(db, rules)
+                assertEquals(0, sync.sync(CloudKitGateway(key, bridge)))
+                assertEquals(2, writes)
+                assertEquals("400 g", db.items().single { it.id == rice.id }.amount)
+                assertEquals("Owner note", db.items().single { it.id == rice.id }.note)
+                assertTrue(db.items().single { it.id == grocery.id }.checked)
+                assertEquals(0, sync.pending())
+            }
+        } finally { app.deleteDatabase(key.database) }
+    }
+
     @Test fun ownerEditDuringStockUploadRebasesOnceThenRecoversLostReplyOffline() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")

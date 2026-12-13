@@ -236,7 +236,9 @@ export async function exchange(
   }
   let photos = photoBridge();
   let conflicts = 0;
-  let retryToken;
+  let nextToken;
+  const cursors = new Set();
+  let interrupted = false;
   async function projectAll(rows) {
     const projected = [];
     for (const row of rows) {
@@ -404,7 +406,13 @@ export async function exchange(
       return page;
     } catch (error) {
       const code = error.serverErrorCode || error.ckErrorCode;
-      const checkAccess = ["ZONE_NOT_FOUND", "USER_DELETED_ZONE", "PERMISSION_FAILURE", "UNKNOWN_ITEM", "NOT_FOUND"];
+      const checkAccess = [
+        "ZONE_NOT_FOUND",
+        "USER_DELETED_ZONE",
+        "PERMISSION_FAILURE",
+        "UNKNOWN_ITEM",
+        "NOT_FOUND",
+      ];
       if (!resume || !checkAccess.includes(code)) throw error;
       if (error.zoneID) verify(error.zoneID);
       // A changes request can fail for reasons unrelated to membership.
@@ -484,6 +492,7 @@ export async function exchange(
   }
 
   async function execute(path, body) {
+    if (interrupted) throw new Error("INVALID_REQUEST");
     if (path === "public/users/caller") return checkCaller();
     if (removed || absent) throw new Error("INVALID_REQUEST");
     if (removing) {
@@ -502,15 +511,10 @@ export async function exchange(
       if (body.zones?.length !== 1 || complete) throw new Error("INVALID_REQUEST");
       const request = body.zones[0];
       verify(request.zoneID);
-      if (conflicts) {
-        if (conflicts > 1 || request.syncToken !== retryToken) throw new Error("INVALID_REQUEST");
-        await checkCaller();
-      }
+      if (conflicts > 1 || request.syncToken !== nextToken) throw new Error("INVALID_REQUEST");
+      if (removing) await ownerCheck();
+      else await checkCaller();
       let page;
-      if (removing) {
-        if (request.syncToken !== finalToken) throw new Error("INVALID_REQUEST");
-        await ownerCheck();
-      }
       try {
         if (removing) {
           // Inspect the entire zone, including any newly introduced record types.
@@ -527,7 +531,6 @@ export async function exchange(
             )
           )
             throw new Error("KITCHEN_CHANGED");
-          finalToken = page.syncToken;
         } else page = await readPage(request);
       } catch (error) {
         if (
@@ -541,8 +544,13 @@ export async function exchange(
         return { absent: true, account, zoneID: privateID };
       }
       if (removed) return { membershipEnded: true, account, zoneID: { zoneName, ownerRecordName: owner } };
-      if (creating) await setupCheck();
-      if (personal) await checkCaller();
+      if (typeof page.moreComing !== "boolean" || !Array.isArray(page.records))
+        throw new Error("INCOMPLETE_SNAPSHOT");
+      if (
+        page.moreComing &&
+        (typeof page.syncToken !== "string" || !page.syncToken.trim() || cursors.has(page.syncToken))
+      )
+        throw new Error("INCOMPLETE_SNAPSHOT");
       // Only a failed zone read can end membership. A record or asset
       // error inside a successful page must never discard the local cache.
       const visible = removing
@@ -555,17 +563,18 @@ export async function exchange(
       });
       if (records.some((r) => !r.deleted && r.recordType === "PantryItem" && r.fields.name?.value === marker))
         marked = true;
-      if (conflicts) {
-        await checkCaller();
-        if (page.moreComing && (!page.syncToken || typeof page.syncToken !== "string"))
-          throw new Error("INCOMPLETE_SNAPSHOT");
-        retryToken = page.syncToken;
-      }
-      complete = page.moreComing === false;
-      const people =
-        !personal && !creating && !removing && complete && marked && body.includePeople === true
-          ? await readPeople(request.zoneID)
-          : undefined;
+      // Asset projection and the final roster lookup can both take time.
+      // Verify the caller after those awaits, before releasing this page.
+      let people;
+      if (creating) await setupCheck();
+      else if (removing) await ownerCheck();
+      else if (!personal && !page.moreComing && marked && body.includePeople === true)
+        people = await readPeople(request.zoneID);
+      else await checkCaller();
+      complete = !page.moreComing;
+      if (page.moreComing) cursors.add(page.syncToken);
+      nextToken = page.syncToken;
+      if (removing) finalToken = page.syncToken;
       return {
         zones: [
           {
@@ -579,12 +588,17 @@ export async function exchange(
       };
     }
     if (complete && marked && path === scope + "/photos/read") {
-      if (personal) await checkCaller();
-      return photos.read(body.digest);
+      await checkCaller();
+      const image = await photos.read(body.digest);
+      await checkCaller();
+      return image;
     }
     // A private preview never stages an asset, modifies a record or reads a roster.
     if (personal) throw new Error("INVALID_REQUEST");
-    if (complete && marked && path === scope + "/photos/stage") return photos.stage(body.digest, body.data);
+    if (complete && marked && path === scope + "/photos/stage") {
+      await checkCaller();
+      return photos.stage(body.digest, body.data);
+    }
     if (path !== scope + "/records/modify" || !complete || !marked || body.atomic !== true)
       throw new Error("INVALID_REQUEST");
     verify(body.zoneID);
@@ -608,12 +622,17 @@ export async function exchange(
       result = await batch.commit();
     } catch (error) {
       if (!error?.serverErrorCode && !error?.ckErrorCode) throw error;
+      if (error.records?.length) throw new Error("UNCONFIRMED_WRITE");
       result = { errors: [error] };
     }
     // CloudKit can report an atomic failure on the siblings before the
     // conflicting row. Never grant a retry for a partial or uncertain write.
-    const failures = result.errors?.length ? result.errors : result.serverErrorCode ? [result] : [];
-    if (failures.length && result.records?.length) throw new Error("UNCONFIRMED_WRITE");
+    const hasCode = (row) => row?.serverErrorCode || row?.ckErrorCode;
+    const failures = result.errors?.length ? result.errors : hasCode(result) ? [result] : [];
+    // An inline error alongside a saved record must not look like a
+    // definitive rejection. The phone needs its journal to reconcile it.
+    if (result.records?.length && (failures.length || result.records.some(hasCode)))
+      throw new Error("UNCONFIRMED_WRITE");
     if (failures.length) {
       const codes = failures.map((e) => e.serverErrorCode || e.ckErrorCode);
       const changed = (code) => code === "CONFLICT" || code === "SERVER_RECORD_CHANGED";
@@ -623,15 +642,30 @@ export async function exchange(
         conflicts++;
         complete = false;
         marked = production;
-        retryToken = undefined;
+        nextToken = undefined;
+        cursors.clear();
         photos = photoBridge();
         throw new Error("WRITE_CONFLICT");
       }
-      if (codes.includes("PERMISSION_FAILURE")) throw new Error("WRITE_DENIED");
+      if (
+        codes.includes("PERMISSION_FAILURE") &&
+        codes.every((code) => changed(code) || code === "ATOMIC_ERROR" || code === "PERMISSION_FAILURE")
+      )
+        throw new Error("WRITE_DENIED");
+      if (codes.length > 1) throw new Error("UNCONFIRMED_WRITE");
     }
     check(result);
     photos.finishBatch();
-    return { records: await projectAll(result.records) };
+    // Once the batch has returned, a failure inspecting its assets or
+    // rechecking identity is not evidence that the write was rejected.
+    try {
+      const records = await projectAll(result.records);
+      await checkCaller();
+      return { records };
+    } catch (error) {
+      if (error.message === "ACCOUNT_CHANGED") throw error;
+      throw new Error("UNCONFIRMED_WRITE");
+    }
   }
   let next = await post({
     sequence: 0,
@@ -654,6 +688,12 @@ export async function exchange(
       answer = { sequence, response: await execute(next.path, next.body) };
     } catch (error) {
       const code = error.serverErrorCode || error.ckErrorCode || error.message;
+      if (code === "ACCOUNT_CHANGED" || code === "UNCONFIRMED_WRITE") {
+        // Never resume a partial snapshot or staged upload after a switch,
+        // even if the original account is selected again in this tab.
+        interrupted = true;
+        photos = photoBridge();
+      }
       answer = {
         sequence,
         error: /^[A-Z_]{3,60}$/.test(code) ? code : "REQUEST_FAILED",
@@ -663,6 +703,7 @@ export async function exchange(
   }
   if (
     !next.success ||
+    interrupted ||
     (leaving && !left) ||
     (removing && !absent) ||
     (creating && !created) ||
