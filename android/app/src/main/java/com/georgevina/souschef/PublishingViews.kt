@@ -258,7 +258,7 @@ internal fun SharedRecipesList(owner: Publisher, busy: Boolean, message: String?
         LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(vertical = 12.dp)) {
             items(rows, key = { it.listing.id }) { item ->
-                OwnedCard(item, !busy && !loading) { removing = item }
+                OwnedCard(item, owner.origin, !busy && !loading) { removing = item }
             }
             if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             else if (error != null) item {
@@ -285,7 +285,7 @@ internal fun SharedRecipesList(owner: Publisher, busy: Boolean, message: String?
 }
 
 @Composable
-private fun OwnedCard(item: OwnedRecipe, enabled: Boolean, remove: () -> Unit) {
+private fun OwnedCard(item: OwnedRecipe, origin: String, enabled: Boolean, remove: () -> Unit) {
     val row = item.listing
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -312,7 +312,7 @@ private fun OwnedCard(item: OwnedRecipe, enabled: Boolean, remove: () -> Unit) {
             }
             if (item.visible) {
                 Text("${row.likes} likes · ${row.saves} saves · ${row.made} made")
-                CommunityShareLink(row)
+                CommunityShareLink(row, origin)
             }
             if (item.canRemove) TextButton(remove, enabled = enabled) {
                 Text("Unpublish", color = MaterialTheme.colorScheme.error)
@@ -322,8 +322,8 @@ private fun OwnedCard(item: OwnedRecipe, enabled: Boolean, remove: () -> Unit) {
 }
 
 @Composable
-internal fun CommunityShareLink(row: Publication) {
-    val link = row.shareUrl ?: return
+internal fun CommunityShareLink(row: Publication, origin: String) {
+    val link = row.shareUrl ?: CommunityLink.url(row.id)?.takeIf { origin == COMMUNITY } ?: return
     val context = LocalContext.current
     TextButton({
         val send = Intent(Intent.ACTION_SEND).setType("text/plain")

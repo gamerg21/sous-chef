@@ -68,6 +68,16 @@ class MainActivity : ComponentActivity() {
             if (this.intent === intent) setIntent(Intent(Intent.ACTION_MAIN))
             return
         }
+        if (CommunityLink.receive(intent, text) { id ->
+            when {
+                id == null -> showMessage("Open one complete Sous Chef recipe link.")
+                kitchen.state.value.syncing -> showMessage("Finish syncing, then open this recipe again.")
+                else -> kitchen.navigate(KitchenRequest(KitchenLink.Community, publication = id))
+            }
+        }) {
+            if (this.intent === intent) setIntent(Intent(Intent.ACTION_MAIN))
+            return
+        }
         KitchenRequest.from(intent)?.let(kitchen::navigate)
         if (intent.action == Intent.ACTION_SEND) {
             when {
@@ -267,6 +277,9 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
         }
         // Defer external navigation while a draft, purchase review, settings
         // or a kitchen exchange is open. A link never writes a kitchen row.
+        LaunchedEffect(state.selected) {
+            if (kitchen.linkedRecipe.value?.kitchen != state.selected) kitchen.linkedRecipe.value = null
+        }
         val request = kitchen.navigation.value
         if (request != null && !state.busy && !state.error && state.placement != null &&
             editing == null && !reviewing && !showSettings && !writing && importing == null &&
@@ -275,6 +288,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                 if (request != kitchen.navigation.value) return@LaunchedEffect
                 kitchen.navigation.value = null
                 if (request.kitchen != null && request.kitchen != state.selected) return@LaunchedEffect
+                kitchen.linkedRecipe.value = request.takeIf { it.publication != null }
                 val target = request.destination
                 query = ""
                 filter = null

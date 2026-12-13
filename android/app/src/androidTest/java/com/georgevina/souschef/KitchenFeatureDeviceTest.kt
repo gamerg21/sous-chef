@@ -16,6 +16,43 @@ class KitchenFeatureDeviceTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val activity get() = ComponentName(app, MainActivity::class.java)
 
+    @Test fun installedCommunityRecipeOpensAndSavesAnIsolatedOfflineCopy() = kotlinx.coroutines.runBlocking {
+        val id = "Pie_42-X"
+        fun view(url: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(app.packageName)
+        fun matches(intent: Intent) = app.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        val intent = view("https://souschefkitchen.app/r/$id/?source=fixture")
+        assertEquals(activity.className, matches(intent).single().activityInfo.name)
+        for (url in listOf("http://souschefkitchen.app/r/a", "https://souschefkitchen.app.invalid/r/a",
+            "https://souschefkitchen.app/recipe/a", "https://souschefkitchen.app/R/a"))
+            assertTrue(matches(view(url)).isEmpty())
+        var incoming: String? = null
+        assertTrue(CommunityLink.receive(intent, null) { incoming = it })
+        assertEquals(id, incoming)
+        val client = CommunityClient(COMMUNITY, app.cacheDir) { url ->
+            assertEquals("/api/v2/recipes/$id", url.encodedPath)
+            assertEquals(setOf("photo"), url.queryParameterNames)
+            org.json.JSONObject("""{"id":"$id","revision":1,"title":"Pear pie","author":{"id":"ada","name":"Ada"},
+                "snapshot":{"title":"Pear pie","version":1,"ingredients":[{"name":"Pears"}],
+                "steps":[{"text":"Bake."}]}}""")
+        }
+        val detail = client.detail(requireNotNull(incoming))
+        val key = HouseholdKey(newId(), newId(), "SousChefAndroidTest", true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        try {
+            val saved = KitchenStore(app, key).use { it.copyPublication(detail) }
+            KitchenStore(app, key).use { db ->
+                assertEquals(saved, db.communityCopies()[COMMUNITY to id]?.recipe)
+                assertEquals(saved, db.copyPublication(detail))
+                assertEquals("Pear pie", db.recipes().single().title)
+                assertNull(db.nextImport())
+            }
+        } finally {
+            app.deleteDatabase(key.database)
+        }
+        Unit
+    }
+
     @Test fun installedInvitationFilterTargetsOnlyTheBrandedJoinPaths() {
         val pm = app.packageManager
         fun matching(url: String) = pm.queryIntentActivities(

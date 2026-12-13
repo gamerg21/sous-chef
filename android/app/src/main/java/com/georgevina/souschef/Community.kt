@@ -322,7 +322,7 @@ internal class CommunityClient(val origin: String, private val cache: File, val 
     suspend fun cook(id: String) = (server?.cook(id) ?: get(path("cooks", id).build())).cook().also { require(it.id == id) }
 
     suspend fun detail(id: String): PublishedRecipe {
-        require(id.matches(Regex("[A-Za-z0-9_-]{1,256}")))
+        require(CommunityLink.validId.matches(id))
         val response = if (legacy) server?.legacyDetail(id) ?: get(v1().addPathSegment(id).build()).legacySnapshot()
             else try {
                 server?.detail(id) ?: get(path("recipes", id).addQueryParameter("photo", "inline").build())

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android routes branded Community recipe links from the share sheet and HTTPS intents to recipe details after guidelines acceptance. It preserves kitchen drafts, checks the selected kitchen, filters duplicate deliveries, and keeps unlisted IDs out of the recipe inbox and custom services. Direct Sous Chef listings without a share URL now offer a canonical link. No kitchen schema changes.
+
 - Android separates household invitations from recipe shares. A private link opens an in-memory review, waits for unfinished editors and goes to the verified Chrome session only after sign-in. Chrome checks the owner, kitchen title and account again before acceptance. Members can start fresh or request a local copy review. Existing offline edits remain in the original kitchen. Added browser SDK, Compose, protocol and isolated Pixel tests. Branded link verification and the hosted iCloud connection still require provisioning.
 
 - Android’s experimental CloudKit connection now merges household edits and retries once after a confirmed record version conflict. The browser rechecks the account, zone, pagination and test marker before further writes. Android rebuilds the outstanding batches and checks uncertain receipts separately. Added browser SDK, SQLite and isolated Pixel tests for concurrent edits, interrupted replies and repeated conflicts.

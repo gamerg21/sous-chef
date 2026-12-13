@@ -126,7 +126,17 @@ internal fun CommunityFilters(config: CommunityConfig, origin: String, server: S
 internal fun CommunityScreen(state: KitchenState, kitchen: Kitchen, open: (String) -> Unit) {
     val companion = state.selected.startsWith("server-")
     var direct by rememberSaveable(state.selected) { mutableStateOf(false) }
-    if (companion && !direct) {
+    val link = kitchen.linkedRecipe.value?.takeIf { it.kitchen == state.selected }
+    // A branded URL belongs to Sous Chef Community. A server can point
+    // to a different service, even when its feed looks identical.
+    if (link != null && kitchen.communityConfig.origin != COMMUNITY) {
+        Column {
+            InfoPanel("Different Community", "This link belongs to Sous Chef Community. Clear the custom Community address in Settings before opening it.")
+            TextButton({ kitchen.linkedRecipe.value = null }) { Text("Dismiss") }
+        }
+        return
+    }
+    if (companion && !direct && link == null) {
         val route = rememberServerCommunity(kitchen, state.selected)
         if (route != null) key(state.selected) {
             ServerCommunityScreen(state, kitchen, route, { direct = true }, open)
@@ -142,7 +152,10 @@ internal fun CommunityScreen(state: KitchenState, kitchen: Kitchen, open: (Strin
     val status by account.state.collectAsStateWithLifecycle()
     val origin = status.origin
     Column {
-        if (companion) TextButton({ direct = false }) { Text("Return to server Community") }
+        if (companion) {
+            LaunchedEffect(link) { if (link != null) direct = true }
+            TextButton({ kitchen.linkedRecipe.value = null; direct = false }) { Text("Return to server Community") }
+        }
         var accepted by remember(origin) { mutableStateOf(config.accepted(origin)) }
         if (!accepted) {
             AccountButton(account)
@@ -198,6 +211,14 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
                               config: CommunityConfig, share: ShareEvent? = null, open: (String) -> Unit) {
     val legacy by client.compatibility.collectAsStateWithLifecycle()
     var routes by rememberSaveable(stateSaver = CommunityRoutes.saver) { mutableStateOf(CommunityRoutes()) }
+    val link = kitchen.linkedRecipe.value
+    LaunchedEffect(link, client, state.selected) {
+        if (link == null || link.kitchen != state.selected || client.origin != COMMUNITY || client.server != null ||
+            kitchen.linkedRecipe.value != link) return@LaunchedEffect
+        val id = link.publication ?: return@LaunchedEffect
+        if (routes.recipe != id) routes = routes.openRecipe(id)
+        kitchen.linkedRecipe.value = null
+    }
     val selected = routes.recipe
     val author = routes.cook
     val actions = key(client, state.selected, legacy) {
@@ -356,7 +377,12 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
         }
         ranked.filterNot { it.author.id in blocked || it.id in hidden }
     } else candidates
-    if (selected.isNotEmpty() && selected !in hidden) {
+    if (selected in hidden) {
+        TextButton({ routes = routes.back() }) { Text("Back to recipes") }
+        InfoPanel("Recipe hidden", "You can unhide this recipe in Community settings.")
+        return
+    }
+    if (selected.isNotEmpty()) {
         key(client, selected) {
             CommunityDetail(selected, state, kitchen, client, blocked, open,
                 publicationChange = share?.takeIf { it.id == selected && it.visibility != null }?.operation,
@@ -543,7 +569,7 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
             if (result == null || publicationChange != loadedChange) {
                 val version = actions.readVersion
                 val loaded = withContext(Dispatchers.IO) { client.detail(id) }
-                require(loaded.listing.author.id !in blocked)
+                if (loaded.listing.author.id in blocked) throw FilteredPublication()
                 actions.reconcile(listOf(loaded.listing), version)
                 result = loaded
                 loadedChange = publicationChange
@@ -631,7 +657,7 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 if (client.legacy) Text("By " + cook.name)
                 else TextButton({ byCook(cook.id) }) { Text("By " + cook.name) }
-                CommunityShareLink(data.listing)
+                CommunityShareLink(data.listing, client.origin)
             }
             Text(listOfNotNull(recipe.servings?.let { "Serves $it" }, recipe.totalTimeMinutes?.let(::communityTime))
                 .joinToString(" · "), color = MaterialTheme.colorScheme.primary)

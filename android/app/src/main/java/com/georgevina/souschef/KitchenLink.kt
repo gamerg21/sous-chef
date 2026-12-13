@@ -68,7 +68,7 @@ internal enum class KitchenFeature(
 
 internal data class KitchenRequest(val destination: KitchenLink, val recipeId: String? = null,
                                    val kitchen: String? = null, val feature: KitchenFeature? = null,
-                                   val search: String = "") {
+                                   val search: String = "", val publication: String? = null) {
     companion object {
         const val OPEN_FEATURE = "com.georgevina.souschef.OPEN_FEATURE"
         const val SCOPE = "widget-kitchen"

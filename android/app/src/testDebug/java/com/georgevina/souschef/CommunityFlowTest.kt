@@ -242,6 +242,64 @@ class CommunityFlowTest {
         ui.onNodeWithText("Follow").assertDoesNotExist()
     }
 
+    @Test fun linkedUnlistedRecipeRetriesAndReopensOfflineWithoutBypassingHiddenRecipes() {
+        val app = ui.activity.application
+        val model = ui.runOnIdle {
+            ViewModelProvider(ui.activity, ViewModelProvider.AndroidViewModelFactory(app))[Kitchen::class.java]
+        }
+        ui.waitUntil(10_000) { ui.waitForIdle(); !model.state.value.busy }
+        val config = model.communityConfig
+        config.accept(COMMUNITY)
+        config.hide(false, "hidden", "Secret pie", COMMUNITY)
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        val client = CommunityClient(COMMUNITY, app.cacheDir) { url ->
+            when (url.pathSegments.last()) {
+                "recipes" -> JSONObject("""{"recipes":[]}""")
+                "tags" -> JSONObject("""{"tags":[]}""")
+                "Pie_42" -> {
+                    if (attempts.incrementAndGet() != 2) throw IOException("Offline")
+                    JSONObject("""{"id":"Pie_42","revision":1,"title":"Pear pie","author":{"id":"ada","name":"Ada"},
+                        "snapshot":{"title":"Pear pie","version":1,"ingredients":[{"name":"Pears"}],
+                        "steps":[{"text":"Bake."}]}}""")
+                }
+                else -> error("Unexpected request")
+            }
+        }
+        val opened = mutableListOf<String>()
+        fun link(id: String) = ui.runOnIdle {
+            model.linkedRecipe.value = KitchenRequest(KitchenLink.Community, kitchen = model.state.value.selected, publication = id)
+        }
+        link("hidden")
+        ui.setContent {
+            val state by model.state.collectAsState()
+            MaterialTheme {
+                androidx.compose.foundation.layout.Column {
+                    CommunityBrowser(state, model, client, config) { opened.add(it) }
+                }
+            }
+        }
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("Recipe hidden").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, attempts.get())
+        link("Pie_42")
+        tap("Try again")
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("Share link").fetchSemanticsNodes().isNotEmpty() }
+        link("Pie_42")
+        tap("Save recipe")
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("Open saved copy").fetchSemanticsNodes().isNotEmpty() }
+        tap("Back to recipes")
+        ui.onNodeWithText("Recipe hidden").assertExists()
+        tap("Back to recipes")
+        link("Pie_42")
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("Couldn’t load Community").fetchSemanticsNodes().isNotEmpty() }
+        tap("Open saved copy")
+        ui.runOnIdle {
+            assertEquals(3, attempts.get())
+            assertEquals(2, opened.size)
+            assertEquals(opened.first(), opened.last())
+            assertNull(model.linkedRecipe.value)
+        }
+    }
+
     @Test fun simulatedOutageRetrySaveAndReopen() {
         val app = ui.activity.application
         val model = ui.runOnIdle {

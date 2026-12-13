@@ -15,7 +15,7 @@ requires a provisioned site and live verification.
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, saved timers, expanded countdowns, Stop and Open alerts, stock preview, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, unlocked Pixel cooking UI |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | Live model and physical folding layout checks |
-| Community | Guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email accounts, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Unlocked Pixel grid and TalkBack review, Apple-only accounts, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
+| Community | Branded recipe links, guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email accounts, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Site association for direct taps, unlocked Pixel grid and TalkBack review, Apple-only accounts, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and batched uploads, field merges and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
 | Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Unlocked Pixel gesture and lifecycle verification, HTTP home servers and live HTTPS device verification |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
@@ -23,6 +23,29 @@ requires a provisioned site and live verification.
 
 ## Evidence and boundaries
 
+- [Shared recipe links](../android/app/src/main/java/com/georgevina/souschef/CommunityLink.kt)
+  follow the [iOS Community navigation](../ios/SousChef/Features/Community/CommunityView.swift)
+  through guidelines acceptance and into the recipe detail stack.
+  Android also accepts a single URL at the end of a plain-text share.
+  Android restricts decoded IDs to the recipe API’s 1–256 letters, digits,
+  underscores and hyphens. The iOS URL parser also accepts spaces.
+  A branded ID goes only to the direct Sous Chef service. A custom
+  Community address stays selected until the user changes it.
+- [Compose navigation tests](../android/app/src/testDebug/java/com/georgevina/souschef/KitchenFlowTest.kt)
+  covered a pending draft, rotation, second link, custom service and
+  empty recipe inbox. [Detail tests](../android/app/src/testDebug/java/com/georgevina/souschef/CommunityFlowTest.kt)
+  used a recipe outside the feed, a hidden recipe, a failed download,
+  retry and reopening the saved copy offline. The
+  [installed Pixel test](../android/app/src/androidTest/java/com/georgevina/souschef/KitchenFeatureDeviceTest.kt)
+  checked the package’s HTTPS filter, parsed a link, used a simulated
+  detail response and reopened one copy in an isolated SQLite kitchen.
+  In a separate [device run](../android/app/src/androidTest/java/com/georgevina/souschef/CommunityDeviceTest.kt),
+  an in-memory service verified publishing, updating, taking down a recipe,
+  saved revisions and account deletion with fictional cooks. The device
+  also reopened an offline copy from an older Community service.
+  Android has not verified the [site association](ANDROID_CLOUDKIT_PROBE.md#opening-an-invitation).
+  Browser handoff, physical screen interaction and live publishing
+  remain unverified.
 - [Cooking progress](../android/app/src/main/java/com/georgevina/souschef/CookSession.kt)
   follows the page, checkmarks, timer and resume rules in the
   [iOS session](../ios/SousChef/Features/Cook/CookSession.swift).

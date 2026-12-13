@@ -56,6 +56,14 @@ Uninstalling deletes the local kitchen.
   pause or when you tap Search. Clear the search to restore your filters.
   Pull down to refresh. Long-press another cook’s card to report or hide
   the recipe or block the cook.
+- To open a shared Sous Chef recipe, use **Share → Sous Chef** on a
+  `https://souschefkitchen.app/r/…` link. Finish any open kitchen draft
+  and review the Community guidelines if prompted. **Save recipe** keeps
+  a private copy you can open offline. **Share link** sends the link to
+  the published version. Anyone with an unlisted link can open it.
+  Branded links use the direct Sous Chef Community, even in a companion
+  kitchen. A custom Community address must be cleared first. Tapping a
+  link in another app may open the browser until Android verifies the site.
 - Choose **From your pantry** to rank up to 100 recent recipes by the
   fraction of ingredients on hand. Ties favor more ingredients on hand.
   Direct browsing checks names locally, ignoring empty stock and items

@@ -1008,6 +1008,46 @@ class KitchenFlowTest {
         await("Your recipe book")
     }
 
+    @Test fun incomingCommunityRecipeWaitsForDraftAndGuidelinesWithoutImporting() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        ui.onNodeWithContentDescription("Add food").performClick()
+        ui.onAllNodes(hasSetTextAction())[0].performTextInput("Unsaved mango")
+        val url = "https://souschefkitchen.app/r/Pie_42"
+        dispatch(android.content.Intent(android.content.Intent.ACTION_SEND)
+            .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, "Pear pie\n$url?source=phone"))
+        ui.onNodeWithText("Unsaved mango").assertExists()
+        assertEquals("local", kitchen.navigation.value?.kitchen)
+        assertEquals(null, kitchen.linkedRecipe.value)
+        tap("Cancel")
+        await("Browse without an account")
+        ui.activityRule.scenario.recreate()
+        await("Browse without an account")
+        assertEquals("Pie_42", kitchen.linkedRecipe.value?.publication)
+        dispatch(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url + "b")))
+        ui.waitForIdle()
+        assertEquals("Pie_42b", kitchen.linkedRecipe.value?.publication)
+        assertTrue(!kitchen.communityConfig.accepted(COMMUNITY))
+        assertTrue(kitchen.incomingRecipes.isEmpty())
+        KitchenStore(ui.activity).use { assertEquals(null, it.nextImport()) }
+    }
+
+    @Test fun incomingCommunityRecipeNeverSilentlySwitchesACustomService() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val custom = "https://other.example.org"
+        kitchen.communityConfig.select(custom)
+        dispatch(android.content.Intent(android.content.Intent.ACTION_VIEW,
+            android.net.Uri.parse("https://souschefkitchen.app/r/private")))
+        await("Different Community")
+        tap("Dismiss")
+        ui.waitForIdle()
+        assertEquals(null, kitchen.linkedRecipe.value)
+        assertEquals(custom, kitchen.communityConfig.origin)
+        assertTrue(!kitchen.communityConfig.accepted(custom))
+        assertTrue(kitchen.incomingRecipes.isEmpty())
+    }
+
     @Test fun incomingHouseholdLinkWaitsForDraftSurvivesRotationAndNeverEntersRecipeInbox() {
         await("What’s in your kitchen?")
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
