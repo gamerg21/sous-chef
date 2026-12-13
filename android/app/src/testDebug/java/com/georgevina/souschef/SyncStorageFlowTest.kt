@@ -59,14 +59,29 @@ class SyncStorageFlowTest {
     }
 
     private fun launch(cloud: Boolean = false, kitchenScreen: Boolean = false, review: Boolean = false,
-                       purchase: Boolean = false, settingsPage: String? = null, display: (KitchenState) -> KitchenState = { it }): Kitchen {
+                       purchase: Boolean = false, settingsPage: String? = null, recipeReview: Boolean = false,
+                       display: (KitchenState) -> KitchenState = { it }): Kitchen {
         val app = ui.activity.application
         val active = if (cloud) HouseholdKey(newId(), newId(), TEST_ZONE, true, "development") else api.session.key(home)
         val secret = javax.crypto.KeyGenerator.getInstance("AES").generateKey()
         val vault = ServerVault(EncryptedAccountFile(app, newId()) { secret })
         if (!cloud) vault.save(api.session)
         KitchenStore(app, active).use { db ->
-            if (purchase) {
+            if (recipeReview) {
+                val line = Ingredient("Bread flour", 300.0, "g", mappingLabel = "Flour")
+                val dish = Recipe(title = "Bread", ingredients = listOf(line))
+                var current = CloudRecords.recipe(dish).copy(tag = newId())
+                val source = object : CloudGateway {
+                    override val key = active as HouseholdKey
+                    override fun snapshot() = mapOf(current.id to current)
+                    override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> = error("Unexpected send")
+                }
+                val sync = CloudSync(db, Placement(app.assets))
+                sync.sync(source)
+                db.saveRecipeEdit(dish, dish.copy(ingredients = emptyList()))
+                current = CloudRecords.recipe(dish.copy(ingredients = listOf(line.copy(quantity = 500.0)))).copy(tag = newId())
+                assertThrows(RecipeConflict::class.java) { sync.sync(source) }
+            } else if (purchase) {
                 var note = "Green"
                 val owner = object : ServerWriter by api {
                     override fun rows(home: ServerHome, operation: String, month: String?) =
@@ -135,6 +150,21 @@ class SyncStorageFlowTest {
         return ui.onNodeWithText(label).performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun doubleTextRecipeReviewShowsRemovalAndPantryLinkAndRestoresOnlyTheList() {
+        val kitchen = launch(cloud = true, recipeReview = true)
+        visible("Review recipe changes")
+        visible("No ingredients")
+        visible("500 g Bread flour · Pantry match · Flour")
+        visible("Keep both recipes").assertIsEnabled()
+        visible("Use household changes").performClick()
+        ui.onNodeWithText("Confirm choice").assertIsDisplayed().performClick()
+        visible("Recipe saved on this device. Sync again to update the kitchen.")
+        assertFalse(kitchen.state.value.recipePending)
+        val restored = kitchen.state.value.recipes.single { it.title == "Bread" }.ingredients.single()
+        assertEquals("Flour", restored.mappingLabel)
+        assertEquals(500.0, requireNotNull(restored.quantity), 0.0)
+    }
+
     private fun fullTitle(label: String) {
         val layouts = mutableListOf<TextLayoutResult>()
         ui.onNode(hasText(label) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertIsDisplayed()
@@ -191,7 +221,11 @@ class SyncStorageFlowTest {
         val shadow = org.robolectric.Shadows.shadowOf(ui.activity)
         fun pick(lagging: Boolean): java.io.ByteArrayOutputStream {
             visible("Export recipes").assertIsEnabled().performClick()
-            ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+            // The writer can finish before the activity launcher runs.
+            ui.waitUntil(10_000) {
+                ui.waitForIdle()
+                !kitchen.state.value.busy && shadow.peekNextStartedActivityForResult() != null
+            }
             // Model a delayed collection of the last preparation frame.
             ui.runOnIdle { staleBusy = lagging }
             ui.waitForIdle()

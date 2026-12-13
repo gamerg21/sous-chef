@@ -139,6 +139,143 @@ class HouseholdRefreshDeviceTest {
         assertFalse(host.getDatabasePath(key.database).exists())
     }
 
+    @Test fun conflictingOfflineStepSurvivesReopenCancelAndSaveBoth() {
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val step = RecipeStep("Rest for 5 minutes.")
+        val recipe = Recipe(title = "Pita bread", ingredients = listOf(Ingredient("Flour", 300.0, "g")),
+            steps = listOf(step, RecipeStep("Bake.")))
+        val meal = PlannedMeal(recipe.id, java.time.LocalDate.now())
+        val localText = "Rest for 10 minutes."
+        val ownerText = "Rest for 15 minutes."
+        val rows = listOf(CloudRecords.recipe(recipe), CloudRecords.meal(meal))
+            .associate { it.id to it.copy(tag = newId()) }.toMutableMap()
+        var writes = 0
+        val results = mutableListOf<Boolean>()
+        val gateway = object : CloudGateway {
+            override val key = key
+            override fun snapshot() = rows.toMap()
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                assertEquals(1, ++writes)
+                for (op in operations) {
+                    assertEquals(CloudType.Recipe, op.record.type)
+                    assertEquals(rows[op.record.id]?.tag, op.record.tag)
+                    if (op.record.id == recipe.id) {
+                        assertEquals("update", op.kind)
+                        assertFalse("stepsJSON" in op.keys)
+                    } else assertEquals("create", op.kind)
+                    rows[op.record.id] = op.record.copy(tag = newId())
+                }
+                return snapshot()
+            }
+        }
+        val host = ui.activity
+        FixtureApplication(host.application, key).use { app ->
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            context.intelligenceSettings().edit().putBoolean("enabled", false).apply()
+            val rules = Placement(app.assets)
+            KitchenStore(app, key).use { assertEquals(0, CloudSync(it, rules).sync(gateway)) }
+            KitchenSelection(app).select(key)
+            val models = ViewModelStore()
+            var current by mutableStateOf<Kitchen?>(null)
+            fun state() = requireNotNull(current).state.value
+            fun await(label: String) = ui.waitUntil(12_000) {
+                ui.waitForIdle()
+                check(!state().error)
+                !state().busy && ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+            }
+            fun open() {
+                ui.runOnIdle { current = app.open(models).also { it.setup.complete() } }
+                ui.waitUntil(12_000) { ui.waitForIdle(); !state().busy && state().placement != null }
+            }
+            fun stop() {
+                ui.runOnIdle { current = null }
+                ui.runOnIdle { models.clear() }
+            }
+            fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().assertIsEnabled().performClick()
+            try {
+                ui.setContent {
+                    CompositionLocalProvider(LocalContext provides context, LocalCloudConnection provides { _, requested ->
+                        assertEquals(key, requested)
+                        object : HouseholdConnection {
+                            override fun open() = gateway
+                            override fun finish(success: Boolean) { results.add(success) }
+                            override fun close() {}
+                        }
+                    }) { current?.let { SousChef(it) } }
+                }
+                open()
+                ui.runOnIdle { current!!.navigate(KitchenRequest(KitchenLink.Recipe, recipe.id, key.database)) }
+                val actions = ui.onNodeWithContentDescription("Recipe actions")
+                fun detail() = ui.waitUntil(12_000) {
+                    ui.onAllNodesWithContentDescription("Recipe actions").fetchSemanticsNodes().isNotEmpty()
+                }
+                detail()
+                actions.performClick()
+                ui.onNodeWithText("Edit").performClick()
+                ui.onNodeWithText("Step 1").performScrollTo().performTextReplacement(localText)
+                ui.onNodeWithText("Save").performClick()
+                detail()
+                ui.onNodeWithContentDescription("Back to recipes").performClick()
+                await("1 pending")
+                assertEquals(localText, state().recipes.single().steps.first().text)
+                val owner = recipe.copy(notes = "Whole wheat", steps = listOf(step.copy(text = ownerText), recipe.steps.last()))
+                rows[recipe.id] = CloudRecords.recipe(owner).copy(tag = newId())
+                ui.onNodeWithContentDescription("Household sync").performClick()
+                tap("Sync with iCloud")
+                await("Household update")
+                ui.onNodeWithText("OK").performClick()
+                await("Review recipe changes")
+                assertEquals(0, writes)
+                stop()
+                open()
+                await("Review recipe changes")
+                assertTrue(state().recipePending)
+                ui.onNodeWithText("Review recipe changes").performClick()
+                await("Keep both recipes")
+                ui.onNodeWithText("Sync with iCloud").assertIsNotEnabled()
+                ui.onNodeWithText("1. $localText", substring = true).performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("1. $ownerText", substring = true).performScrollTo().assertIsDisplayed()
+                tap("Use my changes")
+                ui.onNodeWithText("Cancel").performClick()
+                assertTrue(state().recipePending)
+                assertEquals(listOf(false), results)
+                ui.onNodeWithText("Keep both recipes").performScrollTo().assertIsDisplayed()
+                if (InstrumentationRegistry.getArguments().getString("captureRecipeReview") == "true") {
+                    val image = ui.onRoot().captureToImage().asAndroidBitmap()
+                    java.io.File(host.cacheDir, "recipe-review-fixture.png").outputStream().use {
+                        check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                }
+                tap("Keep both recipes")
+                ui.onNodeWithText("Confirm choice").performClick()
+                await("Recipe saved on this device. Sync again to update the kitchen.")
+                assertFalse(state().recipePending)
+                assertEquals(0, writes)
+                tap("Sync with iCloud")
+                await("Test kitchen synced.")
+                await("No pending changes on this device")
+                assertEquals(listOf(false, true), results)
+            } finally { stop() }
+            KitchenStore(app, key).use { db ->
+                assertEquals(0, CloudSync(db, rules).sync(gateway))
+                assertEquals(1, writes)
+                assertEquals(2, db.recipes().size)
+                assertEquals(meal, db.meals().single())
+                assertTrue(db.recipeReviews().isEmpty())
+                val original = requireNotNull(db.storedRecipe(recipe.id))
+                assertEquals(ownerText, original.steps.first().text)
+                assertEquals("Whole wheat", original.notes)
+                val copy = db.recipes().single { it.id != recipe.id }
+                assertEquals("Pita bread (copy)", copy.title)
+                assertEquals(localText, copy.steps.first().text)
+                assertEquals(copy, CloudRecords.toRecipe(rows.getValue(copy.id)))
+            }
+        }
+        assertFalse(host.getDatabasePath(key.database).exists())
+    }
+
     @Test fun pullAndResumeWaitForConsentAndRetryVerifiesALostReplyOnce() {
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         val rice = Food(name = "Brown rice", unit = "g", quantity = 500.toBigDecimal())

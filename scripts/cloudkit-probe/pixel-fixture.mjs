@@ -45,6 +45,11 @@ async function relay(page, origin, socket, first, interrupted) {
 const text = (value) => ({ type: "STRING", value });
 const quantity = (value) => ({ type: "DOUBLE", value });
 
+function steps(fields) {
+  assert.equal(fields.stepsJSON.type, "BYTES");
+  return JSON.parse(Buffer.from(fields.stepsJSON.value, "base64").toString());
+}
+
 function item(recordType, name, fields) {
   return {
     recordType,
@@ -85,6 +90,11 @@ export async function pixelSessions(port, transfer) {
       "amount-recheck",
       "amount-confirm",
       "amount-readback",
+      "recipe-merge",
+      "recipe-review",
+      "recipe-recheck",
+      "recipe-confirm",
+      "recipe-readback",
     ]) {
       const {
         value: [socket],
@@ -101,7 +111,26 @@ export async function pixelSessions(port, transfer) {
       const checkout = phase.startsWith("checkout-");
       const race = phase === "checkout-race";
       const amountReview = phase === "amount-review" || phase === "amount-recheck";
-      const reviewing = race || phase === "checkout-review" || amountReview;
+      const recipeReview = phase === "recipe-review" || phase === "recipe-recheck";
+      const recipeWrite = phase === "recipe-merge" || phase === "recipe-confirm";
+      const reviewing = race || phase === "checkout-review" || amountReview || recipeReview;
+      if (phase.startsWith("recipe-")) {
+        const recipe = [...rows.values()].find((row) => row.recordType === "Recipe");
+        const list = steps(recipe.fields);
+        if (phase === "recipe-merge") {
+          assert.deepEqual(list.map((step) => step.text), ["Mix."]);
+          list.push({ id: randomUUID().toUpperCase(), text: "Rest." });
+        } else if (recipeReview) {
+          assert.equal(list[1].text, phase === "recipe-review" ? "Rest." : "Rest 10 minutes.");
+          list[1].text = phase === "recipe-review" ? "Rest 10 minutes." : "Rest 15 minutes.";
+        } else {
+          assert.equal(list[1].text, recipeWrite ? "Rest 15 minutes." : "Rest 5 minutes.");
+        }
+        if (recipeReview || phase === "recipe-merge") {
+          recipe.recordChangeTag = "owner-" + phase;
+          recipe.fields.stepsJSON.value = Buffer.from(JSON.stringify(list)).toString("base64");
+        }
+      }
       if (amountReview) {
         const stock = rows.get(rice.recordName);
         assert.equal(stock.fields.quantity.value, phase === "amount-review" ? 275 : 225);
@@ -119,7 +148,7 @@ export async function pixelSessions(port, transfer) {
       }
       const stockWrites = { "receipt-switch": 325, confirm: 300, "amount-switch": 275, "amount-confirm": 250 };
       const stockOnly = Object.hasOwn(stockWrites, phase);
-      const writing = interrupted || phase === "recover" || stockOnly || race || phase === "checkout-keep";
+      const writing = interrupted || phase === "recover" || stockOnly || race || phase === "checkout-keep" || recipeWrite;
       let pages = 0,
         writes = 0,
         downloads = 0,
@@ -164,9 +193,26 @@ export async function pixelSessions(port, transfer) {
           },
           modify(body, zoneID, photo) {
             assert.ok(writing && ++writes === 1 && pages === 2);
-            assert.equal(uploads, stockOnly || checkout ? 0 : 1);
+            assert.equal(uploads, stockOnly || checkout || recipeWrite ? 0 : 1);
             assert.deepEqual(body.zoneID, zoneID);
             assert.equal(body.atomic, true);
+            if (recipeWrite) {
+              assert.equal(body.operations.length, 1);
+              const [{ operationType, record }] = body.operations;
+              const old = rows.get(record.recordName);
+              assert.equal(operationType, "update");
+              assert.equal(old.recordType, "Recipe");
+              assert.equal(record.recordChangeTag, old.recordChangeTag);
+              assert.deepEqual(Object.keys(record.fields), ["stepsJSON"]);
+              const [mix, rest] = steps(old.fields);
+              assert.deepEqual(steps(record.fields), [
+                { ...mix, text: "Mix gently." },
+                { ...rest, text: phase === "recipe-merge" ? "Rest." : "Rest 5 minutes." },
+              ]);
+              old.fields.stepsJSON = record.fields.stepsJSON;
+              old.recordChangeTag = phase;
+              return { records: [old] };
+            }
             if (checkout) {
               const purchase = body.operations.find((op) => op.operationType === "create").record;
               assert.equal(purchase.recordType, "PantryItem");
@@ -253,11 +299,14 @@ export async function pixelSessions(port, transfer) {
         });
         assert.equal(pages, phase === "page-switch" ? 1 : race ? 4 : 2);
         assert.equal(writes, Number(writing));
-        assert.equal(uploads, Number(writing && !stockOnly && !checkout));
+        assert.equal(uploads, Number(writing && !stockOnly && !checkout && !recipeWrite));
         // Always verify write receipts. No GET for unchanged photos on
         // either subsequent stock update, even across a database reopen.
         const fetch = ["recover", "photo-switch", "photo-refresh", "restore"].includes(phase);
-        assert.equal(downloads, Number(fetch), phase);
+        // A changed recipe tag requires a fresh photo check. Updating only
+        // the instructions also verifies the photo returned on the receipt.
+        const changedRecipe = recipeReview || phase === "recipe-merge";
+        assert.equal(downloads, Number(fetch || changedRecipe) + Number(recipeWrite), phase);
         console.log("Verified", phase, "photo downloads", downloads);
         socket.end("complete\n");
       } catch (error) {

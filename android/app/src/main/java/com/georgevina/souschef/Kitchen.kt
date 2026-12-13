@@ -219,6 +219,7 @@ data class KitchenState(
     val awaitingReceipt: Boolean = false,
     val checkoutPending: Boolean = false,
     val amountPending: Boolean = false,
+    val recipePending: Boolean = false,
     val serverName: String? = null,
     val serverCook: ServerCookState = ServerCookState.None,
     val householdNotice: String? = null,
@@ -499,6 +500,17 @@ class Kitchen internal constructor(
     internal fun undoDelete(notice: DeleteNotice) {
         if (notice != mutable.value.deletion || mutable.value.busy) return
         change({ undo.dismiss() }) { deletions.undo(this, notice) }
+    }
+
+    internal fun decideRecipe(review: RecipeReview, choice: RecipeChoice, done: (Boolean) -> Unit) {
+        val current = mutable.value
+        if (current.busy || current.selected != review.scope || current.awaitingReceipt ||
+            current.error || current.offline || current.checkoutPending || current.amountPending || !current.recipePending) {
+            done(false)
+            return
+        }
+        change({ done(true) }, onFailure = { done(false) },
+            staleMessage = "Recipe changed. Review the latest versions again.") { resolveRecipe(review, choice) }
     }
 
     internal fun decideAmount(review: AmountReview, keepMine: Boolean, done: (Boolean) -> Unit) {
@@ -935,6 +947,7 @@ class Kitchen internal constructor(
             people = mutable.value.takeIf { it.selected == db.household?.database }?.people,
             checkoutPending = db.checkoutReviews().isNotEmpty(),
             amountPending = db.amountReviews().isNotEmpty(),
+            recipePending = db.recipeReviews().isNotEmpty(),
             cloudSyncedAt = sync?.lastConfirmed(),
             pending = sync?.pending() ?: 0, awaitingReceipt = sync?.awaitingReceipt() == true)
     }
@@ -1441,7 +1454,7 @@ class Kitchen internal constructor(
                         else if (api != null) try {
                             CloudSync(db, rules).sync(api)
                         } catch (issue: CloudFailure) {
-                            if (issue !is CheckoutConflict && issue !is AmountConflict) throw issue
+                            if (issue !is CheckoutConflict && issue !is AmountConflict && issue !is RecipeConflict) throw issue
                             // Allow the verified account to reopen its own
                             // cache for review even when sync is paused.
                             offerCopy = false

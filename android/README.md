@@ -1502,7 +1502,10 @@ check explicit sync, interrupted uploads, and an offline stock adjustment
 while the household changes units. They also cover a lost reply followed
 by new deductions on both devices. Add `-e captureAmount true` before the
 runner to save both synthetic reviews in `cache/amount-fixture.png` and
-`cache/lost-amount-fixture.png`.
+`cache/lost-amount-fixture.png`. The recipe test edits one instruction,
+reopens the kitchen after a conflict, cancels a decision and saves both
+versions. Add `-e captureRecipeReview true` to save the comparison in
+`cache/recipe-review-fixture.png`.
 
 ### Isolated checkout check
 
@@ -1754,6 +1757,21 @@ the browser confirms that iCloud rejected the batch because of conflicting
 versions. If the kitchen changes again, sync again when ready. A lost
 reply is different. Android checks the next full download before sending
 more changes and pauses if it can’t confirm the result.
+
+If you edit a recipe offline, Android can combine changes to different
+ingredients and steps, even if the other cook moved them. If the same
+line changed in two ways, or the order is unclear, sync pauses. Tap
+**Review recipe changes** or open **Settings → Sync and Storage**.
+Compare the complete lists shown for your device and household.
+
+- **Use my changes** keeps your lists for the next sync.
+- **Use household changes** replaces those lists on this phone.
+- **Keep both recipes** uses the household lists on the original and saves
+  your version as a new recipe. The meal plan, timers and cooking history
+  stay on the original. The next sync shares the copy with the household.
+
+Other sections keep their merged changes. Cancel leaves the decision open.
+After confirming, sync again. A new edit may need another review.
 
 If two cooks change the same amount and the unit changes, Android can
 pause iCloud sync. Tap **Review amount** at the top of the screen or go

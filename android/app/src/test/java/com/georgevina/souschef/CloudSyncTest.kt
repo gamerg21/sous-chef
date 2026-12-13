@@ -88,6 +88,165 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun differentRecipeLinesSurviveReorderRejectedWriteAndLostReply() {
+        val mix = recipe.steps.single()
+        val bake = RecipeStep("Bake")
+        val old = recipe.copy(steps = listOf(mix, bake))
+        val local = old.copy(steps = listOf(mix.copy(text = "Mix gently"), bake),
+            ingredients = listOf(old.ingredients.first().copy(quantity = 2.0), old.ingredients.last()))
+        val other = old.copy(steps = listOf(bake.copy(text = "Bake 15 minutes"), mix),
+            ingredients = listOf(old.ingredients.last().copy(note = "flaky"), old.ingredients.first()))
+        val rest = RecipeStep("Rest")
+        val expected = other.copy(steps = listOf(other.steps.first(), local.steps.first(), rest),
+            ingredients = listOf(other.ingredients.first(), local.ingredients.first()))
+        remote.set(CloudRecords.recipe(old))
+        var first = true
+        val racing = object : CloudGateway by remote {
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                if (first) {
+                    first = false
+                    remote.set(CloudRecords.recipe(other.copy(steps = other.steps + rest)))
+                    throw CloudWriteConflict()
+                }
+                return remote.commit(operations)
+            }
+        }
+        val timer = CookTimer("Step 1", 120)
+        val pause = CookSession(old.id, 1.0, page = 1, showing = false,
+            gathered = setOf(old.ingredients.first().id), timers = listOf(timer))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(0, sync.sync(remote))
+            db.updateSession(pause)
+            db.saveRecipeEdit(old, local)
+            remote.set(CloudRecords.recipe(other))
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(racing) }
+            assertEquals(expected, db.storedRecipe(old.id))
+            assertEquals(pause.copy(page = 2, timers = listOf(timer.copy(label = "Step 2"))), db.cookSession())
+        }
+        KitchenStore(app, key).use { db ->
+            remote.interrupted = false
+            val sync = CloudSync(db, placement)
+            assertEquals(0, sync.sync(remote))
+            assertEquals(1, remote.requests)
+            assertEquals(expected, CloudRecords.toRecipe(remote.rows.getValue(old.id)))
+            assertEquals(0, sync.pending())
+        }
+    }
+
+    @Test fun disagreeingIngredientMeasurementsAndStepsAreRecheckedBeforeSending() {
+        val flour = recipe.ingredients.first()
+        val mine = recipe.copy(ingredients = listOf(flour.copy(quantity = 2.0)), steps = emptyList())
+        val theirs = recipe.copy(ingredients = listOf(flour.copy(unit = "kg"), recipe.ingredients.last()),
+            steps = listOf(recipe.steps.first().copy(text = "Fold gently")), summary = "Family recipe")
+        remote.set(CloudRecords.recipe(recipe))
+        val first = KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.saveRecipeEdit(recipe, mine)
+            remote.set(CloudRecords.recipe(theirs))
+            assertThrows(RecipeConflict::class.java) { sync.sync(remote) }
+            assertEquals(mine.copy(summary = theirs.summary), db.storedRecipe(recipe.id))
+            db.recipeReviews().single()
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(RecipePart.entries.toSet(), first.parts)
+            assertEquals(first, db.syncOverview(placement)!!.recipes.single())
+            assertThrows(RecipeConflict::class.java) { sync.sync(remote) }
+            assertEquals(0, remote.requests)
+            assertThrows(StalePlan::class.java) { db.resolveRecipe(first.copy(scope = "local"), RecipeChoice.Both) }
+            val revised = first.mine.copy(notes = "Use a large bowl")
+            db.saveRecipeEdit(first.mine, revised)
+            assertThrows(StalePlan::class.java) { db.resolveRecipe(first, RecipeChoice.Both) }
+            assertEquals(1, db.recipes().size)
+            db.resolveRecipe(db.recipeReviews().single(), RecipeChoice.Device)
+            assertTrue(db.recipeReviews().isEmpty())
+            val newer = theirs.copy(ingredients = listOf(flour.copy(quantity = 750.0, unit = "g")))
+            remote.set(CloudRecords.recipe(newer))
+            assertThrows(RecipeConflict::class.java) { sync.sync(remote) }
+            assertEquals(0, remote.requests)
+            val second = db.recipeReviews().single()
+            assertEquals(setOf(RecipePart.Ingredients), second.parts)
+            db.resolveRecipe(second, RecipeChoice.Household)
+            assertEquals(revised.copy(ingredients = newer.ingredients), db.storedRecipe(recipe.id))
+            assertThrows(StalePlan::class.java) { db.resolveRecipe(second, RecipeChoice.Device) }
+            assertEquals(1, sync.sync(remote))
+            assertEquals(db.storedRecipe(recipe.id), CloudRecords.toRecipe(remote.rows.getValue(recipe.id)))
+            assertEquals(0, sync.pending())
+        }
+    }
+
+    @Test fun savingBothKeepsTheMealAndPausedTimerWithTheOriginalThroughLostReceipt() {
+        val mix = recipe.steps.single()
+        val bake = RecipeStep("Bake")
+        val old = recipe.copy(steps = listOf(mix, bake), lastCookedAt = 900L)
+        val meal = PlannedMeal(old.id, date)
+        val mine = old.copy(steps = listOf(mix.copy(text = "Mix slowly"), bake))
+        val theirs = old.copy(steps = listOf(bake, mix.copy(text = "Fold gently")))
+        remote.set(CloudRecords.recipe(old))
+        remote.set(CloudRecords.meal(meal))
+        val timer = CookTimer("Step 1", 120)
+        val pause = CookSession(old.id, 1.0, page = 1, showing = false, mealId = meal.id, timers = listOf(timer))
+        val copy = KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.updateSession(pause)
+            db.saveRecipeEdit(old, mine)
+            remote.set(CloudRecords.recipe(theirs))
+            assertThrows(RecipeConflict::class.java) { sync.sync(remote) }
+            assertEquals(pause, db.cookSession())
+            db.resolveRecipe(db.recipeReviews().single(), RecipeChoice.Both)
+            val copy = db.recipes().single { it.id != old.id }
+            assertNull(copy.lastCookedAt)
+            assertFalse(copy.favorited)
+            assertEquals(mine.steps.map { it.text }, copy.steps.map { it.text })
+            assertTrue(copy.steps.none { row -> old.steps.any { row.id == it.id } })
+            assertEquals(theirs, db.storedRecipe(old.id))
+            assertEquals(pause.copy(page = 2, timers = listOf(timer.copy(label = "Step 2"))), db.cookSession())
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            copy
+        }
+        KitchenStore(app, key).use { db ->
+            remote.interrupted = false
+            assertEquals(0, CloudSync(db, placement).sync(remote))
+            assertEquals(1, remote.requests)
+            assertEquals(meal, db.meals().single())
+            assertEquals(setOf(theirs, copy), db.recipes().toSet())
+            assertEquals(setOf(meal.id, copy.id, old.id), remote.rows.keys)
+            assertEquals(2, db.cookSession()!!.page)
+        }
+    }
+
+    @Test fun ambiguousRecipeOrderAndDuplicateIdsNeverGuess() {
+        val a = RecipeStep("A")
+        val b = RecipeStep("B")
+        val c = RecipeStep("C")
+        val old = listOf(a, b, c)
+        fun merged(left: List<RecipeStep>, right: List<RecipeStep>) = mergeRecipeLines(old, left, right, RecipeStep::id)
+        assertNull(merged(listOf(c, a, b), listOf(b, a, c)))
+        assertNull(merged(listOf(a, a, b), listOf(b, c)))
+        assertNull(merged(listOf(a, b), listOf(a, b, c.copy(text = "Edited"))))
+        assertEquals(listOf(b), merged(listOf(a, b), listOf(b, c)))
+        assertEquals(emptyList<RecipeStep>(), merged(listOf(a), listOf(b, c)))
+        assertEquals(listOf(b, a), merged(listOf(a, b), listOf(b, a, c)))
+    }
+
+    @Test fun competingRecipeLinesPauseBeforeUploadingEitherVersion() {
+        val old = recipe.steps.single()
+        remote.set(CloudRecords.recipe(recipe))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.saveRecipeEdit(recipe, recipe.copy(steps = listOf(old.copy(text = "Knead"))))
+            remote.set(CloudRecords.recipe(recipe.copy(steps = listOf(old.copy(text = "Fold")))))
+            assertEquals("RECIPE_CONFLICT", assertThrows(CloudFailure::class.java) { sync.sync(remote) }.code)
+            assertEquals(0, remote.requests)
+        }
+    }
+
     @Test fun pausedCookFollowsTheMergedStepAndMealEvenWhenTheUploadLosesItsReply() {
         val old = recipe.copy(steps = listOf(RecipeStep("Mix"), RecipeStep("Rest"), RecipeStep("Bake")))
         val meal = PlannedMeal(old.id, date, servings = 6)

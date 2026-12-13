@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android CloudKit sync now combines independent ingredient and step edits by stable ID. Conflicting lists pause uploads for review in Sync and Storage. The existing SQLite journal tracks affected sections. Keeping both versions preserves meal and timer links on the original recipe. Added merge, retry, lost receipt, accessibility, Pixel and browser checks. Updated the backup UI test to wait for the file picker to launch.
+
 - Android Cook centers the recipe title and keeps the step count between navigation arrows, with a labeled Next button at larger text sizes. Added a small-screen navigation check.
 
 - Android Cook now keeps an earlier countdown visible when a recipe edit changes a suggested cooking time. Timers with the same label show their duration in the strip, folding layout and system notifications. Preserved stored labels, deadlines and alert targets. Added Compose, notification and Pixel tests for a household reorder, serving change and independent cancellation.

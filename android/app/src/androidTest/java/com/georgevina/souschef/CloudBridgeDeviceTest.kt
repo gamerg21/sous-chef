@@ -263,6 +263,46 @@ class CloudBridgeDeviceTest {
                     assertArrayEquals(bytes, db.photos.read(requireNotNull(recipe.photo)))
                 }
             }
+            // The owner adds a step while this device edits the original.
+            KitchenStore(fixture, key).use { db ->
+                db.saveRecipeEdit(recipe, recipe.copy(steps = listOf(recipe.steps.single().copy(text = "Mix gently."))))
+            }
+            exchange(endpoint) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    assertEquals(1, CloudSync(db, rules).sync(api))
+                    val merged = db.recipes().single()
+                    assertEquals(listOf("Mix gently.", "Rest."), merged.steps.map { it.text })
+                    assertEquals(recipe.steps.single().id, merged.steps.first().id)
+                    val edited = merged.steps.last().copy(text = "Rest 5 minutes.")
+                    recipe = merged.copy(steps = listOf(merged.steps.first(), edited))
+                    db.saveRecipeEdit(merged, recipe)
+                }
+            }
+            // The same step changes again after the first decision.
+            for (minutes in listOf(10, 15)) {
+                exchange(endpoint, interrupted = true) { api ->
+                    KitchenStore(fixture, key).use { db ->
+                        assertThrows(RecipeConflict::class.java) { CloudSync(db, rules).sync(api) }
+                    }
+                }
+                KitchenStore(fixture, key).use { db ->
+                    val decision = db.syncOverview(rules)!!.recipes.single()
+                    assertEquals(setOf(RecipePart.Steps), decision.parts)
+                    assertEquals(recipe, decision.mine)
+                    assertEquals("Rest $minutes minutes.", decision.theirs.steps.last().text)
+                    db.resolveRecipe(decision, RecipeChoice.Device)
+                }
+            }
+            for (writes in listOf(1, 0)) exchange(endpoint) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals(writes, sync.sync(api))
+                    assertEquals(recipe, db.recipes().single())
+                    assertArrayEquals(bytes, db.photos.read(requireNotNull(recipe.photo)))
+                    assertTrue(db.recipeReviews().isEmpty())
+                    assertEquals(0, sync.pending())
+                }
+            }
         }
     }
 }

@@ -17,7 +17,8 @@ internal data class SyncOverview(
     val additions: Int, val edits: Int, val deletions: Int, val awaitingReply: Boolean,
     val cook: ServerCookState = ServerCookState.None,
     val purchases: List<CheckoutReview> = emptyList(),
-    val amounts: List<AmountReview> = emptyList()
+    val amounts: List<AmountReview> = emptyList(),
+    val recipes: List<RecipeReview> = emptyList()
 ) {
     val total get() = additions + edits + deletions
     val details get() = listOfNotNull(
@@ -43,7 +44,7 @@ internal fun KitchenStore.syncOverview(rules: Placement): SyncOverview? = readab
             val changes = sync.pendingOperations()
             SyncOverview(changes.count { it.kind == "create" }, changes.count { it.kind == "update" },
                 changes.count { it.kind == "delete" }, sync.awaitingReceipt(), purchases = checkoutReviews(),
-                amounts = amountReviews())
+                amounts = amountReviews(), recipes = recipeReviews())
         }
         else -> null
     }
@@ -80,6 +81,20 @@ internal fun SyncChanges(kitchen: Kitchen, state: KitchenState, server: Boolean)
             result?.let { overview ->
                 SyncChangesText(overview, server)
                 if (!overview.awaitingReply && overview.cook == ServerCookState.None) {
+                    if (overview.purchases.isEmpty() && overview.amounts.isEmpty()) overview.recipes.firstOrNull()?.let { review ->
+                        key(review) {
+                            RecipeDecision(review, overview.recipes.size) { choice ->
+                                kitchen.decideRecipe(review, choice) { saved ->
+                                    revision++
+                                    decisionMessage = when {
+                                        !saved -> "Couldn’t save your choice. Review the latest recipe."
+                                        overview.recipes.size > 1 -> "Choice saved. Review the next recipe."
+                                        else -> "Recipe saved on this device. Sync again to update the kitchen."
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (overview.purchases.isEmpty()) overview.amounts.firstOrNull()?.let { review ->
                         key(review) {
                             AmountDecision(review, overview.amounts.size) { mine ->
@@ -88,6 +103,7 @@ internal fun SyncChanges(kitchen: Kitchen, state: KitchenState, server: Boolean)
                                     decisionMessage = when {
                                         !saved -> "Amount changed. Check the latest amounts and try again."
                                         overview.amounts.size > 1 -> "Amount saved. Check the next item."
+                                        overview.recipes.isNotEmpty() -> "Amount saved. Review the recipe changes next."
                                         server && status.automatic -> "Amount saved on this device. Automatic sync will resume."
                                         else -> "Amount saved on this device. Sync again to update the kitchen."
                                     }
@@ -104,6 +120,7 @@ internal fun SyncChanges(kitchen: Kitchen, state: KitchenState, server: Boolean)
                                         !saved -> "Purchase changed. Review the current pantry and try again."
                                         overview.purchases.size > 1 -> "Choice saved. Review the next purchase."
                                         overview.amounts.isNotEmpty() -> "Choice saved. Review the amounts next."
+                                        overview.recipes.isNotEmpty() -> "Choice saved. Review the recipe changes next."
                                         server && status.automatic -> "Choice saved on this device. Automatic sync will resume."
                                         choice == CheckoutChoice.KeepRequest -> "Grocery kept. Sync again to update the pantry."
                                         choice == CheckoutChoice.RemoveRequest -> "Removal queued. Sync again to update the household."
@@ -117,6 +134,56 @@ internal fun SyncChanges(kitchen: Kitchen, state: KitchenState, server: Boolean)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RecipeDecision(review: RecipeReview, count: Int, confirm: (RecipeChoice) -> Unit) {
+    var choice by remember { mutableStateOf<RecipeChoice?>(null) }
+    val title = review.mine.title
+    val sections = review.parts.joinToString(" and ") { it.name.lowercase() }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(if (count == 1) "Review recipe changes" else "Review recipe changes ($count)",
+                style = MaterialTheme.typography.titleMedium)
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            Text("Two devices changed the $sections. Choose a version for the sections below. Other edits stay in place.")
+            val household = review.theirs
+            for (part in review.parts) {
+                Text(part.name, style = MaterialTheme.typography.titleMedium)
+                for ((label, recipe) in listOf("This device" to review.mine, "Household" to household)) {
+                    Text(label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    val lines = when (part) {
+                        RecipePart.Steps -> recipe.steps.mapIndexed { index, step -> "${index + 1}. ${step.text}" }
+                        RecipePart.Ingredients -> recipe.ingredients.map { row ->
+                            row.line() + if (row.mappingLabel.isBlank()) "" else " · Pantry match · ${row.mappingLabel}"
+                        }
+                    }
+                    Text(lines.joinToString("\n").ifEmpty { "No ${part.name.lowercase()}" })
+                }
+            }
+            Button({ choice = RecipeChoice.Both }, Modifier.fillMaxWidth()) { Text("Keep both recipes") }
+            OutlinedButton({ choice = RecipeChoice.Household }, Modifier.fillMaxWidth()) { Text("Use household changes") }
+            OutlinedButton({ choice = RecipeChoice.Device }, Modifier.fillMaxWidth()) { Text("Use my changes") }
+        }
+    }
+    choice?.let { selected ->
+        AlertDialog(onDismissRequest = { choice = null },
+            title = { Text(when (selected) {
+                RecipeChoice.Both -> "Keep both recipes?"
+                RecipeChoice.Household -> "Use household changes?"
+                RecipeChoice.Device -> "Use your changes?"
+            }) },
+            text = {
+                Text(when (selected) {
+                    RecipeChoice.Both -> "Keep the household $sections in $title and save your version as $title (copy). " +
+                        "The meal plan and timers stay with the original. The next sync shares the copy with your household."
+                    RecipeChoice.Household -> "Replace the $sections on this device with the household version of $title."
+                    RecipeChoice.Device -> "The next sync will replace the household $sections in $title with your version."
+                }, Modifier.verticalScroll(rememberScrollState()))
+            },
+            confirmButton = { TextButton({ choice = null; confirm(selected) }) { Text("Confirm choice") } },
+            dismissButton = { TextButton({ choice = null }) { Text("Cancel") } })
     }
 }
 

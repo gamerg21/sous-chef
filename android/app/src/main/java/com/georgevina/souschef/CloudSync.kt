@@ -544,6 +544,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         val foods = store.items().associateBy { it.id }
         val result = mutableMapOf<String, CloudRecord>()
         val consumed = consumedLots()
+        val recipes = RecipeMerge(this)
         val reviewing = amountMarkers()
         val chosen = chosenAmounts()
         val held = mutableSetOf<String>()
@@ -552,13 +553,16 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         for (id in ids) {
             val server = remote[id]
             // With no purchase left to review, preserve the newer request.
-            val merged = if (id in spent) {
+            val combined = if (id in spent) {
                 cloudCheck(server == null || server.type == CloudType.ShoppingItem, "RECORD_TYPE_CHANGED")
                 server
             } else CloudMerge.reconcile(before[id], local[id], server, id in consumed,
                 id in reviewing || id in chosen && server != null && before[id]?.sameAmount(server) == false) {
                 held.add(id)
             }
+            val merged = if (combined?.type == CloudType.Recipe && id in before && id in local && server != null)
+                recipes.combine(before.getValue(id), local.getValue(id), server, combined)
+            else combined
             // Keep the marker across rejected deletes and quantity updates.
             // An acknowledged upload clears it with the rest of the cook.
             if (id in consumed && merged == server) clearConsumption(id)
@@ -585,11 +589,12 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         store.refreshCooking(local)
         for (id in reviewing - held) delete("sync_groups", "action=?", arrayOf("amount:$id"))
         for (id in held - reviewing) markAmount(id)
-        if (held.isNotEmpty()) {
+        val heldRecipes = recipes.persist()
+        if (held.isNotEmpty() || heldRecipes) {
             // Resume duplicate cleanup on the next pull even if its tags
             // have already been seen. No upload or collapse until review.
-            if (touchedShopping) deferGroceries(held.first())
-            return@transaction Result.failure(AmountConflict())
+            if (touchedShopping) deferGroceries(held.firstOrNull() ?: ids.first())
+            return@transaction Result.failure(if (held.isNotEmpty()) AmountConflict() else RecipeConflict())
         }
         // A first read and a personal restore must leave existing duplicate
         // groceries alone. A failed page, however, must replan even if the

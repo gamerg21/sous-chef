@@ -144,6 +144,7 @@ internal fun syncMessage(error: Throwable): String = when ((error as? CloudFailu
     "CHECKOUT_CONFLICT" -> CHECKOUT_NOTICE
     "CHECKOUT_EDITED" -> "A grocery changed on another device. Review purchases in Sync and Storage before syncing again."
     "AMOUNT_CONFLICT" -> AMOUNT_NOTICE
+    "RECIPE_CONFLICT" -> RECIPE_NOTICE
     "KITCHEN_CHANGED" -> "The kitchen changed. Sync and review it again before removing it."
     "REMOVAL_UNCONFIRMED" -> "Couldn’t verify removal. Your offline copy is safe. Reconnect from your local kitchen to check iCloud."
     "UNSENT_CHANGES" -> "Sync pending changes and verify the last update before leaving."

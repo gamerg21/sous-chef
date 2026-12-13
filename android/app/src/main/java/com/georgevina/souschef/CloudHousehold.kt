@@ -119,6 +119,7 @@ internal fun CloudSyncButton(kitchen: Kitchen, current: HouseholdKey?, ready: Bo
     val connect = LocalCloudConnection.current
     Button({
         if (current == kitchen.currentHousehold && !kitchen.state.value.busy && !kitchen.state.value.amountPending &&
+            !kitchen.state.value.recipePending &&
             BuildConfig.CLOUD_TAB && (current == null || CloudSite.current.accepts(current))) {
             kitchen.exchange(connect(context, current))
         }
@@ -179,6 +180,8 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
         if (!state.syncing) HouseholdPeople(state)
         if (state.amountPending) {
             if (state.syncStatus != AMOUNT_NOTICE) Text(AMOUNT_NOTICE)
+        } else if (state.recipePending) {
+            if (state.syncStatus != RECIPE_NOTICE) Text(RECIPE_NOTICE)
         } else Text("You can work offline. Sync to send changes and check for updates from your household.")
     }
     state.syncStatus?.let { Text(it) }
@@ -194,7 +197,7 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
             style = MaterialTheme.typography.titleMedium)
         Text(if (development) "Only the isolated Android test kitchen can open here. The development website must verify this build first."
              else "Sign in with Apple in Chrome to open an existing kitchen or accept a private invitation. Your Apple sign-in stays in the browser.")
-        CloudSyncButton(kitchen, current, ready && !state.amountPending)
+        CloudSyncButton(kitchen, current, ready && !state.amountPending && !state.recipePending)
         if (current == null) {
             var asking by rememberSaveable { mutableStateOf(false) }
             val label = if (development) "Create test kitchen" else "Create iCloud kitchen"

@@ -592,6 +592,25 @@ household measurement changes again, compare the two amounts again
 before sending anything, even when the units match. This avoids applying
 a deduction twice.
 
+On a recipe update, Android compares `ingredientsJSON` and `stepsJSON`
+by stable row ID against the last household snapshot. Each ingredient
+stays together with its quantity, unit and pantry link. When only one
+side changes the order of the surviving rows, its order applies. The
+other device’s independent line edits follow their IDs.
+
+If the same line changed differently, an edit competes with a removal,
+IDs are ambiguous or the resulting lists have incompatible order,
+Android holds the affected sections for review. A `recipe:` entry in
+`sync_groups` identifies the recipe and section. The household data
+stays in `cloud_base` and the device version stays in `recipes`. Other
+fields keep the normal merge rules. The next upload waits for review.
+A decision checks the active kitchen, both versions and their tag under
+one SQLite transaction. Saving both uses new recipe and row IDs for the
+copy. The original keeps its linked meals and paused cooking session.
+These decisions apply to Android’s iCloud path. The iOS client still
+merges each encoded list as one field. An uncertain write that cannot
+be confirmed by the journal rules above still pauses sync.
+
 On a shopping update the app combines duplicate open rows using the same
 name, unit, oldest identity, largest quantity and first filled metadata
 rules as iOS. Checked items stay separate.
@@ -931,7 +950,7 @@ attached to the browser host, run this from the repository root in Bash.
 )
 ```
 
-Check both the Android result and all 17 browser phases.
+Check both the Android result and all 22 browser phases.
 
 1. **Join** reads two pages. Offline, the Pixel uses 100 g of 500 g of
    rice, checks off oats and saves a recipe with a generated JPEG.
@@ -971,6 +990,26 @@ Check both the Android result and all 17 browser phases.
 16. **Amount confirm** sends exactly 250 g with the owner’s note. Local
     review metadata stays on the phone.
 17. **Amount readback** confirms 250 g without another upload.
+18. **Recipe merge** combines a step edited offline with an instruction
+    added by the owner. The Pixel sends only `stepsJSON` with both IDs.
+19. **Recipe review** changes the same rest time to five minutes on the
+    phone and ten in the household. The phone reopens the review from
+    SQLite and chooses the five-minute version without uploading.
+20. **Recipe recheck** changes the household time to 15 minutes. The
+    phone pauses for another choice before it can submit the edit.
+21. **Recipe confirm** sends the five-minute instruction once under the
+    latest change tag. The updated photo is checked on the receipt.
+22. **Recipe readback** verifies both instructions and the original
+    photo bytes with no more writes or downloads.
+
+In a separate local compatibility run, a temporary Mac harness compiled
+`Ingredient` and `RecipeStep` from the [iOS models](../ios/SousChef/Models/Models.swift).
+Swift encoded the owner’s new step and both later revisions with one
+UUID. The paired fixture used those values in the simulated responses.
+Swift decoded `ingredientsJSON` and `stepsJSON` at merge, confirmation
+and final readback. The edited texts, two stable step IDs and 50 g rice
+pantry link survived. This exercised the Swift serialization used by the
+app, with simulated delivery and no Apple Account.
 
 The iOS reference points are [invitation links](../ios/SousChef/Cloud/HouseholdInvites.swift),
 [zone sharing](../ios/SousChef/Cloud/HouseholdSharing.swift) and

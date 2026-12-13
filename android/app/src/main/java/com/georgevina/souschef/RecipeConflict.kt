@@ -1,0 +1,138 @@
+package com.georgevina.souschef
+
+import android.database.sqlite.SQLiteDatabase
+import androidx.core.database.sqlite.transaction
+
+internal const val RECIPE_NOTICE = "Review recipe changes in Sync and Storage before syncing again."
+internal class RecipeConflict : CloudFailure("RECIPE_CONFLICT")
+internal enum class RecipePart(val field: String) { Ingredients("ingredientsJSON"), Steps("stepsJSON") }
+internal enum class RecipeChoice { Device, Household, Both }
+
+// CloudKit stores each list as one blob. Merge by stable row ID, never by
+// position or similar wording. Treat an ingredient's amount, unit, name and
+// pantry link as one value. A deletion against an edit also needs review.
+internal fun <T : Any> mergeRecipeLines(
+    base: List<T>, device: List<T>, household: List<T>, id: (T) -> String,
+): List<T>? {
+    val old = base.associateBy(id)
+    val mine = device.associateBy(id)
+    val theirs = household.associateBy(id)
+    if (old.size != base.size || mine.size != device.size || theirs.size != household.size) return null
+    val merged = mutableMapOf<String, T>()
+    for (key in old.keys + mine.keys + theirs.keys) {
+        if (key.isBlank()) return null
+        val left = mine[key]
+        val right = theirs[key]
+        val value = when {
+            left == right || right == old[key] -> left
+            left == old[key] -> right
+            else -> return null
+        }
+        if (value != null) merged[key] = value
+    }
+    // Discard agreed deletions before comparing order. One cook can move
+    // rows while another edits the text. Never guess between two orders.
+    val original = old.keys.filter { it in merged }
+    val a = mine.keys.filter { it in merged }
+    val b = theirs.keys.filter { it in merged }
+    val order = when {
+        a == b || b == original -> a
+        a == original -> b
+        else -> return null
+    }
+    return order.map(merged::getValue)
+}
+
+internal data class RecipeMarker(val id: String, val part: RecipePart) {
+    val action get() = "recipe:${part.name}:$id"
+}
+
+private fun SQLiteDatabase.recipeMarkers() =
+    rawQuery("SELECT action,record FROM sync_groups WHERE action LIKE 'recipe:%' ORDER BY seq", null).use { rows ->
+        buildSet {
+            while (rows.moveToNext()) add(RecipeMarker(rows.getString(1),
+                RecipePart.valueOf(rows.getString(0).split(':')[1])))
+        }
+    }
+
+// Journal only the affected sections. The two versions are already in
+// recipes and cloud_base, and neither schema nor CloudKit needs a new field.
+internal class RecipeMerge(private val db: SQLiteDatabase) {
+    private val reviewing = db.recipeMarkers()
+    private val held = mutableSetOf<RecipeMarker>()
+
+    fun combine(base: CloudRecord, local: CloudRecord, remote: CloudRecord, merged: CloudRecord): CloudRecord {
+        val parts = RecipePart.entries.filter { part ->
+            val field = part.field
+            local.fields[field] != remote.fields[field] && local.fields[field] != base.fields[field] &&
+                (remote.fields[field] != base.fields[field] || RecipeMarker(local.id, part) in reviewing)
+        }
+        if (parts.isEmpty()) return merged
+        val old = CloudRecords.toRecipe(base)
+        val mine = CloudRecords.toRecipe(local)
+        val theirs = CloudRecords.toRecipe(remote)
+        val fields = merged.fields.toMutableMap()
+        for (part in parts) {
+            val marker = RecipeMarker(local.id, part)
+            val combined = if (marker in reviewing) null else when (part) {
+                RecipePart.Ingredients -> mergeRecipeLines(old.ingredients, mine.ingredients, theirs.ingredients, Ingredient::id)
+                    ?.let { CloudRecords.recipe(mine.copy(ingredients = it)) }
+                RecipePart.Steps -> mergeRecipeLines(old.steps, mine.steps, theirs.steps, RecipeStep::id)
+                    ?.let { CloudRecords.recipe(mine.copy(steps = it)) }
+            }
+            if (combined == null) held.add(marker)
+            val value = (combined ?: local).fields[part.field]
+            if (value == null) fields.remove(part.field) else fields[part.field] = value
+        }
+        return merged.copy(fields = fields)
+    }
+
+    fun persist(): Boolean {
+        check(db.inTransaction())
+        for (marker in reviewing - held) db.delete("sync_groups", "action=?", arrayOf(marker.action))
+        for (marker in held - reviewing) db.execSQL("INSERT INTO sync_groups(action,record) VALUES (?,?)",
+            arrayOf(marker.action, marker.id))
+        return held.isNotEmpty()
+    }
+}
+
+internal data class RecipeReview(val scope: String, val mine: Recipe, val household: CloudRecord, val parts: Set<RecipePart>) {
+    val theirs get() = CloudRecords.toRecipe(household)
+}
+
+internal fun KitchenStore.recipeReviews(): List<RecipeReview> {
+    if (household == null) return emptyList()
+    val markers = readableDatabase.recipeMarkers()
+    if (markers.isEmpty()) return emptyList()
+    val baseline = readableDatabase.cloudBaseline()
+    return markers.groupBy { it.id }.mapNotNull { (id, rows) ->
+        val recipe = storedRecipe(id) ?: return@mapNotNull null
+        val local = CloudRecords.recipe(recipe)
+        val other = baseline[id] ?: return@mapNotNull null
+        val parts = rows.map { it.part }.filterTo(mutableSetOf()) { local.fields[it.field] != other.fields[it.field] }
+        if (parts.isEmpty()) null else RecipeReview(scopeId, recipe, other, parts)
+    }
+}
+
+internal fun KitchenStore.resolveRecipe(review: RecipeReview, choice: RecipeChoice) {
+    writableDatabase.transaction {
+        if (scopeId != review.scope || isDetached() ||
+            rawQuery("SELECT 1 FROM cloud_attempt LIMIT 1", null).use { it.moveToFirst() } ||
+            review !in recipeReviews()) throw StalePlan()
+        val mine = review.mine
+        if (choice != RecipeChoice.Device) {
+            val theirs = review.theirs
+            // Apply only the reviewed sections. Preserve notes, favorites,
+            // meal history and all unrelated edits on the original recipe.
+            saveRecipeEdit(mine, mine.copy(
+                ingredients = if (RecipePart.Ingredients in review.parts) theirs.ingredients else mine.ingredients,
+                steps = if (RecipePart.Steps in review.parts) theirs.steps else mine.steps))
+            if (choice == RecipeChoice.Both) {
+                val copy = mine.independentCopy("${mine.title} (copy)")
+                saveRecipeEdit(null, copy)
+                linkEdits(listOf(mine.id, copy.id))
+            }
+        }
+        delete("sync_groups", "action LIKE 'recipe:%' AND record=?", arrayOf(mine.id))
+    }
+}
