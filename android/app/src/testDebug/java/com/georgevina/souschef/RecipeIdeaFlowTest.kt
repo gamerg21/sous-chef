@@ -223,6 +223,9 @@ class RecipeIdeaFlowTest {
         offline = false
         tap("Refresh details")
         node("Google AI · test-model").assertExists()
+        // The provider card and its parent action can recompose in different frames.
+        val ready = hasText("Suggest a recipe") and hasClickAction() and isEnabled()
+        ui.waitUntil(8_000) { ui.onAllNodes(ready).fetchSemanticsNodes().size == 1 }
         node("Suggest a recipe").assertIsEnabled()
         node("Paste text").performScrollTo().performClick()
         node("Recipe text").assertExists()
