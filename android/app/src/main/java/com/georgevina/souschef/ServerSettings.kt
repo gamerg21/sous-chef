@@ -41,7 +41,9 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: 
         if (kitchen != null && state.selected.startsWith("server-")) SyncChanges(kitchen, state, server = true)
         if (server.host != null) {
             if (!embedded) SectionTitle(server.selected?.name ?: "Server kitchen")
-            if (!embedded) Text(server.host)
+            if (server.host.startsWith("http://")) {
+                Text("Unencrypted connection · ${server.host}", color = MaterialTheme.colorScheme.error)
+            } else if (!embedded) Text(server.host)
             Text(listOfNotNull(server.email, server.selected?.role).joinToString(" · "))
             server.refreshed?.let {
                 Text("Last download " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)))
@@ -109,6 +111,27 @@ private fun ServerSignIn(ready: Boolean, reconnect: Boolean, send: (ServerComman
     var create by rememberSaveable { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
     val focus = LocalFocusManager.current
+    var review by remember(address, email, password, create, name, ready) { mutableStateOf<String?>(null) }
+    fun connect(approved: String?) {
+        review = null
+        send(ServerCommand.Connect(address, email, password, create, name, approved))
+        password = ""
+    }
+    review?.let { base ->
+        AlertDialog(onDismissRequest = { review = null },
+            title = { Text("Use unencrypted HTTP?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(base, style = MaterialTheme.typography.titleSmall)
+                    Text("Anyone able to monitor this connection could read your password, session and kitchen data or change the response.")
+                    Text("Use HTTPS whenever possible. Only continue on a trusted private network. This applies to all requests, including automatic sync, until you disconnect or your session ends.")
+                }
+            },
+            confirmButton = {
+                TextButton({ connect(base) }, enabled = ready) { Text("Use local HTTP") }
+            },
+            dismissButton = { TextButton({ review = null }) { Text("Cancel") } })
+    }
     Text(if (reconnect) "Use the original server address and email. Your offline changes stay in this kitchen. Disconnect to use another account."
         else "Open a separate offline copy of your self-hosted kitchen. Your local kitchen stays on this phone.")
     Text("Use Sync now to share offline edits with your server kitchen.",
@@ -116,6 +139,8 @@ private fun ServerSignIn(ready: Boolean, reconnect: Boolean, send: (ServerComman
     OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), enabled = ready,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), singleLine = true,
         label = { Text("Server address") }, placeholder = { Text("https://kitchen.example.com") })
+    Text("HTTPS is the default. For a local HTTP server, include http:// and the port.",
+        style = MaterialTheme.typography.bodySmall)
     OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), enabled = ready,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true, label = { Text("Email") })
     if (create) OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), enabled = ready,
@@ -126,8 +151,8 @@ private fun ServerSignIn(ready: Boolean, reconnect: Boolean, send: (ServerComman
     if (create) Text("Use 8–128 characters for your password.", style = MaterialTheme.typography.bodySmall)
     Button({
         focus.clearFocus()
-        send(ServerCommand.Connect(address, email, password, create, name))
-        password = ""
+        val base = serverAddress(address)
+        if (base != null && !base.isHttps) review = base.toString() else connect(null)
     }, Modifier.fillMaxWidth(), enabled = ready && address.isNotBlank() && email.isNotBlank() && password.isNotEmpty()) {
         Text(if (create) "Create server account" else "Sign in to server")
     }

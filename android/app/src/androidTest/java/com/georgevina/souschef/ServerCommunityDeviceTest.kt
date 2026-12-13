@@ -16,7 +16,7 @@ class ServerCommunityDeviceTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("communityFixture") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val email = "community-${newId().lowercase()}@example.org"
-        val client = CompanionClient.authenticate("http://127.0.0.1:18064", email, newId(), true, "Fixture")
+        val client = fixtureClient("http://127.0.0.1:18064", email, newId(), true, "Fixture")
         val home = client.homes().single()
         val key = client.session.key(home)
         check(!app.getDatabasePath(key.database).exists())

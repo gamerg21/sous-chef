@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android can connect to a local HTTP companion server after confirmation of the full address. HTTPS stays the default. The local transport checks every DNS result, isolates connection pools and binds HTTP consent to the encrypted session. Added a separate loopback HTTPS test package and server fixture. Pixel tests cover cancellation, secure cookies, photo sync and rejection of an unexpected certificate. No kitchen migration is required.
+
 - Android companion sync keeps numbers and units together during offline refresh. Sync and Storage now offers the same amount review as iCloud. The optional `amountReview` capability lets the SQLite server decline a stale batch and replay its receipt. Reconnecting after a lost rejection restores the review in one sign-in. Same-unit pantry deductions still combine with concurrent refills. Earlier v1 servers get a separate preflight check. Added regression tests for missing grocery amounts, stale reviews, large text and lost replies on a Pixel using a disposable two-member kitchen.
 
 - Android’s iCloud sync now pauses for review when edits to a pantry or shopping amount could combine one device’s number with another device’s unit. The existing SQLite journal retains the review through restart, retries and lost replies. Sync and Storage compares both measurements and checks for newer edits before accepting a choice. Added unit and Pixel tests with an isolated household gateway.

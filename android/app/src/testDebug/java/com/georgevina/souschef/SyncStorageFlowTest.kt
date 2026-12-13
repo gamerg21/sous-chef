@@ -134,6 +134,33 @@ class SyncStorageFlowTest {
         assertEquals(0, reads)
     }
 
+    @Test fun localHttpReviewAtDoubleTextSizeBindsOnlyTheSelectedServer() {
+        val commands = mutableListOf<ServerCommand>()
+        ui.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                MaterialTheme {
+                    ServerSettings(KitchenState(), ServerStatus(loaded = true)) { commands.add(it) }
+                }
+            }
+        }
+        val fields = ui.onAllNodes(hasSetTextAction())
+        fields[0].performTextReplacement("http://nas.lan:3000/recipes")
+        fields[1].performTextReplacement("fixture@example.org")
+        fields[2].performTextReplacement("temporary")
+        visible("Sign in to server").performClick()
+        ui.onNodeWithText("http://nas.lan:3000/recipes/").assertIsDisplayed()
+        ui.onNodeWithText("Cancel").performClick()
+        assertTrue(commands.isEmpty())
+        fields[0].performTextReplacement("http://nas.lan:8080/recipes")
+        visible("Sign in to server").performClick()
+        ui.onNodeWithText("http://nas.lan:8080/recipes/").assertIsDisplayed()
+        assertTrue(commands.isEmpty())
+        ui.onNodeWithText("Use local HTTP").assertIsDisplayed().performClick()
+        val signIn = commands.single() as ServerCommand.Connect
+        assertEquals("http://nas.lan:8080/recipes/", signIn.confirmedHttp)
+        visible("Sign in to server").assertIsNotEnabled()
+    }
+
     @Test fun storedServerGetsKitchenChoicesWithoutExchangingData() {
         val kitchen = launch()
         visible("2 pending changes")

@@ -27,18 +27,40 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
+internal fun fixtureClient(address: String, email: String, password: String, create: Boolean, name: String): CompanionClient {
+    require(address == "http://127.0.0.1:18064")
+    return CompanionClient.authenticate(address, email, password, create, name, "$address/")
+}
+
 // Only run with a fresh disposable Sous Chef server forwarded to device
 // loopback. Never open the app's default database, vault or selection file.
 @RunWith(AndroidJUnit4::class)
 class CompanionServerDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun serverPolicyIsLimitedToTheHomeTransport() {
+        val policy = android.security.NetworkSecurityPolicy.getInstance()
+        assertFalse(policy.isCleartextTrafficPermitted("example.org"))
+        assertFalse(policy.isCleartextTrafficPermitted("kitchen.lan"))
+        assertFalse(policy.isCleartextTrafficPermitted("192.168.1.20"))
+        val tls = InstrumentationRegistry.getInstrumentation().targetContext.packageName ==
+            "com.georgevina.souschef.companioncheck"
+        assertEquals(!tls, policy.isCleartextTrafficPermitted(HOME_TRANSPORT))
+        if (!tls) return
+        assumeTrue(InstrumentationRegistry.getArguments().getString("disposableTls") == "true")
+        val failure = assertThrows(javax.net.ssl.SSLException::class.java) {
+            CompanionClient.authenticate("https://127.0.0.1:18066", "test@example.org", newId(), true, "Fixture")
+        }
+        assertTrue(serverError(failure).contains("HTTPS certificate"))
+    }
+
     @Test fun connectRefreshSwitchReopenAndSignOutOnIsolatedWebServer() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val email = "cook-${newId().lowercase()}@example.org"
         val password = newId()
-        val address = "http://127.0.0.1:18064"
+        val tls = app.packageName == "com.georgevina.souschef.companioncheck"
+        val address = if (tls) "https://127.0.0.1:18065" else "http://127.0.0.1:18064"
         val alias = "fixture-${newId()}"
         val vault = ServerVault(EncryptedAccountFile(app, alias))
         val files = mutableSetOf<String>()
@@ -127,8 +149,21 @@ class CompanionServerDeviceTest {
             fields[2].performTextReplacement("Fixture")
             fields[3].performTextReplacement(password)
             tap("Create server account")
+            if (tls) {
+                ui.onNodeWithText("Use local HTTP").assertDoesNotExist()
+            } else {
+                ui.onNodeWithText("$address/").assertIsDisplayed()
+                ui.onNodeWithText("Cancel").performClick()
+                assertTrue(commands.isEmpty())
+                assertNull(vault.load())
+                tap("Create server account")
+                ui.onNodeWithText("Use local HTTP").performClick()
+            }
             runCommand()
+            if (tls) ui.onNodeWithText("Unencrypted connection", substring = true).assertDoesNotExist()
+            else ui.onNodeWithText("Unencrypted connection · $address/").performScrollTo().assertIsDisplayed()
             val session = requireNotNull(ServerVault(EncryptedAccountFile(app, alias)).load())
+            assertEquals(if (tls) null else "$address/", session.confirmedHttp)
             val client = CompanionClient(session)
             val home = client.homes().single()
             assertEquals(session.key(home), db.source)
@@ -271,7 +306,8 @@ class CompanionServerDeviceTest {
             assertEquals(listOf(local), db.items())
             assertNull(vault.load())
             assertThrows(ServerSessionEnded::class.java) { client.homes() }
-            val signedIn = CompanionClient.authenticate(address, email, password, false, "")
+            val signedIn = if (tls) CompanionClient.authenticate(address, email, password, false, "")
+                else fixtureClient(address, email, password, false, "")
             try { assertEquals(2, signedIn.homes().size) } finally { signedIn.signOut() }
         } finally {
             db.close()

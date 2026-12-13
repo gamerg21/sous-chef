@@ -22,10 +22,10 @@ class ServerAutoSyncDeviceTest {
         val address = "http://127.0.0.1:18064"
         val email = "member-${newId().lowercase()}@example.org"
         val password = newId()
-        val owner = CompanionClient.authenticate(address, "owner-${newId().lowercase()}@example.org", newId(), true, "Owner")
+        val owner = fixtureClient(address, "owner-${newId().lowercase()}@example.org", newId(), true, "Owner")
         var file: String? = null
         try {
-            val client = CompanionClient.authenticate(address, email, password, true, "Member")
+            val client = fixtureClient(address, email, password, true, "Member")
             vault.save(client.session)
             val personal = client.homes().single()
             val shared = owner.homes().single()
@@ -66,7 +66,7 @@ class ServerAutoSyncDeviceTest {
             val member = List(members.length()) { members.getJSONObject(it) }.single { it.getString("email") == email }
             owner.call("households:removeMember", JSONObject().put("householdId", shared.id).put("memberId", member.id()))
             KitchenStore(app, key).use { db ->
-                fun connect() = ServerCommand.Connect("$address/", email.uppercase(), password, false, "")
+                fun connect() = ServerCommand.Connect("$address/", email.uppercase(), password, false, "", "$address/")
                 val pending = requireNotNull(db.readableDatabase.serverPending())
                 val denied = assertThrows(ServerIssue::class.java) { server.run(connect(), db, rules) { fail() } }
                 assertTrue(denied.explanation.contains("no longer has access"))
@@ -110,7 +110,7 @@ class ServerAutoSyncDeviceTest {
         val alias = "fixture-${newId()}"
         val vault = ServerVault(EncryptedAccountFile(app, alias))
         val server = CompanionServer(app, vault)
-        val client = CompanionClient.authenticate("http://127.0.0.1:18064",
+        val client = fixtureClient("http://127.0.0.1:18064",
             "cook-${newId().lowercase()}@example.org", newId(), true, "Fixture")
         val files = mutableListOf<String>()
         try {

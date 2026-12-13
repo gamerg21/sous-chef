@@ -25,16 +25,17 @@ internal fun serverAddress(address: String): HttpUrl? {
     val raw = if ("://" in text) text else "https://$text"
     if (raw.substringAfter("://").startsWith('/') || raw.substringAfter("://").contains("://") || raw.split('/').any { it == ".." || it == "." }) return null
     val url = raw.toHttpUrlOrNull() ?: return null
-    if (!url.isHttps && !(BuildConfig.DEBUG && url.host in setOf("127.0.0.1", "localhost"))) return null
+    if (!url.isHttps && !homeHost(url.host)) return null
     return url.newBuilder().addPathSegment("").build()
 }
 
 // Deliberately not a data class. Never include a session cookie in a UI
 // state, saved-state Bundle, log message or database filename.
 internal class ServerSession(val base: HttpUrl, val email: String, val token: String,
-                             val automatic: Set<String> = emptySet()) {
+                             val automatic: Set<String> = emptySet(), val confirmedHttp: String? = null) {
     init {
         require(serverAddress(base.toString()) == base)
+        require(confirmedHttp == if (base.isHttps) null else base.toString())
         require(token.matches(Regex("[a-zA-Z0-9_-]{43}")))
         require(validCommunityEmail(email))
         require(automatic.size <= 500)
@@ -49,12 +50,18 @@ internal fun serverKey(base: String, email: String, home: ServerHome) = ServerKe
 
 internal class ServerVault(private val file: EncryptedAccountFile) {
     @Synchronized fun load() = file.read()?.let {
-        ServerSession(requireNotNull(serverAddress(it.required("base", 2048))), it.required("email", 320), it.required("token"),
-            it.optJSONArray("automatic")?.let { keys -> List(keys.length()) { index -> keys.getString(index) }.toSet() }.orEmpty())
+        val base = requireNotNull(serverAddress(it.required("base", 2048)))
+        val approved = it.opt("confirmedHttp") as? String
+        // A previous debug loopback session has no consent. Keep its offline
+        // kitchen but require a new sign-in before sending any requests.
+        if (!base.isHttps && approved != base.toString()) return@let null
+        ServerSession(base, it.required("email", 320), it.required("token"),
+            it.optJSONArray("automatic")?.let { keys -> List(keys.length()) { index -> keys.getString(index) }.toSet() }.orEmpty(),
+            approved)
     }
     @Synchronized fun save(session: ServerSession) {
         file.write(JSONObject().put("base", session.base.toString()).put("email", session.email).put("token", session.token)
-            .put("automatic", JSONArray(session.automatic)))
+            .put("confirmedHttp", session.confirmedHttp).put("automatic", JSONArray(session.automatic)))
     }
     @Synchronized fun clear() = file.clear()
     @Synchronized fun clearIfCurrent(session: ServerSession) {
@@ -81,15 +88,16 @@ internal interface ServerWriter : ServerReader {
 }
 
 internal class CompanionClient(override val session: ServerSession) : ServerWriter {
+    private val http by lazy { transport.forServer(session.base, session.confirmedHttp) }
+    private val ideaHttp by lazy {
+        http.newBuilder().readTimeout(55, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build()
+    }
+
     companion object {
         private const val COOKIE = "sous_chef_session"
-        private val http by lazy {
+        private val transport by lazy {
             OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false).callTimeout(25, TimeUnit.SECONDS).build()
-        }
-
-        private val ideaHttp by lazy {
-            http.newBuilder().readTimeout(55, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build()
         }
 
         private fun request(base: HttpUrl, path: String, body: JSONObject?, session: ServerSession? = null): Request {
@@ -102,8 +110,8 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
             return builder.build()
         }
 
-        private fun json(req: Request, limit: Int = 12_000_000, idea: Boolean = false,
-                         call: okhttp3.Call = http.newCall(req), sessionCookie: ((String) -> Unit)? = null): JSONObject =
+        private fun OkHttpClient.json(req: Request, limit: Int = 12_000_000, idea: Boolean = false,
+                                      call: okhttp3.Call = newCall(req), sessionCookie: ((String) -> Unit)? = null): JSONObject =
             call.execute().use { response ->
                 if (response.code == 401 && req.header("Cookie") != null) throw ServerSessionEnded()
                 if (response.isRedirect) throw ServerIssue("Enter the final server address. Redirects aren’t followed.")
@@ -143,27 +151,29 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
                 data
             }
 
-        fun authenticate(address: String, email: String, password: String, create: Boolean, name: String): CompanionClient {
+        fun authenticate(address: String, email: String, password: String, create: Boolean, name: String,
+                         confirmedHttp: String? = null): CompanionClient {
             val base = serverAddress(address) ?: throw ServerIssue("Enter the HTTPS address of your Sous Chef server.")
+            val http = transport.forServer(base, confirmedHttp)
             val user = email.trim().lowercase()
             if (!validCommunityEmail(user)) throw ServerIssue("Enter your email address.")
             if (password.isEmpty() || password.length > 128 || (create && password.length < 8))
                 throw ServerIssue("Check your password. New passwords need 8–128 characters.")
-            val status = json(request(base, "api/auth", null), 8192)
+            val status = http.json(request(base, "api/auth", null), 8192)
             if (status.opt("authenticated") != false || status.optBoolean("demoMode"))
                 throw ServerIssue("Connect a private Sous Chef server.")
             val body = JSONObject().put("flow", if (create) "signUp" else "signIn")
                 .put("email", user).put("password", password)
             if (create) body.put("name", name.trim().take(100))
             var token: String? = null
-            val result = json(request(base, "api/auth", body), 8192) { token = it }
+            val result = http.json(request(base, "api/auth", body), 8192) { token = it }
             if (result.opt("signingIn") != true) throw ServerIssue("Sign-in wasn’t completed.")
-            return CompanionClient(ServerSession(base, user, requireNotNull(token)))
+            return CompanionClient(ServerSession(base, user, requireNotNull(token), confirmedHttp = confirmedHttp))
         }
     }
 
     fun signOut() {
-        json(request(session.base, "api/auth", JSONObject().put("flow", "signOut"), session), 8192)
+        http.json(request(session.base, "api/auth", JSONObject().put("flow", "signOut"), session), 8192)
     }
 
     // Some operations create records or consume credits. Even a 503 with
@@ -182,7 +192,7 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
     internal fun call(path: String, args: JSONObject = JSONObject()): Any {
         val body = JSONObject().put("path", path).put("args", args)
         val req = request(session.base, "api/kitchen", body, session)
-        return json(if (path.startsWith("community:")) oneShot(req) else req,
+        return http.json(if (path.startsWith("community:")) oneShot(req) else req,
             idea = path == "recipeIdeas:preview").get("value")
     }
 
@@ -192,14 +202,14 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
         require(args.required("householdId").isNotBlank() && args.getString("visibility") == "private")
         val body = JSONObject().put("path", "recipes:create").put("args", args)
         val req = oneShot(request(session.base, "api/kitchen", body, session))
-        return json(req, 8192).required("value").also { require(it.matches(Regex("[a-zA-Z0-9_-]+"))) }
+        return http.json(req, 8192).required("value").also { require(it.matches(Regex("[a-zA-Z0-9_-]+"))) }
     }
 
     override fun attachCommunityPhoto(recipe: String, storage: String) {
         val body = JSONObject().put("path", "storage:saveStorageId")
             .put("args", JSONObject().put("recipeId", recipe).put("storageId", storage))
         val req = oneShot(request(session.base, "api/kitchen", body, session))
-        val result = json(req, 8192).getJSONObject("value")
+        val result = http.json(req, 8192).getJSONObject("value")
         require(result.required("url") == "/api/files/$storage")
     }
 
@@ -232,7 +242,7 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
         return kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             continuation.resumeWith(runCatching {
-                json(req, 160_000, idea = true, call = call).getJSONObject("value")
+                http.json(req, 160_000, idea = true, call = call).getJSONObject("value")
             })
         }
     }
@@ -258,7 +268,7 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
         val request = request(base, "api/files", null, session).newBuilder()
             .header("Origin", base.newBuilder().encodedPath("/").build().toString().removeSuffix("/"))
             .post(bytes.toRequestBody(mime.toMediaType())).build()
-        return json(request, 8192).required("storageId")
+        return http.json(request, 8192).required("storageId")
     }
 
     override fun photo(path: String): ByteArray {

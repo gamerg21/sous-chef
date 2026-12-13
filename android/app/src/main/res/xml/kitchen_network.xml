@@ -1,7 +1,7 @@
 <network-security-config>
     <base-config cleartextTrafficPermitted="false"/>
+    <!-- HomeServer.kt binds this name only to the confirmed local kitchen. -->
     <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">companion.invalid</domain>
     </domain-config>
 </network-security-config>

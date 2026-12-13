@@ -53,6 +53,33 @@ android {
             buildConfigField("boolean", "CLOUD_TAB", "true")
         }
     }
+    // Only the disposable instrumentation target trusts the fixture at
+    // 127.0.0.1. No additional trust anchors in debug or release.
+    providers.gradleProperty("companionTestCertificate").orNull?.let { path ->
+        val certificate = file(path)
+        val pem = certificate.readText().trim()
+        require(pem.matches(Regex("-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\\r\\n]+-----END CERTIFICATE-----")))
+        val resources = layout.buildDirectory.dir("generated/companionCheck")
+        val prepare = tasks.register<Sync>("prepareCompanionCheck") {
+            from(certificate) { rename { "companion_loopback.pem" } }
+            into(resources.map { it.dir("raw") })
+        }
+        buildTypes.create("companionCheck") {
+            initWith(buildTypes.getByName("debug"))
+            applicationIdSuffix = ".companioncheck"
+            matchingFallbacks += "debug"
+            buildConfigField("boolean", "CLOUD_TAB", "false")
+            manifestPlaceholders["cloudTabEnabled"] = "false"
+        }
+        testBuildType = "companionCheck"
+        sourceSets.getByName("companionCheck").apply {
+            java.srcDir("src/debug/java")
+            res.srcDir(resources)
+        }
+        tasks.matching { it.name == "preCompanionCheckBuild" }.configureEach { dependsOn(prepare) }
+        dependencies.add("companionCheckImplementation", "androidx.compose.ui:ui-test-manifest")
+    }
+
     // Opt in only on a test device. No seed activity in either installed
     // app, and no need to change notification access on a user's kitchen.
     if (providers.gradleProperty("reminderCheck").orNull == "true") {

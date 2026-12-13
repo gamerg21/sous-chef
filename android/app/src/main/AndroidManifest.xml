@@ -11,7 +11,7 @@
         <package android:name="com.android.chrome"/>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     </queries>
-    <application android:allowBackup="false" android:fullBackupContent="false"
+    <application android:networkSecurityConfig="@xml/kitchen_network" android:allowBackup="false" android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules" android:label="Sous Chef"
         android:icon="@drawable/sous_chef" android:theme="@style/Theme.SousChef"
         android:supportsRtl="true">

@@ -18,7 +18,7 @@ class ServerCookDeviceTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val vault = ServerVault(EncryptedAccountFile(app, "fixture-${newId()}"))
-        val client = CompanionClient.authenticate("http://127.0.0.1:18064",
+        val client = fixtureClient("http://127.0.0.1:18064",
             "cook-${newId().lowercase()}@example.org", newId(), true, "Fixture")
         var file: String? = null
         try {
@@ -124,7 +124,7 @@ class ServerCookDeviceTest {
     @Test fun pausedCookFollowsReplacementRowsAndKeepsItsGuardWhenTheMealDisappears() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext
-        val client = CompanionClient.authenticate("http://127.0.0.1:18064",
+        val client = fixtureClient("http://127.0.0.1:18064",
             "pause-${newId().lowercase()}@example.org", newId(), true, "Fixture")
         val vault = ServerVault(EncryptedAccountFile(app, "fixture-${newId()}"))
         var file: String? = null
@@ -184,7 +184,7 @@ class ServerCookDeviceTest {
     @Test fun changingTimeZonesDoesNotOverwriteAnIndependentExpiryAfterALostReply() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext
-        val client = CompanionClient.authenticate("http://127.0.0.1:18064",
+        val client = fixtureClient("http://127.0.0.1:18064",
             "expiry-${newId().lowercase()}@example.org", newId(), true, "Fixture")
         val original = TimeZone.getDefault()
         var file: String? = null
@@ -256,7 +256,7 @@ class ServerCookDeviceTest {
     @Test fun recoverRecipeReceiptAndResolveAPlanAcrossPages() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext
-        val client = CompanionClient.authenticate("http://127.0.0.1:18064",
+        val client = fixtureClient("http://127.0.0.1:18064",
             "plan-${newId().lowercase()}@example.org", newId(), true, "Fixture")
         var file: String? = null
         try {
@@ -325,7 +325,7 @@ class ServerCookDeviceTest {
     @Test fun recoverTheSecondOfThreePagesAndMergeIndependentChanges() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext
-        val client = CompanionClient.authenticate("http://127.0.0.1:18064",
+        val client = fixtureClient("http://127.0.0.1:18064",
             "batch-${newId().lowercase()}@example.org", newId(), true, "Fixture")
         var file: String? = null
         try {

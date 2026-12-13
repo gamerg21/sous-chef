@@ -45,7 +45,7 @@ class LegacyCommunityDeviceTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("legacyFixture") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val email = "v1-${newId().lowercase()}@example.org"
-        val client = CompanionClient.authenticate("http://127.0.0.1:18064", email, newId(), true, "Fixture")
+        val client = fixtureClient("http://127.0.0.1:18064", email, newId(), true, "Fixture")
         val homes = client.homes()
         val home = homes.single { !it.current }
         val key = client.session.key(home)

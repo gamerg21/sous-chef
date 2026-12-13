@@ -17,7 +17,7 @@ requires a provisioned site and live verification.
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts and review of competing offline purchases | Live iOS and Android checkouts, live model and physical folding layout checks |
 | Community | Branded recipe links, guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email and Apple sign-in, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Site association for direct taps, TalkBack review, Apple Services ID setup and real Chrome return, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with a header shortcut, pull-down review, per-kitchen confirmation times, isolated offline caches and batched uploads, field merges, amount and unit review, and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
-| Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, amount and unit review, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | HTTP home servers and live HTTPS device verification |
+| Companion server | [HTTPS and confirmed local HTTP](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, amount and unit review, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Home Wi-Fi connections and public certificate chains. Public HTTP stays blocked. |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
 | Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders with recipe and pantry actions, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera and exact alarm checks, launcher placement, lock screen delivery, silent mode behavior and background household refresh |
 
@@ -241,6 +241,34 @@ requires a provisioned site and live verification.
   stock adjustments, copying food and deleting a grocery through semantic
   actions. These tests use Robolectric. Physical TalkBack traversal,
   landscape with the keyboard open and secondary screens still need review.
+- [iOS server addresses](../ios/SousChef/Server/ServerClient.swift)
+  default to HTTP and allow public HTTP after confirmation. Android
+  defaults to HTTPS, requires explicit review even for local HTTP and
+  declines public HTTP. The [home server transport](../android/app/src/main/java/com/georgevina/souschef/HomeServer.kt)
+  uses one reserved internal name, `companion.invalid`, in the app’s
+  [network policy](../android/app/src/main/res/xml/kitchen_network.xml).
+  Each client has a separate pool. Its resolver looks up the confirmed
+  host, checks every answer and passes the same addresses to the socket.
+  The actual server authority stays in the Host and Origin headers,
+  cookie checks, encrypted session and per-kitchen database identity.
+  Tests cover IPv4 and IPv6, ambiguous numeric inputs, a mixed DNS answer,
+  approval for another port or path, legacy HTTPS session restoration,
+  and changing ports after cancellation at double text size.
+  The packaged debug and release XML both restrict cleartext to the
+  internal transport name. Neither APK includes the test certificate.
+  See Android’s [domain rules](https://developer.android.com/privacy-and-security/security-config)
+  and [local network permissions](https://developer.android.com/privacy-and-security/local-network-permission).
+  The current target SDK is 35. When targeting 37, revisit the required
+  permission before making local connections.
+- The [HTTPS device test](../android/README.md#disposable-https-test)
+  ran on the Pixel against a disposable standalone server. A temporary
+  package trusted one loopback certificate. The server recorded two secure
+  cookies and a failed handshake at the second endpoint. The second
+  endpoint received zero HTTP requests. Account creation, household
+  switching, automatic and manual sync, photo upload and download,
+  reopen, sign-out and another sign-in passed. The HTTP run also checked
+  that cancellation queued no command before confirmation. Physical
+  home networking, public CA verification and router behavior remain open.
 - The [iOS server client](../ios/SousChef/Server/CompanionServer.swift)
   links the working kitchen to one server and pushes edits before pulling.
   Android uses a separate offline copy for each server, account and kitchen.
@@ -333,7 +361,7 @@ requires a provisioned site and live verification.
   [CloudKit queue verification](ANDROID_CLOUDKIT_PROBE.md#native-debug-sync-over-usb)
   used simulated Apple responses.
 - On a Pixel 9 Pro XL the opt-in instrumentation test used the real standalone
-  web backend over a debug-only loopback connection with disposable data.
+  web backend over a USB loopback connection with disposable data.
   Account creation, session recovery, a second sign-in, two-household
   switching, recipe links, meals, shopping, pantry, usage history, offline
   database reopen and session revocation on sign-out passed. A local note

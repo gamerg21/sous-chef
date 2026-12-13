@@ -4,7 +4,8 @@ import android.content.Context
 import java.io.IOException
 
 internal sealed interface ServerCommand {
-    class Connect(val address: String, val email: String, val password: String, val create: Boolean, val name: String) : ServerCommand
+    class Connect(val address: String, val email: String, val password: String, val create: Boolean,
+                  val name: String, val confirmedHttp: String? = null) : ServerCommand
     class Open(val home: ServerHome) : ServerCommand
     class Automatic(val homeId: String, val enabled: Boolean) : ServerCommand
     class Cook(val recipe: Recipe, val session: CookSession, val plan: CookingPlan) : ServerCommand
@@ -63,7 +64,7 @@ internal class CompanionServer(private val context: Context, private val vault: 
             val home = requireNotNull(original.serverHome())
             require(home.id == command.homeId && original.source == session.key(home))
             val allowed = if (command.enabled) session.automatic + original.scopeId else session.automatic - original.scopeId
-            vault.save(ServerSession(session.base, session.email, session.token, allowed))
+            vault.save(ServerSession(session.base, session.email, session.token, allowed, session.confirmedHttp))
             return restore(original)
         }
         if (command == ServerCommand.Disconnect) {
@@ -86,7 +87,8 @@ internal class CompanionServer(private val context: Context, private val vault: 
                     serverKey(base.toString(), command.email.trim().lowercase(), cached) != original.source)
                     throw ServerIssue("Use the original server address and email for this kitchen. Disconnect to use a different account.")
             }
-            CompanionClient.authenticate(command.address, command.email, command.password, command.create, command.name)
+            CompanionClient.authenticate(command.address, command.email, command.password, command.create, command.name,
+                command.confirmedHttp)
         } else CompanionClient(vault.load() ?: throw ServerSessionEnded())
         var saved = false
         try {
@@ -217,6 +219,7 @@ internal fun serverError(error: Exception) = when (error) {
     is StalePlan -> "Your kitchen changed. Review the ingredients and servings again."
     is ServerSessionEnded -> "Your server session ended. Sign in again. Your offline copy is still here."
     is ServerIssue -> error.explanation
+    is javax.net.ssl.SSLException -> "Couldn’t verify a secure connection. Check the server address and its HTTPS certificate."
     is IOException -> "Can’t reach this server. Check the address and connection. Your offline data is still here."
     else -> "Couldn’t open this server kitchen. Check that the server is up to date and try again."
 }

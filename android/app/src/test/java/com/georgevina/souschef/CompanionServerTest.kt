@@ -30,8 +30,8 @@ class CompanionServerTest {
     @Test fun confinesSessionToChosenServerAndPrivateFileRoute() {
         assertEquals("https://nas:8443/base/", serverAddress(" nas:8443/base/// ")?.toString())
         assertEquals("https://example.org/", serverAddress("https://example.org/")?.toString())
-        assertEquals(BuildConfig.DEBUG, serverAddress("http://127.0.0.1:18064") != null)
-        for (bad in listOf("", "http://192.168.0.12", "http://test.example.org", "http://localhost.example.org",
+        assertNotNull(serverAddress("http://127.0.0.1:18064"))
+        for (bad in listOf("", "http://test.example.org", "http://localhost.example.org",
             "ftp://example.org", "https://a@example.org", "https://u:p@example.org", "https://example.org/?secret=test",
             "https://example.org#x", "https://example.org/../other", "https://example.org/%2e%2e",
             "https://example.org\\path", "https:/example.org", "https:///example.org")) assertNull(bad, serverAddress(bad))
@@ -41,6 +41,75 @@ class CompanionServerTest {
             assertThrows(IllegalArgumentException::class.java) { api.photo(path) }
         assertFalse(session.toString().contains(session.token))
         assertThrows(IllegalArgumentException::class.java) { ServerKey("../kitchen.db") }
+    }
+
+    @Test fun explicitHomeHttpNeedsPrivateAddressesAndAnExactConfirmation() {
+        for (host in listOf("nas", "nas.local", "my-nas.lan", "kitchen.home.arpa", "pantry.internal",
+            "kitchen.tailnet.ts.net", "10.2.3.4", "172.16.0.1", "172.31.8.4", "192.168.0.12",
+            "100.64.0.1", "100.127.255.254", "169.254.2.3", "[::1]", "[fd00::cafe]", "[fe80::1]",
+            "[::ffff:192.168.6.1]")) {
+            assertNotNull(host, serverAddress("http://$host:3000/kitchen/"))
+            assertTrue(serverAddress("$host:3000/kitchen/")!!.isHttps)
+        }
+        for (host in listOf("example.org", "localhost.example.org", "companion.invalid", "foo..local",
+            "192.168.010.1", "127.1", "2130706433", "0x7f000001", "0x7f.1", "1.2.3.4", "0.0.0.0",
+            "100.63.0.1", "100.128.0.1", "172.15.0.1", "172.32.0.1", "224.0.0.2", "192.169.0.1",
+            "[::]", "[fec0::1]", "[2001:db8::1]", "[::ffff:8.8.8.8]", "[ff02::1]"))
+            assertNull(host, serverAddress("http://$host:8080"))
+        val address = "http://nas.lan:3000/kitchen/"
+        val url = serverAddress(address)!!
+        for (other in listOf(null, "http://nas.lan:3001/kitchen/", "http://nas.lan:3000/", "http://other.lan:3000/kitchen/")) {
+            val error = assertThrows(ServerIssue::class.java) {
+                CompanionClient.authenticate(address, session.email, "fixture", false, "", other)
+            }
+            assertTrue(error.explanation.startsWith("Confirm"))
+            assertThrows(IllegalArgumentException::class.java) {
+                ServerSession(url, session.email, session.token, confirmedHttp = other)
+            }
+        }
+        val key = ServerSession(url, session.email, session.token, confirmedHttp = address).key(main)
+        val tls = serverAddress(address.replace("http:", "https:"))!!
+        assertNotEquals(key, ServerSession(tls, session.email, session.token).key(main))
+    }
+
+    @Test fun localDnsRechecksEachConnectionAndRejectsMixedResults() {
+        val local = java.net.InetAddress.getByAddress(byteArrayOf(10, 2, 1, 3))
+        val public = java.net.InetAddress.getByAddress(byteArrayOf(8, 8, 8, 8))
+        var answer = listOf(local)
+        var lookups = 0
+        val dns = HomeDns("kitchen.lan", object : okhttp3.Dns {
+            override fun lookup(hostname: String): List<java.net.InetAddress> {
+                assertEquals("kitchen.lan", hostname)
+                lookups++
+                return answer
+            }
+        })
+        assertEquals(answer, dns.lookup(HOME_TRANSPORT))
+        for (addresses in listOf(emptyList(), listOf(local, public), listOf(public))) {
+            answer = addresses
+            assertThrows(java.net.UnknownHostException::class.java) { dns.lookup(HOME_TRANSPORT) }
+        }
+        assertThrows(java.net.UnknownHostException::class.java) { dns.lookup("other.invalid") }
+        assertEquals(4, lookups)
+    }
+
+    @Test fun expiredOrDifferentHttpConsentDoesNotReuseTheSession() {
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val file = EncryptedAccountFile(app, "fixture-${newId()}") { key }
+        val vault = ServerVault(file)
+        val address = "http://nas.lan:3000/"
+        val base = serverAddress(address)!!
+        val old = JSONObject().put("base", address).put("email", session.email).put("token", session.token)
+        file.write(old)
+        assertNull(vault.load())
+        file.write(old.put("confirmedHttp", "http://nas.lan:3001/"))
+        assertNull(vault.load())
+        file.write(old.put("base", session.base.toString()).apply { remove("confirmedHttp") })
+        assertEquals(session.base, vault.load()!!.base)
+        vault.save(ServerSession(base, session.email, session.token, confirmedHttp = address))
+        assertEquals(address, vault.load()!!.confirmedHttp)
+        vault.clear()
+        assertNull(vault.load())
     }
 
     @Test fun scopedSelectionSurvivesReopenAndKeepsWidgetsAndUndoSeparated() {

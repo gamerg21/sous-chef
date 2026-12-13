@@ -31,7 +31,7 @@ class ServerImportDeviceTest {
         }
         check(!app.getDatabasePath(name).exists())
         val vault = ServerVault(EncryptedAccountFile(app, "fixture-${newId()}"))
-        val client = CompanionClient.authenticate("http://127.0.0.1:18064",
+        val client = fixtureClient("http://127.0.0.1:18064",
             "import-${newId().lowercase()}@example.org", newId(), true, "Fixture")
         var file: String? = null
         try {

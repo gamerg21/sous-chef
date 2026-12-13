@@ -15,8 +15,8 @@ class ServerCheckoutDeviceTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val address = "http://127.0.0.1:18064"
-        val owner = CompanionClient.authenticate(address, "owner-${newId()}@example.org", newId(), true, "Owner")
-        val member = CompanionClient.authenticate(address, "member-${newId()}@example.org", newId(), true, "Member")
+        val owner = fixtureClient(address, "owner-${newId()}@example.org", newId(), true, "Owner")
+        val member = fixtureClient(address, "member-${newId()}@example.org", newId(), true, "Member")
         var file: String? = null
         try {
             val home = owner.homes().single()
@@ -106,7 +106,7 @@ class ServerCheckoutDeviceTest {
         val address = "http://127.0.0.1:18064"
         val email = "cook-${newId().lowercase()}@example.org"
         val password = newId()
-        val client = CompanionClient.authenticate(address, email, password, true, "Cook")
+        val client = fixtureClient(address, email, password, true, "Cook")
         var file: String? = null
         try {
             val home = client.homes().single()
@@ -141,7 +141,7 @@ class ServerCheckoutDeviceTest {
                 assertNotNull(db.readableDatabase.serverPending())
             }
             KitchenStore(app, key).use { db ->
-                val connect = ServerCommand.Connect(address, email, password, false, "")
+                val connect = ServerCommand.Connect(address, email, password, false, "", "$address/")
                 val restored = server.run(connect, db, rules) { assertSame(db, it) }
                 assertEquals(home.id, restored.selected?.id)
                 assertNull(db.readableDatabase.serverPending())
@@ -166,8 +166,8 @@ class ServerCheckoutDeviceTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val address = "http://127.0.0.1:18064"
-        val owner = CompanionClient.authenticate(address, "owner-${newId()}@example.org", newId(), true, "Owner")
-        val member = CompanionClient.authenticate(address, "member-${newId()}@example.org", newId(), true, "Member")
+        val owner = fixtureClient(address, "owner-${newId()}@example.org", newId(), true, "Owner")
+        val member = fixtureClient(address, "member-${newId()}@example.org", newId(), true, "Member")
         val home = owner.homes().single()
         fun args() = JSONObject().put("householdId", home.id)
         fun stock() = owner.rows(home, "inventory:list").getJSONArray("items")

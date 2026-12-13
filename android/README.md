@@ -555,9 +555,26 @@ reopens it to verify the barcode, weight and nutrition.
 
 Open **Settings → Companion server** to sign in to a self-hosted Sous Chef
 server or create an account there. Enter its final HTTPS address, including
-any port and base path. Android does not follow redirects with credentials.
-This account is separate from Community. If an iCloud kitchen is active,
-return to the local kitchen first.
+any port and base path. Android assumes HTTPS when you omit the scheme.
+It never falls back to HTTP after an HTTPS error or follows a redirect
+with your credentials. This account is separate from Community. If an
+iCloud kitchen is active, return to the local kitchen first.
+
+For a home server without HTTPS, enter the full local address, such as
+`http://192.168.1.20:3000` or `http://kitchen.local:3000`. Check the
+address, then choose **Use local HTTP** only on a trusted private network.
+HTTP exposes the password, session, photos and kitchen data to anyone
+able to monitor the connection. The warning also covers automatic sync.
+Changing networks may connect you to a different machine at the same
+local address. Use HTTPS when traveling or disconnect before leaving
+home. Sign-in asks again after a disconnect or session expiry.
+
+The app accepts local network names, single-label names, private IPv4,
+IPv6 unique local, link-local, loopback and tailnet addresses. It checks
+the resolved addresses before connecting. Public HTTP and mixed public
+and private answers are rejected. Changing the scheme, port or base path
+opens a different offline copy. Reconnect using your original address to
+find pending edits.
 
 Connecting downloads the selected web kitchen into a separate SQLite file.
 The server, account and kitchen determine which copy opens. The local kitchen
@@ -653,7 +670,7 @@ that check and the upload.
 
 If another member deleted a row you changed, save a new copy
 of any edits you want to keep and remove the obsolete row before retrying.
-Production builds require HTTPS.
+Use HTTPS for any public server.
 
 ### Import a local kitchen
 
@@ -842,6 +859,57 @@ selected offline server kitchen, where the usual sync settings apply.
 Saved recipes and Cook’s pantry matching work offline. Local and iCloud
 kitchens never send stock to the server for ideas.
 
+### Disposable HTTPS test
+
+The separate `companionCheck` app trusts a one-day test certificate only
+for `127.0.0.1`. The ordinary debug and release apps omit that certificate.
+No device trust settings change. Run from `android/` with a standalone
+build in `../.next/standalone`, no packaged `.env` files, OpenSSL 3,
+and an unlocked test phone selected by `ANDROID_SERIAL`. Use free ports
+18065 through 18067. Start in a fresh shell.
+
+```sh
+umask 077
+certs=$(mktemp -d)
+for name in trusted other; do
+  openssl req -x509 -newkey rsa:2048 -sha256 -noenc -days 1 \
+    -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+    -keyout "$certs/$name.key" -out "$certs/$name.pem"
+done
+./gradlew -PcompanionTestCertificate="$certs/trusted.pem" \
+  :app:assembleCompanionCheck :app:assembleCompanionCheckAndroidTest
+adb install -t app/build/outputs/apk/companionCheck/app-companionCheck.apk
+adb install -t app/build/outputs/apk/androidTest/companionCheck/app-companionCheck-androidTest.apk
+node fixtures/companion-https.mjs "$certs" &
+fixture=$!
+```
+
+Wait for `Disposable HTTPS fixture ready`. If installation or forwarding
+fails, stop and clean up only the packages and ports created by this run.
+
+```sh
+adb reverse --no-rebind tcp:18065 tcp:18065
+adb reverse --no-rebind tcp:18066 tcp:18066
+adb shell am instrument -w -e disposableServer true -e disposableTls true \
+  -e class com.georgevina.souschef.CompanionServerDeviceTest \
+  com.georgevina.souschef.companioncheck.test/androidx.test.runner.AndroidJUnitRunner
+adb reverse --remove tcp:18065
+adb reverse --remove tcp:18066
+adb uninstall com.georgevina.souschef.companioncheck.test
+adb uninstall com.georgevina.souschef.companioncheck
+kill -TERM "$fixture"
+wait "$fixture"
+rm -f "$certs/trusted.key" "$certs/trusted.pem" "$certs/other.key" "$certs/other.pem"
+rmdir "$certs"
+```
+
+Expect two passing tests and a successful fixture exit. The fixture reports
+secure cookies, at least one failed handshake and zero requests to the
+untrusted endpoint. It removes its own temporary SQLite directory on exit.
+The test uses the actual sign-in, switch, photo sync, offline recovery
+and sign-out flows. It does not exercise a public certificate authority,
+router, split DNS or a reverse proxy outside the test machine.
+
 ### Isolated server test
 
 Use a standalone build of this repository with a new temporary
@@ -851,7 +919,7 @@ and `HOSTNAME=127.0.0.1`. With debug and instrumentation APKs
 installed, forward only this port to the device. The tests create random
 accounts and isolated test kitchens, use separate Android Keystore aliases
 and database filenames, and verify sign-out. Keep the screen unlocked for
-the Compose test. The other three test classes run without a visible
+the Compose test. The other four test classes run without a visible
 activity. They cover the foreground scheduler, shared cooking, offline
 refills, interrupted uploads and imports into a populated kitchen.
 One test drops the first reply for a recipe and 405 planned meals, adds

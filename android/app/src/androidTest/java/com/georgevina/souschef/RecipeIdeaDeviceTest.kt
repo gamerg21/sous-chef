@@ -18,7 +18,7 @@ class RecipeIdeaDeviceTest {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val vault = ServerVault(EncryptedAccountFile(app, "fixture-${newId()}"))
         val server = CompanionServer(app, vault)
-        val client = CompanionClient.authenticate("http://127.0.0.1:18064",
+        val client = fixtureClient("http://127.0.0.1:18064",
             "idea-${newId().lowercase()}@example.org", newId(), true, "Fixture")
         var file: String? = null
         try {
