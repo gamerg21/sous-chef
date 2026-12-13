@@ -33,6 +33,8 @@ class ReminderCheck : Activity() {
             try {
                 when (step) {
                     "arm" -> arm()
+                    "widgetSeed", "widgetLocal", "widgetBack" -> widgetKitchen(step)
+                    "pinShopping", "pinExpiry", "pinTonight" -> pin(step.removePrefix("pin"))
                     "timers" -> timers()
                     "restart" -> {
                         // Stagger deadlines to exercise rearming after both boot and delivery.
@@ -50,6 +52,58 @@ class ReminderCheck : Activity() {
                 finish()
             }
         }
+    }
+
+    // Only the disposable offline check can request launcher placement.
+    // The launcher still requires an explicit confirmation for each widget.
+    private fun pin(name: String) {
+        val kind = WidgetKind.valueOf(name)
+        val manager = android.appwidget.AppWidgetManager.getInstance(this)
+        val provider = android.content.ComponentName(this, kind.provider)
+        check(manager.getAppWidgetIds(provider).isEmpty())
+        check(manager.requestPinAppWidget(provider, null, null))
+        report.writeText("requested $name")
+    }
+
+    private fun widgetKitchen(step: String) {
+        val selection = KitchenSelection(this)
+        val source = HouseholdKey("widget-guest", "widget-owner", TEST_ZONE, true, "development")
+        val path = getDatabasePath(source.database)
+        when (step) {
+            "widgetSeed" -> {
+                check(selection.current() == null && !path.exists() && !getDatabasePath("kitchen.db").exists())
+                val day = java.time.LocalDate.now()
+                KitchenStore(this, source).use { db ->
+                    listOf("Spinach", "Greek yogurt", "Peas", "Bread").forEachIndexed { i, name ->
+                        db.save(Food(name = name, place = if (i < 2) Place.Fridge else Place.Freezer,
+                            expires = day.plusDays(i.toLong())))
+                    }
+                    listOf("Milk", "Eggs", "Lemons", "Basil").forEachIndexed { i, name ->
+                        db.save(Food(name = name, shopping = true, createdAt = i.toLong()))
+                    }
+                    val dinner = Recipe(title = "Lemon chicken", servings = 2,
+                        ingredients = listOf(Ingredient("Chicken", 1.0, "each")))
+                    val breakfast = Recipe(title = "Spinach omelet", servings = 2)
+                    db.saveRecipe(dinner)
+                    db.saveRecipe(breakfast)
+                    db.saveMeal(PlannedMeal(dinner.id, day, servings = 4))
+                    db.saveMeal(PlannedMeal(breakfast.id, day.plusDays(1), slot = MealSlot.Breakfast))
+                }
+                KitchenStore(this).use { it.save(Food(name = "Pears", shopping = true)) }
+                FirstLaunch(this).complete()
+                intelligenceSettings().edit().putBoolean("enabled", false).apply()
+                selection.select(source)
+            }
+            "widgetLocal" -> {
+                check(selection.current() == source)
+                selection.select(null)
+            }
+            "widgetBack" -> {
+                check(selection.current() == null && path.isFile)
+                selection.select(source)
+            }
+        }
+        report.writeText(step)
     }
 
     private fun silentChannel(id: String) {

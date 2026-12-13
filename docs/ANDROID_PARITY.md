@@ -19,7 +19,7 @@ requires a provisioned site and live verification.
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with a header shortcut, pull-down review, per-kitchen confirmation times, isolated offline caches and batched uploads, field merges, amount and unit review, and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
 | Companion server | [HTTPS and confirmed local HTTP](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, separate opt-in HTTPS background sync, pull-to-refresh, offline edits, field merge, amount and unit review, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Overnight delivery, reboot recovery, home Wi-Fi connections and public certificate chains. Public HTTP stays blocked. |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
-| Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders with recipe and pantry actions, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera and exact alarm checks, launcher placement, lock screen delivery, silent mode behavior and background household refresh |
+| Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders with recipe and pantry actions, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera and exact alarm checks, physical launcher placement, lock screen delivery, silent mode behavior and background household refresh |
 
 ## Evidence and boundaries
 
@@ -1641,8 +1641,39 @@ requires a provisioned site and live verification.
   Opening Import recipe while entering a grocery preserved the draft and
   opened the importer after cancellation. Plan, shopping, pantry and cook
   links opened their destinations. Tests exercised the tap intents separately.
-  The Pixel launcher was left unchanged. Actual pinned widget updates and
-  overnight delivery remain unverified.
+  The Pixel launcher was left unchanged. The host test also checks the
+  header icons, a tall three-line compact meal title, two lines in a
+  taller wide view, the serving count and the separate recipe action.
+  Responsive variants share thumbnails only within the same update.
+  Without a meal widget, a refresh skips the recipe and photo lookup.
+- On a fresh Android 15 emulator, the [launcher check](../android/README.md#isolated-launcher-check)
+  pinned all three widgets. Tapping Shopping and checking off Milk offline
+  changed the launcher count from four to three. **Use Soon** opened the
+  filtered pantry. Widening Tonight’s Meal revealed the serving count and
+  **Recipe**. Tapping the body opened the plan for four portions, while
+  **Recipe** opened Lemon chicken. Switching to a separate local kitchen
+  replaced the shopping names with Pears and cleared the meal, link and
+  expiring items. Switching back preserved the three-item list.
+  After a switch, tapping where **Recipe** had been opened the empty
+  kitchen’s meal plan. With all three widgets resized to one row across
+  four columns, Shopping showed the count and names, Use Soon showed
+  two dates and Tonight showed the missing count. The system kept the
+  non-waking alarm until the last widget was removed, then canceled it.
+- The emulator launcher stayed visible with the app process stopped
+  across local midnight. About three minutes later a new process updated
+  Spinach to Expired, Greek yogurt to Today and the meal to Spinach omelet.
+  The next refresh targeted 11 AM. Its original one-hour window led to a
+  change to [windowed alarms](https://developer.android.com/develop/background-work/services/alarms).
+  We verified a ten-minute window for distant refreshes. Shorter leads
+  keep Android’s default batching. Refreshes never wake the device. Battery
+  restrictions can delay them. Overnight idle delivery is still unverified.
+  Crossing midnight in both directions by changing the emulator time zone
+  also updated the recipe action, servings, readiness and expiry labels.
+- Android 12 and later resolve widget text colors in the launcher. With
+  the process stopped, changing the emulator between dark and light themes
+  preserved readable expiry dates, meal status and the fallback illustration.
+  Older versions resolve text colors on publication. The Pixel launcher’s
+  own placement, theme switching and background refresh remain untested.
 - The browser test used two accounts in a development zone. Whether a newly
   created web-only Apple Account can join remains unverified. Keep production
   households separate from development and local fixtures.

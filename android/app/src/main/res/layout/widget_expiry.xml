@@ -1,13 +1,20 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:gravity="center_vertical" android:padding="12dp"
+    android:orientation="vertical" android:gravity="top" android:padding="12dp"
     android:background="@drawable/widget_shell">
-    <TextView android:id="@+id/widget_header" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:gravity="center_vertical"
-        android:drawableStart="@drawable/timer" android:drawablePadding="5dp"
-        android:drawableTint="@color/widget_brand" android:textColor="@color/widget_brand"
-        android:textSize="12sp" android:textStyle="bold" android:textAllCaps="true"
-        android:maxLines="1" android:ellipsize="end" android:text="@string/widget_expiry"/>
+    <LinearLayout android:id="@+id/widget_header" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+        <!-- RemoteViews hosts can drop compound drawables and cannot apply AppCompat tint. -->
+        <ImageView android:id="@+id/widget_slot" android:layout_width="17dp" android:layout_height="17dp"
+            android:src="@drawable/timer" android:tint="@color/widget_brand" tools:ignore="UseAppTint"
+            android:importantForAccessibility="no"/>
+        <TextView android:id="@+id/widget_heading" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_marginStart="6dp"
+            android:textSize="12sp" android:textStyle="bold" android:textAllCaps="true"
+            android:maxLines="1" android:ellipsize="end" android:textColor="@color/widget_brand"
+            android:text="@string/widget_expiry"/>
+    </LinearLayout>
     <TextView android:id="@+id/widget_summary" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="@string/widget_open"
         android:textSize="14sp" android:textColor="@color/widget_muted" android:maxLines="3" android:ellipsize="end"/>

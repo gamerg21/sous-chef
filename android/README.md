@@ -1095,10 +1095,13 @@ widget to see more detail. The widgets follow the kitchen open on this phone.
   with that filter. A wide widget includes storage locations.
 - **Tonight’s Meal** shows an uncooked meal for today, preferring dinner.
   Missing ingredients use the planned portions. Tap to open the plan.
-  A wide widget also offers a link to the saved recipe.
+  Make the widget taller to see more of a long title. A wide widget can
+  show the planned servings and a separate link to the saved recipe.
 
 Changes to the active kitchen refresh these views. Android may delay the
 scheduled refresh at a meal boundary or midnight while the phone sleeps.
+A short, wide widget can show the open count and names, the first two
+expiry dates or the planned meal with its readiness label.
 Opening the app refreshes the widgets again. Widgets use the saved local
 data, including offline edits. They do not contact iCloud.
 
@@ -1251,6 +1254,43 @@ pixel shell am start -a android.settings.REQUEST_SCHEDULE_EXACT_ALARM -d "packag
    alarm. Allow for delayed delivery. Expect one alert per timer, then
    no pending timer alarm. All fixture channels are silent.
 3. Remove only the new test package after each run. Test sound separately.
+
+### Isolated launcher check
+
+Use a fresh disposable emulator with a launcher that supports pinning.
+This check adds real widgets to its home screen. Build and install the
+offline package from the [reminder check](#isolated-reminder-check) above
+and define `pixel` and `checkReminder` with the **emulator** serial.
+Use `-f 0x10008000` in that function for the widget check so the disposable
+app’s previous task closes before the fixture switches its selected database.
+Skip the notification grant and the `arm` step. Wait for each activity
+to finish. If the result is still `starting`, read it again with
+`pixel shell run-as "$pkg" cat files/reminder-result`.
+
+1. Run `checkReminder widgetSeed` once. Run `checkReminder pinShopping`,
+   `checkReminder pinExpiry` and `checkReminder pinTonight`, confirming
+   each placement in the system launcher before the next command.
+2. The shopping list starts with four items. Tap it, check off Milk and
+   return home. Expect three remaining items. Tap **Use Soon** and expect
+   the filtered pantry. Widen **Tonight’s Meal** to four columns. Tapping
+   **Recipe** opens Lemon chicken. Tapping the body opens the meal plan
+   with four servings and one missing ingredient.
+3. Run `checkReminder widgetLocal`. Expect only Pears on the shopping list,
+   no expiring food, no planned meal and no recipe link. Run
+   `checkReminder widgetBack` and verify that the offline edit survived.
+4. For a date change, start before local midnight. On the launcher run
+   `pixel shell am kill "$pkg"` and check that `pixel shell pidof "$pkg"`
+   returns no process. Leave the app closed. Allow for inexact scheduling.
+   Look for Greek yogurt due today and Spinach omelet for breakfast. Check
+   `pixel shell dumpsys alarm` for a new `WIDGET_TICK` at 11 AM.
+5. On the emulator, confirm the labels stay readable when changing
+   themes with the process stopped. Try a one-row, four-column widget
+   and verify that widening or shortening it keeps the correct action.
+6. Remove all three widgets. Once the launcher’s undo period ends,
+   confirm that no pending `WIDGET_TICK` remains in `dumpsys alarm`.
+   An entry in the cancellation history is expected.
+7. Remove the test package with `pixel uninstall "$pkg"` and discard the
+   emulator. The check uses only generated data and needs no account.
 
 ### Isolated cooking checks
 

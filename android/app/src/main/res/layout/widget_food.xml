@@ -6,7 +6,7 @@
     <ImageView android:id="@+id/food_place" tools:ignore="UseAppTint" android:contentDescription="@null" android:layout_width="16dp" android:layout_height="16dp"
         android:layout_marginEnd="6dp" android:tint="@color/widget_muted" android:visibility="gone"/>
     <TextView android:id="@+id/food_name" android:layout_width="0dp" android:layout_weight="1"
-        android:layout_height="wrap_content" android:textColor="@color/widget_fg" android:textSize="14sp"
+        android:layout_height="wrap_content" android:textColor="@color/widget_fg" android:textSize="14sp" android:includeFontPadding="false"
         android:maxLines="1" android:ellipsize="end"/>
     <TextView android:id="@+id/food_date" android:layout_width="wrap_content" android:layout_height="wrap_content"
         android:layout_marginStart="5dp" android:textStyle="bold" android:textColor="@color/widget_muted"

@@ -80,16 +80,56 @@ class WidgetHostTest {
                         assertEquals(value, host.findViewById<TextView>(field).text.toString())
                         if (kind == WidgetKind.Tonight && width > 300)
                             assertTrue(host.findViewById<View>(R.id.widget_recipe).hasOnClickListeners())
-                        if (width > 300 && kind != WidgetKind.Shopping) {
-                            val (id, color) = if (kind == WidgetKind.Expiry)
-                                R.id.food_place to R.color.widget_muted else R.id.widget_slot to R.color.widget_brand
-                            val icon = host.findViewById<ImageView>(id)
-                            assertEquals(app.getColor(color), icon.imageTintList?.defaultColor)
+                        val icon = host.findViewById<ImageView>(R.id.widget_slot)
+                        assertNotNull(icon.drawable)
+                        assertTrue(icon.width > 0 && icon.height > 0)
+                        assertEquals(app.getColor(R.color.widget_brand), icon.imageTintList?.defaultColor)
+                        if (width > 300 && kind == WidgetKind.Expiry) {
+                            val place = host.findViewById<ImageView>(R.id.food_place)
+                            assertEquals(app.getColor(R.color.widget_muted), place.imageTintList?.defaultColor)
                         }
                         canvas.save()
                         canvas.translate(px(x).toFloat(), px(10 + 170 * row).toFloat())
                         host.draw(canvas)
                         canvas.restore()
+                    }
+                    if (kind == WidgetKind.Tonight && app.resources.configuration.fontScale == 1f) {
+                        layout(164, 192)
+                        layout(164, 192)
+                        val title = host.findViewById<TextView>(R.id.widget_title)
+                        val status = host.findViewById<TextView>(R.id.widget_status)
+                        assertEquals(3, title.maxLines)
+                        assertTrue(host.findViewById<View>(R.id.widget_missing).visibility == View.VISIBLE)
+                        assertTrue(title.bottom <= host.findViewById<View>(R.id.widget_actions).top)
+                        assertTrue(status.height >= status.lineHeight)
+                        assertEquals(0, status.layout.getEllipsisCount(0))
+                        layout(346, 192)
+                        layout(346, 192)
+                        assertEquals(2, host.findViewById<TextView>(R.id.widget_title).maxLines)
+                        assertTrue(host.findViewById<View>(R.id.widget_recipe).hasOnClickListeners())
+                        assertEquals("Serves 4", host.findViewById<TextView>(R.id.widget_summary).text.toString())
+                    }
+                    if (app.resources.configuration.fontScale == 1f) {
+                        layout(346, 78)
+                        layout(346, 78)
+                        val heading = host.findViewById<TextView>(R.id.widget_heading)
+                        when (kind) {
+                            WidgetKind.Shopping -> {
+                                assertEquals("Shopping · 4", heading.text.toString())
+                                assertEquals("Milk, Eggs, Lemons", host.findViewById<TextView>(R.id.widget_summary).text)
+                            }
+                            WidgetKind.Expiry -> {
+                                val rows = host.findViewById<android.view.ViewGroup>(R.id.widget_rows)
+                                assertEquals(2, rows.childCount)
+                                assertTrue(rows.getChildAt(1).bottom <= rows.height)
+                                assertEquals("Tomorrow", rows.getChildAt(1).findViewById<TextView>(R.id.food_date).text)
+                            }
+                            WidgetKind.Tonight -> {
+                                assertEquals("Tonight · Missing 1", heading.text.toString())
+                                assertFalse(host.findViewById<View>(R.id.widget_recipe).hasOnClickListeners())
+                            }
+                        }
+                        assertEquals(0, heading.layout.getEllipsisCount(0))
                     }
                     host.updateAppWidget(WidgetViews.responsive(app, kind, null, Bundle.EMPTY))
                     layout(334, 150)

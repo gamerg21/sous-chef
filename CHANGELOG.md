@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android home widgets now use taller layouts for longer meal titles, align shopping and expiry headings with iOS and show readiness and shortage icons. One-row layouts keep the meal status, shopping names and two expiry dates when space allows. Android 12 and later resolve colors in the launcher after a theme change. Distant refreshes request a ten-minute window without waking the phone. A launcher check in the disposable offline test build exercises pinning, navigation, edits, kitchen changes and date rollover.
+
 - Android cooking timers now keep an inexact backup on Android 12 and later so turning off exact alarm access mid-countdown can still produce a late alert. Both alarms use the same offline kitchen and delivery history. The isolated reminder check now exercises staggered timers and a pantry reminder across restarts and permission changes. Pixel tests read recipe accessibility actions on the UI thread and scroll to shopping review rows before verifying them.
 
 - Android household sync now checks the Apple Account across paginated reads, photo transfers and write confirmation. The browser rejects missing, repeated and substituted continuation tokens. Mixed write receipts keep the SQLite journal so a later offline change can sync without replaying a previous deduction. Added simulated account changes and interrupted writes to browser and Pixel coverage.

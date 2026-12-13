@@ -30,7 +30,8 @@ internal data class WidgetSnapshot(val kitchen: String, val window: Int, val exp
         // No second persistent copy of the household. The widget runs in the
         // app process and reads committed rows only. Never create, migrate or
         // repair a database from a launcher broadcast.
-        fun read(context: Context, key: KitchenSource?, now: LocalDateTime, days: Int): WidgetSnapshot? {
+        fun read(context: Context, key: KitchenSource?, now: LocalDateTime, days: Int,
+                 includeMeal: Boolean = true): WidgetSnapshot? {
             val file = context.getDatabasePath(key?.database ?: "kitchen.db")
             if (!file.isFile) return null
             return SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY) { }.use { db ->
@@ -40,7 +41,7 @@ internal data class WidgetSnapshot(val kitchen: String, val window: Int, val exp
                 val expiring = stock.expiring(today, days).take(8).map {
                     WidgetFood(it.name, it.place, requireNotNull(it.expires).toEpochDay() - today.toEpochDay())
                 }
-                val meal = MealPlanner.tonight(db.mealRows(today), now)?.let { planned ->
+                val meal = if (!includeMeal) null else MealPlanner.tonight(db.mealRows(today), now)?.let { planned ->
                     val recipe = db.rawQuery("SELECT data FROM recipes WHERE id=?", arrayOf(planned.recipeId))
                         .use { if (it.moveToFirst()) RecipeCodec.decode(it.getString(0)) else null } ?: return@let null
                     val plan = CookingPlanner(IngredientMatch(context.assets))
@@ -83,6 +84,7 @@ internal enum class WidgetKind(val provider: Class<out KitchenWidgetProvider>, v
 internal object KitchenWidgets {
     const val TICK = "com.georgevina.souschef.WIDGET_TICK"
     private const val REQUEST = 430
+    private const val REFRESH_WINDOW_MS = 10 * 60_000L
 
     fun nextRefresh(now: ZonedDateTime): ZonedDateTime {
         val start = now.toLocalDate()
@@ -103,7 +105,8 @@ internal object KitchenWidgets {
             runCatching { schedule(context, if (instances.isEmpty()) null else nextRefresh(now)) }
             if (instances.isEmpty()) return
             val snapshot = runCatching {
-                WidgetSnapshot.read(context, KitchenSelection(context).current(), now.toLocalDateTime(), PantrySettings(context).days)
+                WidgetSnapshot.read(context, KitchenSelection(context).current(), now.toLocalDateTime(),
+                    PantrySettings(context).days, includeMeal = instances.any { it.first == WidgetKind.Tonight })
             }.getOrNull()
             for ((kind, id) in instances) {
                 runCatching {
@@ -118,12 +121,23 @@ internal object KitchenWidgets {
         }
     }
 
-    private fun schedule(context: Context, next: ZonedDateTime?) {
+    internal fun schedule(context: Context, next: ZonedDateTime?) {
         val manager = context.getSystemService(AlarmManager::class.java) ?: return
         val intent = Intent(context, TimerReceiver::class.java).setAction(TICK)
         val tick = PendingIntent.getBroadcast(context, REQUEST, intent, PendingIntent.FLAG_IMMUTABLE or
             (if (next == null) PendingIntent.FLAG_NO_CREATE else 0)) ?: return
-        if (next == null) manager.cancel(tick)
-        else manager.set(AlarmManager.RTC, next.toInstant().toEpochMilli(), tick)
+        if (next == null) {
+            manager.cancel(tick)
+            return
+        }
+        val target = next.toInstant().toEpochMilli()
+        // A distant inexact alarm can leave yesterday’s dates or meal on
+        // screen for an hour. Ask for a ten-minute window without waking
+        // the device. Android can batch nearer alarms more tightly itself.
+        if (target - System.currentTimeMillis() > REFRESH_WINDOW_MS) {
+            manager.setWindow(AlarmManager.RTC, target, REFRESH_WINDOW_MS, tick)
+        } else {
+            manager.set(AlarmManager.RTC, target, tick)
+        }
     }
 }
