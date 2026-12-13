@@ -25,7 +25,9 @@ class CommunityFlowTest {
 
     private fun tap(label: String) {
         ui.waitUntil(10_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithText(label).performClick()
+        val target = ui.onNodeWithText(label)
+        if (!target.isDisplayed()) target.performScrollTo()
+        target.performClick()
     }
 
     @Test fun serverGuidelinesGateAccessAndProfileUsesCompanionSession() {
@@ -70,6 +72,7 @@ class CommunityFlowTest {
         tap("Pear pie")
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Save recipe").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("By Ada").assertHasNoClickAction()
+        ui.onNodeWithText("Missing Pear").assertExists()
         ui.onNodeWithText("Report recipe").performScrollTo().performClick()
         ui.onNodeWithText("Spam or scam").performScrollTo().performClick()
         tap("Prepare email")

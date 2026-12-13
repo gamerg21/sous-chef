@@ -16,6 +16,7 @@ internal class CommunityKitchen : ServerWriter {
     override val session = ServerSession(serverAddress("https://server.example.org")!!, "member@example.org", "A".repeat(43))
     val home = ServerHome("kitchen", "Orchard", "owner", false)
     val key = session.key(home)
+    var pantryTag: String? = null
     var legacy = false
     var accountFailure: IOException? = null
     var legacyDraft: JSONObject? = null
@@ -97,6 +98,12 @@ internal class CommunityKitchen : ServerWriter {
         val item = JSONObject("""{"id":"pie","title":"Pear pie","revision":$revision,"saved":$saved,
             "author":{"id":"cook","name":"Pat"},"viewer":{"own":false,"following":false},
             "snapshot":{"version":1,"title":"Pear pie","ingredients":[],"steps":[]}}""")
+        if (operation == "feed" && args.optBoolean("pantry")) {
+            require(args.getString("sort") == "new" && !args.has("cursor") && !args.has("search"))
+            pantryTag = args.optString("tag")
+        }
+        if (operation == "recipe" || args.optBoolean("pantry"))
+            item.put("pantry", JSONObject("""{"have":0,"total":1,"missing":["Pears"]}"""))
         if (saved) item.put("savedRecipeId", "serverPie")
         if (switched) active = false
         return when (operation) {

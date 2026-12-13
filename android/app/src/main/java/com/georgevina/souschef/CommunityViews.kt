@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -13,8 +15,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
@@ -39,7 +43,7 @@ internal fun CommunityPreferences(account: CommunityAccount, config: CommunityCo
     val valid = communityOrigin(address)
     Column(Modifier.verticalScroll(scroll).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AccountButton(account)
-        Text("Browse and save public recipes without an account. Searches go to the selected service. Pantry matching stays on this device.")
+        Text("Browse and save public recipes without an account. Searches go to the selected service. Direct browsing matches pantry items on this device. Server browsing uses your kitchen server.")
         SectionTitle("Safety")
         val blocked = remember(origin) { config.hidden(true, origin).size }
         val hidden = remember(origin) { config.hidden(false, origin).size }
@@ -164,10 +168,11 @@ internal fun CommunityScreen(state: KitchenState, kitchen: Kitchen, open: (Strin
             LaunchedEffect(origin, state.selected) { kitchen.updates.check() }
         }
         val share by account.share.collectAsStateWithLifecycle()
-        key(origin) { CommunityBrowser(state, kitchen, client, config, share, open) }
+        key(origin, state.selected) { CommunityBrowser(state, kitchen, client, config, share, open) }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: CommunityClient,
                               config: CommunityConfig, share: ShareEvent? = null, open: (String) -> Unit) {
@@ -190,12 +195,22 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
     fun submit() {
         focus.clearFocus()
         search = draft.trim()
-        tag = ""
         author = ""
     }
+    LaunchedEffect(draft) {
+        if (draft.isNotEmpty()) delay(450)
+        search = draft.trim()
+    }
     val social = client.social.takeUnless { legacy }
-    val following = sort == "following" && social != null && search.isEmpty() && author.isEmpty() && tag.isEmpty()
-    val query = Feed(if (sort == "following" && !following) "new" else sort, search, author, tag)
+    val following = !legacy && sort == "following" && search.isEmpty() && author.isEmpty()
+    val needsSignIn = following && social == null
+    val pantry = !legacy && sort == "pantry" && search.isEmpty() && author.isEmpty()
+    val query = when {
+        search.isNotEmpty() -> Feed(search = search)
+        following -> Feed("following")
+        author.isNotEmpty() -> Feed(if (sort == "following" || sort == "pantry") "new" else sort, author = author)
+        else -> Feed(if (legacy) "new" else sort, tag = if (legacy) "" else tag)
+    }
     var rows by remember(client, query) { mutableStateOf<List<Publication>>(emptyList()) }
     var cursor by remember(client, query) { mutableStateOf<String?>(null) }
     var more by remember(client, query) { mutableStateOf<String?>(null) }
@@ -205,7 +220,9 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
     fun update(row: Publication) {
         rows = rows.map { if (it.id == row.id) row else it }
     }
-    val list = key(query) { rememberLazyListState() }
+    val list = key(query) { rememberLazyGridState() }
+    val sortScroll = rememberScrollState()
+    val tagScroll = rememberScrollState()
 
     var observed by remember { mutableStateOf(share?.operation) }
     LaunchedEffect(share) {
@@ -230,7 +247,13 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
             catch (_: Exception) { /* Still show this cook's recipes. */ }
         }
     }
-    LaunchedEffect(client, query, cursor, retry) {
+    var stalled by remember(client, query) { mutableStateOf(false) }
+    val loaded = remember(client, query, retry) { mutableSetOf<String>() }
+    LaunchedEffect(client, query, cursor, retry, needsSignIn) {
+        if (needsSignIn) {
+            busy = false
+            return@LaunchedEffect
+        }
         busy = true
         failed = false
         try {
@@ -239,7 +262,9 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
                 client.visiblePage(query, cursor, seen, blocked.keys, hidden.keys)
             }
             rows = (if (cursor == null) page.rows else rows + page.rows).distinctBy { it.id }
-            more = page.cursor
+            cursor?.let(loaded::add)
+            stalled = page.rows.isEmpty()
+            more = page.cursor?.takeUnless { it in loaded }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
         finally { busy = false }
@@ -247,6 +272,32 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
     BackHandler(selected.isNotEmpty() || author.isNotEmpty() || search.isNotEmpty() || tag.isNotEmpty()) {
         if (selected.isNotEmpty()) selected = "" else reset()
     }
+    fun hide(cooks: Boolean, id: String, label: String, reported: Boolean) {
+        config.hide(cooks, id, label, client.origin)
+        client.server?.takeUnless { client.legacy }?.let { server ->
+            if (reported) config.serverFilter(server.origin, cooks, id, label)
+            else filterScope.launch {
+                try {
+                    server.hide(cooks, id, label, true)
+                    config.serverFilter(server.origin, cooks, id, label)
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { localOnly = true }
+            }
+        }
+        filters++
+        if (cooks && author == id) reset()
+        selected = ""
+    }
+    val candidates = remember(rows, blocked, hidden) { rows.filterNot { it.author.id in blocked || it.id in hidden } }
+    val visible = if (legacy || pantry && client.server == null) key(client, query, legacy) {
+        val ranked by produceState(emptyList<Publication>(), candidates, state.items) {
+            value = withContext(Dispatchers.Default) {
+                if (legacy) CommunityPantry.withMatches(candidates, state.items)
+                else CommunityPantry.rank(candidates, state.items)
+            }
+        }
+        ranked.filterNot { it.author.id in blocked || it.id in hidden }
+    } else candidates
     if (selected.isNotEmpty() && selected !in hidden) {
         key(client, selected) {
             CommunityDetail(selected, state, kitchen, client, blocked, open,
@@ -255,133 +306,134 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
                     if (author == cook.id) profile = cook
                     if (following && !cook.followed) rows = rows.filterNot { it.author.id == cook.id }
                 }, back = { selected = "" }, byCook = { reset(); author = it; selected = "" },
-                hide = { cooks, id, label, reported ->
-                    config.hide(cooks, id, label, client.origin)
-                    client.server?.takeUnless { client.legacy }?.let { server ->
-                        if (reported) config.serverFilter(server.origin, cooks, id, label)
-                        else filterScope.launch {
-                            try {
-                                server.hide(cooks, id, label, true)
-                                config.serverFilter(server.origin, cooks, id, label)
-                            } catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { localOnly = true }
-                        }
-                    }
-                    filters++
-                    if (cooks && author == id) reset()
-                    selected = ""
-                })
+                hide = ::hide)
         }
         return
     }
 
+    var reporting by remember(client) { mutableStateOf<Publication?>(null) }
+    var blocking by remember(client) { mutableStateOf<PublicCook?>(null) }
+    reporting?.let { row ->
+        val target = ReportTarget(client.origin, row, legacy = legacy)
+        ReportDialog(target, { handled ->
+            reporting = null
+            if (handled) hide(false, row.id, row.title, true)
+        }, emailOnly = legacy) { reason, note ->
+            client.sendReport(kitchen, target, reason, note)
+        }
+    }
+    blocking?.let { cook ->
+        ConfirmBlock(cook, { blocking = null }) {
+            blocking = null
+            hide(true, cook.id, cook.name, false)
+        }
+    }
     if (localOnly) Text("Hidden on this device. Couldn’t confirm the change on the server.")
-    if (!client.legacy && client.server != null) {
+    if (search.isEmpty() && !legacy && client.server != null) {
         LaunchedEffect(client) { kitchen.serverUpdates.check() }
         key(filters) { CommunityUpdatesBanner(kitchen.serverUpdates, state, config) }
-    } else if (!client.legacy && state.copies.isNotEmpty()) {
+    } else if (search.isEmpty() && !legacy && state.copies.isNotEmpty()) {
         key(filters) { CommunityUpdatesBanner(kitchen.updates, state, config) }
     }
-    val visible = rows.filterNot { it.author.id in blocked || it.id in hidden }
-    LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(bottom = 24.dp)) {
-        item {
-            if (author.isEmpty()) {
-                OutlinedTextField(draft, { if (it.length <= 150) draft = it }, Modifier.fillMaxWidth(),
-                    singleLine = true, placeholder = { Text("Search public recipes") },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { submit() }),
-                    trailingIcon = { IconButton({ submit() }) { Icon(Icons.Default.Search, "Search community") } },
-                    shape = MaterialTheme.shapes.large)
-            } else {
-                profile?.let {
-                    SectionTitle(it.name)
-                    if (it.bio.isNotBlank()) Text(it.bio)
-                    Text("${it.recipes} recipes · ${it.followers} followers")
-                    if (social != null) FollowButton(social, it) { changed -> profile = changed }
-                }
-            }
-            if (author.isNotEmpty() || search.isNotEmpty() || tag.isNotEmpty()) {
-                TextButton({ reset() }) { Text("All recipes") }
-            }
-            if (!client.legacy && search.isEmpty()) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((value, title) in listOf("new" to "New", "hot" to "Trending", "top" to "Most liked"))
-                        FilterChip(value == query.sort, { sort = value }, { Text(title) })
-                    if (social != null && author.isEmpty()) FilterChip(following, { reset(); sort = "following" },
-                        { Text("Following") })
-                }
-                if (author.isEmpty() && tags.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    tags.forEach { (name, count) ->
-                        FilterChip(tag == name, { if (following) sort = "new"; tag = if (name == tag) "" else name; draft = "" },
-                            { Text("$name · $count") })
+    val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+    PullToRefreshBox(isRefreshing = busy && cursor == null && rows.isNotEmpty(), onRefresh = {
+        if (!busy && !needsSignIn) { cursor = null; retry++ }
+    }, modifier = Modifier.fillMaxSize()) {
+        LazyVerticalGrid(GridCells.Adaptive(160.dp * scale), state = list,
+            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(bottom = 24.dp)) {
+            item(span = full) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (author.isEmpty()) {
+                        OutlinedTextField(draft, { if (it.length <= 150) draft = it }, Modifier.fillMaxWidth(),
+                            singleLine = true, placeholder = { Text("Search public recipes") },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { submit() }),
+                            trailingIcon = { IconButton({ submit() }) { Icon(Icons.Default.Search, "Search community") } },
+                            shape = MaterialTheme.shapes.large)
+                    } else {
+                        profile?.let {
+                            SectionTitle(it.name)
+                            if (it.bio.isNotBlank()) Text(it.bio)
+                            Text("${it.recipes} recipes · ${it.followers} followers")
+                            if (social != null) FollowButton(social, it) { changed -> profile = changed }
+                        }
+                    }
+                    if (author.isNotEmpty() || search.isNotEmpty() || tag.isNotEmpty()) {
+                        TextButton({ reset() }) { Text("All recipes") }
+                    }
+                    if (!legacy && search.isEmpty()) {
+                        Row(Modifier.horizontalScroll(sortScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for ((value, title) in listOf("new" to "New", "hot" to "Trending", "top" to "Top"))
+                                FeedChip(value == query.sort, title) { sort = value }
+                            if (author.isEmpty()) {
+                                FeedChip(pantry, "From your pantry") { sort = "pantry" }
+                                FeedChip(following, "Following") { sort = "following" }
+                            }
+                        }
+                        if (!following && author.isEmpty() && tags.isNotEmpty()) Row(Modifier.horizontalScroll(tagScroll),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            tags.forEach { (name, count) ->
+                                FeedChip(tag == name, "$name · $count") {
+                                    tag = if (name == tag) "" else name
+                                    draft = ""
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
-        items(visible, key = { it.id }) { publication ->
-            val saved = state.copies[client.origin to publication.id]
-            PublicationCard(publication, state.items, client.legacy, saved != null || (client.server != null && publication.saved), social, ::update) { selected = publication.id }
-        }
-        if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        else if (failed) item { CommunityError { retry++ } }
-        else {
-            if (visible.isEmpty()) item {
-                if (following) InfoPanel("No recipes yet", "Follow a cook to see their public recipes here.")
-                else InfoPanel("No recipes found", "Try a different search or check hidden recipes in Settings.")
+            items(visible, key = { it.id }) { row ->
+                val saved = state.copies.containsKey(client.origin to row.id) || client.server != null && row.saved
+                PublicationCard(row, legacy, saved, pantry || legacy, social, ::update,
+                    report = { reporting = row }, hide = { hide(false, row.id, row.title, false) },
+                    block = { blocking = row.author }) { selected = row.id }
+                if (!busy && !failed && !stalled && more != null && row.id == visible.lastOrNull()?.id)
+                    LaunchedEffect(more) { cursor = more }
             }
-            item {
-                if (more != null) OutlinedButton({ cursor = more }) { Text("Load more") }
-                else TextButton({ cursor = null; retry++ }) { Text("Refresh recipes") }
+            if (busy) item(span = full) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            else if (failed) item(span = full) { CommunityError { retry++ } }
+            else if (needsSignIn) item(span = full) {
+                Column {
+                    InfoPanel("Follow your favorite cooks", if (client.server == null)
+                        "Sign in to follow cooks and see their newest recipes here."
+                        else "Connect your Community account on your kitchen server’s website to follow cooks.")
+                    if (client.server == null) {
+                        var login by rememberSaveable { mutableStateOf(false) }
+                        Button({ login = true }) { Text("Sign in to follow") }
+                        if (login) AccountDialog(kitchen.community) { login = false }
+                    }
+                }
+            } else {
+                if (visible.isEmpty() && candidates.isEmpty()) item(span = full) {
+                    if (following) InfoPanel("No recipes yet", "Follow a cook to see their public recipes here.")
+                    else InfoPanel("No recipes found", "Try a different search or check hidden recipes in Settings.")
+                }
+                item(span = full) {
+                    if (more != null) OutlinedButton({ cursor = more }) { Text("Load more") }
+                    else TextButton({ cursor = null; retry++ }) { Text("Refresh recipes") }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun PublicationCard(row: Publication, stock: List<Food>, legacy: Boolean, saved: Boolean,
-                            social: CommunitySocial?, updated: (Publication) -> Unit, select: () -> Unit) {
-    val context = LocalContext.current
-    val match by produceState<Int?>(null, row.ingredients, stock) {
-        if (row.ingredients.isNotEmpty() && stock.any { !it.shopping && !it.out }) {
-            value = withContext(Dispatchers.Default) {
-                val matcher = IngredientMatch(context.assets)
-                val available = stock.filter { !it.shopping && !it.out }
-                row.ingredients.count { name ->
-                    val line = Ingredient(name)
-                    available.any { matcher.asWritten(it.name, line) || matcher.whole(it.name, line) }
-                }
-            }
-        } else value = null
-    }
-    Surface(onClick = select, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (row.photo.isNotBlank()) {
-                val image by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, row.photo) {
-                    try {
-                        value = withContext(Dispatchers.IO) {
-                            PhotoCodec.decode(RecipeWeb.photo(row.photo), 720).asImageBitmap()
-                        }
-                    } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { value = null }
-                }
-                image?.let { Image(it, null, Modifier.fillMaxWidth().height(158.dp), contentScale = ContentScale.Crop) }
-            }
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(row.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("By " + row.author.name + (row.minutes?.let { " · $it min" } ?: ""),
-                    color = MaterialTheme.colorScheme.primary)
-                if (row.description.isNotEmpty()) Text(row.description, maxLines = 2,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                if (!legacy) Text("${row.likes} likes · ${row.saves} saves · ${row.made} made" +
-                    (row.rating?.let { " · ★ $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
-                match?.let { Text("$it of ${row.ingredients.size} ingredients on hand") }
-                if (saved) Text("In your recipes", color = MaterialTheme.colorScheme.primary)
-                if (social != null) LikeButton(social, row, updated)
-            }
-        }
-    }
+private fun FeedChip(selected: Boolean, label: String, choose: () -> Unit) {
+    val bring = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    FilterChip(selected, {
+        choose()
+        scope.launch { bring.bringIntoView() }
+    }, { Text(label) }, Modifier.bringIntoViewRequester(bring))
+}
+
+private suspend fun CommunityClient.sendReport(kitchen: Kitchen, target: ReportTarget, reason: ReportReason,
+                                               note: String): ReportOutcome = when {
+    legacy -> ReportOutcome.Email.also { kitchen.communityConfig.hideReported(target) }
+    server == null -> kitchen.community.report(target, social?.viewer, reason, note)
+    else -> server.report(target, social?.viewer, reason, note).also { kitchen.communityConfig.hideReported(target) }
 }
 
 @Composable
@@ -468,9 +520,7 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
                 if (handled && target.tip == null) hide(false, id, recipe.title, true)
                 if (handled && target.tip != null) reported = config.reportedTips(client.origin)
             }, emailOnly = client.legacy) { reason, note ->
-                if (client.legacy) ReportOutcome.Email.also { config.hideReported(target) }
-                else if (client.server == null) kitchen.community.report(target, social?.viewer, reason, note)
-                else client.server.report(target, social?.viewer, reason, note).also { config.hideReported(target) }
+                client.sendReport(kitchen, target, reason, note)
             }
         }
         blocking?.let { author ->
@@ -479,32 +529,24 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
                 hide(true, author.id, author.name, false)
             }
         }
-        val plan = remember(recipe, state.items) { kitchen.preview(recipe, 1.0, state.items) }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (client.server != null && data.image == null && data.listing.photo.isNotBlank()) {
-                val photo by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, data.listing.photo) {
-                    try {
-                        value = withContext(Dispatchers.IO) {
-                            PhotoCodec.decode(RecipeWeb.photo(data.listing.photo), 960).asImageBitmap()
-                        }
-                    } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { /* A missing public photo doesn't block the recipe. */ }
-                }
-                photo?.let { Image(it, null, Modifier.fillMaxWidth().heightIn(max = 250.dp), contentScale = ContentScale.Fit) }
-            }
-            data.image?.let { bytes ->
-                val image = remember(bytes) { PhotoCodec.decode(bytes, 960).asImageBitmap() }
-                Image(image, null, Modifier.fillMaxWidth().heightIn(max = 250.dp), contentScale = ContentScale.Fit)
-            }
+        val match = remember(data.listing, recipe, state.items) {
+            if (client.server != null && !data.legacy) data.listing.pantry
+            else CommunityPantry.match(data.listing.ingredients.ifEmpty { recipe.ingredients.map { it.name } },
+                CommunityPantry.stock(state.items))
+        }
+        Column(Modifier.fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 720.dp)
+            .fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val height = if (data.image == null && data.listing.photo.isBlank()) 120.dp else 240.dp
+            CommunityPhoto(data.listing.photo, data.image, Modifier.fillMaxWidth().height(height)
+                .clip(MaterialTheme.shapes.extraLarge), 1600)
             Text(recipe.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 if (client.legacy) Text("By " + cook.name)
                 else TextButton({ byCook(cook.id) }) { Text("By " + cook.name) }
                 CommunityShareLink(data.listing)
             }
-            Text(listOfNotNull(recipe.servings?.let { "Serves $it" }, recipe.totalTimeMinutes?.let { "$it min" },
-                plan.label).joinToString(" · "), color = MaterialTheme.colorScheme.primary)
+            Text(listOfNotNull(recipe.servings?.let { "Serves $it" }, recipe.totalTimeMinutes?.let { "$it min" }).joinToString(" · "), color = MaterialTheme.colorScheme.primary)
             if (!client.legacy) Text("${data.listing.likes} likes · ${data.listing.made} made" +
                 (data.listing.rating?.let { " · ★ $it" } ?: ""))
             if (social != null && viewer != null) {
@@ -524,11 +566,12 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
             }
             if (recipe.summary.isNotEmpty()) Text(recipe.summary)
             if (recipe.tags.isNotEmpty()) Text(recipe.tags.joinToString(" · "))
-            SectionTitle("Ingredients")
-            recipe.ingredients.forEach { Text(it.line()) }
+            CommunityIngredients(recipe.ingredients, match)
             SectionTitle("Steps")
             recipe.steps.forEachIndexed { i, step -> Text("${i + 1}. ${step.text}") }
-            if (recipe.sourceURL.isNotEmpty()) Text(recipe.sourceURL)
+            recipe.publicSourceUrl()?.let { link ->
+                CommunityResource(RecipeWeb.link(link)?.host ?: link, link)
+            }
             if (social != null) RatingCard(social, data) { changed ->
                 result?.let { latest ->
                     val listing = latest.listing.copy(made = changed.listing.made, rating = changed.listing.rating)

@@ -101,8 +101,12 @@ internal class ServerCommunity(
         return CommunityClient(origin, cache, social, server = this, legacy = legacy)
     }
 
-    suspend fun feed(query: Feed, cursor: String?): JSONObject {
+    suspend fun feed(query: Feed, cursor: String?, pantry: Boolean = false): JSONObject {
         val args = JSONObject().put("limit", 20).put("cursor", cursor)
+        if (pantry) {
+            require(cursor == null && query.author.isEmpty() && query.search.isEmpty())
+            args.put("pantry", true)
+        }
         if (query.search.isNotBlank()) args.put("search", query.search.trim())
         else {
             require(query.sort in setOf("new", "top", "hot"))

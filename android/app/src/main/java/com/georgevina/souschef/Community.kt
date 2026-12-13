@@ -96,7 +96,7 @@ internal data class PublicCook(val id: String, val name: String, val bio: String
 internal data class Publication(val id: String, val revision: Int, val author: PublicCook, val title: String,
     val description: String, val tags: List<String>, val ingredients: List<String>, val photo: String,
     val likes: Int, val saves: Int, val made: Int, val minutes: Int?, val rating: Double?, val liked: Boolean = false,
-    val shareUrl: String? = null, val saved: Boolean = false)
+    val shareUrl: String? = null, val saved: Boolean = false, val pantry: CommunityMatch? = null)
 internal data class PublicTip(val author: PublicCook, val rating: Int, val text: String, val id: String = "")
 internal data class PublishedRecipe(val origin: String, val listing: Publication, val recipe: Recipe,
                                     val image: ByteArray?, val tips: List<PublicTip>, val viewer: RecipeViewer? = null,
@@ -263,7 +263,12 @@ internal class CommunityClient(val origin: String, private val cache: File, val 
         return CommunityAccess(origin, transport).recordSave(id, config.clientKey(origin, "save"))
     }
 
-    suspend fun page(feed: Feed, cursor: String? = null): CommunityPage {
+    suspend fun page(feed: Feed, cursor: String? = null, limit: Int = 20): CommunityPage {
+        require(limit in 1..50)
+        if (feed.sort == "pantry") {
+            if (feed.search.isNotBlank() || feed.author.isNotBlank()) return page(feed.copy(sort = "new"), cursor, limit)
+            return if (cursor == null) pantryCandidates(feed.tag) else CommunityPage(emptyList(), null)
+        }
         if (legacy) {
             if (cursor != null) return CommunityPage(emptyList(), null)
             val page = server?.legacyFeed(feed) ?: get(v1().addQueryParameter("search", feed.search.trim())
@@ -285,7 +290,7 @@ internal class CommunityClient(val origin: String, private val cache: File, val 
             return requireNotNull(social).following(cursor)
         }
         server?.let { return it.feed(feed, cursor).page(cursor) }
-        val url = path("recipes").addQueryParameter("limit", "20")
+        val url = path("recipes").addQueryParameter("limit", limit.toString())
         if (feed.search.isNotBlank()) url.addQueryParameter("search", feed.search.trim())
         else {
             url.addQueryParameter("sort", feed.sort)
@@ -324,7 +329,8 @@ internal class CommunityClient(val origin: String, private val cache: File, val 
                 mode.value = true
                 return detail(id)
             }
-        val listing = if (legacy) response.legacyListing() else response.listing()
+        val listing = if (legacy) response.legacyListing() else response.listing().copy(
+            pantry = if (server != null) response.serverPantry() else null)
         require(listing.id == id && !response.optBoolean("removed"))
         val snap = if (legacy) response else response.getJSONObject("snapshot")
         require((legacy && !snap.has("version")) || snap.getInt("version") == 1)

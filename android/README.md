@@ -46,10 +46,18 @@ Uninstalling deletes the local kitchen.
   uses the account linked on that server. The following steps cover the
   direct connection available in all kitchens.
 - In **Community**, review the guidelines for the selected service. Choose
-  **Browse without an account** for guest access. Search by text, filter
-  by tag or cook, or switch between New, Trending and Most liked.
-  Tap a card for ingredients, steps and tips. **Save recipe** creates an
-  editable copy in the selected kitchen. **Open saved copy** preserves any
+  **Browse without an account** for guest access. Switch between New,
+  Trending and Top or filter by tag or cook. Search runs after a 450 ms
+  pause or when you tap Search. Clear the search to restore your filters.
+  Pull down to refresh. Long-press another cook’s card to report or hide
+  the recipe or block the cook.
+- Choose **From your pantry** to rank up to 100 recent recipes by the
+  fraction of ingredients on hand. Ties favor more ingredients on hand.
+  Direct browsing checks names locally, ignoring empty stock and items
+  on the shopping list. Changing stock reorders loaded recipes offline.
+  Check quantities and units before cooking.
+- Tap a card for ingredients, missing items, steps and tips. **Save recipe**
+  creates an editable copy in the selected kitchen. **Open saved copy** preserves any
   changes. Open the copy from **Recipes** when offline.
   After saving, Android sends the public recipe ID and an installation
   identifier hashed separately for each service to count saves. This
@@ -413,8 +421,11 @@ be used as the source of a companion import.
 
 Open **Community** in a connected kitchen. Review the server address and
 guidelines. The kitchen server handles searches, recipe requests and saves.
-The phone still computes matches with its offline pantry. Public images can
-load from the image host. New copies are shared with the selected kitchen.
+The current server matches recipes against the selected kitchen’s stock.
+It handles common plurals and treats staples like salt as available. Refresh
+after a stock change syncs. Older servers use the phone’s local matches.
+Public images can load from the image host. New copies are shared with the
+selected kitchen.
 
 Tap the kitchen and profile name above the feed. You can edit your public
 name and bio, refresh your account or switch to direct browsing. To follow
@@ -777,9 +788,10 @@ run on the same host with one authorized USB test device.
 ```
 
 Check both the instrumented test and Vitest. The fixture runs the real
-SQLite kitchen operations in memory with synthetic public responses. It
-returns HTTP 503 after both the initial save and a later replacement
-commit. The device retries the save, skips version 2, applies version 3
+SQLite kitchen operations in memory with synthetic public responses.
+It checks for pear pie ahead of a tart missing cream and validates the
+public query parameters. It returns HTTP 503 after both the initial save
+and a later replacement commit. The device retries the save, skips version 2, applies version 3
 and reopens the recipe offline. Expect one server copy, one counted save
 and one replacement. Only the phone’s deliberate notes, favorite and
 nutrition edits should still be pending. The test also creates a separate
@@ -824,7 +836,7 @@ the fixture is ready. Use a single connected test device.
 )
 ```
 
-Check all three device tests and the fixture result. The test APK
+Check all four device tests and the fixture result. The test APK
 routes requests to the isolated service and uses a unique Android
 Keystore alias and preferences file. The test checks sign-in, social
 actions, publishing an unlisted recipe with a photo, updating the same
@@ -835,6 +847,8 @@ the next and reopens the updated copy with private fields intact. The
 service checks that two save requests count once. A guest reports a
 tip twice and the test checks for one open report. A signed-in cook
 reports a recipe. A device test checks that the feed advances past a hidden page.
+A separate test reads two synthetic pages, reopens an isolated pantry,
+adds missing cream and checks the new order without another request.
 The fixture disables moderator emails. The account test skips the
 remote exchange when `accountFixture` is absent. It does not test public HTTPS or email delivery.
 

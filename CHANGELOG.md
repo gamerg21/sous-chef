@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Community now ranks recipes by the ingredients on hand and lists missing ingredients. Direct browsing ranks up to 100 recipes locally and responds to offline stock changes. Companion kitchens use the selected server kitchen’s matches. The adaptive grid supports pull to refresh, quick likes and long-press safety actions. Added Compose, SQLite and isolated Pixel coverage.
+
 - Excluded the Android project from Next.js standalone output tracing so local web builds no longer package APKs, compiled classes or test output.
 
 - Android now searches and saves recipes from older Community services and companion kitchens. Direct access probes the unfiltered feed before switching to v1. Companion access checks for an unsupported account operation. Legacy copies use a private recipe write scoped to the selected kitchen, with a durable receipt and confirmation before repeating an uncertain write. The isolated Pixel fixture runs against the pre-v2 SQLite server from Git.

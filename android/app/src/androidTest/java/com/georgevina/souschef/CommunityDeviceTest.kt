@@ -23,6 +23,45 @@ class CommunityDeviceTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val origin = "https://android-test.convex.site"
 
+    @Test fun privateStockReordersTwoPublicPagesOfflineAfterReopen() = runBlocking {
+        val key = HouseholdKey(newId(), newId(), "SousChefAndroidTest", true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        var reads = 0
+        val browser = CommunityClient(origin, app.cacheDir) { url ->
+            check(url.encodedPath == "/api/v2/recipes")
+            check(url.queryParameterNames.all { it in setOf("limit", "cursor", "sort", "tag") })
+            check(url.queryParameter("tag") == "dinner" && url.queryParameter("limit") == "50")
+            val first = ++reads == 1
+            val names = if (first) listOf("Tomatoes", "Cream") else listOf("Tomatoes", "Salt")
+            val row = JSONObject("""{"id":"r$reads","revision":1,"title":"Soup $reads","author":{"id":"cook","name":"Ada"}}""")
+                .put("ingredientNames", org.json.JSONArray(names))
+            JSONObject().put("recipes", org.json.JSONArray().put(row)).apply {
+                if (first) put("cursor", "more")
+            }
+        }
+        try {
+            val rows = browser.page(Feed(sort = "pantry", tag = "dinner")).rows
+            KitchenStore(app, key).use { store ->
+                store.save(Food(name = "  tomatoes "))
+                store.save(Food(name = "Salt"))
+                store.save(Food(name = "Cream", shopping = true))
+                store.save(Food(name = "Private pantry item"))
+                val ranked = CommunityPantry.rank(rows, store.items())
+                assertEquals("r2", ranked.first().id)
+                assertEquals("Missing Cream", ranked.last().pantry?.missingText(3))
+            }
+            KitchenStore(app, key).use { store ->
+                store.save(Food(name = "Cream", place = Place.Fridge))
+                val ranked = CommunityPantry.rank(rows, store.items())
+                assertEquals("r1", ranked.first().id)
+                assertTrue(ranked.all { it.pantry?.ready == true })
+                assertEquals(2, reads)
+            }
+        } finally {
+            app.deleteDatabase(key.database)
+        }
+    }
+
     @Test fun filterSkipsHiddenPageAndDeliversNextRecipe() = runBlocking {
         var calls = 0
         val client = CommunityClient(origin, app.cacheDir) { url ->

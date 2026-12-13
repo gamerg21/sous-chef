@@ -29,6 +29,7 @@ test('Android saves once and retrieves the same copy via its companion', async (
   let visibility = 'private';
   const publications: { id?: string; sourceKey: string; snapshot: Record<string, unknown>; visibility: string }[] = [];
   const remote: string[] = [];
+  let pantryRequests = 0;
   vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
     const url = new URL(String(input));
     if (url.origin !== origin) throw new Error('unexpected destination');
@@ -55,6 +56,15 @@ test('Android saves once and retrieves the same copy via its companion', async (
         underReview: false, revision: publications.length, shareUrl: 'https://example.org/r/souffle',
       }], cursor: null });
       case '/api/v2/recipes':
+        if (url.searchParams.get('limit') === '50') {
+          pantryRequests++;
+          if (url.searchParams.get('tag') !== 'dessert' || url.searchParams.get('sort') !== 'new' ||
+              [...url.searchParams].length !== 3) throw new Error('Unexpected public pantry query');
+          return Response.json({ recipes: [
+            { ...listing, id: 'tart', title: 'Pear tart', ingredientNames: ['Pears', 'Cream', 'salt'] }, listing,
+          ], cursor: null });
+        }
+        return Response.json({ recipes: [listing], cursor: null });
       case '/api/v2/feed/following': return Response.json({ recipes: [listing], cursor: null });
       case '/api/v2/tags': return Response.json({ tags: [{ tag: 'dessert', count: 1 }] });
       case '/api/v2/cooks/baker': return Response.json(cook);
@@ -95,6 +105,7 @@ test('Android saves once and retrieves the same copy via its companion', async (
         const result = await authenticate(body, db);
         const user = await session(result.token, db);
         await execute('community:setConnection', { token }, user!._id, false, db);
+        await execute('inventory:create', { name: 'Pear', locationId: 'pantry', quantity: 3, unit: 'each' }, user!._id, false, db);
         res.setHeader('Set-Cookie', 'sous_chef_session=' + result.token + '; Path=/; HttpOnly');
         res.end(JSON.stringify({ signingIn: true }));
         return;
@@ -125,6 +136,7 @@ test('Android saves once and retrieves the same copy via its companion', async (
     await once(server, 'listening');
     console.log('Ready for ServerCommunityDeviceTest');
     await once(server, 'close');
+    expect(pantryRequests).toBe(1);
     expect(operations.some(op => op.startsWith('community:mod'))).toBe(false);
     expect(operations.filter(op => op === 'community:saveRecipe')).toHaveLength(1);
     expect(remote.filter(path => path === '/api/v2/save')).toHaveLength(1);
