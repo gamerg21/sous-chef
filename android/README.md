@@ -450,6 +450,24 @@ Canceling the review leaves your kitchen alone.
   requested. Very large or deeply nested files may be rejected. Try
   smaller groups if the app cannot read a backup.
 
+### Test importing from Downloads
+
+With the debug app and test APK installed on an unlocked Android 10 or
+later test device, run the following command with that device selected.
+
+```sh
+adb shell am instrument -w -e recipePicker true \
+  -e class com.georgevina.souschef.RecipePickerDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The test creates one temporary `Soup########.json` file in Downloads.
+Each time Android Files opens, select the exact name printed in the
+terminal within one minute. The test cancels the first review and
+confirms the second. It checks the reopened test kitchen, then removes
+its own file and database. No Apple sign-in or storage permission is
+needed. The test is skipped without the `recipePicker` argument.
+
 ## Companion server
 
 Open **Settings → Companion server** to sign in to a self-hosted Sous Chef

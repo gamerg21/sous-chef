@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Added an opt-in Pixel check for recipe import through Android Files and the Downloads provider. It verifies cancellation, confirmation, a new recipe identity, offline persistence and one queued change in an isolated kitchen.
+
 - Android remembers offline cooking deductions in each CloudKit kitchen’s existing SQLite sync groups. Using the last of a lot preserves a concurrent refill, and a retry cannot apply the old amount to a replacement measured in another unit. Explicit deletion still wins. Tests cover rejected writes, receipt loss, process restarts, and an isolated Pixel cook with simulated household changes.
 
 - Android cooking now checks the active session, meal, recipe and deduction preview inside SQLite. A stale action reloads the kitchen for review, preserving newer timers and avoiding deductions against a different meal. The finish screen shows the scheduled day, slot and notes. Deleting a meal keeps its cook linked for Undo. Favorite actions patch the latest recipe without replacing another cook’s edits. Added transaction, Compose and isolated Pixel tests with simulated household updates and a lost receipt.

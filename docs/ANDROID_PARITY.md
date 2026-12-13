@@ -175,8 +175,14 @@ requires a provisioned site and live verification.
   used a private file and a disposable development database. It covered
   canceling review, replacing the source file after review, a truncated
   document, photo decoding, reopening SQLite and counting pending offline
-  changes. The system picker still needs an unlocked phone and a real
-  document provider. No live household participated in these checks.
+  changes. A separate [Android Files import test](../android/app/src/androidTest/java/com/georgevina/souschef/RecipePickerDeviceTest.kt)
+  opened the system picker twice on the Pixel with a generated file in
+  Downloads. Canceling the first review left no pending edits. After
+  confirmation, reopening the isolated database showed a new recipe ID,
+  the original notes, 1.25 cups of lentils, the instruction and one queued
+  edit. The file and database were removed. The system export picker and
+  third-party file providers still need device testing. These checks used
+  no live household.
 
 - [Adaptive layout](../android/app/src/main/java/com/georgevina/souschef/AdaptiveLayout.kt)
   follows the iOS [trailing detail layout](../ios/SousChef/UI/AdaptiveLayout.swift).
