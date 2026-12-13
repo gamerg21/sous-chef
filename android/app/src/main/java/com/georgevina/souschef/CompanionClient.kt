@@ -111,6 +111,9 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
                     if (idea) throw ideaProblem(detail)
                     throw ServerIssue(when (detail) {
                         "Import review changed" -> "The server kitchen changed. Refresh, then review the import again."
+                        "Publication changed" -> "The server recipe changed. Review it again before sharing."
+                        "Community account changed" -> "Your linked Community account changed. Reopen sharing."
+                        "Only the original publisher can update this publication" -> "Only the original publisher can edit this publication."
                         "Unknown operation" -> "Update your Sous Chef server to sync edits. Downloads still work."
                         "This meal is already marked cooked" -> "Another cook already marked this meal cooked. Check the result to refresh your kitchen."
                         "Planned meal changed", "Planned meal not found", "Recipe not found" ->

@@ -167,12 +167,16 @@ internal suspend fun CommunityAccount.myRecipes(owner: Publisher, cursor: String
     val result = post(owner.origin, owner.cook, "v2/me/recipes", JSONObject().apply {
         if (cursor != null) put("cursor", cursor)
     })
-    val rows = result.rows("recipes", 50) {
+    return result.ownedPage(owner.cook, cursor)
+}
+
+internal fun JSONObject.ownedPage(cook: String, cursor: String?): OwnedPage {
+    val rows = rows("recipes", 100) {
         val item = it.listing()
-        require(item.author.id == owner.cook)
+        require(item.author.id == cook)
         val visibility = it.required("visibility")
         require(visibility in setOf("public", "unlisted", "private"))
         OwnedRecipe(item, visibility, it.getBoolean("removed"), it.getBoolean("underReview"))
     }
-    return OwnedPage(rows.filter { it.visibility != "private" || it.removed || it.review }, result.nextCursor(cursor))
+    return OwnedPage(rows.filter { it.visibility != "private" || it.removed || it.review }, nextCursor(cursor))
 }

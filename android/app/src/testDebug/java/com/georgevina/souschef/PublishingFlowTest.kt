@@ -39,6 +39,61 @@ class PublishingFlowTest {
         ui.onNode(ready).performClick()
     }
 
+    @Test fun companionReviewConsentUnlistedUpdateAndRemoval() {
+        val api = CommunityKitchen()
+        val config = CommunityConfig(ui.activity.application, newId())
+        val publisher = ServerPublishing(scope, config)
+        val recipe = Recipe(title = "Pear pie", notes = "Private", sourceURL = "https://example.org/pie")
+        var state by mutableStateOf(KitchenState(selected = api.key.database, recipes = listOf(recipe)))
+        var show by mutableStateOf(true)
+        ui.setContent {
+            MaterialTheme {
+                if (show) ServerShareForm(api.route, recipe, state, config, publisher, false, null,
+                    { state = state.copy(serverRecipes = mapOf("serverPie" to recipe.id)) },
+                    { error("Photo") }, { true }, { error("Direct") }, { show = false })
+                else Button({ show = true }) { Text("Open sharing") }
+            }
+        }
+        await("Agree and continue")
+        assertTrue(api.calls.isEmpty())
+        ui.onNodeWithText("Agree and continue").performScrollTo().performClick()
+        await("Sync kitchen")
+        ui.onNodeWithText("Sync kitchen").performScrollTo().performClick()
+        tap("Cancel")
+        assertTrue(state.serverRecipes.isEmpty())
+        tap("Sync kitchen")
+        tap("Sync now")
+        await("Publish recipe")
+        ui.onNodeWithText("Unlisted").performScrollTo().performClick()
+        ui.onNodeWithText("Publish recipe").performScrollTo().performClick()
+        await("Published to the community")
+        assertEquals("unlisted", api.publication)
+        assertFalse(api.publishBody!!.getBoolean("includeUrl"))
+        tap("Done")
+        tap("Open sharing")
+        await("Update recipe")
+        ui.onNodeWithText("Include source link\nhttps://example.org/pie").performScrollTo().performClick()
+        ui.onNodeWithText("Public").performScrollTo().performClick()
+        ui.onNodeWithText("Update recipe").performScrollTo().performClick()
+        await("Published to the community")
+        assertEquals("public", api.publication)
+        assertTrue(api.publishBody!!.getBoolean("includeUrl"))
+        tap("Done")
+        tap("Open sharing")
+        await("Unpublish")
+        ui.onNodeWithText("Unpublish").performScrollTo().performClick()
+        tap("Cancel")
+        assertEquals("public", api.publication)
+        tap("Unpublish")
+        await("Unpublish this recipe?")
+        ui.onNode(hasText("Unpublish") and hasAnyAncestor(isDialog()) and
+            hasAnySibling(hasText("Cancel"))).performClick()
+        await("Removed from the community")
+        assertEquals("private", api.publication)
+        assertEquals(recipe, state.recipes.single())
+        assertFalse(config.accepted(config.origin))
+    }
+
     @Test fun optOutUpdateUnpublishCancelAndConfirm() {
         val app = ui.activity.application
         val config = CommunityConfig(app)

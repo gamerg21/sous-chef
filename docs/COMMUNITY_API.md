@@ -128,7 +128,7 @@ restores it, removing keeps it hidden for good. New reports are emailed to
 
 ## Local kitchen operations
 
-The web UI and the iOS companion mode call these through the local server
+The web UI and companion apps call these through the local server
 (`src/server/kitchen/community.ts`). The operations from before 1.3.0
 (`community:listRecipes`, `getRecipe`, `saveRecipe`, `publishRecipe`,
 `unpublishRecipe`, `connection`, `setConnection`) keep their arguments and
@@ -148,6 +148,10 @@ the token when there is one, so `liked` and `viewer` are filled in.
 | `community:cook` | `{id}` | `Cook & {blocked: boolean}` |
 | `community:me` | `{}` | `{configured, connected, me: Me \| null}` |
 | `community:updateProfile` | `{name?, bio?}` | `Me` |
+| `community:publication` | `{recipeId, householdId}` | `{recipeId, snapshot, service, review, remoteId?, revision?, visibility?}` |
+| `community:publishReviewed` | `{recipeId, householdId, viewer, review, includeUrl, photoDataUrl?, visibility}` | `{id, revision}` |
+| `community:publicationSource` | `{id, householdId}` | `{recipeId: string or null}` |
+| `community:unpublish` | `{id, viewer?}` | `{success: true}` |
 | `community:myRecipes` | `{cursor?}` | as `/api/v2/me/recipes` |
 | `community:like` | `{id, liked}` | `{liked, likeCount}` |
 | `community:made` | `{id, rating, tip?}` | `{madeCount, rating}` |
@@ -161,6 +165,16 @@ the token when there is one, so `liked` and `viewer` are filled in.
 | `community:dismissUpdate` | `{recipeId, householdId?, review?}` | `{success: true}`: stops offering that revision |
 | `community:modReports` | `{status?, cursor?}` | as `/api/v2/mod/reports` |
 | `community:modResolve` | `{reportId, action, reason?}` | `{success: true}` |
+
+For publishing, the preview contains the public recipe fields without
+image bytes. Echo its `review` value and the linked cook’s `viewer` ID
+on `publishReviewed`. The server verifies the source, connection,
+publication and cook and builds the public snapshot from that reviewed
+version. The source URL is optional. Only an explicit JPEG data URL
+(up to 500,000 characters) supplies the photo. The server keeps the v1
+source key for updates. The review and private kitchen IDs stay out of
+the public request. An unknown operation on an older server should
+prompt a server update before using these choices.
 
 When a client supplies `householdId`, the SQLite server returns an
 opaque `review` value for each update offer. Echo it with the same kitchen

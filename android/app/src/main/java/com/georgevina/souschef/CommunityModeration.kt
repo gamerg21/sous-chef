@@ -20,7 +20,7 @@ internal data class ReportPage(val reports: List<ModeratorReport>, val cursor: S
 private fun JSONObject.optionalText(field: String, max: Int): String? =
     if (isNull(field)) null else required(field, max)
 
-private fun JSONObject.moderatorReport(owner: Publisher, status: ReportStatus): ModeratorReport {
+internal fun JSONObject.moderatorReport(owner: Publisher, status: ReportStatus): ModeratorReport {
     require(required("status") == status.name.lowercase())
     val reason = ReportReason.entries.single { it.name.lowercase() == required("reason") }
     val recipe = if (isNull("recipe")) null else getJSONObject("recipe").let {
@@ -50,10 +50,13 @@ internal suspend fun CommunityAccount.resolveReport(owner: Publisher, report: Mo
                                                    action: ModeratorAction, reason: String? = null) {
     val active = state.value
     require(active.publisher == owner && active.moderator && !active.busy && report.owner == owner && report.status == ReportStatus.Open)
-    require(action != ModeratorAction.RemoveTip || report.tip != null)
+    val result = post(owner.origin, owner.cook, "v2/mod/resolve", report.resolutionBody(action, reason))
+    if (result.opt("success") != true) throw CommunityProblem("Couldn’t confirm the action. Refresh the reports.")
+}
+
+internal fun ModeratorReport.resolutionBody(action: ModeratorAction, reason: String?): JSONObject {
+    require(status == ReportStatus.Open && (action != ModeratorAction.RemoveTip || tip != null))
     val note = reason?.trim()?.takeIf { it.isNotBlank() }
     require(note == null || note.length <= 200)
-    val result = post(owner.origin, owner.cook, "v2/mod/resolve",
-        JSONObject().put("reportId", report.id).put("action", action.wire).put("reason", note))
-    if (result.opt("success") != true) throw CommunityProblem("Couldn’t confirm the action. Refresh the reports.")
+    return JSONObject().put("reportId", id).put("action", action.wire).put("reason", note)
 }

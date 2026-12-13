@@ -2,6 +2,8 @@ package com.georgevina.souschef
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import android.graphics.Bitmap
+import org.json.JSONObject
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -30,6 +32,7 @@ class ServerCommunityDeviceTest {
             val localId = runBlocking {
                 val me = requireNotNull(route.account().profile)
                 assertEquals("Sam", me.name)
+                assertTrue(runCatching { route.moderatorReports(Publisher(route.origin, me.id)) }.isFailure)
                 assertEquals("Sage", route.edit(me.id, "Sage", "Baking").name)
                 val browser = route.client(app.cacheDir, me)
                 val social = requireNotNull(browser.social)
@@ -73,6 +76,36 @@ class ServerCommunityDeviceTest {
                     assertTrue(route.updates().isEmpty())
                     assertTrue(runCatching { route.resolve(db, rules, update, true) }.isFailure)
                 }
+                val sourceId = client.call("recipes:create", JSONObject("""{"title":"Fixture souffle",
+                    "sourceUrl":"https://example.org/source","notes":"Secret","caloriesKcal":200,
+                    "ingredients":[{"name":"Egg","note":"Whisked","mapping":{"inventoryItemLabel":"Secret stock"}}],
+                    "steps":[{"text":"Bake."}]}""").put("householdId", home.id)) as String
+                KitchenStore(app, key).use { db ->
+                    ServerMirror(client, home).refresh(db, rules)
+                    val local = requireNotNull(db.serverRecipeIds()[sourceId])
+                    val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+                    val bytes = try { PhotoCodec.encode(bitmap) } finally { bitmap.recycle() }
+                    val own = db.recipes().single { it.id == local }.copy(photo = photoDigest(bytes))
+                    val first = route.publication(sourceId, own, me.id)
+                    assertTrue(first.matches)
+                    val draft = ShareDraft(ShareSource(key.database, local), own, ShareVisibility.Unlisted, false, false, false)
+                    val lost = runCatching { route.publish(first, draft, { error("unselected photo") }, { true }) }
+                    assertTrue(lost.exceptionOrNull() is java.io.IOException)
+                    val listed = route.mine(me.id, null).rows.single()
+                    assertEquals("unlisted", listed.visibility)
+                    assertEquals("https://example.org/r/souffle", listed.link)
+                    assertEquals(sourceId, route.source(me.id, listed.listing.id))
+                    val again = route.publication(sourceId, own, me.id)
+                    assertEquals(ShareVisibility.Unlisted, again.visibility)
+                    assertEquals(listed.listing.id, again.remoteId)
+                    val posted = route.publish(again, draft.copy(visibility = ShareVisibility.Public,
+                        includePhoto = true, includeUrl = true), { bytes }, { true })
+                    assertEquals(again.remoteId, posted.id)
+                    assertEquals("public", route.mine(me.id, null).rows.single().visibility)
+                    route.remove(me.id, posted.id)
+                    assertTrue(route.mine(me.id, null).rows.isEmpty())
+                    assertNull(route.publication(sourceId, own, me.id).visibility)
+                }
                 route.hide(true, row.author.id, row.author.name, true)
                 assertTrue(route.hidden().getValue(true).containsKey(row.author.id))
                 assertTrue(browser.page(Feed()).rows.isEmpty())
@@ -86,7 +119,8 @@ class ServerCommunityDeviceTest {
             }
             vault.clear()
             KitchenStore(app, key).use { db ->
-                val offline = db.recipes().single()
+                assertEquals("Secret", db.recipes().single { it.title == "Fixture souffle" }.notes)
+                val offline = db.recipes().single { it.id == localId }
                 assertEquals(localId, offline.id)
                 assertEquals("Spiced pear pie", offline.title)
                 assertEquals("Private", offline.notes)

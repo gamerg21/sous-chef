@@ -39,9 +39,85 @@ export const preparePublication=internalQuery({args:{recipeId:v.id('recipes'),in
   let photoDataUrl:string|undefined;
   if(includePhoto!==false && recipe.photoUrl?.startsWith('/api/files/')){const file=ctx.files.read(recipe.photoUrl.split('/').pop()!);if(file){const bytes=file.bytes as Uint8Array;if(bytes.length>500000)throw new Error('Choose a photo under 500 KB before publishing');photoDataUrl=`data:${file.mime};base64,${Buffer.from(bytes).toString('base64')}`;}}
   const snapshot:RecipeSnapshot={version:1,title:recipe.title,description:recipe.description,tags:recipe.tags||[],servings:recipe.servings,totalTimeMinutes:recipe.totalTimeMinutes,sourceUrl:recipe.sourceUrl,photoDataUrl,ingredients:ingredients.sort((a,b)=>a.order-b.order).map(i=>({name:i.name,quantity:i.quantity,unit:i.unit,note:decodeIngredientMapping(i).note})),steps:steps.sort((a,b)=>a.order-b.order).map(s=>({text:s.text}))};
-  return {token:connection.token,snapshot,remoteId:publication?.remoteId};
+  const review=createHash('sha256').update(JSON.stringify([
+    recipeId,recipe.householdId,snapshot,recipe.photoUrl,connection._id,publication,communityOrigin(),
+  ])).digest('hex');
+  return {token:connection.token,snapshot,remoteId:publication?.remoteId,householdId:recipe.householdId,
+    visibility:publication?.visibility,revision:publication?.revision,review};
 }});
-export const recordPublication=internalMutation({args:{recipeId:v.id('recipes'),remoteId:v.string(),revision:v.number(),visibility:v.string()},handler:async(ctx,args)=>{const userId=await getAuthUserId(ctx);const recipe=await ctx.db.get(args.recipeId);if(!recipe || !await getHouseholdMembership(ctx,userId,recipe.householdId))throw new Error('Permission denied');const old=await ctx.db.query('publications').withIndex('by_recipeId',q=>q.eq('recipeId',args.recipeId)).unique();if(old)await ctx.db.delete(old._id);await ctx.db.insert('publications',{recipeId:args.recipeId,userId,remoteId:args.remoteId,revision:args.revision,origin:communityOrigin()!,visibility:args.visibility});return {success:true};}});
+export const recordPublication=internalMutation({args:{recipeId:v.id('recipes'),remoteId:v.string(),revision:v.number(),visibility:v.string()},handler:async(ctx,args)=>{const userId=await getAuthUserId(ctx);const recipe=await ctx.db.get(args.recipeId);if(!recipe || !await getHouseholdMembership(ctx,userId,recipe.householdId))throw new Error('Permission denied');const old=await ctx.db.query('publications').withIndex('by_recipeId',q=>q.eq('recipeId',args.recipeId)).unique();if(old && (old.userId!==userId || old.origin!==communityOrigin() || old.remoteId!==args.remoteId || old.revision>args.revision))throw new Error('Publication changed');
+  if(old)await ctx.db.delete(old._id);await ctx.db.insert('publications',{recipeId:args.recipeId,userId,remoteId:args.remoteId,revision:args.revision,origin:communityOrigin()!,visibility:args.visibility});return {success:true};}});
+// The phone reviews only publishable fields. The linked token stays here.
+// A separate endpoint prevents older servers from ignoring photo/link choices.
+const publicationSourceArgs={recipeId:v.id('recipes'),householdId:v.id('households')};
+export const publication=query({args:publicationSourceArgs,handler:async(ctx,{recipeId,householdId})=>{
+  const prepared=await ctx.runQuery(internal.community.preparePublication,{recipeId,includePhoto:false});
+  if(prepared.householdId!==householdId)throw new Error('Permission denied');
+  const {snapshot,remoteId,revision,visibility,review}=prepared;
+  return {recipeId,snapshot,remoteId,revision,visibility,review,service:communityOrigin()};
+}});
+
+async function verifyPublisher(token:string, viewer:string) {
+  const me=parseMe(await remoteV2('me',{body:{},token}));
+  if(me.id!==viewer)throw new Error('Community account changed');
+}
+export const publishReviewed=action({
+  args:{...publicationSourceArgs,viewer:v.string(),review:v.string(),includeUrl:v.boolean(),
+    photoDataUrl:v.optional(v.string()),visibility:v.union(v.literal('public'),v.literal('unlisted'))},
+  handler:async(ctx,args):Promise<{id:string;revision:number}>=>{
+    const {recipeId,householdId,viewer,visibility}=args;
+    const prepared=await ctx.runQuery(internal.community.preparePublication,{recipeId,includePhoto:false});
+    if(prepared.householdId!==householdId)throw new Error('Permission denied');
+    if(prepared.review!==args.review)throw new Error('Publication changed');
+    const token=await decryptSecret(prepared.token);
+    // Only the JPEG explicitly selected and re-encoded on the client can leave
+    // this kitchen. Never fall back to the original file or its EXIF metadata.
+    const photo=args.photoDataUrl;
+    if(photo!==undefined && (!photo.startsWith('data:image/jpeg;base64,') || photo.length>500000))
+      throw new Error('Invalid publication photo');
+    const fields={...prepared.snapshot,sourceUrl:args.includeUrl?prepared.snapshot.sourceUrl:undefined,photoDataUrl:photo};
+    const snapshot=parseSnapshot(JSON.parse(JSON.stringify(fields)));
+    if(isObjectionable(...snapshotTexts(snapshot)))throw new Error(FILTER_MESSAGE);
+    await verifyPublisher(token,viewer);
+    const sourceKey=createHash('sha256').update(`${process.env.SECRETS_ENCRYPTION_KEY}:${recipeId}`).digest('hex');
+    const result=await remote<{id:string;revision:number}>('publish',
+      {id:prepared.remoteId,sourceKey,snapshot,visibility},token);
+    if(typeof result.id!=='string' || !/^[a-zA-Z0-9_-]{1,256}$/.test(result.id) ||
+        (prepared.remoteId && prepared.remoteId!==result.id) || !Number.isSafeInteger(result.revision) || result.revision<1)
+      throw new Error('Publication not confirmed');
+    await ctx.runMutation(internal.community.recordPublication,{recipeId,remoteId:result.id,revision:result.revision,visibility});
+    return {id:result.id,revision:result.revision};
+  },
+});
+
+// Never infer the private source by matching public titles. A publication can
+// outlive its recipe, or originate on another device.
+export const publicationSource=query({args:{id:v.string(),householdId:v.id('households')},handler:async(ctx,{id,householdId})=>{
+  const userId=await getAuthUserId(ctx);
+  if(!await getHouseholdMembership(ctx,userId,householdId))throw new Error('Permission denied');
+  const matches:Id<'recipes'>[]=[];
+  for(const row of await ctx.db.query('publications').collect()){
+    if(row.remoteId!==id || row.userId!==userId || row.origin!==communityOrigin())continue;
+    if((await ctx.db.get(row.recipeId))?.householdId===householdId)matches.push(row.recipeId);
+  }
+  return {recipeId:matches.length===1?matches[0]:null};
+}});
+export const markRemovedById=internalMutation({args:{id:v.string()},handler:async(ctx,{id})=>{
+  const userId=await getAuthUserId(ctx);
+  for(const row of await ctx.db.query('publications').collect()){
+    if(row.remoteId===id && row.userId===userId && row.origin===communityOrigin())
+      await ctx.db.patch(row._id,{visibility:'private'});
+  }
+  return {success:true as const};
+}});
+export const unpublish=action({args:{id:v.string(),viewer:v.optional(v.string())},handler:async(ctx,{id,viewer}):Promise<{success:true}>=>{
+  const me=await account(ctx);
+  if(!/^[a-zA-Z0-9_-]{1,256}$/.test(id))throw new Error('Invalid publication');
+  if(viewer!==undefined)await verifyPublisher(me.token,viewer);
+  parseSuccess(await remote('unpublish',{id},me.token));
+  return ctx.runMutation(internal.community.markRemovedById,{id});
+}});
+
 export const publishRecipe=action({args:{recipeId:v.id('recipes'),visibility:v.optional(v.union(v.literal('public'),v.literal('unlisted')))},handler:async(ctx,args):Promise<{success:boolean}>=>{
   const prepared=await ctx.runQuery(internal.community.preparePublication,{recipeId:args.recipeId});
   const result=await remote<{id:string;revision:number}>('publish',{id:prepared.remoteId,sourceKey:createHash('sha256').update(`${process.env.SECRETS_ENCRYPTION_KEY}:${args.recipeId}`).digest('hex'),snapshot:parseSnapshot(JSON.parse(JSON.stringify(prepared.snapshot))),visibility:args.visibility||'public'},await decryptSecret(prepared.token));

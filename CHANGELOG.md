@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android can publish, update, list and remove Community recipes through a linked companion account. New SQLite endpoints bind publication review to the selected kitchen, account and recipe, support explicit photo and source link choices, and resolve sources by publication ID. Existing iOS and web publishing calls remain available. Added companion moderator methods and expanded isolated device coverage.
+
 - Android now checks for Community updates in the selected companion kitchen. Both replacing and skipping a shared revision require confirmation. A download after an interrupted replacement preserves pending private edits. The SQLite server can reject actions on stale offers or copies changed during review. Existing clients can omit the optional review value.
 
 - Android Community now uses the selected companion kitchen for browsing, linked profiles, social actions, reports, blocks and recipe saves. The offline mirror reuses existing server recipe IDs after interrupted saves and preserves local drafts and deletions. Added an isolated Pixel test with real SQLite operations and a simulated lost save acknowledgment.

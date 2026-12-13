@@ -38,10 +38,11 @@ internal class ServerCommunity(
             val api = writer()
             require(api.session.key(home) == key && !args.has("householdId"))
             when (name) {
-                "feed", "followingFeed", "recipe", "saveRecipe", "updates", "applyUpdate", "dismissUpdate" ->
+                "feed", "followingFeed", "recipe", "saveRecipe", "updates", "applyUpdate", "dismissUpdate",
+                "publication", "publicationSource", "publishReviewed" ->
                     args.put("householdId", home.id)
                 "me", "tags", "tips", "cook", "follow", "like", "made", "removeMade", "report",
-                "hidden", "hide", "updateProfile" -> Unit
+                "hidden", "hide", "updateProfile", "myRecipes", "unpublish", "modReports", "modResolve" -> Unit
                 else -> error("Unsupported server community request")
             }
             active()
@@ -132,6 +133,75 @@ internal class ServerCommunity(
             .put("key", id).put("label", label.take(200)).put("hidden", hide)
         if (request("hide", args).opt("success") != true)
             throw CommunityProblem("The server didn’t confirm the filter change.")
+    }
+
+    suspend fun publication(recipeId: String, recipe: Recipe, viewer: String): ServerPublication {
+        verify(viewer)
+        val result = request("publication", JSONObject().put("recipeId", recipeId))
+        require(result.required("recipeId") == recipeId)
+        return result.publicationReview(this, recipeId, recipe, viewer)
+    }
+
+    suspend fun publish(review: ServerPublication, draft: ShareDraft, read: (String) -> ByteArray?,
+                        current: () -> Boolean): ShareEvent {
+        require(review.key == key && review.owner.origin == origin && review.recipe == draft.recipe &&
+            draft.source == ShareSource(key.database, draft.recipe.id))
+        if (!review.matches || !current()) throw CommunityProblem("This recipe changed. Review it again.")
+        val body = withContext(Dispatchers.IO) {
+            val photo = draft.recipe.photo?.takeIf { draft.includePhoto }?.let(read)
+            val snapshot = draft.payload(null, photo).getJSONObject("snapshot")
+            JSONObject().put("recipeId", review.recipeId).put("viewer", review.owner.cook)
+                .put("visibility", draft.visibility.value).put("review", review.review)
+                .put("includeUrl", snapshot.has("sourceUrl")).put("photoDataUrl", snapshot.opt("photoDataUrl"))
+        }
+        verify(review.owner.cook)
+        if (!current()) throw CommunityProblem("This recipe changed. Review it again.")
+        val result = request("publishReviewed", body)
+        val id = result.id()
+        require((review.remoteId == null || id == review.remoteId) && result.getInt("revision") > 0)
+        return ShareEvent(newId(), id, draft.visibility)
+    }
+
+    suspend fun mine(viewer: String, cursor: String?): OwnedPage {
+        verify(viewer)
+        return request("myRecipes", JSONObject().put("cursor", cursor)).ownedPage(viewer, cursor)
+    }
+
+    suspend fun source(viewer: String, id: String): String? {
+        verify(viewer)
+        val reply = request("publicationSource", JSONObject().put("id", id))
+        return if (reply.isNull("recipeId")) null else reply.required("recipeId")
+    }
+
+    suspend fun remove(viewer: String, id: String): ShareEvent {
+        require(id.matches(Regex("[a-zA-Z0-9_-]{1,256}")))
+        verify(viewer)
+        val result = request("unpublish", JSONObject().put("id", id).put("viewer", viewer))
+        if (result.opt("success") != true)
+            throw CommunityProblem("Removal wasn’t confirmed. Check My shared recipes.")
+        return ShareEvent(newId(), id, null)
+    }
+
+    private suspend fun moderator(owner: Publisher) {
+        require(owner.origin == origin)
+        val status = account()
+        require(status.moderator && status.profile?.id == owner.cook)
+    }
+
+    suspend fun moderatorReports(owner: Publisher, status: ReportStatus = ReportStatus.Open,
+                                 cursor: String? = null): ReportPage {
+        require(cursor == null || cursor.length in 1..2000)
+        moderator(owner)
+        val result = request("modReports", JSONObject().put("status", status.name.lowercase()).put("cursor", cursor))
+        return ReportPage(result.rows("reports", 100) { it.moderatorReport(owner, status) }, result.nextCursor(cursor))
+    }
+
+    suspend fun resolveReport(owner: Publisher, report: ModeratorReport, action: ModeratorAction, reason: String? = null) {
+        require(report.owner == owner)
+        val body = report.resolutionBody(action, reason)
+        moderator(owner)
+        if (request("modResolve", body).opt("success") != true)
+            throw CommunityProblem("Couldn’t confirm the action. Refresh the reports.")
     }
 
     suspend fun updates(): List<ServerOffer> {

@@ -18,6 +18,7 @@ internal class CommunityKitchen : ServerWriter {
     val key = session.key(home)
     var active = true
     var viewer: String? = "tester"
+    var moderator = false
     var saved = false
     var revision = 2
     var savedRevision = 1
@@ -25,6 +26,8 @@ internal class CommunityKitchen : ServerWriter {
     var guarded = true
     var droppedReply = false
     var switched = false
+    var publication: String? = null
+    var publishBody: JSONObject? = null
     val calls = mutableListOf<String>()
     val route = ServerCommunity(key, home, session.base.toString(), session.email, { active }) { this }
     override fun homes() = listOf(home)
@@ -47,7 +50,8 @@ internal class CommunityKitchen : ServerWriter {
     }
     override fun community(operation: String, args: JSONObject): JSONObject {
         calls.add(operation)
-        if (operation in setOf("recipe", "saveRecipe", "feed", "followingFeed", "updates", "applyUpdate", "dismissUpdate"))
+        if (operation in setOf("recipe", "saveRecipe", "feed", "followingFeed", "updates", "applyUpdate", "dismissUpdate",
+                "publication", "publicationSource", "publishReviewed"))
             require(args.getString("householdId") == home.id)
         else require(!args.has("householdId"))
         require(!args.has("clientKey") && !args.has("token") && !args.has("email"))
@@ -58,7 +62,31 @@ internal class CommunityKitchen : ServerWriter {
         if (switched) active = false
         return when (operation) {
             "me" -> JSONObject().put("connected", viewer != null).put("configured", true)
-                .put("me", viewer?.let { JSONObject().put("id", it).put("name", "Kim") })
+                .put("me", viewer?.let { JSONObject().put("id", it).put("name", "Kim").put("moderator", moderator) })
+            "modReports" -> JSONObject("""{"reports":[{"id":"r","status":"open","reason":"spam",
+                "createdAt":"2026-02-01T12:00:00Z","reportCount":1}],"cursor":"next"}""")
+            "modResolve" -> JSONObject().put("success", true)
+            "publication" -> JSONObject().put("recipeId", args.getString("recipeId"))
+                .put("snapshot", item.getJSONObject("snapshot").put("tags", JSONArray()).put("sourceUrl", "https://example.org/pie"))
+                .put("service", "https://community.example.org").put("review", "a".repeat(64))
+                .put("visibility", publication).put("remoteId", publication?.let { "myPie" })
+            "publishReviewed" -> {
+                require(args.getString("viewer") == viewer && args.getString("review") == "a".repeat(64))
+                publishBody = args
+                publication = args.getString("visibility")
+                if (droppedReply) throw IOException("Lost receipt")
+                JSONObject().put("id", "myPie").put("revision", 2)
+            }
+            "myRecipes" -> JSONObject().put("recipes", JSONArray().apply {
+                publication?.let { put(item.put("id", "myPie").put("visibility", it)
+                    .put("author", JSONObject().put("id", viewer).put("name", "Kim"))
+                    .put("removed", false).put("underReview", false)) }
+            })
+            "unpublish" -> {
+                require(args.getString("id") == "myPie" && args.getString("viewer") == viewer)
+                publication = "private"
+                JSONObject().put("success", true)
+            }
             "tags" -> JSONObject("""{"tags":[{"tag":"Pie","count":1}]}""")
             "hidden" -> JSONObject("""{"recipes":[],"authors":[]}""")
             "feed", "followingFeed" -> JSONObject().put("available", true).put("recipes", JSONArray().put(item))
@@ -91,6 +119,49 @@ internal class CommunityKitchen : ServerWriter {
 @Config(sdk = [34])
 class ServerCommunityTest {
     private val app: Application get() = RuntimeEnvironment.getApplication()
+
+    @Test fun moderatorStatusAndOwnerAreCheckedBeforeQueueAndResolution() = runBlocking {
+        val api = CommunityKitchen()
+        val owner = Publisher(api.route.origin, "tester")
+        assertTrue(runCatching { api.route.moderatorReports(owner) }.isFailure)
+        assertFalse("modReports" in api.calls)
+        api.moderator = true
+        val page = api.route.moderatorReports(owner)
+        assertEquals("next", page.cursor)
+        val row = page.reports.single()
+        assertTrue(runCatching { api.route.resolveReport(owner, row, ModeratorAction.RemoveTip) }.isFailure)
+        api.viewer = "other"
+        assertTrue(runCatching { api.route.resolveReport(owner, row, ModeratorAction.Dismiss) }.isFailure)
+        api.viewer = "tester"
+        api.route.resolveReport(owner, row, ModeratorAction.Dismiss)
+        assertEquals(1, api.calls.count { it == "modResolve" })
+    }
+
+    @Test fun serverSharingChecksOwnerKitchenAndRecipeAndDoesNotReplayAfterLostReceipt() = runBlocking {
+        val api = CommunityKitchen()
+        val recipe = Recipe(title = "Pear pie", sourceURL = "https://example.org/pie", notes = "Secret")
+        val draft = ShareDraft(ShareSource(api.key.database, recipe.id), recipe, ShareVisibility.Unlisted, false, false, false)
+        val review = api.route.publication("serverPie", recipe, "tester")
+        assertTrue(review.matches)
+        assertFalse(api.route.publication("serverPie", recipe.copy(title = "Edited"), "tester").matches)
+        suspend fun publish(current: Boolean = true) = api.route.publish(review, draft, { error("No photo") }, { current })
+        assertTrue(runCatching { publish(false) }.isFailure)
+        api.viewer = "other"
+        assertTrue(runCatching { publish() }.isFailure)
+        api.viewer = "tester"
+        api.active = false
+        assertTrue(runCatching { publish() }.isFailure)
+        assertNull(api.publishBody)
+        api.active = true
+        api.droppedReply = true
+        assertTrue(runCatching { publish() }.exceptionOrNull() is IOException)
+        assertEquals("myPie", api.route.mine("tester", null).rows.single().listing.id)
+        assertEquals(1, api.calls.count { it == "publishReviewed" })
+        assertFalse(requireNotNull(api.publishBody).toString().contains("Secret"))
+        assertFalse(requireNotNull(api.publishBody).getBoolean("includeUrl"))
+        api.route.remove("tester", "myPie")
+        assertTrue(api.route.mine("tester", null).rows.isEmpty())
+    }
 
     @Test fun lostReplyResumesDownloadWithoutUploadingEditsOrRevivingDeletion() = runBlocking {
         val api = CommunityKitchen()

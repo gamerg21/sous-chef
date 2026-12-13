@@ -100,6 +100,56 @@ describe('operations from before 1.3.0', () => {
     await expect(k.call('community:publishRecipe', { recipeId }, stranger)).rejects.toThrow('Permission denied');
   });
 
+  test('reviewed publishing binds recipient, source, household and privacy selections', async () => {
+    const k = await setup();
+    const householdId = k.householdId;
+    const recipeId = await k.t.run(async ctx => {
+      const id = await ctx.db.insert('recipes', { householdId, title: 'Tart', visibility: 'private', favorited: true,
+        sourceUrl: 'https://example.org/tart', notes: 'Family notes', caloriesKcal: 800 });
+      await ctx.db.insert('recipeIngredients', { recipeId: id, name: 'Pear', mappingLabel: 'Family pantry', note: 'Peeled', order: 0 });
+      await ctx.db.insert('recipeSteps', { recipeId: id, text: 'Bake', order: 0 });
+      return id;
+    });
+    const source = { householdId, recipeId };
+    let revision = 0;
+    const calls = mockRemote({
+      'POST /api/v2/me': () => cookProfile({ moderator: false }),
+      'POST /api/v1/publish': () => ({ id: 'tart', revision: ++revision }),
+      'POST /api/v1/unpublish': () => ({ success: true }),
+    });
+    const preview = () => k.call('community:publication', source);
+    const first = await preview();
+    expect(first.service).toBe(ORIGIN);
+    expect(JSON.stringify(first)).not.toMatch(/Family|token|calories|favorited/);
+    const args = { ...source, viewer: 'cook-1', review: first.review, includeUrl: false, visibility: 'unlisted' };
+    await expect(k.call('community:publishReviewed', { ...args, viewer: 'other' })).rejects.toThrow('account changed');
+    await expect(k.call('community:publishReviewed', { ...args, householdId: 'households_other' })).rejects.toThrow();
+    await expect(k.call('community:publication', source, await k.otherUser())).rejects.toThrow('Permission denied');
+    expect(revision).toBe(0);
+    expect(await k.call('community:publishReviewed', args)).toEqual({ id: 'tart', revision: 1 });
+    expect(calls.at(-1)).toMatchObject({ auth: 'Bearer community-token', body: { visibility: 'unlisted' } });
+    expect(calls.at(-1)!.body.snapshot).toEqual({ version: 1, title: 'Tart', tags: [],
+      ingredients: [{ name: 'Pear', note: 'Peeled' }], steps: [{ text: 'Bake' }] });
+    await expect(k.call('community:publishReviewed', args)).rejects.toThrow('Publication changed');
+    expect(await k.call('community:publicationSource', { id: 'tart', householdId })).toEqual({ recipeId });
+    expect(await k.call('community:publicationSource', { id: 'other', householdId })).toEqual({ recipeId: null });
+    const previous = await preview();
+    expect(previous).toMatchObject({ remoteId: 'tart', visibility: 'unlisted', revision: 1 });
+    await k.t.run(ctx => ctx.db.patch(recipeId, { title: 'Pear tart' }));
+    await expect(k.call('community:publishReviewed', { ...args, review: previous.review })).rejects.toThrow('changed');
+    const photoDataUrl = 'data:image/jpeg;base64,/9j/2Q==';
+    const next = { ...args, review: (await preview()).review, visibility: 'public', includeUrl: true, photoDataUrl };
+    expect(await k.call('community:publishReviewed', next)).toEqual({ id: 'tart', revision: 2 });
+    expect(calls.at(-1)!.body).toMatchObject({ id: 'tart', visibility: 'public',
+      snapshot: { title: 'Pear tart', photoDataUrl, sourceUrl: 'https://example.org/tart' } });
+    await expect(k.call('community:unpublish', { id: 'tart', viewer: 'other' })).rejects.toThrow('account changed');
+    expect((await preview()).visibility).toBe('public');
+    expect(await k.call('community:unpublish', { id: 'tart', viewer: 'cook-1' })).toEqual({ success: true });
+    expect((await preview()).visibility).toBe('private');
+    expect(await k.t.run(ctx => ctx.db.get(recipeId))).toMatchObject({ notes: 'Family notes', favorited: true });
+    expect(calls.filter(c => c.path === '/api/v1/unpublish')).toHaveLength(1);
+  });
+
   test('saveRecipe keeps its result and reports the save with a hashed client key', async () => {
     const k = await setup();
     const calls = mockRemote({ 'GET /api/v1/recipes/r1': () => publication('r1', 3), 'POST /api/v2/save': () => ({ saveCount: 5 }) });

@@ -64,7 +64,17 @@ internal fun ServerCommunityScreen(state: KitchenState, kitchen: Kitchen, server
     val profile = status.profile
     val client = remember(server, profile?.id) { server.client(cache, profile) }
     var editing by rememberSaveable { mutableStateOf(false) }
+    val publishing = kitchen.serverPublishing
+    val share by publishing.state.collectAsState()
+    val owner = profile?.let { Publisher(server.origin, it.id) }
+    val result = share.takeIf { it.key == server.key && it.owner == owner }
+    var shared by rememberSaveable(server.origin, profile?.id) { mutableStateOf(false) }
     Column {
+        if (shared && owner != null) {
+            SharedRecipesList(owner, share.busy, result?.message, result?.result,
+                { server.mine(owner.cook, it) },
+                { operation, id -> publishing.remove(server, operation, owner, id) }, { shared = false })
+        }
         TextButton({ editing = true }) {
             Text("${server.home.name} · ${profile?.name ?: if (status.connected) "Check account" else "Guest"}")
         }
@@ -90,6 +100,7 @@ internal fun ServerCommunityScreen(state: KitchenState, kitchen: Kitchen, server
                             editing = false
                         } }, enabled = !action.busy && name.isNotBlank() &&
                             (profile.name != name.trim() || profile.bio != bio.trim())) { Text("Save profile") }
+                        OutlinedButton({ editing = false; shared = true }, enabled = !action.busy) { Text("My shared recipes") }
                         action.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     }
                     OutlinedButton({ editing = false; retry++ }, enabled = !action.busy) { Text("Refresh account") }
@@ -97,6 +108,6 @@ internal fun ServerCommunityScreen(state: KitchenState, kitchen: Kitchen, server
                 }
             }
         }
-        key(server.key.database, profile?.id) { CommunityBrowser(state, kitchen, client, config, null, open) }
+        key(server.key.database, profile?.id) { CommunityBrowser(state, kitchen, client, config, result?.result, open) }
     }
 }

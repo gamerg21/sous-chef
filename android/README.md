@@ -431,8 +431,30 @@ or cooking first. Find downloaded recipes under **Recipes** when offline.
 
 This requires the server’s v2 Community operations. If unavailable,
 **Use direct Community instead** switches to this phone’s separate
-Community account and filters. Publishing from a recipe uses the direct
-account. The web server keeps the linked account token.
+Community account and filters. The web server keeps the linked account token.
+
+#### Publish from a server kitchen
+
+Choose **Publish to community** on a recipe. In a server kitchen Android
+uses the linked Community profile by default. Confirm the server, cook
+and Community address. If the copy needs syncing, **Sync kitchen** asks
+before sending all pending kitchen edits. Sharing is a separate step.
+Review the recipe again after syncing.
+
+Choose **Unlisted** for link access or **Public** for discovery in the feed.
+Ingredient notes are shared. Private recipe notes, nutrition and pantry
+links stay in the kitchen. Photo and source link start off for each new
+review. Turn on the ones to include, even on an update. Android sends a
+new JPEG of the selected pixels. The server checks that the recipe,
+account and publication still match the review before sharing.
+
+Tap your name in **Community → My shared recipes** to find links and
+remove a publication, even if the original kitchen recipe is gone.
+**Unpublish** leaves saved copies alone. If a reply is lost, check this
+list before retrying. Android never queues a public post for later.
+Older servers without the reviewed publishing operations need a server
+update. **Use direct Community instead** explicitly selects the phone’s
+separate account. A direct publication has a separate identity.
 
 For copies saved through the server, open **Community → Recipe updates**
 or look for a notice in the saved recipe. Android checks when you open
@@ -742,7 +764,11 @@ returns HTTP 503 after both the initial save and a later replacement
 commit. The device retries the save, skips version 2, applies version 3
 and reopens the recipe offline. Expect one server copy, one counted save
 and one replacement. Only the phone’s deliberate notes, favorite and
-nutrition edits should still be pending. No public accounts or deployments
+nutrition edits should still be pending. The test also creates a separate
+recipe, loses an unlisted publication receipt, finds the post in the linked
+cook’s list and updates it to public with a JPEG and source URL. It removes
+the post by ID and checks the original offline recipe. The mock checks for
+private fields and duplicate requests. No live accounts or deployments
 are needed.
 
 ## Isolated Community device test

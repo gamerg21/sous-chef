@@ -26,6 +26,8 @@ test('Android saves once and retrieves the same copy via its companion', async (
   const detail = { ...listing, snapshot, visibility: 'public', tips,
     viewer: { liked: false, following: false, own: false } };
   let revision = 1;
+  let visibility = 'private';
+  const publications: { id?: string; sourceKey: string; snapshot: Record<string, unknown>; visibility: string }[] = [];
   const remote: string[] = [];
   vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -39,6 +41,19 @@ test('Android saves once and retrieves the same copy via its companion', async (
       case '/api/v1/me':
       case '/api/v2/me': return Response.json(me);
       case '/api/v2/me/profile': Object.assign(me, body); return Response.json(me);
+      case '/api/v1/publish':
+        if (authorization !== 'Bearer ' + token) throw new Error('No publisher');
+        publications.push(body);
+        visibility = body.visibility;
+        return Response.json({ id: 'souffle', revision: publications.length });
+      case '/api/v1/unpublish':
+        if (body.id !== 'souffle' || authorization !== 'Bearer ' + token) throw new Error('Incorrect owner');
+        visibility = 'private';
+        return Response.json({ success: true });
+      case '/api/v2/me/recipes': return Response.json({ recipes: [{
+        ...listing, id: 'souffle', title: 'Fixture souffle', author: me, visibility, removed: false,
+        underReview: false, revision: publications.length, shareUrl: 'https://example.org/r/souffle',
+      }], cursor: null });
       case '/api/v2/recipes':
       case '/api/v2/feed/following': return Response.json({ recipes: [listing], cursor: null });
       case '/api/v2/tags': return Response.json({ tags: [{ tag: 'dessert', count: 1 }] });
@@ -85,13 +100,14 @@ test('Android saves once and retrieves the same copy via its companion', async (
         return;
       }
       const user = await session(req.headers.cookie?.split('=')[1], db);
-      if (req.url !== '/api/kitchen' || !user || !/^(community:|households:list|inventory:list|recipes:list|shoppingList:get|mealPlan:list|expiry:list)/.test(body.path))
+      if (req.url !== '/api/kitchen' || !user || !/^(community:|households:list|inventory:list|recipes:list|recipes:create|shoppingList:get|mealPlan:list|expiry:list)/.test(body.path))
         throw new Error('unexpected operation');
       operations.push(body.path);
       const value = await execute(body.path, body.args, user._id, false, db);
       if (body.path === 'community:dismissUpdate') revision = 3;
       if (body.path === 'community:saveRecipe') revision = 2;
-      if (body.path === 'community:saveRecipe' || body.path === 'community:applyUpdate') {
+      if (body.path === 'community:saveRecipe' || body.path === 'community:applyUpdate' ||
+          (body.path === 'community:publishReviewed' && publications.length === 1)) {
         // The insert committed. Even a response inviting automatic retry
         // must leave the device with exactly one server copy.
         res.writeHead(503, { 'Retry-After': '0' }).end('{}');
@@ -109,15 +125,29 @@ test('Android saves once and retrieves the same copy via its companion', async (
     await once(server, 'listening');
     console.log('Ready for ServerCommunityDeviceTest');
     await once(server, 'close');
+    expect(operations.some(op => op.startsWith('community:mod'))).toBe(false);
     expect(operations.filter(op => op === 'community:saveRecipe')).toHaveLength(1);
     expect(remote.filter(path => path === '/api/v2/save')).toHaveLength(1);
     expect(operations.filter(op => op === 'community:dismissUpdate')).toHaveLength(1);
     expect(operations.filter(op => op === 'community:applyUpdate')).toHaveLength(1);
-    const [recipe] = await db.transaction(tx => tx.query('recipes').collect());
+    expect(publications).toHaveLength(2);
+    expect(publications[0].visibility).toBe('unlisted');
+    expect(publications[0].snapshot).toEqual({ version: 1, title: 'Fixture souffle', tags: [],
+      ingredients: [{ name: 'Egg', note: 'Whisked' }], steps: [{ text: 'Bake.' }] });
+    expect(publications[1]).toMatchObject({ id: 'souffle', sourceKey: publications[0].sourceKey,
+      visibility: 'public', snapshot: { sourceUrl: 'https://example.org/source',
+        photoDataUrl: expect.stringMatching(/^data:image\/jpeg;base64,/) } });
+    expect(JSON.stringify(publications)).not.toMatch(/Secret|mapping|calories|householdId|recipeId/);
+    expect(visibility).toBe('private');
+    expect(remote.filter(path => path === '/api/v1/unpublish')).toHaveLength(1);
+    const recipes = await db.transaction(tx => tx.query('recipes').collect());
+    expect(recipes).toHaveLength(2);
+    expect(recipes.find(row => row.title === 'Fixture souffle')?.notes).toBe('Secret');
+    const recipe = recipes.find(row => row.title === 'Spiced pear pie')!;
     expect(recipe.title).toBe('Spiced pear pie');
     expect(recipe.notes).toBeUndefined();
     expect(recipe.favorited).toBe(false);
-    expect(await db.transaction(tx => tx.query('recipes').collect())).toHaveLength(1);
+    expect(await db.transaction(tx => tx.query('recipeOrigins').collect())).toHaveLength(1);
   } finally {
     server.close();
     db.close();

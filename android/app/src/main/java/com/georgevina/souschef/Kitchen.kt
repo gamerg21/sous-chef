@@ -388,6 +388,8 @@ class Kitchen internal constructor(application: Application, private val compani
         }) { companionServer.checkedWriter(key, home) }
     }
 
+    internal val serverPublishing by lazy { ServerPublishing(viewModelScope, communityConfig) }
+
     internal val serverUpdates by lazy {
         ServerUpdates(viewModelScope, communityConfig, { state.value }, ::serverCommunity) { server, update, replace ->
             withServerCopy(server) { db, rules -> server.resolve(db, rules, update, replace) }

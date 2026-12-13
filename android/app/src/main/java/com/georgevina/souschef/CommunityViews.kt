@@ -521,6 +521,8 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
             }
             if (own) {
                 if (client.server == null) OwnRecipeActions(state, kitchen, data)
+                else if (social?.viewer == data.listing.author.id)
+                    ServerOwnerActions(client.server, state, kitchen, data.listing)
             } else {
                 TextButton({ report = ReportTarget(data.origin, data.listing) }) { Text("Report recipe") }
                 TextButton({ hide(false, id, recipe.title, false) }) { Text("Hide recipe") }
