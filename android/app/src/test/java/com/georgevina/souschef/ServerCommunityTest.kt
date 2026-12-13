@@ -20,6 +20,10 @@ internal class CommunityKitchen : ServerWriter {
     var viewer: String? = "tester"
     var saved = false
     var revision = 2
+    var savedRevision = 1
+    var dismissed = 0
+    var guarded = true
+    var droppedReply = false
     var switched = false
     val calls = mutableListOf<String>()
     val route = ServerCommunity(key, home, session.base.toString(), session.email, { active }) { this }
@@ -34,7 +38,7 @@ internal class CommunityKitchen : ServerWriter {
         return when (operation) {
             "inventory:list", "shoppingList:get" -> result.put("items", JSONArray())
             "recipes:list" -> result.put("recipes", JSONArray().apply {
-                if (saved) put(JSONObject("""{"id":"serverPie","title":"Pear pie","ingredients":[],"steps":[]}"""))
+                if (saved) put(JSONObject("""{"id":"serverPie","title":"${if (savedRevision == 1) "Pear pie" else "New pie"}","ingredients":[],"steps":[]}"""))
             })
             "mealPlan:list" -> result.put("entries", JSONArray())
             "expiry:list" -> result.put("outcomes", JSONArray())
@@ -43,7 +47,7 @@ internal class CommunityKitchen : ServerWriter {
     }
     override fun community(operation: String, args: JSONObject): JSONObject {
         calls.add(operation)
-        if (operation in setOf("recipe", "saveRecipe", "feed", "followingFeed"))
+        if (operation in setOf("recipe", "saveRecipe", "feed", "followingFeed", "updates", "applyUpdate", "dismissUpdate"))
             require(args.getString("householdId") == home.id)
         else require(!args.has("householdId"))
         require(!args.has("clientKey") && !args.has("token") && !args.has("email"))
@@ -59,6 +63,18 @@ internal class CommunityKitchen : ServerWriter {
             "hidden" -> JSONObject("""{"recipes":[],"authors":[]}""")
             "feed", "followingFeed" -> JSONObject().put("available", true).put("recipes", JSONArray().put(item))
             "recipe" -> item
+            "updates" -> JSONObject().put("updates", JSONArray().apply {
+                if (saved && revision > maxOf(savedRevision, dismissed)) put(JSONObject()
+                    .put("recipeId", "serverPie").put("remoteId", "pie").put("savedRevision", savedRevision)
+                    .put("latestRevision", revision).put("review", if (guarded) "b".repeat(64) else null))
+            })
+            "applyUpdate", "dismissUpdate" -> {
+                require(args.getString("recipeId") == "serverPie")
+                if (guarded) require(args.getString("review") == "b".repeat(64)) else require(!args.has("review"))
+                if (operation == "applyUpdate") savedRevision = revision else dismissed = revision
+                if (droppedReply) throw IOException("Lost receipt")
+                JSONObject().put("success", true)
+            }
             "saveRecipe" -> {
                 require(!saved && args.getString("recipeId") == "pie")
                 saved = true
@@ -100,6 +116,75 @@ class ServerCommunityTest {
             assertEquals(listOf(draft.id), db.recipes().map { it.id })
         }
         assertEquals(1, api.calls.count { it == "saveRecipe" })
+    }
+
+    @Test fun updatesMatchLocalCopiesByKitchenAndServerIdAndRespectFilters() {
+        val api = CommunityKitchen()
+        val config = CommunityConfig(app, newId())
+        val first = Recipe(title = "B")
+        val second = Recipe(title = "A")
+        val state = KitchenState(selected = api.key.database, recipes = listOf(first, second),
+            serverRecipes = mapOf("one" to first.id, "two" to second.id))
+        val offers = listOf(ServerOffer("one", "pie", 1, 3, null), ServerOffer("two", "pie", 2, 3, null),
+            ServerOffer("missing", "bread", 1, 2, null))
+        val status = UpdateStatus(api.key.database, api.route.origin, offers = offers)
+        assertTrue(status.pending(state, config).isEmpty())
+        config.accept(api.route.origin)
+        config.hide(false, "pie", "Direct only")
+        assertEquals(listOf(second, first), status.pending(state, config).map { it.recipe })
+        assertTrue(status.pending(state.copy(selected = "local"), config).isEmpty())
+        config.hide(false, "pie", "Server only", api.route.origin)
+        assertTrue(status.pending(state, config).isEmpty())
+    }
+
+    @Test fun reviewedChangesKeepPrivateEditsAndRecoverAfterServerCommit() = runBlocking {
+        val api = CommunityKitchen().apply { saved = true }
+        val rules = Placement(app.assets)
+        KitchenStore(app, api.key).use { db ->
+            ServerMirror(api, api.home).refresh(db, rules)
+            val recipe = db.recipes().single().copy(notes = "Family", favorited = true, caloriesKcal = 342.0)
+            db.saveRecipe(recipe)
+            val copy = CommunityCopy(api.route.origin, "pie", 1, recipe.id)
+            val update = CopyUpdate(db.scopeId, copy, 2, recipe, api.route.updates().single())
+            api.droppedReply = true
+            assertNotNull(api.route.resolve(db, rules, update, true))
+            assertTrue(api.route.updates().isEmpty())
+            val after = db.recipes().single()
+            assertEquals("New pie", after.title)
+            assertEquals(recipe.notes, after.notes)
+            assertEquals(recipe.caloriesKcal, after.caloriesKcal)
+            assertTrue(after.favorited)
+            assertEquals(recipe.id, after.id)
+            assertTrue(runCatching { api.route.resolve(db, rules, update, true) }.isFailure)
+            assertEquals(1, api.calls.count { it == "applyUpdate" })
+        }
+    }
+
+    @Test fun staleOffersUnsentChangesAndDeletedRecipesNeverTriggerReplacement() = runBlocking {
+        val api = CommunityKitchen().apply { saved = true; guarded = false }
+        val rules = Placement(app.assets)
+        KitchenStore(app, api.key).use { db ->
+            ServerMirror(api, api.home).refresh(db, rules)
+            val recipe = db.recipes().single()
+            val copy = CommunityCopy(api.route.origin, "pie", 1, recipe.id)
+            val update = CopyUpdate(db.scopeId, copy, 2, recipe, api.route.updates().single())
+            api.revision++
+            assertTrue(runCatching { api.route.resolve(db, rules, update, false) }.isFailure)
+            assertEquals(0, api.dismissed)
+            val next = update.copy(latest = 3, offer = api.route.updates().single())
+            val draft = recipe.copy(title = "Pending change")
+            db.saveRecipe(draft)
+            assertTrue(runCatching { api.route.resolve(db, rules, next.copy(recipe = draft), true) }.isFailure)
+            assertEquals(draft, db.recipes().single())
+            assertNull(api.route.resolve(db, rules, next.copy(recipe = draft), false))
+            assertTrue(api.route.updates().isEmpty())
+            api.revision++
+            db.deleteRecipe(draft)
+            val removed = next.copy(recipe = draft, latest = 4, offer = api.route.updates().single())
+            assertTrue(runCatching { api.route.resolve(db, rules, removed, true) }.isFailure)
+            assertTrue(db.recipes().isEmpty())
+            assertFalse("applyUpdate" in api.calls)
+        }
     }
 
     @Test fun identityChangeStaleKitchenAndStalePublicationPreventWrites() = runBlocking {

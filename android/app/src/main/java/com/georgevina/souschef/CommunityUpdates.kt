@@ -32,7 +32,15 @@ internal fun KitchenStore.communityCopies(): Map<Pair<String, String>, Community
         }
     }
 
-internal data class CopyUpdate(val kitchen: String, val copy: CommunityCopy, val latest: Int, val recipe: Recipe)
+internal data class ServerOffer(val recipeId: String, val remote: String, val saved: Int, val latest: Int, val review: String?)
+internal data class CopyUpdate(val kitchen: String, val copy: CommunityCopy, val latest: Int, val recipe: Recipe,
+                               val offer: ServerOffer? = null)
+
+internal interface RecipeUpdates {
+    val changes: kotlinx.coroutines.flow.StateFlow<UpdateStatus>
+    fun refresh()
+    fun resolve(update: CopyUpdate, replace: Boolean)
+}
 
 // The local recipe owns private fields, source, identity, history and nutrition.
 // Carry pantry choices forward by normalized name, even when the cook reorders
@@ -88,11 +96,22 @@ internal fun KitchenStore.resolveUpdate(update: CopyUpdate, detail: PublishedRec
 
 internal data class UpdateStatus(
     val kitchen: String = "", val origin: String = "", val latest: Map<String, Int> = emptyMap(),
-    val checking: Boolean = false, val working: String? = null, val message: String? = null
+    val checking: Boolean = false, val working: String? = null, val message: String? = null,
+    val offers: List<ServerOffer> = emptyList(), val messageRecipe: String? = null
 ) {
     fun pending(state: KitchenState, config: CommunityConfig): List<CopyUpdate> {
-        if (latest.isEmpty() || state.selected != kitchen || config.origin != origin || !config.accepted(origin))
-            return emptyList()
+        if (state.selected != kitchen || !config.accepted(origin)) return emptyList()
+        if (offers.isNotEmpty()) {
+            val hidden = config.hidden(false, origin)
+            val recipes = state.recipes.associateBy { it.id }
+            return offers.mapNotNull { offer ->
+                if (offer.remote in hidden) return@mapNotNull null
+                val recipe = recipes[state.serverRecipes[offer.recipeId]] ?: return@mapNotNull null
+                val copy = CommunityCopy(origin, offer.remote, offer.saved, recipe.id)
+                CopyUpdate(kitchen, copy, offer.latest, recipe, offer)
+            }.sortedBy { it.recipe.title.lowercase() }
+        }
+        if (latest.isEmpty() || config.origin != origin) return emptyList()
         val blocked = config.hidden(true)
         val hidden = config.hidden(false)
         val recipes = state.recipes.associateBy { it.id }
@@ -113,9 +132,10 @@ internal class CommunityUpdates(
     private val state: () -> KitchenState,
     private val client: (String) -> CommunityClient,
     private val commit: (CopyUpdate, PublishedRecipe?, (Boolean) -> Unit) -> Unit
-) {
+) : RecipeUpdates {
     private val status = MutableStateFlow(UpdateStatus())
-    val changes = status.asStateFlow()
+    override val changes = status.asStateFlow()
+    override fun refresh() = check(force = true)
     private var request: Job? = null
     private var lastCheck: Long? = null
 
@@ -163,7 +183,7 @@ internal class CommunityUpdates(
         status.value = UpdateStatus()
     }
 
-    fun resolve(update: CopyUpdate, replace: Boolean) {
+    override fun resolve(update: CopyUpdate, replace: Boolean) {
         val before = status.value
         val current = state()
         if (before.working != null || before.checking) return

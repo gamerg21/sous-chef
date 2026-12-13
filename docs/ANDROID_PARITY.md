@@ -15,7 +15,7 @@ requires a provisioned site and live verification.
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, saved timers, expanded countdowns, Stop and Open alerts, stock preview, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, unlocked Pixel cooking UI |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | Live model and physical folding layout checks |
-| Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters and offline saves | Apple-only accounts, live login and recovery, production report delivery, legacy companion servers, server publishing, update review and moderator operations |
+| Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves and shared revision review | Apple-only accounts, live login and recovery, production report delivery, legacy companion servers, server publishing and moderator operations |
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and batched uploads, field merges, photo transfer, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
 | Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Unlocked Pixel gesture and lifecycle verification, HTTP home servers and live HTTPS device verification |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
@@ -611,8 +611,28 @@ requires a provisioned site and live verification.
   Local tests also cover a changed viewer, kitchen switch, stale revision,
   unsent draft and pending deletion. This checks the data path. Interaction
   on the physical screen and live server credentials remain unverified.
-- Legacy server browsing, publishing and update review through the
-  companion and its moderator queue remain open. Publishing from the
+- [Server update review](../android/app/src/main/java/com/georgevina/souschef/ServerUpdates.kt)
+  maps offers by kitchen and saved recipe ID, including multiple copies of
+  one publication. The feed banner and saved recipe both ask for confirmation
+  before replacing or skipping for the entire kitchen. Checks run on resume
+  and Community entry after consent with a 15-minute interval and manual
+  refresh. Replacing refuses unsynced edits to the fields it would replace.
+  Other local changes remain pending through the download.
+- [SQLite review checks](COMMUNITY_API.md) compare the saved record,
+  ingredient and step rows, origin and public revision during the write.
+  Tests simulate a step edited while the public response is in flight.
+  A standalone Next build with isolated storage and fictional upstream
+  responses rejected stale apply and dismiss requests over HTTP, skipped
+  version 3 and replaced the original copy in place with version 4.
+  Older servers can still change between preflight and the action. The
+  confirmation explains that they use the latest available revision.
+- The isolated Pixel test also skipped version 2, applied version 3, lost
+  the reply and reopened the revised steps offline with the original ID.
+  Notes, favorite and calories stayed local and pending. The service
+  recorded one dismissal and one replacement. Compose covers both
+  confirmations, cancel and refresh. No live household was used.
+- Legacy server browsing, publishing through the companion and its
+  moderator queue remain open. Publishing from the
   recipe screen uses the direct account with an explicit label. Link
   the companion’s Community account on the server website.
 - Reports support all seven iOS reasons, guest and signed-in submission

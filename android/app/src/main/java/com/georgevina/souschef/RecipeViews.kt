@@ -245,6 +245,7 @@ internal fun RecipeDetail(recipe: Recipe, state: KitchenState, kitchen: Kitchen,
                     fontWeight = FontWeight.Bold)
                 if (state.error) Text("Couldn’t update recipe. Try again.", color = MaterialTheme.colorScheme.error)
                 if (recipe.metadata.isNotEmpty()) Text(recipe.metadata, color = MaterialTheme.colorScheme.primary)
+                if (state.serverName != null) SavedCopyNotice(kitchen.serverUpdates, state, kitchen.communityConfig, recipe.id)
                 if (state.copies.isNotEmpty()) SavedCopyNotice(kitchen.updates, state, kitchen.communityConfig, recipe.id)
                 TextButton({ publishing = true }, enabled = !state.busy) { Text("Publish to community") }
                 RecipeChatButton(recipe, state.selected)

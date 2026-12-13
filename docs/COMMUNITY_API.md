@@ -156,11 +156,20 @@ the token when there is one, so `liked` and `viewer` are filled in.
 | `community:report` | `{recipeId, tipId?, reason, note?}` | `{success: true}`; also hides the reported recipe, or the one reported tip, for the caller |
 | `community:hide` | `{kind: 'recipe' \| 'author', key, label, hidden}` | `{success: true}` |
 | `community:hidden` | `{}` | `{recipes: [{key, label}], authors: [{key, label}]}` |
-| `community:updates` | `{}` | `{updates: [{recipeId, title, remoteId, savedRevision, latestRevision}]}` |
-| `community:applyUpdate` | `{recipeId}` | `{success: true}`: replaces the saved copy's title, description, tags, servings, time, photo, ingredients and steps with the latest revision |
-| `community:dismissUpdate` | `{recipeId}` | `{success: true}`: stops offering that revision |
+| `community:updates` | `{householdId?}` | `{updates: [{recipeId, title, remoteId, savedRevision, latestRevision, review?}]}` |
+| `community:applyUpdate` | `{recipeId, householdId?, review?}` | `{success: true}`: replaces the saved copy's title, description, tags, servings, time, photo, ingredients and steps with the latest revision |
+| `community:dismissUpdate` | `{recipeId, householdId?, review?}` | `{success: true}`: stops offering that revision |
 | `community:modReports` | `{status?, cursor?}` | as `/api/v2/mod/reports` |
 | `community:modResolve` | `{reportId, action, reason?}` | `{success: true}` |
+
+When a client supplies `householdId`, the SQLite server returns an
+opaque `review` value for each update offer. Echo it with the same kitchen
+and recipe on apply or dismissal. The server checks the recipe, its
+ingredients and steps, the saved origin and the offered revision inside
+the write transaction. A mismatch leaves the copy unchanged. Fetch a new
+offer and ask the cook again. This value never goes to the public service
+and does not grant access. Older clients can omit it to use the latest
+available revision.
 
 ```ts
 type LocalListing = Listing & {

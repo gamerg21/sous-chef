@@ -57,6 +57,22 @@ class ServerCommunityDeviceTest {
                     saved
                 }
                 assertTrue(browser.page(Feed()).rows.single().saved)
+                KitchenStore(app, key).use { db ->
+                    val copy = CommunityCopy(route.origin, row.id, 1, id)
+                    val recipe = db.recipes().single()
+                    val first = route.updates().single()
+                    assertEquals(2, first.latest)
+                    assertNotNull(first.review)
+                    assertNull(route.resolve(db, rules, CopyUpdate(key.database, copy, 2, recipe, first), false))
+                    val next = route.updates().single()
+                    assertEquals(3, next.latest)
+                    val mine = recipe.copy(notes = "Private", favorited = true, caloriesKcal = 411.0)
+                    db.saveRecipe(mine)
+                    val update = CopyUpdate(key.database, copy, 3, mine, next)
+                    assertNotNull(route.resolve(db, rules, update, true))
+                    assertTrue(route.updates().isEmpty())
+                    assertTrue(runCatching { route.resolve(db, rules, update, true) }.isFailure)
+                }
                 route.hide(true, row.author.id, row.author.name, true)
                 assertTrue(route.hidden().getValue(true).containsKey(row.author.id))
                 assertTrue(browser.page(Feed()).rows.isEmpty())
@@ -72,10 +88,15 @@ class ServerCommunityDeviceTest {
             KitchenStore(app, key).use { db ->
                 val offline = db.recipes().single()
                 assertEquals(localId, offline.id)
-                assertEquals("Pear pie", offline.title)
+                assertEquals("Spiced pear pie", offline.title)
+                assertEquals("Private", offline.notes)
+                assertTrue(offline.favorited)
+                assertEquals(411.0, offline.caloriesKcal)
                 assertEquals("Pears", offline.ingredients.single().name)
-                assertEquals("Bake.", offline.steps.single().text)
-                assertTrue(serverChanges(db.serverBase(), db.serverRows()).isEmpty())
+                assertEquals("Add cinnamon, then bake.", offline.steps.single().text)
+                val change = serverChanges(db.serverBase(), db.serverRows()).single().op
+                assertEquals(setOf("notes", "caloriesKcal"), change.getJSONObject("fields").keys().asSequence().toSet())
+                assertTrue(change.getBoolean("favorite"))
             }
         } finally {
             vault.clear()

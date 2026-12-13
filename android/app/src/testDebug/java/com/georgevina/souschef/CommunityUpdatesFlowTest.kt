@@ -28,6 +28,68 @@ class CommunityUpdatesFlowTest {
     }
     private fun tap(label: String) { await(label); ui.onNodeWithText(label).performClick() }
 
+    @Test fun sharedSkipAndReplacementRequireConfirmationForTheWholeKitchen() {
+        val app = ui.activity.application
+        val api = CommunityKitchen().apply { saved = true }
+        val config = CommunityConfig(app, newId())
+        val rules = Placement(app.assets)
+        KitchenStore(app, api.key).use { db ->
+            ServerMirror(api, api.home).refresh(db, rules)
+            val id = db.recipes().single().id
+            var state by mutableStateOf(KitchenState(recipes = db.recipes(), selected = db.scopeId,
+                serverRecipes = db.serverRecipeIds()))
+            var detail by mutableStateOf(false)
+            val updates = ServerUpdates(ui.activity.lifecycleScope, config, { state }, { api.route }) { route, update, replace ->
+                route.resolve(db, rules, update, replace).also { state = state.copy(recipes = db.recipes()) }
+            }
+            ui.setContent {
+                MaterialTheme {
+                    Column {
+                        if (detail) {
+                            Text(state.recipes.single().title)
+                            SavedCopyNotice(updates, state, config, id)
+                        } else CommunityUpdatesBanner(updates, state, config)
+                    }
+                }
+            }
+            ui.runOnIdle { updates.check() }
+            assertTrue(api.calls.isEmpty())
+            config.accept(api.route.origin)
+            ui.runOnIdle { updates.check() }
+            tap("A saved recipe has an update")
+            tap("Not now")
+            tap("Cancel")
+            assertEquals(0, api.dismissed)
+            tap("Not now")
+            tap("Skip for kitchen")
+            await("No updates available for this kitchen.")
+            assertEquals(2, api.dismissed)
+            api.revision++
+            tap("Check for updates")
+            await("Pear pie")
+            tap("Close")
+            ui.runOnIdle { detail = true }
+            tap("Update")
+            tap("Cancel")
+            assertEquals(1, api.savedRevision)
+            tap("Update")
+            api.droppedReply = true
+            tap("Replace shared copy")
+            await("New pie")
+            await("Couldn’t confirm the response. Check for updates before trying again.")
+            val requests = api.calls.count { it == "updates" }
+            tap("Check for updates")
+            ui.waitUntil(10_000) {
+                ui.waitForIdle()
+                !updates.changes.value.checking && updates.changes.value.message == null
+            }
+            assertEquals(requests + 1, api.calls.count { it == "updates" })
+            ui.onNodeWithText("The community recipe was updated").assertDoesNotExist()
+            assertEquals(3, api.savedRevision)
+            assertEquals(id, db.recipes().single().id)
+        }
+    }
+
     @Test fun skipRefreshConfirmCancelRetryAndReplace() {
         val app = ui.activity.application
         val config = CommunityConfig(app)

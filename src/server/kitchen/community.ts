@@ -276,16 +276,44 @@ async function latestRevisions(remoteIds:string[]):Promise<Map<string,number|nul
   }
   return latest;
 }
-type Update={recipeId:string;title:string;remoteId:string;savedRevision:number;latestRevision:number};
+type Update={recipeId:string;title:string;remoteId:string;savedRevision:number;latestRevision:number;review?:string};
+
+// The companion confirms a particular shared copy and public revision.
+// Recompute inside the SQLite write transaction, after any network reads.
+async function reviewKey(ctx:QueryCtx, copy:Awaited<ReturnType<typeof ownedCopy>>, revision:number) {
+  const {recipe,origin}=copy;
+  const lines=await ctx.db.query('recipeIngredients').withIndex('by_recipeId',q=>q.eq('recipeId',recipe._id)).collect();
+  const steps=await ctx.db.query('recipeSteps').withIndex('by_recipeId',q=>q.eq('recipeId',recipe._id)).collect();
+  return createHash('sha256').update(JSON.stringify([recipe,origin,lines,steps,revision])).digest('hex');
+}
+const changedReview='This saved recipe changed. Check for updates again';
+export const reviewUpdates=internalQuery({
+  args:{householdId:v.id('households'),offers:v.array(v.object({
+    recipeId:v.id('recipes'),remoteId:v.string(),savedRevision:v.number(),latestRevision:v.number(),
+  }))},
+  handler:async(ctx,{householdId,offers}):Promise<Update[]>=>{
+    const result:Update[]=[];
+    for(const offer of offers){
+      const copy=await ownedCopy(ctx,offer.recipeId);
+      if(copy.recipe.householdId!==householdId || copy.origin.remoteId!==offer.remoteId ||
+          copy.origin.revision!==offer.savedRevision || (copy.origin.dismissedRevision??0)>=offer.latestRevision)continue;
+      result.push({...offer,title:copy.recipe.title,review:await reviewKey(ctx,copy,offer.latestRevision)});
+    }
+    return result;
+  },
+});
 export const updates=action({args:{householdId:v.optional(v.id('households'))},handler:async(ctx,{householdId}):Promise<{updates:Update[]}>=>{
   const copies=(await ctx.runQuery(internal.community.savedCopies,householdId?{householdId}:{})).slice(0,1000);
   if(!copies.length)return {updates:[]};
   let latest:Map<string,number|null>;
   try {latest=await latestRevisions(copies.map(copy=>copy.remoteId));} catch(error){if(unreachable(error))return {updates:[]};throw error;}
-  return {updates:copies.flatMap(copy=>{
+  const updates=copies.flatMap(copy=>{
     const revision=latest.get(copy.remoteId);
     return typeof revision==='number' && revision>copy.savedRevision && revision>(copy.dismissedRevision??0)?[{recipeId:copy.recipeId,title:copy.title,remoteId:copy.remoteId,savedRevision:copy.savedRevision,latestRevision:revision}]:[];
-  })};
+  });
+  if(!householdId || !updates.length)return {updates};
+  const offers=updates.map(({recipeId,remoteId,savedRevision,latestRevision})=>({recipeId,remoteId,savedRevision,latestRevision}));
+  return {updates:await ctx.runQuery(internal.community.reviewUpdates,{householdId,offers})};
 }});
 /** A saved copy the caller's household owns, with where it came from. */
 async function ownedCopy(ctx:QueryCtx,recipeId:Id<'recipes'>) {
@@ -303,8 +331,9 @@ export const savedCopy=internalQuery({args:{recipeId:v.id('recipes')},handler:as
   const {origin}=await ownedCopy(ctx,recipeId);return {remoteId:origin.remoteId,revision:origin.revision};
 }});
 /** Replaces what a community snapshot carries and nothing else, in one transaction. */
-export const applyRevision=internalMutation({args:{recipeId:v.id('recipes'),remoteId:v.string(),revision:v.number(),snapshot:v.any(),keepPhoto:v.boolean()},handler:async(ctx,args)=>{
+export const applyRevision=internalMutation({args:{recipeId:v.id('recipes'),remoteId:v.string(),revision:v.number(),snapshot:v.any(),keepPhoto:v.boolean(),review:v.optional(v.string())},handler:async(ctx,args)=>{
   const s=parseSnapshot(args.snapshot);const {recipe,origin}=await ownedCopy(ctx,args.recipeId);const recipeId=recipe._id;
+  if(args.review!==undefined && args.review!==await reviewKey(ctx,{recipe,origin},args.revision))throw new Error(changedReview);
   if(origin.remoteId!==args.remoteId)throw new Error("This recipe wasn't saved from this community");
   if(args.revision<=origin.revision)return {success:true as const};
   await ctx.db.patch(recipeId,{title:s.title,description:s.description,tags:s.tags,servings:s.servings,totalTimeMinutes:s.totalTimeMinutes});
@@ -329,26 +358,31 @@ async function dropPhoto(ctx:MutationCtx,recipeId:Id<'recipes'>,url?:string) {
   if(url.startsWith('/api/files/'))ctx.files.remove(url.split('/').pop()!);
   for(const asset of await ctx.db.query('mediaAssets').withIndex('by_recipeId',q=>q.eq('recipeId',recipeId)).collect())if(asset.url===url)await ctx.db.delete(asset._id);
 }
-export const applyUpdate=action({args:{recipeId:v.id('recipes'),householdId:v.optional(v.id('households'))},handler:async(ctx,{recipeId,householdId}):Promise<{success:true}>=>{
+export const applyUpdate=action({args:{recipeId:v.id('recipes'),householdId:v.optional(v.id('households')),review:v.optional(v.string())},handler:async(ctx,{recipeId,householdId,review}):Promise<{success:true}>=>{
   if(householdId)await ctx.runQuery(internal.community.copyInHousehold,{recipeId,householdId});
   const copy=await ctx.runQuery(internal.community.savedCopy,{recipeId});
   const detail=parseDetail(await remoteV2(`recipes/${pathId(copy.remoteId)}?photo=inline`));
   if(detail.id!==copy.remoteId)throw new CommunityError('The community service sent a response this server could not read','invalid');
   if(isObjectionable(...snapshotTexts(detail.snapshot)))throw new Error(FILTER_MESSAGE);
   // A listed photo that didn't arrive inline is not a removed photo: keep the copy's own.
-  return ctx.runMutation(internal.community.applyRevision,{recipeId,remoteId:copy.remoteId,revision:detail.revision,snapshot:detail.snapshot,keepPhoto:!!detail.photoUrl && !detail.snapshot.photoDataUrl});
+  return ctx.runMutation(internal.community.applyRevision,{recipeId,...(review!==undefined?{review}:{}),remoteId:copy.remoteId,revision:detail.revision,snapshot:detail.snapshot,keepPhoto:!!detail.photoUrl && !detail.snapshot.photoDataUrl});
 }});
-export const recordDismissal=internalMutation({args:{recipeId:v.id('recipes'),revision:v.number()},handler:async(ctx,{recipeId,revision})=>{
-  const {origin}=await ownedCopy(ctx,recipeId);
+export const recordDismissal=internalMutation({args:{recipeId:v.id('recipes'),revision:v.number(),review:v.optional(v.string())},handler:async(ctx,{recipeId,revision,review})=>{
+  const copy=await ownedCopy(ctx,recipeId);
+  if(review!==undefined && review!==await reviewKey(ctx,copy,revision))throw new Error(changedReview);
+  const {origin}=copy;
   if(revision>origin.revision && revision>(origin.dismissedRevision??0))await ctx.db.patch(origin._id,{dismissedRevision:revision});
   return {success:true as const};
 }});
-export const dismissUpdate=action({args:{recipeId:v.id('recipes'),householdId:v.optional(v.id('households'))},handler:async(ctx,{recipeId,householdId}):Promise<{success:true}>=>{
+export const dismissUpdate=action({args:{recipeId:v.id('recipes'),householdId:v.optional(v.id('households')),review:v.optional(v.string())},handler:async(ctx,{recipeId,householdId,review}):Promise<{success:true}>=>{
   if(householdId)await ctx.runQuery(internal.community.copyInHousehold,{recipeId,householdId});
   const copy=await ctx.runQuery(internal.community.savedCopy,{recipeId});
   const revision=(await latestRevisions([copy.remoteId])).get(copy.remoteId);
-  if(typeof revision!=='number')return {success:true};
-  return ctx.runMutation(internal.community.recordDismissal,{recipeId,revision});
+  if(typeof revision!=='number'){
+    if(review!==undefined)throw new Error(changedReview);
+    return {success:true};
+  }
+  return ctx.runMutation(internal.community.recordDismissal,{recipeId,revision,...(review!==undefined?{review}:{})});
 }});
 
 // ── Moderators: the community checks the role; this server only forwards. ──

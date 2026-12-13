@@ -38,7 +38,7 @@ internal class ServerCommunity(
             val api = writer()
             require(api.session.key(home) == key && !args.has("householdId"))
             when (name) {
-                "feed", "followingFeed", "recipe", "saveRecipe" ->
+                "feed", "followingFeed", "recipe", "saveRecipe", "updates", "applyUpdate", "dismissUpdate" ->
                     args.put("householdId", home.id)
                 "me", "tags", "tips", "cook", "follow", "like", "made", "removeMade", "report",
                 "hidden", "hide", "updateProfile" -> Unit
@@ -134,6 +134,67 @@ internal class ServerCommunity(
             throw CommunityProblem("The server didn’t confirm the filter change.")
     }
 
+    suspend fun updates(): List<ServerOffer> {
+        val ids = mutableSetOf<String>()
+        return request("updates").rows("updates", 1000) {
+            val remote = it.required("remoteId")
+            val recipe = it.required("recipeId")
+            val saved = it.getInt("savedRevision")
+            val latest = it.getInt("latestRevision")
+            val review = if (it.isNull("review")) null else it.required("review", 64)
+            require(remote.matches(Regex("[a-zA-Z0-9_-]+")) && ids.add(recipe))
+            require(saved > 0 && latest > saved && (review == null || review.matches(Regex("[0-9a-f]{64}"))))
+            ServerOffer(recipe, remote, saved, latest, review)
+        }
+    }
+
+    private fun download(store: KitchenStore, rules: Placement) {
+        active()
+        val publish = ServerMirror(writer(), home).stage(store, rules, prune = false)
+        active()
+        publish()
+    }
+
+    // A write is never replayed after an ambiguous response. Refresh the
+    // mirror on a lost reply, and keep the uncertain outcome visible.
+    suspend fun resolve(store: KitchenStore, rules: Placement, update: CopyUpdate, replace: Boolean): String? =
+        withContext(Dispatchers.IO) {
+            val offer = requireNotNull(update.offer)
+            val local = update.recipe.id
+            require(store.source == key && store.serverHome()?.id == home.id && update.kitchen == key.database &&
+                update.copy.origin == origin && update.copy.remote == offer.remote && update.latest == offer.latest &&
+                update.copy.revision == offer.saved && update.copy.recipe == local)
+            if (store.readableDatabase.serverPending() != null || store.serverCookState() != ServerCookState.None)
+                throw CommunityProblem("Finish syncing this kitchen before reviewing updates.")
+            if (store.serverRecipeIds()[offer.recipeId] != local || store.recipes().find { it.id == local } != update.recipe)
+                throw CommunityProblem("Your saved recipe changed. Check for updates again.")
+            if (replace) {
+                if (store.cookSession()?.let { it.recipeId == local && it.added == null } == true)
+                    throw CommunityProblem("Finish cooking this recipe before replacing it.")
+                val base = requireNotNull(store.serverBase()[local]).row.fields
+                val mine = CloudRecords.recipe(update.recipe).fields
+                val replaced = listOf("title", "summary", "tags", "photo", "servings", "totalTimeMinutes",
+                    "ingredientsJSON", "stepsJSON")
+                if (replaced.any { base[it] != mine[it] })
+                    throw CommunityProblem("Sync your edits to this recipe before replacing it.")
+            }
+            if (offer !in updates())
+                throw CommunityProblem("The server’s update changed. Check for updates again.")
+            // The server hides blocked authors and checks content on detail.
+            val detail = detail(offer.remote)
+            if (detail.id() != offer.remote || detail.getInt("revision") != offer.latest)
+                throw CommunityProblem("The cook changed this recipe. Check for updates again.")
+            val args = JSONObject().put("recipeId", offer.recipeId).put("review", offer.review)
+            val confirmed = try {
+                request(if (replace) "applyUpdate" else "dismissUpdate", args).opt("success") == true
+            } catch (e: ServerIssue) {
+                throw CommunityProblem("The server couldn’t update this copy. Check for updates again.")
+            } catch (e: CommunityProblem) { throw e }
+            catch (_: java.io.IOException) { false }
+            if (replace) download(store, rules)
+            if (confirmed) null else "Couldn’t confirm the response. Check for updates before trying again."
+        }
+
     // Download only. Ordinary sync can replay writes after a lost receipt.
     // Never replay, upload or recreate a locally deleted recipe from Browse.
     suspend fun save(store: KitchenStore, rules: Placement, detail: PublishedRecipe): String =
@@ -144,11 +205,7 @@ internal class ServerCommunity(
             val remote = ensureSaved(detail)
             val mapped = store.readableDatabase.rawQuery("SELECT id FROM server_base WHERE remoteId=?",
                 arrayOf(remote)).use { it.moveToFirst() }
-            if (!mapped) {
-                val publish = ServerMirror(writer(), home).stage(store, rules, prune = false)
-                active()
-                publish()
-            }
+            if (!mapped) download(store, rules)
             store.serverRecipeIds()[remote] ?: throw CommunityProblem(
                 "This recipe is saved on the server. Sync your kitchen and check for a pending deletion.")
         }

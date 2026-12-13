@@ -518,6 +518,64 @@ describe('updates to saved copies', () => {
   }
   const offered = { recipeId: expect.any(String), title: 'Tomato pasta', remoteId: 'r1', savedRevision: 1, latestRevision: 3 };
 
+  test('scoped reviews protect both revisions and household edits made during a request', async () => {
+    const k = await saved();
+    const original = await k.read();
+    let revision = 2;
+    let editDuringRead = false;
+    mockRemote({
+      'GET /api/v2/revisions': () => ({ revisions: { r1: revision } }),
+      'GET /api/v2/recipes/r1': async () => {
+        if (editDuringRead) await k.t.run(ctx => ctx.db.patch(original.steps[0]._id, { text: 'Family step' }));
+        return detail('r1', { revision, snapshot: snapshot({ title: 'New dish' }) });
+      },
+    });
+    const householdId = k.householdId;
+    const review = async () => {
+      const [offer] = (await k.call('community:updates', { householdId })).updates;
+      expect(offer.review).toMatch(/^[0-9a-f]{64}$/);
+      return { recipeId: k.recipeId, householdId, review: offer.review };
+    };
+    const stale = await review();
+    revision++;
+    await expect(k.call('community:dismissUpdate', stale)).rejects.toThrow('changed');
+    await expect(k.call('community:applyUpdate', stale)).rejects.toThrow('changed');
+    expect(await k.read()).toEqual(original);
+    const current = await review();
+    editDuringRead = true;
+    await expect(k.call('community:applyUpdate', current)).rejects.toThrow('changed');
+    const retained = await k.read();
+    expect(retained.steps[0].text).toBe('Family step');
+    expect(retained.origin).toEqual(original.origin);
+    editDuringRead = false;
+    expect(await k.call('community:dismissUpdate', await review())).toEqual({ success: true });
+    expect((await k.call('community:updates', { householdId })).updates).toEqual([]);
+    revision++;
+    expect(await k.call('community:applyUpdate', await review())).toEqual({ success: true });
+    expect((await k.read()).recipe.title).toBe('New dish');
+  });
+
+  test('two copies of the same publication cannot use each other’s review', async () => {
+    const k = await saved(1, snapshot());
+    const householdId = k.householdId;
+    const { savedRecipeId: other } = await k.call('community:saveRecipe', { recipeId: 'r1', householdId });
+    mockRemote({
+      'GET /api/v2/revisions': () => ({ revisions: { r1: 2 } }),
+      'GET /api/v2/recipes/r1': () => detail('r1', { revision: 2 }),
+    });
+    const offers = async () => (await k.call<{ updates: { recipeId: string; review: string }[] }>(
+      'community:updates', { householdId })).updates;
+    const current = await offers();
+    expect(current).toHaveLength(2);
+    const review = current.find(row => row.recipeId === k.recipeId)!.review;
+    const wrong = { recipeId: other, householdId, review };
+    await expect(k.call('community:dismissUpdate', wrong)).rejects.toThrow('changed');
+    await expect(k.call('community:applyUpdate', wrong)).rejects.toThrow('changed');
+    expect(await offers()).toEqual(current);
+    await k.call('community:dismissUpdate', { recipeId: k.recipeId, householdId, review });
+    expect((await offers()).map(row => row.recipeId)).toEqual([other]);
+  });
+
   test('a newer revision is offered, applied in place, and then no longer offered', async () => {
     const k = await saved();
     await k.t.run(async ctx => {

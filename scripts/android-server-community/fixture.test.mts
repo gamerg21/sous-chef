@@ -25,6 +25,7 @@ test('Android saves once and retrieves the same copy via its companion', async (
   const tips = [{ id: 'tip1', author: cook, rating: 5, tip: 'Serve cold.', createdAt: time }];
   const detail = { ...listing, snapshot, visibility: 'public', tips,
     viewer: { liked: false, following: false, own: false } };
+  let revision = 1;
   const remote: string[] = [];
   vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -43,7 +44,12 @@ test('Android saves once and retrieves the same copy via its companion', async (
       case '/api/v2/tags': return Response.json({ tags: [{ tag: 'dessert', count: 1 }] });
       case '/api/v2/cooks/baker': return Response.json(cook);
       case '/api/v2/recipes/pie/tips': return Response.json({ tips, cursor: null });
-      case '/api/v2/recipes/pie':
+      case '/api/v2/revisions': return Response.json({ revisions: { pie: revision } });
+      case '/api/v2/recipes/pie': return Response.json({
+        ...detail, revision, snapshot: revision < 3 ? snapshot : {
+          ...snapshot, title: 'Spiced pear pie', steps: [{ text: 'Add cinnamon, then bake.' }],
+        },
+      });
       case '/api/v1/recipes/pie': return Response.json(detail);
       case '/api/v2/like': return Response.json({ liked: body.liked, likeCount: 1 });
       case '/api/v2/follow': return Response.json({ following: body.following, followerCount: 5 });
@@ -83,7 +89,9 @@ test('Android saves once and retrieves the same copy via its companion', async (
         throw new Error('unexpected operation');
       operations.push(body.path);
       const value = await execute(body.path, body.args, user._id, false, db);
-      if (body.path === 'community:saveRecipe') {
+      if (body.path === 'community:dismissUpdate') revision = 3;
+      if (body.path === 'community:saveRecipe') revision = 2;
+      if (body.path === 'community:saveRecipe' || body.path === 'community:applyUpdate') {
         // The insert committed. Even a response inviting automatic retry
         // must leave the device with exactly one server copy.
         res.writeHead(503, { 'Retry-After': '0' }).end('{}');
@@ -103,6 +111,12 @@ test('Android saves once and retrieves the same copy via its companion', async (
     await once(server, 'close');
     expect(operations.filter(op => op === 'community:saveRecipe')).toHaveLength(1);
     expect(remote.filter(path => path === '/api/v2/save')).toHaveLength(1);
+    expect(operations.filter(op => op === 'community:dismissUpdate')).toHaveLength(1);
+    expect(operations.filter(op => op === 'community:applyUpdate')).toHaveLength(1);
+    const [recipe] = await db.transaction(tx => tx.query('recipes').collect());
+    expect(recipe.title).toBe('Spiced pear pie');
+    expect(recipe.notes).toBeUndefined();
+    expect(recipe.favorited).toBe(false);
     expect(await db.transaction(tx => tx.query('recipes').collect())).toHaveLength(1);
   } finally {
     server.close();

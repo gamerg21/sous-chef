@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android now checks for Community updates in the selected companion kitchen. Both replacing and skipping a shared revision require confirmation. A download after an interrupted replacement preserves pending private edits. The SQLite server can reject actions on stale offers or copies changed during review. Existing clients can omit the optional review value.
+
 - Android Community now uses the selected companion kitchen for browsing, linked profiles, social actions, reports, blocks and recipe saves. The offline mirror reuses existing server recipe IDs after interrupted saves and preserves local drafts and deletions. Added an isolated Pixel test with real SQLite operations and a simulated lost save acknowledgment.
 
 - Android Settings shows notification access, silent timer alerts, exact alarms and independently controlled countdowns and expiry notifications. Blocking the finished timer channel no longer hides running countdowns. Community settings add safety contacts, guidelines, a filter count and an accessible list scoped to the selected service. Settings headings adapt to larger text.

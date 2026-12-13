@@ -264,7 +264,10 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
     }
 
     if (localOnly) Text("Hidden on this device. Couldn’t confirm the change on the server.")
-    if (client.server == null && state.copies.isNotEmpty()) {
+    if (client.server != null) {
+        LaunchedEffect(client) { kitchen.serverUpdates.check() }
+        key(filters) { CommunityUpdatesBanner(kitchen.serverUpdates, state, config) }
+    } else if (state.copies.isNotEmpty()) {
         key(filters) { CommunityUpdatesBanner(kitchen.updates, state, config) }
     }
     val visible = rows.filterNot { it.author.id in blocked || it.id in hidden }

@@ -432,8 +432,21 @@ or cooking first. Find downloaded recipes under **Recipes** when offline.
 This requires the server’s v2 Community operations. If unavailable,
 **Use direct Community instead** switches to this phone’s separate
 Community account and filters. Publishing from a recipe uses the direct
-account. For updates to copies saved through the server, use its website
-and sync the kitchen. The web server keeps the linked account token.
+account. The web server keeps the linked account token.
+
+For copies saved through the server, open **Community → Recipe updates**
+or look for a notice in the saved recipe. Android checks when you open
+Community or resume the app after accepting the guidelines. Checks run
+at most every 15 minutes unless you choose **Check for updates**.
+
+**Not now → Skip for kitchen** skips the offered revision for everyone.
+**Update → Replace shared copy** changes the kitchen’s title, summary,
+photo, tags, servings, time, ingredients and steps. Notes, nutrition,
+favorites and cooking history stay. Sync pending edits to the fields being
+replaced and finish cooking first. On newer servers, a change to either
+the offer or the shared recipe requires a fresh review. Older servers use
+the latest revision when they receive the action. If a reply is lost,
+check for updates and sync the kitchen before retrying.
 
 ### Cooking in a server kitchen
 
@@ -725,9 +738,12 @@ run on the same host with one authorized USB test device.
 
 Check both the instrumented test and Vitest. The fixture runs the real
 SQLite kitchen operations in memory with synthetic public responses. It
-returns HTTP 503 after the save commits. Reopening and retrying must
-produce one server copy, one save count and an offline recipe with no
-unsent changes. No public accounts or deployments are needed.
+returns HTTP 503 after both the initial save and a later replacement
+commit. The device retries the save, skips version 2, applies version 3
+and reopens the recipe offline. Expect one server copy, one counted save
+and one replacement. Only the phone’s deliberate notes, favorite and
+nutrition edits should still be pending. No public accounts or deployments
+are needed.
 
 ## Isolated Community device test
 
