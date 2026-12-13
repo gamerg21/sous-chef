@@ -70,8 +70,16 @@ internal fun CommunityPreferences(account: CommunityAccount, config: CommunityCo
 }
 
 @Composable
-private fun CommunityFilters(config: CommunityConfig, origin: String) {
+internal fun CommunityFilters(config: CommunityConfig, origin: String, server: ServerCommunity? = null) {
+    val change = rememberAction()
     var refresh by remember { mutableIntStateOf(0) }
+    LaunchedEffect(server) {
+        if (server != null && config.accepted(origin)) change.run {
+            config.serverFilters(origin, server.hidden())
+            refresh++
+        }
+    }
+    change.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     val blocked = remember(refresh) { config.hidden(true, origin).toList().sortedBy { it.second.lowercase() } }
     val hidden = remember(refresh) { config.hidden(false, origin).toList().sortedBy { it.second.lowercase() } }
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp),
@@ -84,15 +92,20 @@ private fun CommunityFilters(config: CommunityConfig, origin: String) {
                 val action = if (cooks) "Unblock" else "Unhide"
                 TrailingDetailRow(leading = { Text(name) }, trailing = {
                     TextButton({
-                        if (config.origin == origin) {
+                        if (server != null) change.run {
+                            server.hide(cooks, id, name, false)
+                            config.serverFilter(origin, cooks, id, null)
+                            refresh++
+                        } else if (config.origin == origin) {
                             config.hide(cooks, id, null, origin)
                             refresh++
                         }
-                    }, Modifier.semantics { contentDescription = "$action $name" }) { Text(action) }
+                    }, Modifier.semantics { contentDescription = "$action $name" }, enabled = !change.busy) { Text(action) }
                 })
             }
             item {
                 Text(if (cooks) "Recipes and tips from blocked cooks are hidden."
+                    else if (server != null) "Changes apply to your kitchen server account. Unhiding doesn’t withdraw a report."
                     else "Hiding applies to this community on this device. Unhiding a recipe doesn’t withdraw a report.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -102,12 +115,25 @@ private fun CommunityFilters(config: CommunityConfig, origin: String) {
 
 @Composable
 internal fun CommunityScreen(state: KitchenState, kitchen: Kitchen, open: (String) -> Unit) {
+    val companion = state.selected.startsWith("server-")
+    var direct by rememberSaveable(state.selected) { mutableStateOf(false) }
+    if (companion && !direct) {
+        val route = rememberServerCommunity(kitchen, state.selected)
+        if (route != null) key(state.selected) {
+            ServerCommunityScreen(state, kitchen, route, { direct = true }, open)
+        } else Column {
+            Text("Reconnect your kitchen server in Settings. Your saved recipes are available offline.")
+            TextButton({ direct = true }) { Text("Use direct Community instead") }
+        }
+        return
+    }
     val context = LocalContext.current
     val config = kitchen.communityConfig
     val account = kitchen.community
     val status by account.state.collectAsStateWithLifecycle()
     val origin = status.origin
     Column {
+        if (companion) TextButton({ direct = false }) { Text("Return to server Community") }
         AccountButton(account)
         var accepted by remember(origin) { mutableStateOf(config.accepted(origin)) }
         if (!accepted) {
@@ -144,6 +170,8 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
     var filters by remember { mutableIntStateOf(0) }
     var tags by remember { mutableStateOf<List<Pair<String, Int>>>(emptyList()) }
     var retry by remember { mutableIntStateOf(0) }
+    val filterScope = rememberCoroutineScope()
+    var localOnly by remember { mutableStateOf(false) }
     val blocked = remember(filters) { config.hidden(true, client.origin) }
     val hidden = remember(filters) { config.hidden(false, client.origin) }
     val focus = LocalFocusManager.current
@@ -215,8 +243,18 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
                     if (author == cook.id) profile = cook
                     if (following && !cook.followed) rows = rows.filterNot { it.author.id == cook.id }
                 }, back = { selected = "" }, byCook = { reset(); author = it; selected = "" },
-                hide = { cooks, id, label ->
+                hide = { cooks, id, label, reported ->
                     config.hide(cooks, id, label, client.origin)
+                    client.server?.let { server ->
+                        if (reported) config.serverFilter(server.origin, cooks, id, label)
+                        else filterScope.launch {
+                            try {
+                                server.hide(cooks, id, label, true)
+                                config.serverFilter(server.origin, cooks, id, label)
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { localOnly = true }
+                        }
+                    }
                     filters++
                     if (cooks && author == id) reset()
                     selected = ""
@@ -225,7 +263,8 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
         return
     }
 
-    if (state.copies.isNotEmpty()) {
+    if (localOnly) Text("Hidden on this device. Couldn’t confirm the change on the server.")
+    if (client.server == null && state.copies.isNotEmpty()) {
         key(filters) { CommunityUpdatesBanner(kitchen.updates, state, config) }
     }
     val visible = rows.filterNot { it.author.id in blocked || it.id in hidden }
@@ -268,7 +307,7 @@ internal fun CommunityBrowser(state: KitchenState, kitchen: Kitchen, client: Com
         }
         items(visible, key = { it.id }) { publication ->
             val saved = state.copies[client.origin to publication.id]
-            PublicationCard(publication, state.items, saved != null, social, ::update) { selected = publication.id }
+            PublicationCard(publication, state.items, saved != null || (client.server != null && publication.saved), social, ::update) { selected = publication.id }
         }
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         else if (failed) item { CommunityError { retry++ } }
@@ -342,7 +381,7 @@ private fun CommunityError(retry: () -> Unit) {
 private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, client: CommunityClient,
                             blocked: Map<String, String>, open: (String) -> Unit, back: () -> Unit,
                             publicationChange: String?, updated: (Publication) -> Unit, followed: (PublicCook) -> Unit,
-                            byCook: (String) -> Unit, hide: (Boolean, String, String) -> Unit) {
+                            byCook: (String) -> Unit, hide: (Boolean, String, String, Boolean) -> Unit) {
     var retry by remember { mutableIntStateOf(0) }
     var result by remember { mutableStateOf<PublishedRecipe?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -368,15 +407,24 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
         }
         catch (_: Exception) { failed = true }
     }
-    val saved = state.copies[client.origin to id]?.recipe
+    var saveError by remember { mutableStateOf<String?>(null) }
+    val saved = result?.serverRecipeId?.let(state.serverRecipes::get) ?: state.copies[client.origin to id]?.recipe
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TextButton(back, enabled = !state.busy) { Text("Back to recipes") }
         Spacer(Modifier.weight(1f))
         if (saved != null) Button({ open(saved) }) { Text("Open saved copy") }
         else result?.let { data ->
-            Button({ kitchen.savePublication(data, client, open) }, enabled = !state.busy) { Text("Save recipe") }
+            Button({
+                saveError = null
+                if (client.server == null) kitchen.savePublication(data, client, open)
+                else kitchen.saveFromServer(client.server, data, { localId ->
+                    updated(data.listing.copy(saved = true))
+                    open(localId)
+                }) { saveError = it }
+            }, enabled = !state.busy) { Text(if (data.serverRecipeId == null) "Save recipe" else "Download saved copy") }
         }
     }
+    saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (filtered) InfoPanel("Recipe hidden", "This recipe was hidden by the Community content filter.")
     else if (failed) CommunityError { retry++ }
     else if (result == null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -393,19 +441,33 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
         report?.let { target ->
             ReportDialog(target, { handled ->
                 report = null
-                if (handled && target.tip == null) hide(false, id, recipe.title)
+                if (handled && target.tip == null) hide(false, id, recipe.title, true)
                 if (handled && target.tip != null) reported = config.reportedTips(client.origin)
-            }) { reason, note -> kitchen.community.report(target, social?.viewer, reason, note) }
+            }) { reason, note ->
+                if (client.server == null) kitchen.community.report(target, social?.viewer, reason, note)
+                else client.server.report(target, social?.viewer, reason, note).also { config.hideReported(target) }
+            }
         }
         blocking?.let { author ->
             ConfirmBlock(author, { blocking = null }) {
                 blocking = null
-                hide(true, author.id, author.name)
+                hide(true, author.id, author.name, false)
             }
         }
         val plan = remember(recipe, state.items) { kitchen.preview(recipe, 1.0, state.items) }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (client.server != null && data.image == null && data.listing.photo.isNotBlank()) {
+                val photo by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, data.listing.photo) {
+                    try {
+                        value = withContext(Dispatchers.IO) {
+                            PhotoCodec.decode(RecipeWeb.photo(data.listing.photo), 960).asImageBitmap()
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* A missing public photo doesn't block the recipe. */ }
+                }
+                photo?.let { Image(it, null, Modifier.fillMaxWidth().heightIn(max = 250.dp), contentScale = ContentScale.Fit) }
+            }
             data.image?.let { bytes ->
                 val image = remember(bytes) { PhotoCodec.decode(bytes, 960).asImageBitmap() }
                 Image(image, null, Modifier.fillMaxWidth().heightIn(max = 250.dp), contentScale = ContentScale.Fit)
@@ -455,10 +517,10 @@ private fun CommunityDetail(id: String, state: KitchenState, kitchen: Kitchen, c
                     { report = ReportTarget(data.origin, data.listing, it) }, { blocking = it })
             }
             if (own) {
-                OwnRecipeActions(state, kitchen, data)
+                if (client.server == null) OwnRecipeActions(state, kitchen, data)
             } else {
                 TextButton({ report = ReportTarget(data.origin, data.listing) }) { Text("Report recipe") }
-                TextButton({ hide(false, id, recipe.title) }) { Text("Hide recipe") }
+                TextButton({ hide(false, id, recipe.title, false) }) { Text("Hide recipe") }
                 TextButton({ blocking = cook }) { Text("Block cook") }
             }
         }

@@ -110,19 +110,21 @@ internal class CompanionServer(private val context: Context, private val vault: 
     suspend fun automatic(store: KitchenStore, rules: Placement, publish: ServerPublish) =
         withActiveKitchen(store, automatic = true) { it.exchange(store, rules, true, publish) }
 
-    private fun ideaClient(key: ServerKey, home: ServerHome): ServerWriter {
+    // Reopen the encrypted session per request. A Community screen
+    // never retains the kitchen cookie after a disconnect.
+    internal fun checkedWriter(key: ServerKey, home: ServerHome): ServerWriter {
         val session = vault.load() ?: throw ServerSessionEnded()
         if (session.key(home) != key) throw ServerIssue("Choose the server kitchen again.")
         return writer(session)
     }
 
     fun previewIdea(key: ServerKey, home: ServerHome): IdeaPreview {
-        val result = ideaClient(key, home).rows(home, "recipeIdeas:preview")
+        val result = checkedWriter(key, home).rows(home, "recipeIdeas:preview")
         return IdeaPreview.read(key, home, result)
     }
 
     suspend fun generateIdea(preview: IdeaPreview, preferences: String): Recipe {
-        val api = ideaClient(preview.key, preview.home)
+        val api = checkedWriter(preview.key, preview.home)
         val result = api.generateIdea(preview.request(preferences))
         return preview.draft(result)
     }

@@ -29,7 +29,7 @@ internal data class ReportTarget(val origin: String, val listing: Publication, v
         append("App version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) (Android)")
     }
 
-    fun payload(viewer: String?, reason: ReportReason, note: String, key: String): JSONObject {
+    fun payload(viewer: String?, reason: ReportReason, note: String, key: String?): JSONObject {
         val id = Regex("[a-zA-Z0-9_-]{1,256}")
         require(id.matches(listing.id) && (tip == null || id.matches(tip.id)))
         require(author.id != viewer && !author.own && note.length <= 500)

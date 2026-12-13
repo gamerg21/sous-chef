@@ -253,7 +253,7 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                 detail = "Sync and Storage"
                 fromStorage = false
             }
-            detail == "Blocked and hidden" -> detail = "Community"
+            detail == "Blocked and hidden" || detail == "Server filters" -> detail = "Community"
             detail.isEmpty() -> close()
             else -> {
                 if (detail == "Sync and Storage") kitchen.discardBackup()
@@ -298,9 +298,23 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                 }
                 "Intelligence and Lookups" -> IntelligenceSettings(kitchen, state) { detail = "Companion server" }
                 "Notifications" -> Notifications(prefs, kitchen)
-                "Community", "Blocked and hidden" -> CommunityPreferences(
-                    kitchen.community, kitchen.communityConfig, detail == "Blocked and hidden"
-                ) { detail = "Blocked and hidden" }
+                "Community", "Blocked and hidden", "Server filters" -> {
+                    val server = rememberServerCommunity(kitchen, state.selected)
+                    if (detail == "Server filters") {
+                        if (server == null) Text("Reconnect the server to manage filters.")
+                        else key(server.origin) { CommunityFilters(kitchen.communityConfig, server.origin, server) }
+                    } else {
+                        if (server != null && detail == "Community") {
+                            SectionTitle("Server Community · ${server.home.name}")
+                            Text("Manage your profile from Community. Link accounts on your kitchen server’s website.")
+                            OutlinedButton({ detail = "Server filters" }) { Text("Server filters") }
+                            SectionTitle("Direct Community")
+                        }
+                        CommunityPreferences(kitchen.community, kitchen.communityConfig, detail == "Blocked and hidden") {
+                            detail = "Blocked and hidden"
+                        }
+                    }
+                }
                 "Shortcuts" -> ShortcutSettings(!state.busy && !state.error) {
                     kitchen.navigate(it.request())
                     close()
@@ -328,7 +342,7 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                     SectionTitle("Features")
                     SettingLink(SettingPage.Intelligence, "Recipe ideas, privacy and barcode lookups", open)
                     val account by kitchen.community.state.collectAsState()
-                    SettingLink(SettingPage.Community, account.profile?.name ?:
+                    SettingLink(SettingPage.Community, if (state.selected.startsWith("server-")) "Server and direct accounts" else account.profile?.name ?:
                         if (account.busy) "Checking account…" else "Not signed in", open)
                     SettingLink(SettingPage.Shortcuts, "Open actions or pin them to your Home screen", open)
                     UndoSettings(kitchen.undo)

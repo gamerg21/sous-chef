@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Community now uses the selected companion kitchen for browsing, linked profiles, social actions, reports, blocks and recipe saves. The offline mirror reuses existing server recipe IDs after interrupted saves and preserves local drafts and deletions. Added an isolated Pixel test with real SQLite operations and a simulated lost save acknowledgment.
+
 - Android Settings shows notification access, silent timer alerts, exact alarms and independently controlled countdowns and expiry notifications. Blocking the finished timer channel no longer hides running countdowns. Community settings add safety contacts, guidelines, a filter count and an accessible list scoped to the selected service. Settings headings adapt to larger text.
 
 - Android adds Sync and Storage with kitchen and sync status, notification access warnings, Community account status and portable recipe backups. The Android document picker reads and writes the iOS and web JSON format. Import previews stay scoped to the selected kitchen, use fresh IDs and commit recipes and photos in one SQLite transaction. Confirmed copies follow existing offline sync rules.

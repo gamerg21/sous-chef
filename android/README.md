@@ -42,6 +42,9 @@ Uninstalling deletes the local kitchen.
   days ahead to look. The same window applies to Pantry and Cook. The
   daily reminder is optional. It includes items through the day after
   expiry and opens **Use soon**. Android may delay delivery.
+- In a companion kitchen, [Community through your server](#community-through-your-server)
+  uses the account linked on that server. The following steps cover the
+  direct connection available in all kitchens.
 - In **Community**, review the guidelines for the selected service. Choose
   **Browse without an account** for guest access. Search by text, filter
   by tag or cook, or switch between New, Trending and Most liked.
@@ -406,6 +409,32 @@ to the server. Older outcomes can be imported even though the offline
 server view only downloads two months of outcomes. iCloud kitchens cannot
 be used as the source of a companion import.
 
+### Community through your server
+
+Open **Community** in a connected kitchen. Review the server address and
+guidelines. The kitchen server handles searches, recipe requests and saves.
+The phone still computes matches with its offline pantry. Public images can
+load from the image host. New copies are shared with the selected kitchen.
+
+Tap the kitchen and profile name above the feed. You can edit your public
+name and bio, refresh your account or switch to direct browsing. To follow
+cooks, like recipes, rate dishes or post tips, link your Community account
+on the server’s website first. Guest browsing and saving work without it.
+Server filters apply across that server account’s kitchens. To undo a
+block or hide, open **Settings → Community → Server filters**. If the
+server can’t confirm a hide, the phone keeps hiding the item locally.
+
+**Save recipe** checks for an existing server copy before requesting a
+new one. If the connection fails, try again. **Download saved copy** gets
+the existing recipe without uploading other edits. Finish pending sync
+or cooking first. Find downloaded recipes under **Recipes** when offline.
+
+This requires the server’s v2 Community operations. If unavailable,
+**Use direct Community instead** switches to this phone’s separate
+Community account and filters. Publishing from a recipe uses the direct
+account. For updates to copies saved through the server, use its website
+and sync the kitchen. The web server keeps the linked account token.
+
 ### Cooking in a server kitchen
 
 The preview uses the phone’s last known stock. On the last recipe step,
@@ -674,6 +703,31 @@ unavailable. Pass `-e liveRecipe true` with `DeviceModelTest` to request
 a real recipe from a ready model using only fixed example foods. Look
 for “Live recipe validated” in the output. A passing runner summary alone
 can include skipped checks. No kitchen data goes to an external provider.
+
+## Isolated server Community test
+
+Install both debug APKs as described below. Start the loopback fixture
+from the repository root with
+`corepack pnpm exec vitest run --config scripts/android-server-community/vitest.config.mts`.
+Use an unused port 18064 on both the test host and the phone. When ready,
+run on the same host with one authorized USB test device.
+
+```sh
+(
+  set -e
+  adb reverse --no-rebind tcp:18064 tcp:18064
+  trap 'adb reverse --remove tcp:18064' EXIT
+  adb shell am instrument -w -e communityFixture true \
+    -e class com.georgevina.souschef.ServerCommunityDeviceTest \
+    com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+)
+```
+
+Check both the instrumented test and Vitest. The fixture runs the real
+SQLite kitchen operations in memory with synthetic public responses. It
+returns HTTP 503 after the save commits. Reopening and retrying must
+produce one server copy, one save count and an offline recipe with no
+unsent changes. No public accounts or deployments are needed.
 
 ## Isolated Community device test
 

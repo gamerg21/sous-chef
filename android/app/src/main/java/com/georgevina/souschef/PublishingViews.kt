@@ -56,13 +56,14 @@ internal fun ConfirmUnpublish(title: String, dismiss: () -> Unit, confirm: () ->
 }
 
 @Composable
-internal fun Guidelines(guest: Boolean = false, agree: () -> Unit) {
+internal fun Guidelines(guest: Boolean = false, server: Boolean = false, agree: () -> Unit) {
     SectionTitle("Community guidelines")
     Text("Share recipes you have the right to publish. Anyone who can open your recipe can save a copy.")
     Text("No hateful, harassing, sexual, violent or illegal content. No spam, scams or misleading food safety advice.")
     Text("Report a recipe or tip from the recipe page. Moderators can remove recipes and ban cooks who break the rules.")
     CommunityResource("Read the full guidelines", COMMUNITY_GUIDELINES)
-    Text("By continuing, you agree to the guidelines. Saved recipes are checked for updates using their Community IDs. Saves count once per installation.")
+    if (server) Text("By continuing, you agree to the guidelines. Searches and saves go through your kitchen server. Saved copies are shared with this kitchen.")
+    else Text("By continuing, you agree to the guidelines. Saved recipes are checked for updates using their Community IDs. Saves count once per installation.")
     Button(agree, Modifier.fillMaxWidth()) { Text(if (guest) "Browse without an account" else "Agree and continue") }
 }
 
@@ -104,6 +105,7 @@ internal fun ShareRecipeForm(account: CommunityAccount, recipe: Recipe, selected
     var url by rememberSaveable(owner, source, recipe.sourceURL) { mutableStateOf(recipe.publicSourceUrl() != null && previous?.includeUrl != false) }
     var confirm by remember { mutableStateOf(false) }
     ShareDialog("Share with the community", status.busy, close) {
+        if (selected.startsWith("server-")) Text("Publishing uses your phone’s direct Community account at ${status.origin}.")
         key(owner, outcome, agreed) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {

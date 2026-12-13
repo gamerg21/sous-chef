@@ -223,6 +223,7 @@ data class KitchenState(
     val managingHousehold: Boolean = false,
     val sharedRecipe: SharedRecipe? = null,
     val copies: Map<Pair<String, String>, CommunityCopy> = emptyMap(),
+    val serverRecipes: Map<String, String> = emptyMap(),
     val deletion: DeleteNotice? = null,
 )
 
@@ -373,6 +374,51 @@ class Kitchen internal constructor(application: Application, private val compani
             this@change.saveRecipe(recipe.copy(updatedAt = System.currentTimeMillis()))
         }
     }
+    internal fun serverCommunity(selected: String): ServerCommunity? {
+        val status = serverStatus.value
+        val host = status.host ?: return null
+        val email = status.email ?: return null
+        val home = status.selected ?: return null
+        val key = serverKey(host, email, home)
+        if (status.damaged || key.database != selected || store.source != key) return null
+        return ServerCommunity(key, home, host, email, current = {
+            val live = serverStatus.value
+            !live.damaged && live.host == host && live.email == email && live.selected?.id == home.id &&
+                state.value.selected == selected
+        }) { companionServer.checkedWriter(key, home) }
+    }
+
+    internal fun saveFromServer(server: ServerCommunity, detail: PublishedRecipe, open: (String) -> Unit,
+                                failure: (String) -> Unit) {
+        val before = mutable.value
+        val rules = before.placement
+        val status = serverStatus.value
+        if (before.error || before.busy || rules == null || status.syncing || status.importReview != null ||
+            before.selected != server.key.database || before.sharedRecipe != null || before.session?.keep == true)
+            return failure("Finish cooking, importing or syncing before saving this recipe.")
+        mutable.value = before.copy(busy = true)
+        viewModelScope.launch {
+            try {
+                val id = server.save(store, rules, detail)
+                val (after, refreshed) = withContext(Dispatchers.IO) {
+                    val next = load(store, rules)
+                    KitchenWidgets.refresh(getApplication())
+                    if (before.items != next.items) ExpiryAlerts.sync(getApplication())
+                    next to store.lastServerRefresh()
+                }
+                mutable.value = after
+                serverStatus.value = status.copy(refreshed = refreshed)
+                open(id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (mutable.value.busy) mutable.value = before
+                failure((e as? CommunityProblem)?.reason ?:
+                    "Couldn’t confirm the saved copy. Try again to check the server before saving.")
+            }
+        }
+    }
+
     internal fun savePublication(detail: PublishedRecipe, client: CommunityClient, open: (String) -> Unit) {
         if (client.origin != detail.origin || communityConfig.origin != detail.origin) return
         val existing = state.value.copies[detail.origin to detail.listing.id]
@@ -548,7 +594,7 @@ class Kitchen internal constructor(application: Application, private val compani
         val sync = db.household?.let { CloudSync(db, rules) }
         return KitchenState(items, recipes, plans, db.cookSession(), db.meals(), db.outcomes(), placement = rules,
             serverName = if (db.source is ServerKey) db.serverHome()?.name else null,
-            serverCook = db.serverCookState(),
+            serverCook = db.serverCookState(), serverRecipes = db.serverRecipeIds(),
             selected = db.scopeId, offline = db.source is OfflineKitchen, sharedRecipe = db.nextImport(), copies = db.communityCopies(),
             deletion = db.deletions.latest,
             people = mutable.value.takeIf { it.selected == db.household?.database }?.people,

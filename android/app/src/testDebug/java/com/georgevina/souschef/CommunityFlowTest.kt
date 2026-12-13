@@ -28,6 +28,28 @@ class CommunityFlowTest {
         ui.onNodeWithText(label).performClick()
     }
 
+    @Test fun serverGuidelinesGateAccessAndProfileUsesCompanionSession() {
+        val app = ui.activity.application
+        val model = ui.runOnIdle {
+            ViewModelProvider(ui.activity, ViewModelProvider.AndroidViewModelFactory(app))[Kitchen::class.java]
+        }
+        val api = CommunityKitchen()
+        ui.setContent {
+            val state by model.state.collectAsState()
+            MaterialTheme { ServerCommunityScreen(state, model, api.route, { error("direct") }) { error("open") } }
+        }
+        ui.waitForIdle()
+        assertTrue(api.calls.isEmpty())
+        ui.onNodeWithText("Agree and continue").performScrollTo().performClick()
+        tap("Orchard · Kim")
+        tap("Close")
+        tap("Following")
+        tap("Pear pie")
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("Save recipe").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(api.calls.containsAll(listOf("me", "hidden", "followingFeed", "recipe")))
+        assertFalse(model.communityConfig.accepted(model.communityConfig.origin))
+    }
+
     @Test fun optOutLeavesRemindersOff() {
         val app = ui.activity.application
         val setup = FirstLaunch(app)

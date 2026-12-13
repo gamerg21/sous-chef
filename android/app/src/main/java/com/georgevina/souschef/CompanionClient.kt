@@ -41,9 +41,11 @@ internal class ServerSession(val base: HttpUrl, val email: String, val token: St
         automatic.forEach { ServerKey(it) }
     }
 
-    fun key(home: ServerHome) = ServerKey("server-" +
-        photoDigest("$base\u0000$email\u0000${home.id}".toByteArray()) + ".db")
+    fun key(home: ServerHome) = serverKey(base.toString(), email, home)
 }
+
+internal fun serverKey(base: String, email: String, home: ServerHome) = ServerKey("server-" +
+    photoDigest("$base\u0000$email\u0000${home.id}".toByteArray()) + ".db")
 
 internal class ServerVault(private val file: EncryptedAccountFile) {
     fun load() = file.read()?.let {
@@ -65,6 +67,7 @@ internal interface ServerReader {
 }
 
 internal interface ServerWriter : ServerReader {
+    fun community(operation: String, args: JSONObject): JSONObject = throw ServerIssue("Community isn’t supported.")
     suspend fun generateIdea(args: JSONObject): JSONObject = throw ServerIssue("Recipe ideas aren’t supported.")
     fun commit(batch: JSONObject): JSONObject
     fun upload(bytes: ByteArray): String
@@ -154,10 +157,28 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
         json(request(session.base, "api/auth", JSONObject().put("flow", "signOut"), session), 8192)
     }
 
+    // Some operations create records or consume credits. Even a 503 with
+    // Retry-After: 0 must return control to the caller before another attempt.
+    private fun oneShot(post: Request): Request {
+        val original = requireNotNull(post.body)
+        val once = object : okhttp3.RequestBody() {
+            override fun isOneShot() = true
+            override fun contentType() = original.contentType()
+            override fun contentLength() = original.contentLength()
+            override fun writeTo(sink: okio.BufferedSink) = original.writeTo(sink)
+        }
+        return post.newBuilder().post(once).build()
+    }
+
     internal fun call(path: String, args: JSONObject = JSONObject()): Any {
         val body = JSONObject().put("path", path).put("args", args)
-        return json(request(session.base, "api/kitchen", body, session), idea = path == "recipeIdeas:preview").get("value")
+        val req = request(session.base, "api/kitchen", body, session)
+        return json(if (path.startsWith("community:")) oneShot(req) else req,
+            idea = path == "recipeIdeas:preview").get("value")
     }
+
+    override fun community(operation: String, args: JSONObject) =
+        call("community:$operation", args) as JSONObject
 
     override fun homes(): List<ServerHome> {
         val rows = call("households:list") as JSONArray
@@ -180,14 +201,7 @@ internal class CompanionClient(override val session: ServerSession) : ServerWrit
     override suspend fun generateIdea(args: JSONObject): JSONObject {
         val body = JSONObject().put("path", "recipeIdeas:generateReviewed").put("args", args)
         val post = request(session.base, "api/kitchen", body, session)
-        val original = requireNotNull(post.body)
-        val once = object : okhttp3.RequestBody() {
-            override fun isOneShot() = true
-            override fun contentType() = original.contentType()
-            override fun contentLength() = original.contentLength()
-            override fun writeTo(sink: okio.BufferedSink) = original.writeTo(sink)
-        }
-        val req = post.newBuilder().post(once).build()
+        val req = oneShot(post)
         val call = ideaHttp.newCall(req)
         return kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
