@@ -29,6 +29,31 @@ class TimerTest {
     private val now = System.currentTimeMillis()
     private val timer = CookTimer("Step 1", 120, now)
 
+    @Test fun automaticAndCustomTimersFollowOnlyTheOriginalStep() {
+        val other = RecipeStep("Stir for 2 minutes")
+        val old = recipe.copy(steps = recipe.steps + other)
+        val swapped = old.copy(steps = old.steps.reversed())
+        val custom = CookTimer("Step 1", 120, now, customStep = 0)
+        val paused = CookSession(old.id, 1.0, page = 1, timers = listOf(timer, custom))
+        val moved = paused.afterEditing(old, swapped)
+        assertEquals(listOf(timer.copy(label = "Step 2"), custom.copy(customStep = 1)), moved.timers)
+        val trimmed = swapped.copy(steps = listOf(other))
+        val removed = moved.afterEditing(swapped, trimmed).afterEditing(trimmed, swapped)
+        assertEquals(listOf(timer.copy(label = "Removed step 2"), custom.copy(customStep = 2)), removed.timers)
+        assertEquals(removed.timers, CookTimer.decode(CookTimer.encode(removed.timers)))
+    }
+
+    @Test fun onlyGeneratedCustomLabelsAreRenumberedAfterReopen() {
+        val old = recipe.copy(steps = recipe.steps + RecipeStep("Serve"))
+        val custom = CookTimer("Step 1", 120, now, customStep = 0)
+        val generated = custom.copy(defaultLabel = true, id = newId())
+        val encoded = org.json.JSONArray(CookTimer.encode(listOf(custom, generated)))
+        encoded.getJSONObject(0).remove("defaultLabel")
+        val paused = CookSession(old.id, 1.0, page = 1, timers = CookTimer.decode(encoded.toString()))
+        val moved = paused.afterEditing(old, old.copy(steps = old.steps.reversed()))
+        assertEquals(listOf(custom.copy(customStep = 1), generated.copy(customStep = 1, label = "Step 2")), moved.timers)
+    }
+
     @Test fun onlyUniqueReplacementsOnTheCompanionCanInheritCheckmarks() {
         val lines = listOf(Ingredient("Salt"), Ingredient("Salt"), Ingredient("Flour", 3.0, "cups"),
             Ingredient("Yeast"), Ingredient("Water"))

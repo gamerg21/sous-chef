@@ -231,8 +231,24 @@ data class KitchenState(
 // cache without holding the widget lock while waiting on a SQLite writer.
 private val overviewReaders = Any()
 
-class Kitchen internal constructor(application: Application, private val companionServer: CompanionServer) :
-    AndroidViewModel(application) {
+// The selected kitchen owns the device-wide shortcuts, alerts and widgets.
+// A separately opened kitchen must never publish over those surfaces.
+internal class KitchenEffects(
+    val shortcuts: () -> Unit,
+    val timers: () -> Unit,
+    val expiry: () -> Unit,
+    val widgets: () -> Unit,
+) {
+    constructor(app: Application) : this({ KitchenShortcuts.register(app) }, { TimerAlerts.sync(app) },
+        { ExpiryAlerts.sync(app) }, { KitchenWidgets.refresh(app) })
+}
+
+class Kitchen internal constructor(
+    application: Application,
+    private val companionServer: CompanionServer,
+    private val effects: KitchenEffects = KitchenEffects(application),
+    initialSource: KitchenSource? = runCatching { KitchenSelection(application).current() }.getOrNull(),
+) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, CompanionServer(application))
 
     internal val requestedTimer = androidx.compose.runtime.mutableStateOf<TimerTarget?>(null)
@@ -273,13 +289,13 @@ class Kitchen internal constructor(application: Application, private val compani
     }
     internal val undo = UndoPreferences(application)
     private val selection = KitchenSelection(application)
-    private var store = KitchenStore(application, runCatching { selection.current() }.getOrNull())
+    private var store = KitchenStore(application, initialSource)
     private var connection: HouseholdConnection? = null
     private val mutable = MutableStateFlow(KitchenState())
     val state = mutable.asStateFlow()
 
     init {
-        viewModelScope.launch(Dispatchers.IO) { KitchenShortcuts.register(application) }
+        viewModelScope.launch(Dispatchers.IO) { effects.shortcuts() }
         change {
             // Only restore a session with meaningful progress. A completed
             // pantry update must never become another editable cook on launch.
@@ -289,8 +305,8 @@ class Kitchen internal constructor(application: Application, private val compani
 
     internal fun refreshExpiry() {
         viewModelScope.launch(Dispatchers.IO) {
-            ExpiryAlerts.sync(getApplication())
-            KitchenWidgets.refresh(getApplication())
+            effects.expiry()
+            effects.widgets()
         }
     }
 
@@ -298,7 +314,7 @@ class Kitchen internal constructor(application: Application, private val compani
         refreshExpiry()
         val current = mutable.value.session
         if (current != null && !current.showing && !current.active(System.currentTimeMillis())) session(null)
-        else viewModelScope.launch(Dispatchers.IO) { TimerAlerts.sync(getApplication()) }
+        else viewModelScope.launch(Dispatchers.IO) { effects.timers() }
     }
 
     internal fun preview(recipe: Recipe, scale: Double, items: List<Food>) =
@@ -424,8 +440,8 @@ class Kitchen internal constructor(application: Application, private val compani
             val result = action(store, rules)
             val (after, refreshed) = withContext(Dispatchers.IO) {
                 val next = load(store, rules)
-                KitchenWidgets.refresh(getApplication())
-                if (before.items != next.items) ExpiryAlerts.sync(getApplication())
+                effects.widgets()
+                if (before.items != next.items) effects.expiry()
                 next to store.lastServerRefresh()
             }
             mutable.value = after
@@ -597,11 +613,11 @@ class Kitchen internal constructor(application: Application, private val compani
                         else load(store, rules)
                     if (before.placement == null || before.session?.timers != after.session?.timers ||
                         (after.session?.timers?.isNotEmpty() == true && before.recipes != after.recipes))
-                        TimerAlerts.sync(getApplication())
-                    if (before.items != after.items) ExpiryAlerts.sync(getApplication())
+                        effects.timers()
+                    if (before.items != after.items) effects.expiry()
                     if (before.placement == null || before.items != after.items ||
                         before.recipes != after.recipes || before.meals != after.meals) {
-                        KitchenWidgets.refresh(getApplication())
+                        effects.widgets()
                     }
                     after
                 }
@@ -790,7 +806,7 @@ class Kitchen internal constructor(application: Application, private val compani
             }
             if (command != ServerCommand.Restore) {
                 refreshExpiry()
-                withContext(Dispatchers.IO) { TimerAlerts.sync(getApplication()) }
+                withContext(Dispatchers.IO) { effects.timers() }
             }
         }
     }
@@ -885,8 +901,8 @@ class Kitchen internal constructor(application: Application, private val compani
             val app = getApplication<Application>()
             // Drain readers of the former selection before removing SQLite,
             // and replace old notifications even if browser teardown stalls.
-            TimerAlerts.sync(app)
-            ExpiryAlerts.sync(app)
+            effects.timers()
+            effects.expiry()
             store.close()
             val removed = !remove || runCatching {
                 synchronized(overviewReaders) {

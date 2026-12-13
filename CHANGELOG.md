@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Fixed an intermittent Android recipe chat issue where a finished answer could revert to an ellipsis. Streaming and completed messages now share a row. The Pixel test checks that the final text replaces the last partial response and that retries preserve the earlier conversation.
+
+- Android Cook now shows running and finished timers beside the instruction, previews the next step on tabletop displays and groups pantry deductions, shortages and manual checks. Timer deadlines survive step reordering and removal. A new optional flag in device-local timer JSON distinguishes generated labels from saved names. Pixel tests exercise scaled meal completion and the guard against a second deduction after a simulated household update.
+
 - Android Community can sign in through Chrome on a service with an Apple Services ID. A single-use browser return and a nonce held by the app bind the code exchange to the original attempt. The server verifies Apple’s signed identity and uses the existing iOS cook ID. Added expiring `appleAndroidSessions` rows and separate optional web and native revocation credentials on `appleCredentials`. Existing iOS credentials, password accounts and private kitchen stores stay in place. Tested the Android client against an in-memory issuer and Community service on a Pixel. Live configuration and browser verification remain outstanding.
 
 - Android routes branded Community recipe links from the share sheet and HTTPS intents to recipe details after guidelines acceptance. It preserves kitchen drafts, checks the selected kitchen, filters duplicate deliveries, and keeps unlisted IDs out of the recipe inbox and custom services. Direct Sous Chef listings without a share URL now offer a canonical link. No kitchen schema changes.

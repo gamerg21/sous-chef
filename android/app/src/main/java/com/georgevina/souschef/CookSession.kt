@@ -60,8 +60,14 @@ internal fun CookSession.afterEditing(before: Recipe, after: Recipe, companion: 
     return copy(page = nextPage, gathered = gathered.mapNotNullTo(mutableSetOf()) { old ->
         ingredients[old]?.let { after.ingredients[it].id }
     }, timers = timers.map { timer ->
-        val index = timer.customStep?.let(::destination)
-        if (index == null) timer else timer.copy(customStep = index)
+        // Preserve the deadline and identity even when the original step
+        // disappears. Detached timers remain in the strip across later edits.
+        val number = timer.label.removePrefix("Step ").toIntOrNull()
+        val generated = timer.customStep == null || timer.defaultLabel
+        val label = if (generated && number != null && timer.label == "Step $number") {
+            destination(number - 1)?.let { "Step ${it + 1}" } ?: "Removed step $number"
+        } else timer.label
+        timer.copy(label = label, customStep = timer.customStep?.let { destination(it) ?: after.steps.size })
     })
 }
 

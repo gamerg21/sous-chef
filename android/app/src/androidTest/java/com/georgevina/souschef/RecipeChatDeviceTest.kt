@@ -34,7 +34,9 @@ class RecipeChatDeviceTest {
                 1 -> {
                     onText("Mix the")
                     resume.await()
-                    onText(" oats.")
+                    // Only the completed answer includes the final period.
+                    // A stale partial must not satisfy the assertion below.
+                    onText(" oats")
                     return "Mix the oats."
                 }
                 2 -> throw ModelIssue("Try once more.")
@@ -75,6 +77,8 @@ class RecipeChatDeviceTest {
             ui.onNodeWithText("Send").assertIsNotEnabled()
             resume.complete(Unit)
             waitFor("Mix the oats.")
+            ui.onNodeWithText("Mix the oats.").assertIsDisplayed()
+            ui.onNodeWithText("…").assertDoesNotExist()
             val follow = "How much for four?"
             ui.onNode(hasSetTextAction()).performTextReplacement(follow)
             ui.onNodeWithText("Send").performClick()

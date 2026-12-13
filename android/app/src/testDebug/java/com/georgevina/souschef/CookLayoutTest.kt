@@ -119,6 +119,8 @@ class CookLayoutTest {
         val kitchen = display(cookLayout(669f, true), listOf(timer))
         ui.onNodeWithText("Step 1 of 2").assertIsDisplayed()
         ui.onNodeWithText("Done").assertIsDisplayed()
+        ui.onNodeWithText("Zest done").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Up next").performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription("Remove Zest timer").performClick()
         ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.session?.timers?.isEmpty() == true }
         ui.onNodeWithText("Gather 2 ingredients").assertIsDisplayed()
@@ -151,6 +153,7 @@ class CookLayoutTest {
         assertEquals(CookLayout.Single, cookLayout(678f, false))
         assertEquals(CookLayout.Beside, cookLayout(951f, false))
         assertEquals(CookLayout.Stacked, cookLayout(669f, true))
+        assertEquals(CookLayout.Stacked, cookLayout(820f, true))
         val step = RecipeStep("Toss the potatoes with olive oil, zest a lemon and add the berries.")
         for (name in listOf("Potatoes", "Olive oil", "Lemons", "berry")) assertTrue(step.mentions(Ingredient(name)))
         assertFalse(step.mentions(Ingredient("Garlic")))

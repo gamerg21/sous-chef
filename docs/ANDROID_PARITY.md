@@ -12,12 +12,12 @@ requires a provisioned site and live verification.
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with pending changes, kitchen switching and recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Live model verification, large text in secondary screens, physical TalkBack and visual review |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, live label inference and physical folding display review |
 | Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, ingredient links, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook verification, live provider and on-device output, physical folding display review |
-| Cook | Today’s planned meal with scaled cooking, ranked suggestions, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, saved timers, expanded countdowns, Stop and Open alerts, stock preview, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, unlocked Pixel cooking UI |
+| Cook | Today’s planned meal with scaled cooking, ranked suggestions, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, Stop and Open alerts, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, real shared household changes during cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | Live model and physical folding layout checks |
 | Community | Branded recipe links, guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email and Apple sign-in, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Site association for direct taps, unlocked Pixel grid and TalkBack review, Apple Services ID setup and real Chrome return, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and batched uploads, field merges and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
-| Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Unlocked Pixel gesture and lifecycle verification, HTTP home servers and live HTTPS device verification |
+| Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | HTTP home servers and live HTTPS device verification |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
 | Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen delivery, silent mode behavior and background household refresh |
 
@@ -46,6 +46,24 @@ requires a provisioned site and live verification.
   Android has not verified the [site association](ANDROID_CLOUDKIT_PROBE.md#opening-an-invitation).
   Browser handoff, physical screen interaction and live publishing
   remain unverified.
+- [Cook mode](../android/app/src/main/java/com/georgevina/souschef/CookMode.kt)
+  follows the [iOS step and finish screens](../ios/SousChef/Features/Cook/CookModeView.swift).
+  The timer strip and step countdowns share one foreground clock. Both split
+  layouts preview the next step. The finish screen groups deductions, missing
+  items and manual checks. Each deduction shows the amount used and the
+  remaining stock. The Android review keeps the update button in reach at
+  large text sizes.
+- Two [Pixel screen tests](../android/app/src/androidTest/java/com/georgevina/souschef/CookDeviceTest.kt)
+  opened a four-serving meal for a two-serving recipe, checked off rice,
+  started a five-minute timer and a custom timer, paused and reopened the
+  SQLite kitchen with a new view model. One run used 200 g out of 500 g and
+  added 120 g of beans to shopping. Reopening showed one cooked meal, 300 g
+  of rice and four pending changes. In the second run a simulated owner
+  reordered the steps and finished the meal during the pause. The timers
+  followed the step. The Pixel offered Finish, retained the owner’s 300 g
+  and queued no writes. These tests used isolated preferences and a fake
+  household gateway. They did not contact Apple, publish widgets or schedule
+  device alarms.
 - [Cooking progress](../android/app/src/main/java/com/georgevina/souschef/CookSession.kt)
   follows the page, checkmarks, timer and resume rules in the
   [iOS session](../ios/SousChef/Features/Cook/CookSession.swift).
@@ -54,8 +72,10 @@ requires a provisioned site and live verification.
   uses stable IDs. The companion server replaces edited ingredient and step
   rows, so Android also matches exact, unique values. Unmatched ingredients
   lose their checkmarks. If a step disappears, the saved page stays within
-  the new steps. Finishing a removed or already cooked meal skips stock
-  changes. Manual server sync is available for the same paused kitchen.
+  the new steps. Timers for removed steps stay in the strip. New custom
+  timers remember whether the app generated their label. A reorder keeps
+  user-entered names and existing names from older versions. Finishing a
+  removed or already cooked meal skips stock changes. Manual server sync is available for the same paused kitchen.
   Background sync and switching server kitchens still wait.
 - The [Pixel companion test](../android/app/src/androidTest/java/com/georgevina/souschef/ServerCookDeviceTest.kt)
   used a disposable SQLite server. The server replaced recipe lines,
@@ -212,9 +232,12 @@ requires a provisioned site and live verification.
   verified automatic writes, a later download on scheduler resume, and
   isolation of a second kitchen. The [Compose tests](../android/app/src/testDebug/java/com/georgevina/souschef/ServerSyncFlowTest.kt)
   exercised confirmation, pull gestures, lifecycle pause and resume, and
-  a second edit during an in-flight upload. The extended foreground Pixel
-  test timed out on its first automatic exchange. The device was locked on
-  retry, so the end-to-end foreground gesture and lifecycle checks remain open.
+  a second edit during an in-flight upload. The extended [foreground Pixel
+  test](../android/app/src/androidTest/java/com/georgevina/souschef/CompanionServerDeviceTest.kt)
+  passed on an unlocked rerun against a disposable loopback server. Pulling
+  to refresh downloaded 285 g. Pausing the activity and resuming after a
+  server edit downloaded 275 g. The second kitchen kept automatic sync off.
+  Returning to the first kitchen restored its setting and stock.
   Production TLS and owner or guest iCloud interoperability
   are separate checks.
 
@@ -266,9 +289,12 @@ requires a provisioned site and live verification.
   [360 dp layout test](../android/app/src/testDebug/java/com/georgevina/souschef/CookLayoutTest.kt)
   opened chat from both screens and verified the cooking session survived.
   The [device scenario](../android/app/src/androidTest/java/com/georgevina/souschef/RecipeChatDeviceTest.kt)
-  passed under Robolectric with controlled replies, including partial
-  text, retry, follow-up and a kitchen switch. Pixel chat and live
-  generation remain unverified.
+  reproduced a race on the Pixel that replaced a completed reply with
+  an ellipsis. Partial and completed replies now use the same row. Ten
+  consecutive runs with controlled replies passed, including retry,
+  follow-up and cancellation on a kitchen switch. A further run checked
+  that the final answer replaced a distinct last chunk. Live generation
+  remains unverified because the Pixel reported `Downloadable`.
 - [On-device drafts](../android/app/src/main/java/com/georgevina/souschef/DeviceIdeas.kt)
   follow the [iOS form](../ios/SousChef/Features/Recipes/RecipeImportView.swift)
   and [generation limits](../ios/SousChef/AI/KitchenAI.swift). Gemini Nano

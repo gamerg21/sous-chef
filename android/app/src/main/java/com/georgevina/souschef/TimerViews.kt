@@ -4,7 +4,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,10 +27,10 @@ import kotlinx.coroutines.delay
 
 // The wall clock is authoritative. There is no background polling loop.
 @Composable
-private fun timerClock(timers: List<CookTimer>, kitchen: Kitchen): Long {
+internal fun timerClock(timers: List<CookTimer>, kitchen: Kitchen): State<Long> {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val haptic = LocalHapticFeedback.current
-    val now by produceState(System.currentTimeMillis(), timers, lifecycle) {
+    return produceState(System.currentTimeMillis(), timers, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var previous = System.currentTimeMillis()
             while (true) {
@@ -44,14 +46,13 @@ private fun timerClock(timers: List<CookTimer>, kitchen: Kitchen): Long {
             }
         }
     }
-    return now
 }
 
 @Composable
-internal fun TimerStrip(session: CookSession, kitchen: Kitchen, busy: Boolean, board: Boolean = false,
+internal fun TimerStrip(session: CookSession, kitchen: Kitchen, busy: Boolean, clock: State<Long>, board: Boolean = false,
                         showOptions: Boolean = true) {
     if (session.timers.isEmpty()) return
-    val now = timerClock(session.timers, kitchen)
+    val now by clock
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (board) {
             for (timer in session.timers.ordered(now)) {
@@ -96,16 +97,43 @@ internal fun TimerStrip(session: CookSession, kitchen: Kitchen, busy: Boolean, b
 }
 
 @Composable
-internal fun StepTimers(session: CookSession, step: Int, text: String, kitchen: Kitchen, busy: Boolean) {
+private fun InlineTimer(timer: CookTimer, clock: State<Long>) {
+    val left = timer.remaining(clock.value)
+    val name = if (timer.customStep == null) "Timer" else timer.label
+    Surface(shape = MaterialTheme.shapes.extraLarge, color = if (left > 0)
+        MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.timer), null, Modifier.size(20.dp))
+            Text(if (left > 0) "$name running · ${CookTimer.clock(left)}" else "$name done",
+                fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+internal fun StepTimers(session: CookSession, step: Int, text: String, kitchen: Kitchen, busy: Boolean,
+                        clock: State<Long>) {
     var custom by rememberSaveable { mutableStateOf(false) }
     val label = "Step $step"
-    for (seconds in remember(text) { CookTimer.durations(text) }) {
-        val active = session.timers.any { it.label == label && it.seconds == seconds && it.customStep == null }
-        if (!active) OutlinedButton({
-            kitchen.session(session.add(CookTimer(label, seconds)))
-        }, enabled = !busy) { Text("Start ${CookTimer.describe(seconds)} timer") }
+    val durations = remember(text) { CookTimer.durations(text) }
+    val compact = durations.isNotEmpty() && !largeText()
+    durations.forEachIndexed { index, seconds ->
+        val timer = session.timers.find { it.label == label && it.seconds == seconds && it.customStep == null }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f, fill = false)) {
+                if (timer != null) InlineTimer(timer, clock)
+                else OutlinedButton({ kitchen.session(session.add(CookTimer(label, seconds))) }, enabled = !busy) {
+                    Text("Start ${CookTimer.describe(seconds)} timer")
+                }
+            }
+            if (compact && index == durations.lastIndex) {
+                OutlinedIconButton({ custom = true }, enabled = !busy) { Icon(Icons.Default.Add, "Add a custom timer") }
+            }
+        }
     }
-    TextButton({ custom = true }, enabled = !busy) { Text("Add a custom timer") }
+    for (timer in session.timers) if (timer.customStep == step - 1) InlineTimer(timer, clock)
+    if (!compact) TextButton({ custom = true }, enabled = !busy) { Text("Add a custom timer") }
     if (custom) CustomTimer(step, { custom = false }) {
         custom = false
         kitchen.session(session.add(it))
@@ -117,7 +145,7 @@ internal fun ResumeBar(state: KitchenState, kitchen: Kitchen) {
     val session = state.session?.takeIf { !it.showing } ?: return
     val recipe = state.recipes.firstOrNull { it.id == session.recipeId } ?: return
     var end by rememberSaveable(session.recipeId) { mutableStateOf(false) }
-    val now = timerClock(session.timers, kitchen)
+    val now by timerClock(session.timers, kitchen)
     val next = session.timers.ordered(now).firstOrNull()
     val done = session.timers.count { it.ends <= now }
     if (end) ConfirmRemoval("Stop cooking ${recipe.title}? Your place will be cleared and all timers will stop.",

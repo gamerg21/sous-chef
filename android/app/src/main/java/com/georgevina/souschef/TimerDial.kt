@@ -117,7 +117,10 @@ internal fun CustomTimer(step: Int, close: () -> Unit, start: (CookTimer) -> Uni
                 }
                 OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text("Timer name (optional)") }, placeholder = { Text("Step $step") })
-                Button({ start(CookTimer(name.trim().ifEmpty { "Step $step" }, seconds, customStep = step - 1)) },
+                Button({
+                    start(CookTimer(name.trim().ifEmpty { "Step $step" }, seconds,
+                        customStep = step - 1, defaultLabel = name.isBlank()))
+                },
                     Modifier.fillMaxWidth(), enabled = seconds > 0) {
                     Text("Start timer · " + CookTimer.clock(seconds))
                 }

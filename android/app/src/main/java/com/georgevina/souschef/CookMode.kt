@@ -7,9 +7,14 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,8 +40,8 @@ import kotlinx.coroutines.launch
 internal enum class CookLayout { Single, Beside, Stacked }
 
 internal fun cookLayout(width: Float, horizontalFold: Boolean) = when {
-    width >= 700f -> CookLayout.Beside
     width >= 600f && horizontalFold -> CookLayout.Stacked
+    width >= 700f -> CookLayout.Beside
     else -> CookLayout.Single
 }
 
@@ -90,6 +95,18 @@ private fun Gather(recipe: Recipe, session: CookSession, step: RecipeStep?, busy
 }
 
 @Composable
+private fun ReviewGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold)
+            content()
+        }
+    }
+}
+
+@Composable
 private fun FinishPage(session: CookSession, plan: CookingPlan, busy: Boolean, kitchen: Kitchen,
                        state: KitchenState, mealChanged: Boolean) {
     if (state.serverName != null) {
@@ -119,26 +136,56 @@ private fun FinishPage(session: CookSession, plan: CookingPlan, busy: Boolean, k
         return
     }
     val added = session.added
+    Text("Enjoy your meal", Modifier.semantics { heading() }, fontFamily = FontFamily.Serif,
+        style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
     if (added != null) {
-        SectionTitle(if (session.serverToken != null) "Your shared pantry is updated." else "Your pantry is updated.")
-        if (added > 0) Text("Updated $added shopping " + if (added == 1) "item." else "items.")
+        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.primaryContainer) {
+            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Default.CheckCircle, null)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(if (session.serverToken != null) "Your shared pantry is updated." else "Your pantry is updated.",
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    if (added > 0) Text("Updated $added shopping " + if (added == 1) "item." else "items.")
+                }
+            }
+        }
         if (session.timers.isNotEmpty()) Text("Your timers will stop when you finish cooking.")
         return
     }
-    SectionTitle("Pantry changes")
     if (state.serverName != null) Text("This preview uses the stock on your phone. Cooking on the server uses the latest shared amounts.")
     if (plan.deductions.isEmpty()) Text("Nothing to deduct.")
-    for ((food, left) in plan.deductions) {
-        Text("${food.name} · ${food.amount} → ${Units.amount(left, food.unit)}")
-        food.expires?.let { Text("Use by $it", style = MaterialTheme.typography.bodySmall) }
-    }
-    plan.checks.forEach { Text(it) }
-    if (plan.missing.isNotEmpty() || state.serverName != null) {
-        if (plan.missing.isNotEmpty()) SectionTitle("Missing")
-        plan.missing.forEach { Text(it.line()) }
-        CheckRow(session.addMissing, "Add missing items to shopping", !busy) {
-            kitchen.session(session.copy(addMissing = it))
+    else ReviewGroup("This will use") {
+        plan.deductions.forEachIndexed { index, deduction ->
+            val food = deduction.item
+            if (index > 0) HorizontalDivider()
+            TrailingDetailRow(leading = {
+                Column {
+                    Text(food.name, fontWeight = FontWeight.SemiBold)
+                    Text("${food.amount} → ${Units.amount(deduction.remaining, food.unit)}",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    food.expires?.let { Text("Use by $it", style = MaterialTheme.typography.bodySmall) }
+                }
+            }, trailing = {
+                Text("−${Units.amount(deduction.quantity, food.unit)}", fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            })
         }
+    }
+    if (plan.missing.isNotEmpty() || state.serverName != null) {
+        ReviewGroup(if (plan.missing.isNotEmpty()) "You didn’t have" else "Shopping list") {
+            plan.missing.forEach { Text(it.line()) }
+            Row(Modifier.fillMaxWidth().toggleable(session.addMissing, !busy, Role.Switch) {
+                kitchen.session(session.copy(addMissing = it))
+            }.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Add missing items to shopping", Modifier.weight(1f))
+                Switch(session.addMissing, onCheckedChange = null, enabled = !busy)
+            }
+        }
+    }
+    if (plan.checks.isNotEmpty()) ReviewGroup("Check by hand") {
+        plan.checks.forEach { Text(it) }
     }
     TextButton({ kitchen.session(null) }, enabled = !busy) { Text("Finish without updating") }
 }
@@ -184,6 +231,16 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
     val plan = remember(recipe, state.items, session.scale) { kitchen.preview(recipe, session.scale, state.items) }
     var ending by rememberSaveable { mutableStateOf(false) }
     var choosing by remember(recipe.id, session.mealId) { mutableStateOf(false) }
+    val clock = timerClock(session.timers, kitchen)
+    val haptic = LocalHapticFeedback.current
+    var timerCount by remember { mutableIntStateOf(session.timers.size) }
+    var committed by remember { mutableStateOf(session.added != null) }
+    LaunchedEffect(session.timers.size, session.added) {
+        if (session.timers.size > timerCount || (!committed && session.added != null))
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        timerCount = session.timers.size
+        committed = session.added != null
+    }
     val pending = state.serverCook != ServerCookState.None
     val mealChanged = session.mealId != null && state.meals.none {
         it.id == session.mealId && it.recipeId == recipe.id && it.cookedAt == null && it.scale(recipe) == session.scale
@@ -260,8 +317,8 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
                     else -> {
                         val step = recipe.steps[number - 1]
                         Text(step.text, style = MaterialTheme.typography.headlineMedium)
-                        StepTimers(session, number, step.text, kitchen, !ready)
-                        if (side && number < recipe.steps.size) {
+                        StepTimers(session, number, step.text, kitchen, !ready, clock)
+                        if ((side || stacked) && number < recipe.steps.size) {
                             SectionTitle("Up next")
                             Text(recipe.steps[number].text, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         }
@@ -269,7 +326,7 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
                 }
                 // Keep timer permissions reachable without letting the notice
                 // consume the step viewport at large text sizes.
-                if (layout == CookLayout.Single && session.timers.any { it.ends > System.currentTimeMillis() })
+                if (layout == CookLayout.Single && number < last && session.timers.any { it.ends > System.currentTimeMillis() })
                     AlertOptions(kitchen)
             }
         }
@@ -307,7 +364,7 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
         Row(frame, horizontalArrangement = Arrangement.spacedBy(hinge + 32.dp)) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = gap) {
                 header()
-                TimerStrip(session, kitchen, !ready)
+                TimerStrip(session, kitchen, !ready, clock)
                 Gather(recipe, session, recipe.steps.getOrNull(page - 1), !ready, kitchen)
             }
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = gap) {
@@ -324,7 +381,7 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
             Column(Modifier.weight(1f), verticalArrangement = gap) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = gap) {
                     if (session.timers.isEmpty()) Gather(recipe, session, null, !ready, kitchen)
-                    else TimerStrip(session, kitchen, !ready, board = true)
+                    else TimerStrip(session, kitchen, !ready, clock, board = true)
                 }
                 controls()
             }
@@ -332,7 +389,7 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
     } else {
         Column(frame, verticalArrangement = gap) {
             header()
-            TimerStrip(session, kitchen, !ready, showOptions = false)
+            TimerStrip(session, kitchen, !ready, clock, showOptions = false)
             pages()
             controls()
         }

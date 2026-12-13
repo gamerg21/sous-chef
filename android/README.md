@@ -266,13 +266,19 @@ Uninstalling deletes the local kitchen.
   whichever comes later. Swipe between steps or use the back arrow and
   **Next**. The top close button sets the cook aside. To clear it and stop
   its timers, choose **Cooking options → End cooking** and confirm. Tap
-  **Update my pantry** once to deduct stock. **Finish** ends the session
-  and any timers. **Finish without updating** leaves stock unchanged.
-- Tap a time found in a recipe step, or choose **Add a custom timer** to
-  name one and set its length. A full turn adds an hour. The dial starts
-  at five minutes and supports up to twelve hours. **Clear** resets the
-  dial and the shortcuts add seconds or minutes. Closing Cook keeps timers
-  going. Tap the bar above the tabs to resume or stop the session.
+  **Update my pantry** once to deduct stock. The review shows how much
+  you’ll use and what will remain. You can add missing ingredients to
+  shopping. **Check by hand** lists amounts the app couldn’t match.
+  **Finish** ends the session and any timers. **Finish without updating**
+  leaves stock unchanged.
+- Tap a time in a recipe step to start a countdown. It appears in the
+  step and in the timer strip. If someone moves that step, the timer
+  follows it. Removing the step leaves the timer in the strip. Use **+**
+  or **Add a custom timer** to name a timer and set its length. A full
+  turn adds an hour. The dial starts at five minutes and supports up
+  to twelve hours. **Clear** resets the dial and the shortcuts add seconds
+  or minutes. Closing Cook keeps timers going. Tap the bar above the tabs
+  to resume or stop the session.
 - For alerts outside Sous Chef, use **Enable alerts** in Cook. Without
   notification permission, check the timer in the app. Android may delay
   background delivery without **Exact alarms** access. The active kitchen
@@ -801,6 +807,22 @@ data and debug web assets directly from the repository.
 The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. It uses the
 package `com.georgevina.souschef.debug`. The debug signing key is local to the
 build machine. Keep it for future updates that preserve the device database.
+
+### Isolated cooking checks
+
+On an unlocked test phone with both debug APKs installed, run the two
+planned-meal workflows from the launcher. They open the app’s Cook screens
+with a disposable database and simulated household records. Device alerts,
+shortcuts, widgets and the active kitchen stay separate.
+
+```sh
+adb shell am instrument -w -e class com.georgevina.souschef.CookDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Add `-e captureCook true` before the runner to save the timer, review and
+confirmation screens as `cache/cook-fixture-*.png` in the debug app. These
+captures contain only the test recipe and use the device’s theme.
 
 ### On-device model checks
 

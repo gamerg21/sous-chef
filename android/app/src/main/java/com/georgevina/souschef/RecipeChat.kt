@@ -52,39 +52,47 @@ private val starters = listOf(
     "How should I scale this for 8 people?"
 )
 
+// Keep a streaming reply in the same row as its final answer. The lazy
+// list must not observe an empty partial after the last token has arrived.
+private data class Conversation(val rows: List<RecipeTurn> = emptyList(), val waiting: Boolean = false) {
+    fun append(question: String, answer: String, streaming: Boolean) =
+        Conversation(rows + RecipeTurn(question, answer), streaming)
+}
+
 @Composable
 private fun RecipeChat(recipe: Recipe, model: DeviceModel, close: () -> Unit) {
-    val turns = remember { mutableStateListOf<RecipeTurn>() }
+    var conversation by remember { mutableStateOf(Conversation()) }
+    val rows = conversation.rows
+    val waiting = conversation.waiting
     var input by remember { mutableStateOf("") }
-    var pending by remember { mutableStateOf<String?>(null) }
-    var partial by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val scroll = rememberLazyListState()
     fun send(text: String) {
         val question = text.trim()
-        if (pending != null || question.isEmpty()) return
-        pending = question
+        val previous = conversation
+        if (previous.waiting || question.isEmpty()) return
+        conversation = previous.append(question, "", streaming = true)
         error = null
         input = ""
         scope.launch {
             try {
-                val reply = model.askRecipe(recipe, turns, question) { partial = it }
-                turns.add(RecipeTurn(question, reply))
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
+                val reply = model.askRecipe(recipe, previous.rows, question) { partial ->
+                    conversation = previous.append(question, partial, streaming = true)
+                }
+                conversation = previous.append(question, reply, streaming = false)
+            } catch (e: CancellationException) {
+                conversation = previous
+                throw e
+            } catch (e: Exception) {
+                conversation = previous
                 error = modelMessage(e)
                 input = question
-            } finally {
-                partial = ""
-                pending = null
             }
         }
     }
-    LaunchedEffect(turns.size, pending, partial, error) {
-        if (turns.isNotEmpty() || pending != null) {
-            scroll.scrollToItem(turns.size * 2 + if (pending == null) 1 else 3)
-        }
+    LaunchedEffect(rows, error) {
+        if (rows.isNotEmpty()) scroll.scrollToItem(rows.size * 2 + 1)
     }
     Surface(Modifier.fillMaxSize()) {
         Box(contentAlignment = Alignment.TopCenter) {
@@ -101,19 +109,15 @@ private fun RecipeChat(recipe: Recipe, model: DeviceModel, close: () -> Unit) {
                         Text("Gemini Nano runs on this device. Check advice about food safety and allergies with a trusted source.",
                             style = MaterialTheme.typography.bodySmall)
                     }
-                    if (turns.isEmpty() && pending == null) items(starters.size) { i ->
+                    if (rows.isEmpty()) items(starters.size) { i ->
                         FilledTonalButton({ send(starters[i]) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
                             Text(starters[i], Modifier.fillMaxWidth())
                         }
                     }
-                    items(turns.size * 2) { index ->
-                        val turn = turns[index / 2]
+                    items(rows.size * 2) { index ->
+                        val turn = rows[index / 2]
                         val user = index % 2 == 0
-                        ChatBubble(if (user) turn.question else turn.answer, user)
-                    }
-                    pending?.let { text ->
-                        item { ChatBubble(text, true) }
-                        item { ChatBubble(partial.ifBlank { "…" }, false) }
+                        ChatBubble(if (user) turn.question else turn.answer.ifBlank { "…" }, user)
                     }
                     item { Spacer(Modifier.height(1.dp)) }
                 }
@@ -121,10 +125,10 @@ private fun RecipeChat(recipe: Recipe, model: DeviceModel, close: () -> Unit) {
                 Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(input, { input = it.take(QUESTION_LIMIT) }, Modifier.weight(1f),
-                        enabled = pending == null, maxLines = 4, label = { Text("Ask Sous Chef") },
+                        enabled = !waiting, maxLines = 4, label = { Text("Ask Sous Chef") },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { send(input) }))
-                    Button({ send(input) }, enabled = input.isNotBlank() && pending == null) { Text("Send") }
+                    Button({ send(input) }, enabled = input.isNotBlank() && !waiting) { Text("Send") }
                 }
             }
         }
