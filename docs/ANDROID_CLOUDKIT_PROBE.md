@@ -127,6 +127,49 @@ removal, production access and Apple device behavior after removal have
 not been tested. Use only a newly created, disposable development kitchen
 for any future live test.
 
+### Restoring a saved kitchen
+
+From **Settings → Household → Offline kitchens**, open the saved copy.
+Use **Open existing kitchen** for a read-only check in Chrome. To start a
+new kitchen, choose **Create test kitchen** in debug or **Create iCloud
+kitchen** in an enabled release. The [setup checks](#creating-a-personal-kitchen)
+still apply. Both paths require the verified site.
+
+1. Sign in with the Apple Account that owned the saved copy. Android
+   checks the account, environment and private zone against the saved
+   database name before requesting a snapshot or creating anything.
+   A wrong account leaves the saved kitchen open.
+2. Check **Restore missing items?** in Sous Chef. **Review items** shows
+   the current batch. **Keep separate** opens the destination without
+   importing. If that destination still has pending edits or an uncertain
+   upload, sync them first.
+3. **Restore items** queues the reviewed rows in the destination database.
+   The offline copy stays intact. Sync separately to send the changes to
+   iCloud, including anyone sharing the current kitchen.
+4. From the current owner kitchen, **Household → Offline kitchens →
+   Review copy** reopens the review for that account. Repeat after each
+   sync for larger batches. Members and other owners cannot import a
+   different account’s saved copies through this control.
+
+Restoration retains original record IDs. Rows already present with the
+same ID keep the destination version. Edits to those rows in the saved
+copy remain there. Planned meals and groceries use the existing recipe
+ID where available. Different IDs for matching open groceries follow the
+same [combining rules](#bringing-a-local-kitchen-along) as local imports.
+The phone checks the selected copy and batch again at confirmation.
+Receipts prevent the same batch from restoring items again after a
+later deletion. The development marker stays out of the import.
+
+Compose tests cover wrong accounts, new and existing kitchens, pending
+changes, rotation, declining and reopening. Chromium intercepted Apple
+responses for both sites and checked that the read-only path rejected
+writes and photo uploads. A Pixel fixture restored a recipe, its planned
+meal and a pantry item with a shared photo. It kept the current pantry
+quantity, skipped the old test marker, and confirmed exactly one photo
+upload and one record batch after a lost reply and database reopen.
+The fixture used isolated databases and simulated cloud responses.
+Live owner recovery still requires verification.
+
 ### People in a household
 
 Android requests participant details with the kitchen snapshot. The

@@ -26,6 +26,7 @@ internal data class KitchenTransferReview(
     val existing: List<Food>,
     // Process-local only. Never put a personal snapshot in SQLite or saved UI state.
     val personal: PersonalKitchen? = null,
+    val offline: OfflineKitchen? = null,
 ) {
     val total get() = receipts.size
 }
@@ -92,9 +93,10 @@ internal class KitchenTransfer private constructor(
 
     private val key = requireNotNull(target.household)
     private val sync = CloudSync(target, rules)
+    private val offline = local?.source as? OfflineKitchen
 
     init {
-        require(local?.source == null)
+        require(local?.source == null || offline != null && target.canRestore(offline))
         require((local != null) xor (personal != null))
         require(personal == null || key.shared && personal.key == key.personalKey())
     }
@@ -114,27 +116,33 @@ internal class KitchenTransfer private constructor(
         }
     }
 
-    // Preserve existing on-device import IDs. A matching ID in the personal
-    // zone gets a separate receipt and links only to that source's copies.
-    private val namespace = key.database + (personal?.let { ":private:${it.key.database}" } ?: "")
-    private fun id(type: CloudType, original: String) =
+    // An owner reconnecting after removal is restoring their own records.
+    // Keep those UUIDs and use the original namespace for local imports so
+    // bringing the same local kitchen across again cannot duplicate them.
+    private val namespace = key.copy(revision = 0).database + (personal?.let { ":private:${it.key.database}" } ?: "")
+    private fun id(type: CloudType, original: String) = if (offline != null) original else
         UUID.nameUUIDFromBytes("$namespace:$type:$original".toByteArray()).toString().uppercase()
 
     fun review() = plan(null)
 
     private fun plan(readPhoto: ((String) -> ByteArray)?): KitchenTransferReview {
+        cloudCheck(!target.isDetached() && (offline == null || target.canRestore(offline)), "WRONG_HOUSEHOLD")
         cloudCheck(!sync.awaitingReceipt() && sync.pending() == 0, "UNSENT_CHANGES")
         val copied = target.readableDatabase.rawQuery("SELECT copyId FROM household_imports", null).use { c ->
             buildSet { while (c.moveToNext()) add(c.getString(0)) }
         }
         val existing = target.items()
-        val linked = target.recipes().mapTo(mutableSetOf()) { it.id }
-        val occupied = buildSet {
-            addAll(linked)
-            existing.mapTo(this) { it.id }
-            target.meals().mapTo(this) { it.id }
-            target.outcomes().mapTo(this) { it.id }
-        }.mapTo(mutableSetOf()) { it.uppercase() }
+        val linked = target.recipes().associateTo(mutableMapOf()) { it.id.uppercase() to it.id }
+        fun recipeId(original: String): String {
+            val mapped = id(CloudType.Recipe, original)
+            return linked[mapped.uppercase()] ?: mapped
+        }
+        val occupied = buildMap {
+            for (id in linked.keys) put(id, CloudType.Recipe)
+            for (row in existing) put(row.id.uppercase(), if (row.shopping) CloudType.ShoppingItem else CloudType.PantryItem)
+            for (row in target.meals()) put(row.id.uppercase(), CloudType.PlannedMeal)
+            for (row in target.outcomes()) put(row.id.uppercase(), CloudType.PantryOutcome)
+        }
         val receipts = mutableSetOf<String>()
         val photos = mutableSetOf<String>()
         var remaining = 0
@@ -146,7 +154,10 @@ internal class KitchenTransfer private constructor(
         // Keep each review within one atomic bridge write. Leave space for
         // the envelope, existing grocery metadata and concurrent edits.
         fun include(copyId: String, record: () -> CloudRecord): Boolean {
-            if (copyId in copied || copyId in occupied) {
+            val identity = copyId.uppercase()
+            if (identity in copied || identity in occupied) {
+                if (offline != null && identity in occupied)
+                    cloudCheck(occupied[identity] == record().type, "RECORD_TYPE_CHANGED")
                 skipped++
                 return false
             }
@@ -176,21 +187,21 @@ internal class KitchenTransfer private constructor(
             messageSize += bytes
             imageSize += size
             if (photo != null) photos.add(photo)
-            cloudCheck(receipts.add(copyId), "RECORD_COLLISION")
+            cloudCheck(receipts.add(identity), "RECORD_COLLISION")
             return true
         }
 
         val recipes = (personal?.recipes ?: requireNotNull(local).recipes()).mapNotNull { original ->
             val row = original.copy(id = id(CloudType.Recipe, original.id))
             if (!include(row.id) { CloudRecords.recipe(row) }) return@mapNotNull null
-            linked.add(row.id)
+            linked[row.id.uppercase()] = row.id
             row
         }
         val meals = (personal?.meals ?: requireNotNull(local).meals()).mapNotNull { original ->
             val row = original.copy(id = id(CloudType.PlannedMeal, original.id),
-                recipeId = id(CloudType.Recipe, original.recipeId))
+                recipeId = recipeId(original.recipeId))
             if (!include(row.id) { CloudRecords.meal(row) }) return@mapNotNull null
-            if (row.recipeId !in linked) unlinked++
+            if (row.recipeId.uppercase() !in linked) unlinked++
             row
         }
         fun Food.match() = normalizeName(name) to normalizeName(unit)
@@ -200,9 +211,10 @@ internal class KitchenTransfer private constructor(
         val items = mutableMapOf<String, Food>()
         var combined = 0
         for (original in (personal?.items ?: requireNotNull(local).items())) {
+            if (offline != null && key.zone == TEST_ZONE && !original.shopping && original.name == TEST_MARKER) continue
             val type = if (original.shopping) CloudType.ShoppingItem else CloudType.PantryItem
             val row = original.copy(id = id(type, original.id),
-                recipeId = original.recipeId?.let { id(CloudType.Recipe, it) })
+                recipeId = original.recipeId?.let(::recipeId))
             if (!include(row.id) { CloudRecords.food(row) }) continue
             if (!row.shopping || row.checked) {
                 items[row.id] = row
@@ -227,7 +239,7 @@ internal class KitchenTransfer private constructor(
             row.takeIf { include(row.id) { CloudRecords.outcome(row) } }
         }
         return KitchenTransferReview(key, recipes, items.values.toList(), meals, history, photos, receipts,
-            combined, remaining, skipped, unlinked, existing, personal)
+            combined, remaining, skipped, unlinked, existing, personal, offline)
     }
 
     fun confirm(expected: KitchenTransferReview) {

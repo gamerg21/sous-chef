@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android owners can restore missing records from a retained offline kitchen to an existing or newly created private kitchen. The app checks the account before reading or creating the zone, retains record IDs and recipe links, and queues only reviewed batches. Repeated local imports use stable IDs across owner database revisions. Live iCloud recovery remains unverified.
+
 - Android owners can confirm removal of the current private kitchen through the verified Chrome connection. The phone preserves an editable offline copy before requesting removal and when owner sync confirms removal on another device. Recreated kitchens use separate databases. Chromium and Pixel fixtures covered account changes, concurrent updates, lost replies and offline recovery. Live removal remains unverified. The legacy Apple mirroring zone is untouched.
 
 - Android adds explicit owner setup through the verified Chrome connection. Only a confirmed missing private zone can be created. Owners can review local copies before a separate sync. The original stays on the phone. Chromium and Pixel tests cover interrupted setup, account changes, existing data and upload recovery with simulated Apple responses. Hosted verification is pending and production sync remains off by default.

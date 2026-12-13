@@ -491,6 +491,116 @@ class HouseholdTransferTest {
         }
     }
 
+    @Test fun restoreSavedOwnerKeepsNewerRowsAndRecoversLinkedPhotoAfterLostReply() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val folder = java.io.File(app.cacheDir, "restore-${newId()}")
+        check(folder.mkdir())
+        val context = object : ContextWrapper(app) {
+            override fun getApplicationContext() = this
+            override fun getNoBackupFilesDir() = folder
+        }
+        val account = newId()
+        val owner = HouseholdKey(account, account, TEST_ZONE, false, "development")
+        val next = owner.copy(revision = 1)
+        val other = newId()
+        val foreign = next.copy(account = other, owner = other)
+        check(listOf(owner, next, foreign).none { app.getDatabasePath(it.database).exists() })
+        val rules = Placement(app.assets)
+        val bitmap = Bitmap.createBitmap(236, 206, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(0xff325534.toInt())
+        val bytes = PhotoCodec.encode(bitmap)
+        bitmap.recycle()
+        val digest = photoDigest(bytes)
+        val recipe = Recipe(title = "Offline peas", photo = digest)
+        val linked = PlannedMeal(recipe.id, java.time.LocalDate.parse("2032-04-09"))
+        val food = Food(name = "Mint", photo = digest)
+        val old = Food(name = "Keep newer", quantity = 8.toBigDecimal())
+        val current = old.copy(quantity = 3.toBigDecimal(), note = "Live note")
+        val marker = Food(name = TEST_MARKER)
+        val rows = listOf(current, marker).associate { it.id to CloudRecords.food(it).copy(tag = newId()) }.toMutableMap()
+        var writes = 0
+        var uploads = 0
+        val source = object : CloudGateway {
+            override val key = owner
+            override fun snapshot() = rows.toMap()
+            override fun uploadPhoto(digest: String, bytes: ByteArray) {
+                assertEquals(recipe.photo, digest)
+                assertEquals(digest, photoDigest(bytes))
+                uploads++
+            }
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                assertEquals(setOf(food.id, recipe.id, linked.id), operations.map { it.record.id }.toSet())
+                for (operation in operations) {
+                    assertEquals("create", operation.kind)
+                    assertNull(rows.put(operation.record.id, operation.record.copy(tag = newId())))
+                }
+                writes++
+                throw CloudFailure("CHANNEL_CLOSED")
+            }
+        }
+        try {
+            KitchenStore(context, owner).use { db ->
+                db.photos.attach(db.photos.stage(bytes))
+                db.save(Food(name = TEST_MARKER))
+                db.saveRecipe(recipe)
+                db.saveMeal(linked)
+                db.save(old)
+                db.save(food)
+            }
+            val selection = KitchenSelection(context)
+            val saved = selection.retain(owner)
+            val api = selection.bind(source)
+            assertEquals(next, api.key)
+            KitchenStore(context, saved).use { copy ->
+                KitchenStore(context, foreign).use { otherAccount ->
+                    assertThrows(IllegalArgumentException::class.java) { KitchenTransfer(copy, otherAccount, rules) }
+                    assertFalse(app.getDatabasePath(foreign.database).exists())
+                }
+                KitchenStore(context, next).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertTrue(sync.restorePersonal(api))
+                    val transfer = KitchenTransfer(copy, db, rules)
+                    val review = transfer.review()
+                    assertEquals(saved, review.offline)
+                    assertEquals(3, review.total)
+                    assertEquals(1, review.skipped)
+                    assertEquals(setOf(digest), review.photos)
+                    assertEquals(0, sync.pending())
+                    assertNull(db.photos.read(digest))
+                    transfer.confirm(review)
+                    assertEquals(3, sync.pending())
+                    assertEquals(0, uploads)
+                    assertEquals(0, writes)
+                    assertEquals(current, db.items().single { it.id == old.id })
+                    assertEquals(marker.id, db.items().single { it.name == TEST_MARKER }.id)
+                    assertEquals("CHANNEL_CLOSED", assertThrows(CloudFailure::class.java) { sync.sync(api) }.code)
+                    assertTrue(sync.awaitingReceipt())
+                }
+            }
+            val reopened = KitchenSelection(context)
+            KitchenStore(context, reopened.copies().single()).use { copy ->
+                KitchenStore(context, next).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals(0, sync.sync(reopened.bind(source)))
+                    assertFalse(sync.awaitingReceipt())
+                    assertEquals(1, writes)
+                    assertEquals(1, uploads)
+                    assertEquals(5, rows.size)
+                    assertEquals(0, KitchenTransfer(copy, db, rules).review().total)
+                    assertEquals(recipe.id, db.meals().single().recipeId)
+                    assertEquals(recipe.id, db.recipes().single().id)
+                    assertArrayEquals(bytes, db.photos.read(digest))
+                    assertArrayEquals(bytes, copy.photos.read(digest))
+                    assertEquals(old, copy.items().single { it.id == old.id })
+                }
+            }
+        } finally {
+            app.deleteDatabase(owner.database)
+            app.deleteDatabase(next.database)
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun ownerRemovalLostReceiptReopensOfflineWithLinkedMealAndPhotoInSeparateDatabase() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val folder = java.io.File(app.cacheDir, "removal-${newId()}")

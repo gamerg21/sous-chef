@@ -117,11 +117,12 @@ internal class TabExchange(
     private val preview: Boolean = false,
     override val creating: Boolean = false,
     override val removing: Boolean = false,
+    override val restoring: Boolean = false,
     private val disconnect: () -> Unit = {},
 ) : HouseholdConnection, CloudTransport {
     init {
         require(current == null || site.accepts(current))
-        require(!creating || current == null)
+        require(!(creating || restoring) || current == null)
         require(!removing || current?.shared == false && !managing && !preview && !leaving)
         require(!leaving || current?.shared == true)
         require(!managing || current?.shared == false)
@@ -139,6 +140,7 @@ internal class TabExchange(
         .put("mode", when {
             removing -> "remove"
             creating -> "create"
+            restoring -> "restore"
             preview -> "personal"
             managing -> "manage"
             leaving -> "leave"
@@ -162,7 +164,8 @@ internal class TabExchange(
         cloudCheck(hello.getString("environment") == environment && hello.getString("zone") == site.zone,
             "WRONG_HOUSEHOLD")
         cloudCheck(hello.optBoolean("leaving") == leaving && hello.optBoolean("managing") == managing &&
-            hello.optBoolean("personal") == preview && hello.optBoolean("creating") == creating &&
+            hello.optBoolean("personal") == (preview || restoring && !creating) &&
+            hello.optBoolean("creating") == creating &&
             hello.optBoolean("removing") == removing && (!hello.has("reopen") || current?.shared == true),
             "WRONG_HOUSEHOLD")
         val account = hello.getString("account")
@@ -174,7 +177,7 @@ internal class TabExchange(
             cloudCheck(shared && resume && !hello.has("owner"), "WRONG_HOUSEHOLD")
             current
         } else {
-            cloudCheck(!resume && (current == null && !creating || !shared), "WRONG_HOUSEHOLD")
+            cloudCheck(!resume && (current == null && !creating && !restoring || !shared), "WRONG_HOUSEHOLD")
             val owner = hello.getString("owner")
             cloudCheck(owner.isNotBlank() && owner != "_defaultOwner" && shared == (owner != account), "WRONG_HOUSEHOLD")
             HouseholdKey(account, owner, site.zone, shared, environment)
@@ -205,7 +208,7 @@ internal class TabExchange(
                 "INVALID_REQUEST")
             body.remove("includePeople")
         }
-        if (preview) {
+        if (preview || restoring && !creating) {
             cloudCheck(path == "public/users/caller" || path == "private/changes/zone" ||
                 path == "private/photos/read", "INVALID_REQUEST")
             body.remove("includePeople")
@@ -230,7 +233,7 @@ internal class TabExchange(
 
 internal class CloudTab(context: Context, current: HouseholdKey?, leaving: Boolean = false,
                         managing: Boolean = false, preview: Boolean = false, creating: Boolean = false,
-                        removing: Boolean = false) {
+                        removing: Boolean = false, restoring: Boolean = false) {
     private val app = context.applicationContext
     private val site = CloudSite.current
     private val origin = site.origin.toUri()
@@ -243,7 +246,8 @@ internal class CloudTab(context: Context, current: HouseholdKey?, leaving: Boole
     private val messages = TabMessages { data ->
         cloudCheck(session?.postMessage(data, null) == CustomTabsService.RESULT_SUCCESS, "CHANNEL_CLOSED")
     }
-    private val exchange = TabExchange(site, current, messages, leaving, managing, preview, creating, removing) { main.post { release() } }
+    private val exchange = TabExchange(site, current, messages, leaving, managing, preview, creating, removing,
+        restoring) { main.post { release() } }
     private val timeout = Runnable { if (!ready) messages.fail("SITE_UNAVAILABLE") }
 
     private fun release() {

@@ -56,6 +56,25 @@ internal fun HouseholdPeople(state: KitchenState) {
 }
 
 @Composable
+private fun OfflineCopies(kitchen: Kitchen, owner: HouseholdKey?, enabled: Boolean) {
+    val copies by produceState(emptyList<OfflineKitchen>(), kitchen, owner) {
+        value = kitchen.offlineKitchens(owner)
+    }
+    if (copies.isEmpty()) return
+    Text("Offline kitchens", style = MaterialTheme.typography.titleMedium)
+    Text(if (owner == null) "Saved on this phone when iCloud sync ended."
+        else "Review missing items from this account’s saved copies.", style = MaterialTheme.typography.bodySmall)
+    for ((index, copy) in copies.withIndex()) {
+        val date = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,
+            java.text.DateFormat.SHORT).format(java.util.Date(copy.savedAt))
+        val action = if (owner == null) "Open" else "Review"
+        OutlinedButton({
+            if (owner == null) kitchen.openOffline(copy) else kitchen.transferKitchen(offline = copy)
+        }, enabled = enabled) { Text("$action copy ${copies.size - index} · $date") }
+    }
+}
+
+@Composable
 internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
     val context = LocalContext.current
     val current = kitchen.currentHousehold
@@ -64,6 +83,32 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
     if (state.offline) {
         InfoPanel("Offline kitchen", "This copy is saved on this phone. Changes here stay separate from iCloud.")
         state.syncStatus?.let { Text(it) }
+        if (state.syncing) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("Keep Chrome open while Sous Chef checks your kitchen.")
+            OutlinedButton({ kitchen.cancelSync() }) { Text("Cancel restore") }
+            return
+        }
+        if (BuildConfig.CLOUD_TAB) {
+            Text(if (development) "Restore to test kitchen" else "Restore to iCloud",
+                style = MaterialTheme.typography.titleMedium)
+            Text("Use the same Apple Account in Chrome. You’ll review missing items before copying anything.")
+            Button({
+                kitchen.exchange(CloudTab(context, null, restoring = true).start())
+            }, enabled = ready, modifier = Modifier.fillMaxWidth()) { Text("Open existing kitchen") }
+            val label = if (development) "Create test kitchen" else "Create iCloud kitchen"
+            var asking by rememberSaveable { mutableStateOf(false) }
+            OutlinedButton({ asking = true }, enabled = ready, modifier = Modifier.fillMaxWidth()) { Text(label) }
+            if (asking) AlertDialog(onDismissRequest = { asking = false },
+                title = { Text("$label?") },
+                text = { Text("Confirm in Chrome to start a new kitchen. Your saved copy stays on this phone. " +
+                    "If a kitchen already exists, open it instead.") },
+                confirmButton = { TextButton({
+                    asking = false
+                    kitchen.exchange(CloudTab(context, null, creating = true, restoring = true).start())
+                }, enabled = ready) { Text("Continue in Chrome") } },
+                dismissButton = { TextButton({ asking = false }) { Text("Cancel") } })
+        }
         OutlinedButton({ kitchen.useLocal() }, enabled = ready) { Text("Switch to local kitchen") }
         Text("Reopen this copy from Household in your local kitchen.", style = MaterialTheme.typography.bodySmall)
         return
@@ -114,20 +159,7 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
                 dismissButton = { TextButton({ asking = false }) { Text("Cancel") } })
         }
     } else Text("iCloud connection is unavailable in this build.")
-    if (current == null) {
-        val copies by produceState(emptyList<OfflineKitchen>(), kitchen) { value = kitchen.offlineKitchens() }
-        if (copies.isNotEmpty()) {
-            Text("Offline kitchens", style = MaterialTheme.typography.titleMedium)
-            Text("Saved on this phone when iCloud sync ended.", style = MaterialTheme.typography.bodySmall)
-            for ((index, copy) in copies.withIndex()) {
-                val date = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,
-                    java.text.DateFormat.SHORT).format(java.util.Date(copy.savedAt))
-                OutlinedButton({ kitchen.openOffline(copy) }, enabled = ready) {
-                    Text("Open copy ${copies.size - index} · $date")
-                }
-            }
-        }
-    }
+    if (current == null) OfflineCopies(kitchen, null, ready)
     if (current != null) {
         if (!current.shared && BuildConfig.CLOUD_TAB && CloudSite.current.accepts(current)) {
             OwnerControls(ready) {
@@ -135,6 +167,7 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
             }
         }
         val canCopy = ready && state.pending == 0 && !state.awaitingReceipt
+        if (!current.shared && current.revision > 0) OfflineCopies(kitchen, current, canCopy)
         OutlinedButton({ kitchen.transferKitchen() }, enabled = canCopy) {
             Text(if (current.shared) "Bring my kitchen along" else "Review local kitchen")
         }
@@ -229,6 +262,7 @@ internal fun BringKitchen(review: KitchenTransferReview, state: KitchenState, jo
                           dismiss: () -> Unit, copy: () -> Unit) {
     AlertDialog(onDismissRequest = { if (!state.busy) dismiss() },
         title = { Text(when {
+            review.offline != null -> "Restore missing items?"
             review.personal != null -> "Copy personal iCloud items?"
             !review.destination.shared -> "Copy local items to iCloud?"
             joining -> "Bring my kitchen along?"
@@ -237,7 +271,12 @@ internal fun BringKitchen(review: KitchenTransferReview, state: KitchenState, jo
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val destination = state.householdSummary?.let { "$it (${state.kitchenLabel})" } ?: state.kitchenLabel
-                if (review.personal != null) {
+                if (review.offline != null) {
+                    val date = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,
+                        java.text.DateFormat.SHORT).format(java.util.Date(review.offline.savedAt))
+                    Text("Saved on $date. The offline copy stays on this phone. Records already in $destination keep their edits.")
+                    Text("The next sync sends restored items to iCloud. Anyone sharing the kitchen can see and edit them.")
+                } else if (review.personal != null) {
                     Text("This snapshot includes only items saved in your personal iCloud kitchen when you opened the preview. " +
                         "Unsynced edits stay separate. The original kitchen won’t change.")
                     Text("Copies go to $destination. All members will see them the next time you sync.")
@@ -247,7 +286,9 @@ internal fun BringKitchen(review: KitchenTransferReview, state: KitchenState, jo
                 } else Text("Your local kitchen stays on this phone. Copies go to $destination and are shared with all members the next time you sync.")
                 if (review.total > 0) {
                     val pantry = review.items.count { !it.shopping }
-                    val shopping = review.items.size - pantry + review.combined
+                    // Each receipt represents one source row. A matching
+                    // grocery may already be counted in the destination list.
+                    val shopping = review.total - pantry - review.recipes.size - review.meals.size - review.history.size
                     Text("$pantry pantry items · $shopping groceries\n" +
                         "${review.recipes.size} recipes · ${review.meals.size} planned meals\n" +
                         "${review.history.size} pantry history entries · ${review.photos.size} photos",
@@ -264,14 +305,20 @@ internal fun BringKitchen(review: KitchenTransferReview, state: KitchenState, jo
                         review.meals.forEach { Text("${it.day} · ${it.slot}") }
                         review.history.forEach { Text("${it.on} · ${it.name}") }
                     }
-                } else Text(if (review.personal != null) "There are no new personal iCloud items to copy."
-                    else "There are no new local items to copy.")
-                if (review.skipped > 0) Text("${review.skipped} previously copied items will stay as they are in the household.")
+                } else Text(when {
+                    review.offline != null -> "There are no missing items to restore."
+                    review.personal != null -> "There are no new personal iCloud items to copy."
+                    else -> "There are no new local items to copy."
+                })
+                if (review.skipped > 0) Text(if (review.offline != null)
+                    "${review.skipped} existing or previously imported items will be skipped."
+                    else "${review.skipped} previously copied items will stay as they are in the household.")
             }
         },
         confirmButton = {
             if (review.total > 0) TextButton(copy, enabled = !state.busy) {
                 Text(when {
+                    review.offline != null -> if (review.remaining > 0) "Restore this batch" else "Restore items"
                     review.remaining > 0 -> "Copy this batch"
                     !review.destination.shared -> "Copy to iCloud"
                     else -> "Copy to household"

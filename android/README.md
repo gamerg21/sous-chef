@@ -714,6 +714,15 @@ to the local kitchen, find saved copies under **Household → Offline kitchens**
 A new kitchen on the same account starts separately. Tests use simulated
 Apple responses. Do not use a real household for this test.
 
+To [restore a saved kitchen](../docs/ANDROID_CLOUDKIT_PROBE.md#restoring-a-saved-kitchen),
+open the copy and choose **Open existing kitchen** or **Create test kitchen**.
+Sign in as its original owner. Check **Review items**, then choose
+**Restore items** to queue the missing rows or **Keep separate** to
+decline. The next manual sync shares approved changes with everyone
+in the kitchen. Original records stay in the offline copy. Reopen
+**Review copy** in the owner’s Household settings to continue a large
+restore after syncing each batch.
+
 After a member first opens a shared kitchen, **Start fresh with theirs**
 keeps both kitchens separate. To share a copy instead, review the list and
 choose **Copy to household**. This includes notes, labels, photos, favorites

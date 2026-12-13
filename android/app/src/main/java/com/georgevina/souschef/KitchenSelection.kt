@@ -18,6 +18,14 @@ internal data class ServerKey(override val database: String) : KitchenSource {
 // must never reconcile against the previous zone's records or receipts.
 internal data class OfflineKitchen(override val database: String, val savedAt: Long) : KitchenSource {
     init { require(filename.matches(database) && savedAt > 0) }
+    // The file name hashes the Apple account, owner, zone and environment.
+    // Only a later cache of that exact owner can receive this copy.
+    fun belongsTo(owner: HouseholdKey): Boolean {
+        if (owner.shared || owner.revision == 0) return false
+        val previous = database.removeSuffix(".db").substringAfterLast('-').toIntOrNull() ?: 0
+        return previous < owner.revision && owner.copy(revision = previous).database == database
+    }
+
     companion object { val filename = Regex("""household-[a-f0-9]{64}(-[1-9][0-9]*)?\.db""") }
 }
 
@@ -35,6 +43,11 @@ internal class KitchenSelection(context: Context) {
     }
 
     fun detached(key: HouseholdKey) = !key.shared && marker(key.database).exists()
+
+    fun canRestore(copy: OfflineKitchen, key: HouseholdKey): Boolean = synchronized(KitchenWidgets) {
+        copy.belongsTo(key) && !detached(key) && saved(copy.database) == copy &&
+            app.getDatabasePath(copy.database).isFile
+    }
 
     fun copies(): List<OfflineKitchen> = synchronized(KitchenWidgets) {
         retained.list().orEmpty().mapNotNull { name ->
@@ -113,6 +126,7 @@ internal class KitchenSelection(context: Context) {
 internal interface HouseholdConnection : AutoCloseable {
     val creating: Boolean get() = false
     val removing: Boolean get() = false
+    val restoring: Boolean get() = false
     fun open(): CloudGateway
     // Only a verified, confirmed departure can negotiate this optional second read.
     fun openPersonalAfterExit(): CloudGateway? = null

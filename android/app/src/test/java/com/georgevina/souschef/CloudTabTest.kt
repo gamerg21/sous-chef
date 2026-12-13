@@ -411,6 +411,30 @@ class CloudTabTest {
         }
     }
 
+    @Test fun restoreUsesOnlyPrivateReadsOrTheSeparateSetupSession() {
+        for (create in listOf(false, true)) {
+            val input = TabMessages { error("Unexpected write") }
+            val session = TabExchange(dev, null, input, creating = create, restoring = true)
+            assertEquals(if (create) "create" else "restore", JSONObject(session.startMessage()).getString("mode"))
+            input.accept(frame(0, hello(dev, false).put("personal", !create).put("creating", create)))
+            val api = session.open()
+            assertEquals(guest.personalKey(), api.key)
+            expect("INVALID_REQUEST") { session.request("private/records/modify", JSONObject()) }
+            expect("INVALID_REQUEST") { session.request("private/photos/stage", JSONObject()) }
+            expect("INVALID_REQUEST") { session.request("shared/changes/zone", JSONObject()) }
+            if (!create) expect("INVALID_REQUEST") { session.request("private/household/create", JSONObject()) }
+            if (create) expect("INVALID_REQUEST") { session.request("private/photos/read", JSONObject()) }
+            expect("WRONG_HOUSEHOLD") { api.removePersonal() }
+            session.close()
+        }
+        for (greeting in listOf(hello(), hello(dev, false), hello().put("personal", true),
+            hello(dev, false).put("creating", true), hello(dev, false).put("personal", true).put("owner", "them"))) {
+            val input = TabMessages { error("Unexpected command") }
+            input.accept(frame(0, greeting))
+            expect("WRONG_HOUSEHOLD") { TabExchange(dev, null, input, restoring = true).open() }
+        }
+    }
+
     @Test fun personalModeIsPrivateAccountBoundAndCannotForwardAnyMutation() {
         val own = guest.personalKey()
         for (invalid in listOf(null, guest)) {

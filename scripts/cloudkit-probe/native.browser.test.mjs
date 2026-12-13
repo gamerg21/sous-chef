@@ -30,6 +30,11 @@ for (const variant of ["development", "production"])
     transfer(t, variant, false, null, true),
   );
 
+for (const variant of ["development", "production"])
+  test(variant + " checks the existing owner kitchen before restoring without writes or a roster", (t) =>
+    transfer(t, variant, false, null, "restore"),
+  );
+
 for (const exit of ["left", "removed", "changed", "missing"])
   test("reopening the member's private kitchen after exit: " + exit, (t) =>
     transfer(t, exit === "removed" ? "production" : "development", exit !== "removed", null, false, exit),
@@ -660,7 +665,9 @@ async function transfer(
                     : exit === "removed"
                       ? "guest"
                       : personal
-                        ? "personal"
+                        ? personal === "restore"
+                          ? "restore"
+                          : "personal"
                         : ownerAction
                           ? "manage"
                           : leaving
@@ -829,7 +836,12 @@ async function transfer(
       return;
     }
     if (personal) {
-      await page.getByRole("button", { name: "Preview my iCloud kitchen" }).waitFor();
+      if (personal === "restore") await page.getByText("Restore from this phone").waitFor();
+      await page
+        .getByRole("button", {
+          name: personal === "restore" ? "Open existing kitchen" : "Preview my iCloud kitchen",
+        })
+        .waitFor();
       assert.equal(await page.isVisible("#invitation"), false);
       assert.equal(await page.isVisible("#leave"), false);
       await page.click("#sync");

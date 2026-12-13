@@ -1149,6 +1149,95 @@ class KitchenFlowTest {
         ui.onNodeWithText("Waiting to join · bea@example.org").assertDoesNotExist()
     }
 
+    @Test fun restoreOfflineOwnerNeedsSameAccountAndSeparateApproval() = restoreSaved("existing")
+    @Test fun restoreOfflineOwnerCanStartWithANewPrivateZone() = restoreSaved("new")
+    @Test fun restoreOfflineOwnerNeverSendsOutstandingEdits() = restoreSaved("pending")
+
+    private fun restoreSaved(mode: String) {
+        val app = ui.activity.application
+        val selection = KitchenSelection(app)
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val account = newId()
+        val key = HouseholdKey(account, account, TEST_ZONE, false, "development")
+        val fresh = key.copy(revision = 1)
+        val other = newId()
+        val pear = Food(name = "Saved pear")
+        val pending = Food(name = "Outbox")
+        val existing = Food(name = "Saved tea")
+        KitchenStore(app, key).use { it.save(pear) }
+        val saved = selection.retain(key)
+        if (mode == "pending") KitchenStore(app, fresh).use { it.save(pending) }
+        var calls = 0
+        var creations = 0
+        fun restore(identity: String) = object : HouseholdConnection {
+            override val restoring = true
+            override val creating = mode == "new"
+            override fun open() = object : CloudGateway {
+                override val key = key.copy(account = identity, owner = identity)
+                override fun createPersonal() { creations++ }
+                override fun snapshot(): Map<String, CloudRecord> {
+                    calls++
+                    return if (creating) emptyMap() else mapOf(existing.id to CloudRecords.food(existing).copy(tag = "v"))
+                }
+                override fun commit(operations: List<CloudOperation>) = error("Unexpected upload during restore")
+            }
+            override fun finish(success: Boolean) = Unit
+            override fun close() = Unit
+        }
+        fun ready() = ui.waitUntil(10000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        fun household() {
+            ui.onNodeWithContentDescription("Settings").performClick()
+            tap("Household")
+        }
+        ui.runOnIdle { kitchen.openOffline(saved) }
+        ready()
+        household()
+        await("Open existing kitchen")
+        ui.onNodeWithText("Create test kitchen").performScrollTo().performClick()
+        await("Create test kitchen?")
+        tap("Cancel")
+        ui.runOnIdle { kitchen.exchange(restore(other)) }
+        ready()
+        assertEquals(saved, selection.current())
+        assertEquals(0, calls)
+        assertEquals(0, creations)
+        assertTrue(kitchen.state.value.syncStatus!!.contains("same Apple Account"))
+        ui.runOnIdle { kitchen.exchange(restore(account)) }
+        ready()
+        assertEquals(1, calls)
+        assertEquals(if (mode == "new") 1 else 0, creations)
+        assertEquals(fresh, selection.current())
+        if (mode == "pending") {
+            await("Household update")
+            tap("OK")
+            assertEquals(listOf(pending), kitchen.state.value.items)
+            assertEquals(1, kitchen.state.value.pending)
+            assertEquals(null, kitchen.transferReview.value)
+            household()
+            await("Offline kitchens")
+            ui.onNodeWithText("Review copy 1", substring = true).assertIsNotEnabled()
+            return
+        }
+        await("Restore missing items?")
+        ui.activityRule.scenario.recreate()
+        tap("Review items")
+        await("Saved pear · 1 each")
+        tap("Keep separate")
+        assertEquals(0, kitchen.state.value.pending)
+        assertEquals(if (mode == "new") emptyList() else listOf(existing), kitchen.state.value.items)
+        household()
+        await("Offline kitchens")
+        ui.onNodeWithText("Review copy 1", substring = true).performScrollTo().performClick()
+        tap("Restore items")
+        await("Household update")
+        tap("OK")
+        ready()
+        assertEquals(1, kitchen.state.value.pending)
+        assertTrue(pear in kitchen.state.value.items)
+        assertEquals(1, calls)
+        KitchenStore(app, saved).use { assertEquals(listOf(pear), it.items()) }
+    }
+
     @Test fun ownerRemovalKeepsOfflineCopySeparateFromRecreatedKitchen() = ownerRemoval("confirmed")
     @Test fun ownerRemovalLostReplyDoesNotResendOrEraseTheCopy() = ownerRemoval("lost")
     @Test fun ownerRemovalElsewhereKeepsPendingLocalEdits() = ownerRemoval("elsewhere")

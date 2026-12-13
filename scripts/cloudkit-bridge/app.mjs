@@ -71,6 +71,12 @@ function pair(event) {
     status("You’ll confirm before anything is created.");
     return;
   }
+  if (channel.mode === "restore") {
+    el("title").textContent = "Restore from this phone";
+    el("explain").textContent = "Sign in with the Apple Account that owned the saved kitchen.";
+    status(development ? "Only the separate test kitchen can open." : "Review missing items in Sous Chef.");
+    return;
+  }
   if (channel.mode === "personal") {
     el("title").textContent = "Preview your personal kitchen";
     el("explain").textContent =
@@ -260,6 +266,11 @@ action("connect", async () => {
     );
     return;
   }
+  if (channel.mode === "restore") {
+    el("sync").textContent = "Open existing kitchen";
+    status("This connection only reads your iCloud kitchen. Your offline copy stays on your phone.");
+    return;
+  }
   if (channel.mode === "personal") {
     el("sync").textContent = "Preview my iCloud kitchen";
     status("Send a snapshot to this phone for review. Nothing will be shared with the household yet.");
@@ -279,7 +290,7 @@ async function transfer(target) {
   clearInvitation();
   clearTimeout(timeout);
   const leaving = channel.mode === "leave";
-  const personal = channel.mode === "personal";
+  const personal = channel.mode === "personal" || channel.mode === "restore";
   const creating = channel.mode === "create";
   const action = creating
     ? "Creating your kitchen"
@@ -355,7 +366,7 @@ async function transfer(target) {
 }
 
 action("sync", () => {
-  if (!["connect", "guest", "owner", "personal", "create"].includes(channel.mode))
+  if (!["connect", "guest", "owner", "personal", "create", "restore"].includes(channel.mode))
     throw new Error("INVALID_SESSION");
   return transfer(channel.mode === "guest" ? "resume" : null);
 });

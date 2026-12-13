@@ -68,6 +68,7 @@ internal class KitchenStore(context: Context, val source: KitchenSource? = null,
     SQLiteOpenHelper(context, source?.database ?: "kitchen.db", null, 16) {
     val household get() = source as? HouseholdKey
     private val cacheSelection by lazy { KitchenSelection(context) }
+    fun canRestore(copy: OfflineKitchen) = household?.let { cacheSelection.canRestore(copy, it) } == true
     fun isDetached() = household?.let { cacheSelection.detached(it) } == true
     val scopeId get() = source?.database ?: "local"
 
@@ -613,12 +614,15 @@ class Kitchen internal constructor(application: Application, private val compani
     internal var joiningWithLocal = false
         private set
 
-    internal fun transferKitchen(expected: KitchenTransferReview? = null, joining: Boolean = false) {
+    internal fun transferKitchen(expected: KitchenTransferReview? = null, joining: Boolean = false,
+                                 offline: OfflineKitchen? = expected?.offline) {
         val before = mutable.value
         val rules = before.placement ?: return
         val key = store.household ?: return
         if (before.busy || before.error || key.database != before.selected ||
             (!key.shared && expected?.personal != null) ||
+            (offline != null && (!offline.belongsTo(key) || expected?.personal != null)) ||
+            (expected != null && expected.offline != offline) ||
             expected !== transferReview.value || (expected != null && expected.destination != key)) return
         mutable.value = before.copy(busy = true)
         viewModelScope.launch {
@@ -627,12 +631,15 @@ class Kitchen internal constructor(application: Application, private val compani
                     if (expected?.personal != null) {
                         KitchenTransfer.confirmPersonal(expected, store, rules)
                         null
-                    } else KitchenStore(getApplication<Application>()).use { local ->
-                        val transfer = KitchenTransfer(local, store, rules)
-                        if (expected == null) transfer.review()
-                        else {
-                            transfer.confirm(expected)
-                            null
+                    } else {
+                        if (offline != null) cloudCheck(store.canRestore(offline), "WRONG_HOUSEHOLD")
+                        KitchenStore(getApplication<Application>(), offline).use { source ->
+                            val transfer = KitchenTransfer(source, store, rules)
+                            if (expected == null) transfer.review()
+                            else {
+                                transfer.confirm(expected)
+                                null
+                            }
                         }
                     }
                 }
@@ -646,6 +653,7 @@ class Kitchen internal constructor(application: Application, private val compani
                         after.pending == 0 -> "Matching items were already in the household."
                         expected != null && expected.remaining > 0 ->
                             "Batch copied. Sync, then review the next batch from the same source in Household."
+                        offline != null -> "Items restored on this phone. Sync to send them to iCloud."
                         !key.shared -> "Items copied on this phone. Sync to save them in iCloud."
                         else -> "Kitchen copied on this phone. Sync to share the changes with your household."
                     }
@@ -658,6 +666,8 @@ class Kitchen internal constructor(application: Application, private val compani
                 transferReview.value = null
                 val message = when ((e as? CloudFailure)?.code) {
                     "UNSENT_CHANGES" -> "Sync pending changes before bringing your kitchen along."
+                    "WRONG_HOUSEHOLD" -> "This offline copy is no longer available for this kitchen."
+                    "RECORD_TYPE_CHANGED", "RECORD_COLLISION" -> "These records have conflicting IDs. Your copy hasn’t changed."
                     "REVIEW_CHANGED" -> "Your kitchen changed. Review the copy again."
                     "PHOTO_UNAVAILABLE", "PHOTO_MISMATCH" -> "Check the photos in the original kitchen and try again."
                     "BATCH_TOO_LARGE" -> "An item is too large to sync. Review the original kitchen."
@@ -758,7 +768,9 @@ class Kitchen internal constructor(application: Application, private val compani
         }
     }
 
-    internal suspend fun offlineKitchens() = withContext(Dispatchers.IO) { selection.copies() }
+    internal suspend fun offlineKitchens(owner: HouseholdKey? = null) = withContext(Dispatchers.IO) {
+        selection.copies().filter { owner == null || selection.canRestore(it, owner) }
+    }
 
     internal fun openOffline(copy: OfflineKitchen) {
         val before = mutable.value
@@ -810,14 +822,17 @@ class Kitchen internal constructor(application: Application, private val compani
         val removing = channel?.removing == true
         val creating = channel?.creating == true
         val owner = store.household
-        if ((store.source is OfflineKitchen && channel != null) ||
+        val recovery = (store.source as? OfflineKitchen)?.takeIf { channel?.restoring == true }
+        if ((channel?.restoring == true && (recovery == null || before.error || before.selected != recovery.database ||
+                removing || leaving != null || managing != null || previewing != null)) ||
+            (store.source is OfflineKitchen && channel != null && recovery == null) ||
             (removing && (creating || leaving != null || managing != null || previewing != null ||
                 owner?.shared != false || owner.database != before.selected || before.error ||
                 before.pending != 0 || before.awaitingReceipt))) {
             channel?.close()
             return
         }
-        if (creating && (before.error || before.selected != "local" || store.source != null ||
+        if (creating && recovery == null && (before.error || before.selected != "local" || store.source != null ||
                 previewing != null || managing != null || leaving != null)) {
             channel?.close()
             return
@@ -886,25 +901,32 @@ class Kitchen internal constructor(application: Application, private val compani
                     val api = channel?.open()?.let(selection::bind)
                     val key = api?.key
                     val previous = store.household
+                    if (recovery != null) {
+                        cloudCheck(key != null && selection.canRestore(recovery, key), "ACCOUNT_CHANGED")
+                    }
                     if (key != null && previous != null) {
                         cloudCheck(key.account == previous.account, "ACCOUNT_CHANGED")
                         cloudCheck(key == previous, "WRONG_HOUSEHOLD")
                     }
                     val history = if (store.source == key) store.deletions else DeletionHistory(key)
                     val app = getApplication<Application>()
-                    offerCopy = previous == null && key != null &&
+                    offerCopy = recovery != null || previous == null && key != null &&
                         (before.items.isNotEmpty() || before.recipes.isNotEmpty() ||
                             before.meals.isNotEmpty() || before.outcomes.isNotEmpty()) &&
                         (creating || !app.getDatabasePath(key.database).exists())
                     val db = KitchenStore(app, key, history)
                     try {
                         if (creating) CloudSync(db, rules).createPersonal(requireNotNull(api))
+                        else if (recovery != null) offerCopy = CloudSync(db, rules).restorePersonal(requireNotNull(api))
                         else if (api != null) CloudSync(db, rules).sync(api)
                         val state = load(db, rules)
                         selection.select(key)
                         store.close()
                         store = db
-                        state.copy(people = api?.people, syncStatus = when (key?.environment) {
+                        if (recovery != null && !offerCopy) {
+                            val message = "Sync outstanding changes, then open Household to review your offline copy."
+                            state.copy(syncStatus = message, householdNotice = message)
+                        } else state.copy(people = api?.people, syncStatus = when (key?.environment) {
                             null -> "Local kitchen open."
                             "development" -> "Test kitchen synced."
                             else -> "iCloud household synced."
@@ -920,7 +942,7 @@ class Kitchen internal constructor(application: Application, private val compani
                     transferReview.value = personalReview
                 }
                 mutable.value = result
-                if (offerCopy) transferKitchen(joining = true)
+                if (offerCopy) transferKitchen(joining = true, offline = recovery)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -945,6 +967,13 @@ class Kitchen internal constructor(application: Application, private val compani
                     // A fetch can succeed before a send fails. Refresh native rows and pending counts.
                     withContext(Dispatchers.IO) {
                         val message = when {
+                            recovery != null && code in setOf("ACCOUNT_CHANGED", "WRONG_HOUSEHOLD") ->
+                                "Use the same Apple Account that owned this offline kitchen."
+                            recovery != null && code in setOf("ZONE_NOT_FOUND", "USER_DELETED_ZONE") ->
+                                "No matching iCloud kitchen was found. Create one to restore your items."
+                            recovery != null && code in setOf("KITCHEN_EXISTS", "PREVIOUS_KITCHEN") ->
+                                "Choose Open existing kitchen to review your saved items."
+                            recovery != null && code == "CANCELLED" -> "Restore cancelled."
                             creating && code !in setOf("PREVIOUS_KITCHEN", "KITCHEN_EXISTS", "SITE_UNAVAILABLE",
                                 "BROWSER_UNAVAILABLE", "TEST_MARKER_REQUIRED", "USER_DELETED_ZONE") ->
                                 syncMessage(CloudFailure("SETUP_UNCONFIRMED"))

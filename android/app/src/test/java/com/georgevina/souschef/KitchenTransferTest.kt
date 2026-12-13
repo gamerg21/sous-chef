@@ -190,6 +190,154 @@ class KitchenTransferTest {
         }
     }
 
+    private fun savedOwner(block: (KitchenStore) -> Unit): OfflineKitchen {
+        val owner = key.personalKey()
+        KitchenStore(app, owner).use { db ->
+            block(db)
+            db.save(Food(name = TEST_MARKER))
+        }
+        return KitchenSelection(app).retain(owner)
+    }
+
+    @Test fun ownerRestoreKeepsCurrentEditsAndLinkedRecipeSpellingWithoutReplayingAnUncertainWrite() {
+        val recipe = localRecipe.copy(id = "AF45A984-B952-4E04-B7ED-B0D424BDF328")
+        val edited = recipe.copy(notes = "Newer iCloud note", id = recipe.id.lowercase())
+        val grocery = Food(name = "Basil", shopping = true, recipeId = recipe.id)
+        val fruit = Food(name = "Plums", quantity = 9.toBigDecimal())
+        val updated = fruit.copy(quantity = 2.toBigDecimal(), note = "Save two")
+        val meal = PlannedMeal(recipe.id, day, servings = 4)
+        val past = PantryOutcome("Milk", true, day, null)
+        val saved = savedOwner {
+            it.saveRecipe(recipe)
+            it.save(grocery)
+            it.save(fruit)
+            it.saveMeal(meal)
+            it.recordOutcome(past)
+        }
+        val next = key.personalKey().copy(revision = 1)
+        val api = object : CloudGateway by server { override val key = next }
+        for (entry in listOf(CloudRecords.recipe(edited), CloudRecords.food(updated)))
+            rows[entry.id] = entry.copy(tag = newId())
+        KitchenStore(app, saved).use { archived ->
+            KitchenStore(app, next).use { fresh ->
+                val sync = CloudSync(fresh, rules)
+                sync.sync(api)
+                val restore = KitchenTransfer(archived, fresh, rules)
+                val review = restore.review()
+                assertEquals(saved, review.offline)
+                assertEquals(3, review.total)
+                assertEquals(2, review.skipped)
+                assertEquals(0, review.unlinked)
+                assertEquals(edited.id, review.meals.single().recipeId)
+                assertEquals(edited.id, review.items.single().recipeId)
+                assertEquals(grocery.id, review.items.single().id)
+                assertEquals(meal.id, review.meals.single().id)
+                assertEquals(past.id, review.history.single().id)
+                assertEquals(0, sync.pending())
+                restore.confirm(review)
+                assertEquals(0, writes)
+                assertEquals(3, sync.pending())
+                assertEquals(edited.notes, fresh.recipes().single().notes)
+                assertEquals(updated, fresh.items().single { !it.shopping })
+                interrupt = true
+                assertThrows(IOException::class.java) { sync.sync(api) }
+                assertTrue(sync.awaitingReceipt())
+                assertEquals("UNSENT_CHANGES", assertThrows(CloudFailure::class.java) { restore.review() }.code)
+            }
+            interrupt = false
+            KitchenStore(app, next).use { fresh ->
+                val sync = CloudSync(fresh, rules)
+                assertEquals(0, sync.sync(api))
+                assertEquals(1, writes)
+                assertEquals(5, rows.size)
+                assertFalse(sync.awaitingReceipt())
+                val restore = KitchenTransfer(archived, fresh, rules)
+                assertEquals(0, restore.review().total)
+                rows.remove(meal.id)
+                sync.sync(api)
+                assertTrue(fresh.meals().isEmpty())
+                assertEquals(0, restore.review().total)
+                assertEquals(meal, archived.meals().single())
+                assertEquals(fruit, archived.items().single { it.id == fruit.id })
+                assertEquals(recipe.notes, archived.recipes().single().notes)
+            }
+        }
+    }
+
+    @Test fun offlineRestoreRequiresRetainedMatchingOwnerAndUnchangedReview() {
+        val saved = savedOwner { it.saveRecipe(localRecipe) }
+        val owner = key.personalKey()
+        val next = owner.copy(revision = 1)
+        val foreign = newId()
+        val others = listOf(owner, key, next.copy(account = foreign, owner = foreign),
+            next.copy(zone = "Kitchen", environment = "production"), next.copy(zone = "Kitchen"))
+        KitchenStore(app, saved).use { archived ->
+            for (destination in others) {
+                assertFalse(saved.belongsTo(destination))
+                KitchenStore(app, destination).use { target ->
+                    assertThrows(IllegalArgumentException::class.java) { KitchenTransfer(archived, target, rules) }
+                }
+            }
+            KitchenStore(app, next).use { fresh ->
+                val wrong = saved.copy(savedAt = saved.savedAt + 1)
+                KitchenStore(app, wrong).use { invalid ->
+                    assertThrows(IllegalArgumentException::class.java) { KitchenTransfer(invalid, fresh, rules) }
+                }
+                val transfer = KitchenTransfer(archived, fresh, rules)
+                val review = transfer.review()
+                assertEquals(localRecipe.id, review.recipes.single().id)
+                archived.saveRecipe(localRecipe.copy(notes = "Changed after review"))
+                assertEquals("REVIEW_CHANGED", assertThrows(CloudFailure::class.java) { transfer.confirm(review) }.code)
+                assertTrue(fresh.recipes().isEmpty())
+                val collision = Food(id = localRecipe.id, name = "Wrong type")
+                val api = object : CloudGateway by server { override val key = next }
+                rows[collision.id] = CloudRecords.food(collision).copy(tag = newId())
+                CloudSync(fresh, rules).sync(api)
+                assertEquals("RECORD_TYPE_CHANGED", assertThrows(CloudFailure::class.java) { transfer.review() }.code)
+                assertEquals(collision, fresh.items().single())
+                assertEquals(0, writes)
+            }
+        }
+    }
+
+    @Test fun restoredImportsAndRepeatedLocalImportsShareIDsAcrossOwnerRevisionsAndBatches() {
+        KitchenStore(app).use { original ->
+            original.saveRecipe(localRecipe)
+            val saved = savedOwner { old ->
+                val copy = KitchenTransfer(original, old, rules)
+                copy.confirm(copy.review())
+                val recipe = old.recipes().single()
+                repeat(189) { old.save(Food(name = "Ingredient $it", shopping = true, recipeId = recipe.id)) }
+            }
+            val next = key.personalKey().copy(revision = 1)
+            val api = object : CloudGateway by server { override val key = next }
+            KitchenStore(app, saved).use { archived ->
+                val sourceRecipe = archived.recipes().single()
+                KitchenStore(app, next).use { fresh ->
+                    val restore = KitchenTransfer(archived, fresh, rules)
+                    val first = restore.review()
+                    assertEquals(180, first.total)
+                    assertEquals(10, first.remaining)
+                    assertEquals(sourceRecipe.id, first.recipes.single().id)
+                    restore.confirm(first)
+                    assertEquals(180, CloudSync(fresh, rules).sync(api))
+                }
+                KitchenStore(app, next).use { fresh ->
+                    val restore = KitchenTransfer(archived, fresh, rules)
+                    val second = restore.review()
+                    assertEquals(10, second.total)
+                    assertEquals(0, second.remaining)
+                    restore.confirm(second)
+                    assertEquals(10, CloudSync(fresh, rules).sync(api))
+                    assertEquals(setOf(sourceRecipe.id), fresh.items().map { it.recipeId }.toSet())
+                    assertEquals(190, rows.size)
+                    assertEquals(0, restore.review().total)
+                    assertEquals(0, KitchenTransfer(original, fresh, rules).review().total)
+                }
+            }
+        }
+    }
+
     @Test fun largeKitchenCopiesInBoundedBatchesAndRetainsRecipeLinks() {
         kitchens { local, member, transfer ->
             local.saveRecipe(localRecipe)
