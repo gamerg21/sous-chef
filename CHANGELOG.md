@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android shopping edits preserve checkmarks, recipe links and independent household edits. When edits conflict, cooks can compare values and keep either version. Grocery saves, pantry adjustments, refills and copies recheck the item inside SQLite so a stale screen can’t recreate a stocked purchase or replace a newer batch. Added transaction, activity recreation and isolated Pixel coverage.
+
 - Android recipe import tests now wait for the saved detail view before checking the database after rotation. A Pixel test restores a shared recipe draft and verifies one offline copy and an empty inbox after saving.
 
 - Android now requires a separate shared-zone lookup, a matching account and owner receipt, and a fresh identity check before clearing a former member’s offline cache. Ambiguous failures retain pending edits. Updated both browser connections and added intercepted CloudKit JS, Android and isolated Pixel coverage for account changes, revoked access and local fallback.

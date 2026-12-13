@@ -55,6 +55,24 @@ class KitchenDisplayTest {
         return kitchen
     }
 
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun doubleSizeGroceryReviewKeepsBothVersionsAndEveryChoiceReachable() {
+        var mine: Boolean? = null
+        ui.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                GroceryConflictDialog(listOf(GroceryConflict("Notes", "Fresh leaves", "Mint tea"),
+                    GroceryConflict("Amount", "3 boxes", "1 bag")), false, {}, { mine = it })
+            }
+        }
+        for (text in listOf("Review changes", "Fresh leaves", "1 bag", "Use my changes",
+                            "Use household changes", "Keep editing")) {
+            ui.onNodeWithText(text, substring = true).performScrollTo().assertIsDisplayed()
+        }
+        ui.onNodeWithText("Use household changes").performScrollTo().performClick()
+        assertEquals(false, mine)
+    }
+
     private fun tour(scale: Float, stacked: Boolean = scale > 1f) {
         display(scale)
 

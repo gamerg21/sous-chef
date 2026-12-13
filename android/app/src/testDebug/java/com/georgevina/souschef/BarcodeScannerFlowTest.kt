@@ -38,7 +38,7 @@ class BarcodeScannerFlowTest {
         ui.setContent {
             MaterialTheme {
                 FoodEditor(null, false, null, KitchenState(items = listOf(saved)), LocalDate.now(),
-                    true, {}, { item, _ -> result = item }, {}, {})
+                    true, {}, { item, _, _ -> result = item }, {}, {})
             }
         }
         ui.onNodeWithText("Scan & look up").assertDoesNotExist()
@@ -61,7 +61,7 @@ class BarcodeScannerFlowTest {
         ui.setContent {
             MaterialTheme {
                 FoodEditor(null, false, null, KitchenState(items = listOf(saved)), LocalDate.now(),
-                    false, {}, { _, _ -> error("Unexpected save") }, {}, {})
+                    false, {}, { _, _, _ -> error("Unexpected save") }, {}, {})
             }
         }
         ui.onNodeWithText("Food name").performTextInput("My favorite")

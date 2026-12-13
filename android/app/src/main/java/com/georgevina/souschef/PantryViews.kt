@@ -134,7 +134,7 @@ internal fun OutcomePrompt(name: String, cancel: () -> Unit, settle: (Boolean) -
 }
 
 @Composable
-internal fun StockActions(food: Food, today: LocalDate, ready: Boolean, kitchen: Kitchen, step: String,
+internal fun StockActions(scope: String, food: Food, today: LocalDate, ready: Boolean, kitchen: Kitchen, step: String,
                           menu: Boolean, show: (Boolean) -> Unit, use: () -> Unit, remove: () -> Unit) {
     Box {
         IconButton({ show(true) }, enabled = ready) {
@@ -143,7 +143,7 @@ internal fun StockActions(food: Food, today: LocalDate, ready: Boolean, kitchen:
         DropdownMenu(menu, { show(false) }) {
             DropdownMenuItem({ Text("Add $step ${food.unit}") }, {
                 show(false)
-                kitchen.save(food.adjust(true))
+                kitchen.adjustStock(scope, food, food.adjust(true))
             })
             if (!food.out) DropdownMenuItem({ Text("Use $step ${food.unit}") }, {
                 show(false)
@@ -153,13 +153,13 @@ internal fun StockActions(food: Food, today: LocalDate, ready: Boolean, kitchen:
                 listOf(false, true).forEach { wasted ->
                     DropdownMenuItem({ Text(if (wasted) "Thrown away" else "Used") }, {
                         show(false)
-                        kitchen.save(food.copy(quantity = java.math.BigDecimal.ZERO), wasted)
+                        kitchen.adjustStock(scope, food, food.copy(quantity = java.math.BigDecimal.ZERO), wasted)
                     })
                 }
             }
             DropdownMenuItem({ Text("Copy to shopping list") }, {
                 show(false)
-                kitchen.save(food.asPurchase())
+                kitchen.copyToList(scope, food)
             })
             DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, {
                 show(false)

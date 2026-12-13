@@ -19,7 +19,8 @@ internal fun amountFrom(text: String) = Units.parse(text)?.takeIf { it.signum() 
 @Composable
 internal fun FoodEditor(
     original: Food?, shopping: Boolean, initialPlace: Place?, state: KitchenState, today: LocalDate,
-    startScanning: Boolean, dismiss: () -> Unit, save: (Food, Boolean?) -> Unit, remove: () -> Unit, buy: (Food) -> Unit
+    startScanning: Boolean, dismiss: () -> Unit, save: (Food, Boolean?, Food?) -> Unit,
+    remove: () -> Unit, buy: (Food) -> Unit, changed: Boolean = false, reload: (() -> Unit)? = null
 ) {
     val busy = state.busy
     val error = state.error
@@ -159,11 +160,11 @@ internal fun FoodEditor(
             asking = true
             return
         }
-        save(if (refilling) requireNotNull(refill).apply(draft, chosen != null) else draft, wasted)
+        save(if (refilling) requireNotNull(refill).apply(draft, chosen != null) else draft, wasted, target)
     }
-    if (asking) OutcomePrompt(if (deleting) original?.name.orEmpty() else name, { asking = false }) { wasted ->
+    if (asking && !changed) OutcomePrompt(if (deleting) original?.name.orEmpty() else name, { asking = false }) { wasted ->
         asking = false
-        if (deleting && original != null) save(original.copy(quantity = java.math.BigDecimal.ZERO), wasted)
+        if (deleting && original != null) save(original.copy(quantity = java.math.BigDecimal.ZERO), wasted, null)
         else submit(wasted)
     }
     BackHandler { if (!busy) { if (deleting) deleting = false else dismiss() } }
@@ -171,13 +172,20 @@ internal fun FoodEditor(
         Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 20.dp, vertical = 8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(onClick = dismiss, enabled = !busy) { Text("Cancel") }
-                Button(enabled = !loading && !productLoading && nutrition != null && !busy && quantity != null && (shopping || unit.isNotBlank()) && name.isNotBlank(),
+                Button(enabled = !changed && !loading && !productLoading && nutrition != null && !busy && quantity != null && (shopping || unit.isNotBlank()) && name.isNotBlank(),
                     onClick = { deleting = false; submit() }) { Text("Save") }
             }
             if (error) Text("Couldn’t save. Check your storage and retry.", color = MaterialTheme.colorScheme.error)
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            val scroll = rememberScrollState()
+            LaunchedEffect(changed) { if (changed) scroll.scrollTo(0) }
+            Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(if (original != null) "Edit item" else if (shopping) "New shopping item" else "New food",
                     style = MaterialTheme.typography.headlineMedium)
+                if (reload != null) {
+                    Text(if (changed) "This batch changed. Reload it before saving."
+                        else "This item changed. Saving keeps other edits and lets you review conflicts.")
+                    OutlinedButton(onClick = reload, enabled = !busy) { Text("Reload item") }
+                }
                 OutlinedTextField(name, { suggestedName = false; name = it.take(120) }, Modifier.fillMaxWidth(),
                     label = { Text("Food name") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
@@ -223,7 +231,7 @@ internal fun FoodEditor(
                     else if (facts != null) ProductDetails(facts, previewCode)
                     NutritionEditor(nutrients, facts?.labelText("nutritionBasis") == "100ml") { suggestedNutrition = false; nutrients = it }
                 }
-                if (original != null && !busy) {
+                if (original != null && !busy && reload == null) {
                     if (!shopping) {
                         OutlinedButton(onClick = { buy(original) }, enabled = name == original.name &&
                             quantity == original.quantity && unit == original.unit && place == original.place &&

@@ -91,7 +91,7 @@ class ReadingDeviceTest {
         val state = KitchenState(db.items(), placement = Placement(context.assets), selected = key.database)
         render(context) {
             FoodEditor(null, false, Place.Fridge, state, LocalDate.now(), false, {},
-                { item, _ -> db.saveEdit(item) }, {}, {})
+                { item, _, _ -> db.saveEdit(item) }, {}, {})
         }
         node("Notes").performScrollTo().performTextReplacement("Keep my note")
         node("Scan label").performScrollTo().performClick()
@@ -129,7 +129,7 @@ class ReadingDeviceTest {
         val state = KitchenState(placement = Placement(context.assets), selected = key.database)
         render(context) {
             FoodEditor(null, false, null, state, LocalDate.now(), false, {},
-                { item, _ -> db.saveEdit(item) }, {}, {})
+                { item, _, _ -> db.saveEdit(item) }, {}, {})
         }
         node("Food name").performTextReplacement("My oats")
         node("Quantity").performTextReplacement("2")

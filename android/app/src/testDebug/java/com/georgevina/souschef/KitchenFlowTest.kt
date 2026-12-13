@@ -42,6 +42,66 @@ class KitchenFlowTest {
         ui.onNodeWithText(text).performClick()
     }
 
+    @Test fun groceryDraftRestoresBeforeComparingOverlappingEdits() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val food = Food(name = "Rooibos", shopping = true, unit = "box")
+        ui.runOnIdle { kitchen.save(food) }
+        ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        tap("Shopping")
+        tap(food.name)
+        await("Edit item")
+        ui.onNodeWithText("Notes").performScrollTo().performTextReplacement("Loose leaf")
+        val other = food.copy(checked = true, note = "Organic", quantity = 2.toBigDecimal())
+        ui.runOnIdle { kitchen.save(other) }
+        ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.activityRule.scenario.recreate()
+        await("Loose leaf")
+        tap("Save")
+        await("Review changes")
+        tap("Keep editing")
+        await("Loose leaf")
+        tap("Reload item")
+        tap("Keep editing")
+        tap("Save")
+        tap("Use my changes")
+        await("1 of 1 bought")
+        assertEquals(other.copy(note = "Loose leaf"), kitchen.state.value.items.single())
+    }
+
+    @Test fun groceryDraftCannotRecreateAStockedItemOrOverwriteAChangedBatch() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val food = Food(name = "Almonds", shopping = true, checked = true)
+        ui.runOnIdle { kitchen.save(food) }
+        ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        tap("Shopping")
+        tap(food.name)
+        await("Edit item")
+        KitchenStore(ui.activity.application).use { it.putAway() }
+        tap("Save")
+        tap("Close")
+        await("What do you need?")
+        val stocked = kitchen.state.value.items.single()
+        assertTrue(!stocked.shopping)
+        tap("Pantry")
+        tap(stocked.name)
+        await("Edit item")
+        ui.onNodeWithText("Notes").performScrollTo().performTextReplacement("My draft")
+        val newer = stocked.copy(note = "Newer", quantity = 4.toBigDecimal())
+        KitchenStore(ui.activity.application).use { it.save(newer) }
+        tap("Save")
+        await("Reload item")
+        ui.onNodeWithText("Save").assertIsNotEnabled()
+        ui.onNodeWithText("My draft").assertExists()
+        tap("Reload item")
+        tap("Discard and reload")
+        await("Newer")
+        tap("Save")
+        await(stocked.name)
+        assertEquals(newer, kitchen.state.value.items.single())
+    }
+
     @Test fun companionServerFormDropsPasswordAndRejectsInsecureRemoteWithoutLeavingLocalKitchen() {
         await("What’s in your kitchen?")
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }

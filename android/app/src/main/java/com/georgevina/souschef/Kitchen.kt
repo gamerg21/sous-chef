@@ -391,10 +391,49 @@ class Kitchen internal constructor(
         done()
     }, operation = operation)
 
-    fun delete(item: Food) = deleting { deleteFood(listOf(item)) }
+    private fun foodChange(scope: String, photo: String? = null, done: () -> Unit = {},
+                           changed: (() -> Unit)? = null, write: KitchenStore.() -> Unit) {
+        if (scope != mutable.value.selected || scope != store.scopeId) return
+        var stale = false
+        change({
+            if (!stale) done()
+            else if (changed != null) changed()
+            else mutable.value = mutable.value.copy(householdNotice =
+                "This item changed. Check the latest list before trying again.")
+        }) {
+            try {
+                write()
+            } catch (_: FoodChanged) {
+                // Reload after rollback so the editor can compare the live
+                // household item with the draft without reporting a disk error.
+                photos.retainDraft(photo)
+                stale = true
+            }
+        }
+    }
 
-    internal fun removeGroceries(rows: List<Food>, name: String?, done: () -> Unit) {
-        if (rows.isNotEmpty()) deleting(done) { deleteFood(rows, name) }
+    internal fun commitFood(scope: String, before: FoodReview?, draft: Food, wasted: Boolean?,
+                            decision: GroceryDecision?, changed: (() -> Unit)?, done: () -> Unit) =
+        foodChange(scope, draft.photo, done, changed) {
+            saveReviewedFood(scope, before, draft, wasted, decision)
+        }
+
+    internal fun adjustStock(scope: String, before: Food, next: Food, wasted: Boolean? = null) =
+        foodChange(scope) { saveReviewedFood(scope, FoodReview(scope, before), next, wasted) }
+
+    internal fun markBought(scope: String, row: Food) = foodChange(scope) { this.markBought(scope, row) }
+
+    internal fun copyToList(scope: String, row: Food, done: () -> Unit = {}) =
+        foodChange(scope, done = done) { this.copyToList(scope, row) }
+
+    fun delete(item: Food, scope: String = mutable.value.selected, done: () -> Unit = {}) =
+        removeFoods(listOf(item), null, scope, done)
+
+    internal fun removeFoods(rows: List<Food>, name: String?, scope: String, done: () -> Unit) {
+        if (rows.isNotEmpty()) foodChange(scope, done = {
+            mutable.value.deletion?.let(undo::announce)
+            done()
+        }) { deleteFood(rows, name) }
     }
 
     internal fun undoDelete(notice: DeleteNotice) {

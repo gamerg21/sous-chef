@@ -340,6 +340,12 @@ Uninstalling deletes the local kitchen.
   unchecked list, select items, clear checked purchases or clear the list.
   Swipe left to remove one item. With undo enabled, restoring a batch
   brings back all missing rows with their original checkmarks.
+- Tap a grocery to edit it. Saving keeps another cook’s checkmark and
+  changes to other fields. If you both changed the same detail, compare
+  the values and choose **Use my changes** or **Use household changes**
+  for the conflicting fields. **Keep editing** returns to the draft.
+  A removed or stocked item stays off the list. If a pantry batch changed,
+  **Reload item** asks before discarding your draft.
 - **At a glance** shows trip progress, aisle filters, missing purchases
   for this week and recipes the list helps you cook. Open it from the
   Shopping menu on a phone. Wide screens show it alongside the list.
@@ -918,16 +924,20 @@ write, reopens SQLite and checks that recovery sends no duplicate changes.
 Run this with both debug APKs installed on an unlocked test device.
 
 ```sh
-adb shell am instrument -w -e class com.georgevina.souschef.PurchaseDeviceTest \
+adb shell am instrument -w -e class com.georgevina.souschef.GroceryEditDeviceTest,com.georgevina.souschef.PurchaseDeviceTest \
   com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 These tests use disposable SQLite kitchens and an in-memory CloudKit
-gateway. They cover editing a checked quantity through a second connection,
+gateway. They cover both choices for conflicting grocery notes,
+keeping independent edits, changing a checked quantity through a second connection,
 stocking two items offline, a lost upload response and reopening a competing
 checkout. Add `-e captureCart true` before the runner to save the synthetic
 reviews to `cache/purchase-fixture.png` and `cache/conflict-fixture.png` in
-the debug app.
+the debug app. Add `-e captureGrocery true` to save the item review at
+normal and double text sizes to `cache/grocery-fixture.png` and
+`cache/grocery-large-fixture.png`. These checks change the test screen’s
+text size only.
 
 ### On-device model checks
 

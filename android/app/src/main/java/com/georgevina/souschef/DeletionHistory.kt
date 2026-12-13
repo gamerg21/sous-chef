@@ -49,7 +49,7 @@ internal fun KitchenStore.deleteFood(rows: List<Food>, name: String? = null) {
     val title = single?.name ?: name ?: "${rows.size} items"
     deletions.delete(this) {
         if (single != null && !single.shopping) {
-            if (items().find { it.id == single.id } != single) throw SQLException("Pantry item changed")
+            if (items().find { it.id == single.id } != single) throw FoodChanged()
             remove(single)
         } else changeGroceries(rows, restore = false)
         DeletedRows(DeleteNotice(title), items = rows.toList())

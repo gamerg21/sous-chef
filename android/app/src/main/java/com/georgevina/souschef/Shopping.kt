@@ -1,6 +1,5 @@
 package com.georgevina.souschef
 
-import android.database.SQLException
 import androidx.core.database.sqlite.transaction
 import java.math.BigDecimal
 
@@ -35,7 +34,7 @@ internal fun KitchenStore.changeGroceries(rows: List<Food>, restore: Boolean) {
     writableDatabase.transaction {
         val current = items().associateBy { it.id }
         for (row in rows) {
-            if (current[row.id] != (if (restore) null else row)) throw SQLException("Shopping list changed")
+            if (current[row.id] != (if (restore) null else row)) throw FoodChanged()
             if (restore) {
                 photos.attach(row.photo)
                 save(row)

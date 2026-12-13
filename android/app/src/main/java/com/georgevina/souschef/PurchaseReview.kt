@@ -30,29 +30,18 @@ import java.time.format.FormatStyle
 
 internal class CartChanged : android.database.SQLException("Review checked items again")
 
-// A draft may survive a restart. Keep a compact snapshot of the original
-// row and kitchen, independent of edits to the amount, place, unit and date.
-// JSON distinguishes empty, absent and embedded delimiters in user text.
-private fun Food.purchaseVersion(scope: String): String {
-    val fields = org.json.JSONArray(listOf(scope, id, name, quantity.stripTrailingZeros().toPlainString(),
-        unit, place.name, expires?.toString(), shopping, checked, recipeId, unspecified, note, createdAt,
-        brand, category, barcode, source, photo, nutritionJSON, foodFactsJSON))
-    val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(fields.toString().toByteArray())
-    return java.util.Base64.getEncoder().encodeToString(bytes)
-}
-
 internal data class Purchase(
     val id: String, val amount: String, val unit: String, val place: Place, val expires: LocalDate?,
     val original: String,
 ) {
     constructor(food: Food, scope: String = "local") : this(food.id,
         if (food.unspecified) "1" else food.quantity.toPlainString(),
-        food.unit.ifBlank { "each" }, food.place, food.expires, food.purchaseVersion(scope))
+        food.unit.ifBlank { "each" }, food.place, food.expires, food.foodVersion(scope))
 
     val valid get() = amountFrom(amount) != null && unit.isNotBlank()
 
     fun stock(food: Food, scope: String): Food {
-        if (food.id != id || !food.checked || !food.shopping || original != food.purchaseVersion(scope))
+        if (food.id != id || !food.checked || !food.shopping || original != food.foodVersion(scope))
             throw CartChanged()
         if (!valid) throw android.database.SQLException("Invalid purchase")
         return food.copy(quantity = requireNotNull(amountFrom(amount)), unspecified = false,

@@ -350,19 +350,12 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
             return@MaterialTheme
         }
         editing?.let { id ->
-            val original = state.items.find { it.id == id }
-            if (state.placement != null && (id == "new" || id == "scan" || original != null)) {
-                FoodEditor(original, shopping, if (shopping) null else filter, state, today,
-                    startScanning = id == "scan", dismiss = { editing = null },
-                    save = { item, wasted ->
-                        kitchen.save(item, wasted) {
-                            if (!shopping) { query = ""; soon = false; if (filter != null) filter = item.place }
-                            editing = null
-                        }
-                    },
-                    remove = { original?.let(kitchen::delete); editing = null },
-                    buy = { item -> kitchen.save(item.asPurchase()); editing = null; page = Page.Shopping }
-                )
+            if (state.placement != null) {
+                ReviewedFoodEditor(id, shopping, if (shopping) null else filter, state, today, kitchen,
+                    dismiss = { editing = null }, bought = { editing = null; page = Page.Shopping }) { item ->
+                    if (!shopping) { query = ""; soon = false; if (filter != null) filter = item.place }
+                    editing = null
+                }
                 return@MaterialTheme
             }
         }
@@ -566,7 +559,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                                     for ((heading, foods) in groups) {
                                         if (heading.isNotEmpty()) item { SectionTitle(heading) }
                                         items(foods, key = { it.id }) { item ->
-                                            PantryRow(item, today, ready, kitchen) { editing = item.id }
+                                            PantryRow(state.selected, item, today, ready, kitchen) { editing = item.id }
                                         }
                                     }
                                 }
@@ -632,24 +625,25 @@ internal fun InfoPanel(title: String, hint: String) {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun PantryRow(item: Food, today: LocalDate, ready: Boolean, kitchen: Kitchen, edit: () -> Unit) {
+private fun PantryRow(scope: String, item: Food, today: LocalDate, ready: Boolean, kitchen: Kitchen, edit: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
-    var ask by rememberSaveable(item.id) { mutableStateOf(false) }
+    var askedVersion by rememberSaveable(item.id) { mutableStateOf<String?>(null) }
+    fun askOutcome() { askedVersion = item.foodVersion(scope) }
     val step = if (normalizeName(item.unit) in setOf("g", "ml")) "50" else "1"
     fun use() {
         val next = item.adjust(false)
-        if (next.out && item.past(today)) ask = true else kitchen.save(next)
+        if (next.out && item.past(today)) askOutcome() else kitchen.adjustStock(scope, item, next)
     }
     fun remove() {
-        if (item.past(today)) ask = true else kitchen.delete(item)
+        if (item.past(today)) askOutcome() else kitchen.delete(item, scope)
     }
-    if (ask) OutcomePrompt(item.name, { ask = false }) { wasted ->
-        ask = false
-        kitchen.save(item.copy(quantity = java.math.BigDecimal.ZERO), wasted)
+    if (askedVersion != null && askedVersion == item.foodVersion(scope)) OutcomePrompt(item.name, { askedVersion = null }) { wasted ->
+        askedVersion = null
+        kitchen.adjustStock(scope, item, item.copy(quantity = java.math.BigDecimal.ZERO), wasted)
     }
     SwipeActions(ready, ::remove, if (item.out) "Add $step ${item.unit}" else "Use $step ${item.unit}",
-        { if (item.out) kitchen.save(item.adjust(true)) else use() }) {
+        { if (item.out) kitchen.adjustStock(scope, item, item.adjust(true)) else use() }) {
         Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
             val large = largeText()
             Row(Modifier.combinedClickable(enabled = ready, onClickLabel = "Edit food", onClick = edit,
@@ -657,8 +651,8 @@ private fun PantryRow(item: Food, today: LocalDate, ready: Boolean, kitchen: Kit
                 .semantics {
                     if (ready) customActions = buildList {
                         if (!item.out) add(CustomAccessibilityAction("Use $step ${item.unit}") { use(); true })
-                        add(CustomAccessibilityAction("Add $step ${item.unit}") { kitchen.save(item.adjust(true)); true })
-                        add(CustomAccessibilityAction("Copy to shopping list") { kitchen.save(item.asPurchase()); true })
+                        add(CustomAccessibilityAction("Add $step ${item.unit}") { kitchen.adjustStock(scope, item, item.adjust(true)); true })
+                        add(CustomAccessibilityAction("Copy to shopping list") { kitchen.copyToList(scope, item); true })
                         add(CustomAccessibilityAction("Delete") { remove(); true })
                     }
                 }.padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
@@ -691,7 +685,7 @@ private fun PantryRow(item: Food, today: LocalDate, ready: Boolean, kitchen: Kit
                 }, trailing = {
                     Text(if (item.out) "Out" else item.amount, color = colors.primary, fontWeight = FontWeight.SemiBold)
                 })
-                StockActions(item, today, ready, kitchen, step, menu, { menu = it }, ::use, ::remove)
+                StockActions(scope, item, today, ready, kitchen, step, menu, { menu = it }, ::use, ::remove)
             }
         }
     }

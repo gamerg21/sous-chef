@@ -93,7 +93,7 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
                         Removal.All -> "the shopping list"
                         Removal.Selected -> null
                     }
-                    kitchen.removeGroceries(rows, title) { removal = null; stop() }
+                    kitchen.removeFoods(rows, title, state.selected) { removal = null; stop() }
                 }, enabled = ready && rows.isNotEmpty()) { Text(mode.action, color = MaterialTheme.colorScheme.error) }
             }, dismissButton = { TextButton({ removal = null }) { Text("Cancel") } })
     }
@@ -172,11 +172,11 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
                 fun group(name: String, rows: List<Food>) {
                     item { SectionTitle(name) }
                     items(rows, key = { it.id }) { row ->
-                        val remove = { kitchen.delete(row) }
+                        val remove = { kitchen.delete(row, state.selected) }
                         SwipeActions(ready && !selecting, remove) {
                             GroceryRow(row, titles[row.recipeId], ready, selecting, row.id in selectedIds, remove,
                                 { if (selecting) toggle(row) else edit(row.id) },
-                                { if (selecting) toggle(row) else kitchen.save(row.copy(checked = !row.checked)) })
+                                { if (selecting) toggle(row) else kitchen.markBought(state.selected, row) })
                         }
                     }
                 }

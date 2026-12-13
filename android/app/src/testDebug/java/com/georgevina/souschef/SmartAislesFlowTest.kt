@@ -100,7 +100,7 @@ class SmartAislesFlowTest {
         ui.setContent {
             CompositionLocalProvider(LocalDeviceModel provides model) {
                 MaterialTheme {
-                    FoodEditor(null, false, null, state, LocalDate.now(), false, {}, { item, _ -> save(item) }, {}, {})
+                    FoodEditor(null, false, null, state, LocalDate.now(), false, {}, { item, _, _ -> save(item) }, {}, {})
                 }
             }
         }
