@@ -37,7 +37,7 @@ internal fun KitchenStore.syncOverview(rules: Placement): SyncOverview? = readab
             val deletes = changes.count { it.sent == null }
             val creates = changes.count { it.sent != null && !it.op.has("remoteId") }
             SyncOverview(creates, changes.size - creates - deletes, deletes, serverPending() != null, serverCookState(),
-                checkoutReviews(), amountReviews())
+                checkoutReviews(), amountReviews(), recipeReviews())
         }
         is HouseholdKey -> {
             val sync = CloudSync(this@syncOverview, rules)
@@ -89,6 +89,7 @@ internal fun SyncChanges(kitchen: Kitchen, state: KitchenState, server: Boolean)
                                     decisionMessage = when {
                                         !saved -> "Couldn’t save your choice. Review the latest recipe."
                                         overview.recipes.size > 1 -> "Choice saved. Review the next recipe."
+                                        server && status.automatic -> "Recipe saved on this device. Automatic sync will resume."
                                         else -> "Recipe saved on this device. Sync again to update the kitchen."
                                     }
                                 }

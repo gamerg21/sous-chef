@@ -6,7 +6,9 @@ import org.json.JSONObject
 
 internal const val RECIPE_NOTICE = "Review recipe changes in Sync and Storage before syncing again."
 internal class RecipeConflict : CloudFailure("RECIPE_CONFLICT")
-internal enum class RecipePart(val field: String) { Ingredients("ingredientsJSON"), Steps("stepsJSON") }
+internal enum class RecipePart(val field: String, val argument: String) {
+    Ingredients("ingredientsJSON", "ingredients"), Steps("stepsJSON", "steps")
+}
 internal enum class RecipeChoice { Device, Household, Both }
 
 // CloudKit stores each list as one blob. Merge by stable row ID, never by
@@ -96,6 +98,41 @@ internal class RecipeMerge(private val db: SQLiteDatabase) {
         return merged.copy(fields = fields)
     }
 
+    // A companion recipe update replaces all row IDs in each edited
+    // section. Compare the ordered server fields, never the transient IDs.
+    // Always rebase these sections on the latest download. Keeping a
+    // different local list then requires a guarded upload.
+    fun serverLists(
+        base: CloudRecord, mine: CloudRecord, remote: CloudRecord, kept: MutableSet<String>,
+        baseline: MutableMap<String, Any>,
+    ) {
+        val lists = RecipePart.entries.filter { part ->
+            val field = part.field
+            mine.fields[field] != remote.fields[field] || mine.fields[field] != base.fields[field]
+        }
+        if (lists.isEmpty()) return
+        val old = base.arguments()
+        val local = mine.arguments()
+        val household = remote.arguments()
+        for (part in lists) {
+            val key = part.argument
+            val marker = RecipeMarker(mine.id, part)
+            val current = local.getJSONArray(key).toString()
+            val incoming = household.getJSONArray(key).toString()
+            val original = old.getJSONArray(key).toString()
+            // A saved list can come back with new row IDs. Keep the
+            // device's IDs for timers and for later deletion checks.
+            if (current == incoming) {
+                val value = mine.fields[part.field]
+                if (value == null) baseline.remove(part.field) else baseline[part.field] = value
+            }
+            if (current == incoming || current != original) kept.add(part.field)
+            else kept.remove(part.field)
+            if (current != incoming && current != original && (marker in reviewing || incoming != original))
+                held.add(marker)
+        }
+    }
+
     fun receipt(id: String, base: CloudRecord? = null, sent: CloudRecord? = null): JSONObject? {
         val parts = RecipePart.entries.filter {
             val marker = RecipeMarker(id, it)
@@ -113,13 +150,15 @@ internal class RecipeMerge(private val db: SQLiteDatabase) {
         }.takeIf { it.length() > 0 }
     }
 
-    fun persist(): Boolean {
+    fun persist(serverRows: Set<String>? = null): Boolean {
         check(db.inTransaction())
+        // A partial companion response cannot settle a missing recipe.
+        if (serverRows != null) held.addAll(reviewing.filter { it.id !in serverRows })
         for (marker in reviewing - held) {
             db.delete("sync_groups", "action=?", arrayOf(marker.action))
             // Editing back to the household version can settle a section
             // without a dialog or a new server tag.
-            db.clearRecipeReceipt(marker.id, marker.part)
+            if (serverRows == null) db.clearRecipeReceipt(marker.id, marker.part)
         }
         for (marker in held - reviewing) db.execSQL("INSERT INTO sync_groups(action,record) VALUES (?,?)",
             arrayOf(marker.action, marker.id))
@@ -150,16 +189,21 @@ internal data class RecipeReview(
 }
 
 internal fun KitchenStore.recipeReviews(): List<RecipeReview> {
-    if (household == null) return emptyList()
+    val server = source is ServerKey
+    if (household == null && !server) return emptyList()
     val markers = readableDatabase.recipeMarkers()
     if (markers.isEmpty()) return emptyList()
-    val baseline = readableDatabase.cloudBaseline()
+    val baseline = if (server) serverBase().mapValues { it.value.row } else readableDatabase.cloudBaseline()
     return markers.groupBy { it.id }.mapNotNull { (id, rows) ->
         val recipe = storedRecipe(id) ?: return@mapNotNull null
         val local = CloudRecords.recipe(recipe)
         val other = baseline[id] ?: return@mapNotNull null
-        val parts = rows.map { it.part }.filterTo(mutableSetOf()) { local.fields[it.field] != other.fields[it.field] }
+        val parts = rows.map { it.part }.filterTo(mutableSetOf()) {
+            if (server) local.arguments().getJSONArray(it.argument).toString() != other.arguments().getJSONArray(it.argument).toString()
+            else local.fields[it.field] != other.fields[it.field]
+        }
         if (parts.isEmpty()) return@mapNotNull null
+        if (server) return@mapNotNull RecipeReview(scopeId, recipe, other, parts)
         val receipt = readableDatabase.recipeReceipt(id)
         val submitted = parts.filterTo(mutableSetOf()) { receipt?.has(it.field) == true }
         val attempted = if (submitted.isEmpty()) null else {
@@ -176,7 +220,7 @@ internal fun KitchenStore.recipeReviews(): List<RecipeReview> {
 
 internal fun KitchenStore.resolveRecipe(review: RecipeReview, choice: RecipeChoice) {
     writableDatabase.transaction {
-        if (scopeId != review.scope || isDetached() ||
+        if (scopeId != review.scope || isDetached() || serverPending() != null ||
             rawQuery("SELECT 1 FROM cloud_attempt LIMIT 1", null).use { it.moveToFirst() } ||
             review !in recipeReviews()) throw StalePlan()
         val mine = review.mine
@@ -184,16 +228,20 @@ internal fun KitchenStore.resolveRecipe(review: RecipeReview, choice: RecipeChoi
             val theirs = review.theirs
             // Apply only the reviewed sections. Preserve notes, favorites,
             // meal history and all unrelated edits on the original recipe.
-            saveRecipeEdit(mine, mine.copy(
+            // The transaction already checked the exact recipe snapshot.
+            // Use the household refresh path so a companion replacement
+            // can match a unique, unchanged step even after ID rotation.
+            saveRecipe(mine.copy(
                 ingredients = if (RecipePart.Ingredients in review.parts) theirs.ingredients else mine.ingredients,
                 steps = if (RecipePart.Steps in review.parts) theirs.steps else mine.steps))
+            refreshCooking(mapOf(mine.id to CloudRecords.recipe(mine)))
             if (choice == RecipeChoice.Both) {
                 val copy = mine.independentCopy("${mine.title} (copy)")
                 saveRecipeEdit(null, copy)
                 linkEdits(listOf(mine.id, copy.id))
             }
         }
-        clearRecipeReceipt(mine.id)
+        if (household != null) clearRecipeReceipt(mine.id)
         delete("sync_groups", "action LIKE 'recipe:%' AND record=?", arrayOf(mine.id))
     }
 }

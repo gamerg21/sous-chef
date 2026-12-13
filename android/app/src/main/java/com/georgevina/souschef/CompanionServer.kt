@@ -205,7 +205,7 @@ internal class CompanionServer(private val context: Context, private val vault: 
         if (background) {
             if (store.scopeId !in session.background || store.serverCookState() != ServerCookState.None ||
                 store.cookSession()?.keep == true || store.nextImport() != null ||
-                store.amountReviews().isNotEmpty() || store.checkoutReviews().isNotEmpty()) throw ServerDeferred()
+                store.amountReviews().isNotEmpty() || store.checkoutReviews().isNotEmpty() || store.recipeReviews().isNotEmpty()) throw ServerDeferred()
         }
         val api = writer(session)
         val client = if (background && api is CompanionClient)

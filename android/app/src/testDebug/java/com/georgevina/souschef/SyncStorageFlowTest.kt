@@ -67,7 +67,22 @@ class SyncStorageFlowTest {
         val vault = ServerVault(EncryptedAccountFile(app, newId()) { secret })
         if (!cloud) vault.save(api.session)
         KitchenStore(app, active).use { db ->
-            if (recipeReview) {
+            if (recipeReview && !cloud) {
+                var instruction = "Rest"
+                val owner = object : ServerWriter by api {
+                    override fun rows(home: ServerHome, operation: String, month: String?) =
+                        if (operation != "recipes:list") api.rows(home, operation, month)
+                        else JSONObject().put("recipes", JSONArray().put(JSONObject().put("id", "bread")
+                            .put("title", "Bread").put("ingredients", JSONArray())
+                            .put("steps", JSONArray().put(JSONObject().put("id", "step").put("text", instruction)))))
+                }
+                val mirror = ServerMirror(owner, home)
+                mirror.refresh(db, Placement(app.assets))
+                val dish = db.recipes().single()
+                db.saveRecipeEdit(dish, dish.copy(steps = listOf(RecipeStep("Rest 10 minutes"))))
+                instruction = "Rest 15 minutes"
+                mirror.refresh(db, Placement(app.assets))
+            } else if (recipeReview) {
                 val line = Ingredient("Bread flour", 300.0, "g", mappingLabel = "Flour")
                 val dish = Recipe(title = "Bread", ingredients = listOf(line))
                 var current = CloudRecords.recipe(dish).copy(tag = newId())
@@ -163,6 +178,25 @@ class SyncStorageFlowTest {
         val restored = kitchen.state.value.recipes.single { it.title == "Bread" }.ingredients.single()
         assertEquals("Flour", restored.mappingLabel)
         assertEquals(500.0, requireNotNull(restored.quantity), 0.0)
+    }
+
+    @Test fun serverRecipeDecisionAtDoubleTextSizeKeepsRefreshAndDisablesUpload() {
+        val kitchen = launch(recipeReview = true)
+        visible("Review recipe changes")
+        visible("1. Rest 10 minutes")
+        visible("1. Rest 15 minutes")
+        visible("Sync now").assertIsNotEnabled()
+        visible("Refresh from server").assertIsEnabled()
+        visible("Keep both recipes").performClick()
+        ui.onNodeWithText("Cancel").performClick()
+        assertTrue(kitchen.state.value.recipePending)
+        visible("Use household changes").performClick()
+        ui.onNodeWithText("Confirm choice").performClick()
+        visible("Recipe saved on this device. Sync again to update the kitchen.")
+        assertFalse(kitchen.state.value.recipePending)
+        visible("Sync now").assertIsEnabled()
+        assertEquals("Rest 15 minutes", kitchen.state.value.recipes.single { it.title == "Bread" }.steps.single().text)
+        assertEquals(0, reads)
     }
 
     private fun fullTitle(label: String) {

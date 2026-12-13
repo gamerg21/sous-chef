@@ -702,8 +702,8 @@ Leaving the app requests a sync. Android also schedules a network-connected
 check about every 30 minutes and may delay it. This can use mobile data.
 The job uses the currently selected server kitchen and its existing encrypted
 session. It checks membership before sending changes, including photos and
-deletions. Paused cooks, shared recipe reviews and unresolved checkout or
-amount reviews defer background sync. Check Settings after reconnecting if
+deletions. Paused cooks, shared recipe reviews and unresolved purchase,
+amount or recipe decisions defer background sync. Check Settings after reconnecting if
 changes haven’t arrived.
 
 Turn off **Sync in background** to keep automatic sync while the app is
@@ -753,6 +753,19 @@ refills in the same unit. A changed unit or a conflicting absolute amount
 stops the batch, including any cook. Earlier v1 servers allow a separate
 check before upload. Update the server to protect against changes between
 that check and the upload.
+
+If two cooks edit the same recipe ingredients or instructions, open
+**Review recipe changes**. Compare the lists, then choose the household
+version, keep yours or save both recipes. Keeping both leaves the meal
+plan and cooking session on the original. A new copy holds your version.
+A change to the ingredients alone can still sync alongside someone
+else’s change to the steps. Refresh works while uploads are paused.
+
+The `recipeReview` capability checks the previous lists in the same
+transaction as the upload. It compares each changed list in order,
+including quantities, units, notes and pantry matches. A later change
+can trigger another review. Older v1 servers only allow a separate
+check before upload and can miss a change made immediately afterward.
 
 If another member deleted a row you changed, save a new copy
 of any edits you want to keep and remove the obsolete row before retrying.

@@ -505,11 +505,18 @@ class Kitchen internal constructor(
     internal fun decideRecipe(review: RecipeReview, choice: RecipeChoice, done: (Boolean) -> Unit) {
         val current = mutable.value
         if (current.busy || current.selected != review.scope || current.awaitingReceipt ||
-            current.error || current.offline || current.checkoutPending || current.amountPending || !current.recipePending) {
+            current.error || current.offline || current.checkoutPending || current.amountPending || !current.recipePending ||
+            serverStatus.value.syncing || current.serverCook != ServerCookState.None) {
             done(false)
             return
         }
-        change({ done(true) }, onFailure = { done(false) },
+        change({
+            if (!mutable.value.recipePending && serverStatus.value.message == RECIPE_NOTICE)
+                serverStatus.value = serverStatus.value.copy(message = null, needsAttention = false)
+            if (!mutable.value.recipePending && mutable.value.serverName != null && serverStatus.value.automatic)
+                autoSync.edited(review.scope)
+            done(true)
+        }, onFailure = { done(false) },
             staleMessage = "Recipe changed. Review the latest versions again.") { resolveRecipe(review, choice) }
     }
 
@@ -524,7 +531,7 @@ class Kitchen internal constructor(
         change({
             if (!mutable.value.amountPending && serverStatus.value.message == AMOUNT_NOTICE)
                 serverStatus.value = serverStatus.value.copy(message = null, needsAttention = false)
-            if (!mutable.value.amountPending && mutable.value.serverName != null && serverStatus.value.automatic)
+            if (!mutable.value.amountPending && !mutable.value.recipePending && mutable.value.serverName != null && serverStatus.value.automatic)
                 autoSync.edited(review.scope)
             done(true)
         }, onFailure = { done(false) }) { resolveAmount(review, keepMine) }
@@ -542,7 +549,7 @@ class Kitchen internal constructor(
         change({
             if (!mutable.value.checkoutPending && serverStatus.value.message == CHECKOUT_NOTICE)
                 serverStatus.value = serverStatus.value.copy(message = null, needsAttention = false)
-            if (!mutable.value.checkoutPending && !mutable.value.amountPending &&
+            if (!mutable.value.checkoutPending && !mutable.value.amountPending && !mutable.value.recipePending &&
                 mutable.value.serverName != null && serverStatus.value.automatic)
                 autoSync.edited(review.scope)
             done(true)
@@ -998,7 +1005,8 @@ class Kitchen internal constructor(
     private suspend fun syncAutomatically(key: String, background: Boolean = false): ServerAutoSync.Result {
         val before = mutable.value
         val status = serverStatus.value
-        if (!status.automatic || before.checkoutPending || before.amountPending || key != store.scopeId || store.source !is ServerKey)
+        if (!status.automatic || before.checkoutPending || before.amountPending || before.recipePending ||
+            key != store.scopeId || store.source !is ServerKey)
             return ServerAutoSync.Result.Done
         if (!before.canSyncServer(key) || status.syncing || status.importReview != null) return ServerAutoSync.Result.Deferred
         val rules = before.placement ?: return ServerAutoSync.Result.Deferred

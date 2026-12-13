@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android companion kitchens now pause uploads for review when two cooks change the same recipe ingredients or steps. Added optional `recipeReview` and `expectedRecipe` to the SQLite companion API. The server checks ordered lists and pantry links in the existing receipt transaction. Older servers get a separate check before upload. Android preserves independent edits, meal links and paused cooking progress across row replacements. Added SQLite, retry, large-text and two-account Pixel checks.
+
 - Android can now recover an unconfirmed CloudKit upload of recipe ingredients or steps after another cook changes the recipe. Sync and Storage shows the last upload alongside both current versions. The SQLite transaction keeps unrelated edits and preserves the original journal for unsupported batches. Added recovery and cleanup tests, a Pixel restart and copy check, and a browser account switch after the simulated service saves the steps.
 
 - Android CloudKit sync now combines independent ingredient and step edits by stable ID. Conflicting lists pause uploads for review in Sync and Storage. The existing SQLite journal tracks affected sections. Keeping both versions preserves meal and timer links on the original recipe. Added merge, retry, lost receipt, accessibility, Pixel and browser checks. Updated the backup UI test to wait for the file picker to launch.

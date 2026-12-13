@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { v, type Infer } from "convex/values";
 import { mutation, query, type MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { getAuthUserId, getHouseholdMembership, locationNameToId } from "./helpers";
+import { decodeIngredientMapping, getAuthUserId, getHouseholdMembership, locationNameToId } from "./helpers";
 
 // Keep this list closed. Nested mutations still validate their own arguments
 // and permissions in the same SQLite transaction as the receipt.
@@ -32,6 +32,13 @@ const change = v.object({
     quantity: v.union(v.number(), v.null()),
     unit: v.union(v.string(), v.null()),
   })),
+  expectedRecipe: v.optional(v.object({
+    ingredients: v.optional(v.array(v.object({
+      name: v.string(), quantity: v.optional(v.number()), unit: v.optional(v.string()), note: v.optional(v.string()),
+      mapping: v.optional(v.object({ inventoryItemLabel: v.string() })),
+    }))),
+    steps: v.optional(v.array(v.object({ text: v.string() }))),
+  })),
   recipeLocalId: v.optional(v.string()),
   favorite: v.optional(v.boolean()),
   checked: v.optional(v.boolean()),
@@ -54,7 +61,7 @@ export const capabilities = query({
   args: { householdId: v.id("households") },
   handler: async (ctx, { householdId }) => {
     await authorize(ctx, householdId);
-    return { version: 1, cooking: true, checkout: true, checkoutReview: true, amountReview: true };
+    return { version: 1, cooking: true, checkout: true, checkoutReview: true, amountReview: true, recipeReview: true };
   },
 });
 
@@ -150,6 +157,41 @@ async function amountMatches(ctx: MutationCtx, home: Home, op: Change) {
   const unit = "unit" in row ? row.unit || null : null;
   const quantity = "quantity" in row ? row.quantity ?? null : null;
   return unit === expected.unit && (delta || quantity === expected.quantity);
+}
+
+// recipes:update replaces a whole list and assigns new row IDs. Compare
+// ordered content, including pantry links, inside the receipt transaction.
+// An independent change to the other section must still go through.
+async function recipeMatches(ctx: MutationCtx, home: Home, op: Change) {
+  const expected = op.expectedRecipe;
+  if (!expected || !op.remoteId || op.deleted || op.kind !== "Recipe" ||
+      !op.fields || typeof op.fields !== "object" || Array.isArray(op.fields) ||
+      (!expected.steps && !expected.ingredients) ||
+      (expected.steps !== undefined) !== Object.hasOwn(op.fields, "steps") ||
+      (expected.ingredients !== undefined) !== Object.hasOwn(op.fields, "ingredients"))
+    throw new Error("Invalid recipe review");
+  if (!await target(ctx, home, "Recipe", op.remoteId)) throw new Error("Server item removed");
+  const id = op.remoteId as Id<"recipes">;
+  if (expected.steps) {
+    const steps = await ctx.db.query("recipeSteps").withIndex("by_recipeId", q => q.eq("recipeId", id)).collect();
+    steps.sort((a, b) => a.order - b.order);
+    if (steps.length !== expected.steps.length ||
+        expected.steps.some((step, index) => steps[index].text.trim() !== step.text.trim())) return false;
+  }
+  if (expected.ingredients) {
+    const ingredients = await ctx.db.query("recipeIngredients").withIndex("by_recipeId", q => q.eq("recipeId", id)).collect();
+    ingredients.sort((a, b) => a.order - b.order);
+    const optional = (value?: string) => value?.trim() ? value : "";
+    if (ingredients.length !== expected.ingredients.length ||
+        expected.ingredients.some((item, index) => {
+          const row = ingredients[index];
+          const { note, mappingLabel } = decodeIngredientMapping(row);
+          return row.name.trim() !== item.name.trim() || row.quantity !== item.quantity ||
+            optional(row.unit) !== optional(item.unit) || optional(note) !== optional(item.note) ||
+            optional(mappingLabel) !== optional(item.mapping?.inventoryItemLabel);
+        })) return false;
+  }
+  return true;
 }
 
 // A missing list entry can also mean a capped or partial download.
@@ -285,7 +327,12 @@ export const commit = mutation({
     // the whole sequence without applying any stock changes or cook.
     let purchaseChanged = false;
     let amountChanged = false;
+    let recipeChanged = false;
     if (!settle) for (const op of changes) {
+      if (op.expectedRecipe) {
+        if (importRevision) throw new Error("Invalid recipe review");
+        if (!await recipeMatches(ctx, householdId, op)) recipeChanged = true;
+      }
       if (op.expectedAmount) {
         if (importRevision) throw new Error("Invalid amount review");
         if (!await amountMatches(ctx, householdId, op)) amountChanged = true;
@@ -309,7 +356,7 @@ export const commit = mutation({
             text(row.note) !== expected.note || text(row.category) !== expected.category) purchaseChanged = true;
       }
     }
-    const applied = !settle && !purchaseChanged && !amountChanged;
+    const applied = !settle && !purchaseChanged && !amountChanged && !recipeChanged;
     if (importRevision && !settle) await validateImport(ctx, householdId, importRevision, changes);
     const results: Result[] = [];
     const recipes = new Map<string, string>();

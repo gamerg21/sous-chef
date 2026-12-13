@@ -124,6 +124,7 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
         }
         val legacyPurchases = mutableMapOf<String, CloudRecord>()
         val legacy = mutableListOf<Pair<ServerBase, Boolean>>()
+        val legacyRecipes = mutableMapOf<ServerBase, JSONObject>()
         val (batches, purchases) = store.writableDatabase.transaction {
             validate()
             val base = store.serverBase()
@@ -133,10 +134,24 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
                 .associateBy { it.grocery }
             if (links.values.any { it.reviewing }) throw ServerIssue(CHECKOUT_NOTICE)
             if (store.amountReviews().isNotEmpty()) throw ServerIssue(AMOUNT_NOTICE)
+            if (store.recipeReviews().isNotEmpty()) throw ServerIssue(RECIPE_NOTICE)
             val changes = serverChanges(base, local)
             for (change in changes) {
                 val row = change.sent ?: continue
-                val old = base[row.id]?.row ?: continue
+                val entry = base[row.id] ?: continue
+                val old = entry.row
+                if (row.type == CloudType.Recipe) {
+                    val fields = change.op.getJSONObject("fields")
+                    val lists = RecipePart.entries.filter { fields.has(it.argument) }
+                    if (lists.isNotEmpty()) {
+                        val args = old.arguments()
+                        val expected = JSONObject()
+                        for (part in lists) expected.put(part.argument, args.getJSONArray(part.argument))
+                        if (capabilities.optBoolean("recipeReview")) change.op.put("expectedRecipe", expected)
+                        else legacyRecipes[entry] = expected
+                    }
+                    continue
+                }
                 if (row.type !in setOf(CloudType.PantryItem, CloudType.ShoppingItem) || row.sameAmount(old)) continue
                 if (!capabilities.optBoolean("amountReview")) {
                     legacy.add(base.getValue(row.id) to change.op.has("expectedUnit"))
@@ -180,6 +195,17 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
         // Older servers reject unknown arguments. Check the affected lists
         // before sending any page, then refresh only on a mismatch. A race
         // between this read and the commit still needs server support.
+        if (legacyRecipes.isNotEmpty()) {
+            val rows = api.rows(home, "recipes:list").rows("recipes", 20_000) { it }.associateBy { it.id() }
+            for ((before, expected) in legacyRecipes) {
+                val row = rows[before.remoteId]
+                    ?: throw ServerIssue("Couldn’t verify this recipe. Refresh from server before syncing.")
+                if (before.matchesRecipeLists(row, expected)) continue
+                publish(ServerMirror(api, home).stage(store, rules, prune = false))
+                if (store.recipeReviews().isNotEmpty()) throw ServerIssue(RECIPE_NOTICE)
+                throw ServerIssue("Recipes refreshed. Sync again to send any remaining edits.")
+            }
+        }
         for ((kind, edits) in legacy.groupBy { it.first.row.type }) {
             val operation = if (kind == CloudType.PantryItem) "inventory:list" else "shoppingList:get"
             val rows = api.rows(home, operation).rows("items", 20_000) { it }.associateBy { it.id() }
@@ -369,13 +395,16 @@ internal class ServerSync(private val api: ServerWriter, private val home: Serve
         // Let that pull create reviews so a conflict cannot cancel sign-in.
         if (!applied && !refreshOnly && (0 until ops.length()).any {
                 val op = ops.getJSONObject(it)
-                op.has("expectedAmount") || op.has("expectedGrocery")
+                op.has("expectedAmount") || op.has("expectedGrocery") || op.has("expectedRecipe")
             }) {
             // A declined receipt is durable before the read. If that read
             // fails, the next attempt still carries the original precondition.
             publish(ServerMirror(api, home).stage(store, rules, prune = false))
             if (store.checkoutReviews().isNotEmpty()) throw ServerIssue(CHECKOUT_NOTICE)
             if (store.amountReviews().isNotEmpty()) throw ServerIssue(AMOUNT_NOTICE)
+            if (store.recipeReviews().isNotEmpty()) throw ServerIssue(RECIPE_NOTICE)
+            if (!settle && (0 until ops.length()).any { ops.getJSONObject(it).has("expectedRecipe") })
+                throw ServerIssue("Household changes downloaded. Sync again to send any remaining edits.")
         }
         if (!applied && !settle) throw ServerIssue("The server cancelled the interrupted sync. Try again.")
     }

@@ -33,7 +33,7 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: 
     var enable by remember(scope) { mutableStateOf(false) }
     val ready = server.loaded && !state.busy && !server.syncing && server.importReview == null
     val controls = ready && !state.error && state.serverCook == ServerCookState.None
-    val canSend = controls && !state.checkoutPending && !state.amountPending
+    val canSend = controls && !state.checkoutPending && !state.amountPending && !state.recipePending
     val canSwitch = controls && state.session?.keep != true
     val frame = if (embedded) Modifier.fillMaxWidth()
         else Modifier.imePadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)
@@ -72,6 +72,7 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: 
                 Text(when {
                     state.checkoutPending -> "Pull down or refresh to check the shopping list. Review purchases in Sync and Storage before sending changes."
                     state.amountPending -> "Pull down or refresh to check household amounts without sending your edits."
+                    state.recipePending -> "Pull down or refresh to check household recipes without sending your edits."
                     state.session?.showing == false -> "While cooking is paused, pull down to download changes. Sync now also sends your edits and deletions."
                     server.background -> "Syncs after edits and periodically while you’re away. Pull down to sync now."
                     server.automatic -> "Syncs when you open this kitchen and after edits. Pull down to sync now."

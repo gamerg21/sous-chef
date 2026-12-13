@@ -150,8 +150,10 @@ class ServerCookDeviceTest {
                 db.updateSession(paused)
                 runBlocking { companion.cook(db, rules, ServerCommand.Sync) }
                 val saved = db.recipes().single()
-                assertNotEquals(dish.ingredients.first().id, saved.ingredients.first().id)
-                assertEquals(setOf(saved.ingredients.first().id), db.cookSession()?.gathered)
+                // iOS keeps local identities on an unchanged round trip.
+                assertEquals(dish.ingredients, saved.ingredients)
+                assertEquals(dish.steps, saved.steps)
+                assertEquals(paused, db.cookSession())
                 val ids = db.serverBase()
                 val changed = dish.copy(ingredients = dish.ingredients.reversed(), steps = dish.steps.relocate(1, 0))
                 val args = CloudRecords.recipe(changed).arguments()
@@ -164,6 +166,9 @@ class ServerCookDeviceTest {
                 val current = db.recipes().single()
                 val resumed = requireNotNull(db.cookSession())
                 assertEquals("Steam", current.steps.first().text)
+                assertEquals("Rice", current.ingredients.last().name)
+                assertNotEquals(dish.ingredients.first().id, current.ingredients.last().id)
+                assertNotEquals(dish.steps[1].id, current.steps.first().id)
                 assertEquals(paused.copy(scale = 3.0, page = 1, gathered = setOf(current.ingredients.last().id),
                     timers = listOf(timer.copy(customStep = 0))), resumed)
                 client.call("mealPlan:remove", JSONObject().put("id", db.serverBase().getValue(meal.id).remoteId))

@@ -499,7 +499,7 @@ private fun KitchenScreens(kitchen: Kitchen, state: KitchenState, colors: ColorS
                     if (cloud != null) {
                         if (ready) showCloudSync = true
                     } else if (ready && !server.syncing) {
-                        if (server.automatic && !state.checkoutPending && !state.amountPending && state.session?.keep != true)
+                        if (server.automatic && !state.checkoutPending && !state.amountPending && !state.recipePending && state.session?.keep != true)
                             kitchen.autoSync.now(state.selected)
                         else kitchen.server(ServerCommand.Refresh)
                     }

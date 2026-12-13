@@ -29,6 +29,8 @@ class ServerSyncTest {
         var hide = false
         var removed = false
         var supportsSync = true
+        var recipeReview = false
+        var bread: JSONObject? = null
         var cooking = true
         var failPull = false
         var calls = 0
@@ -47,17 +49,152 @@ class ServerSyncTest {
             if (failPull && operation == "inventory:list") throw IOException("Lost download")
             val result = JSONObject()
             return when (operation) {
-                "companion:capabilities" -> result.put("version", if (supportsSync) 1 else 0).put("cooking", cooking)
+                "companion:capabilities" -> result.put("version", if (supportsSync) 1 else 0).put("cooking", cooking).put("recipeReview", recipeReview)
                 "inventory:list" -> result.put("items", JSONArray().apply {
                     if (!hide) put(JSONObject().put("id", "stock").put("name", "Oats").put("unit", unit)
                         .put("locationId", "pantry").put("expiresOn", expiry).put("quantity", quantity).put("notes", "From server"))
                 })
-                "recipes:list" -> result.put("recipes", JSONArray())
+                "recipes:list" -> result.put("recipes", JSONArray().apply { bread?.let { put(it) } })
                 "shoppingList:get" -> result.put("items", JSONArray())
                 "mealPlan:list" -> result.put("entries", JSONArray())
                 "expiry:list" -> result.put("outcomes", JSONArray())
                 else -> error(operation)
             }
+        }
+    }
+
+    private fun bread(step: String, grams: Int = 300, suffix: String = "") = JSONObject()
+        .put("id", "bread").put("title", "Bread").put("notes", "Note $suffix")
+        .put("steps", JSONArray().put(JSONObject().put("id", "rest${suffix.length}").put("text", step)))
+        .put("ingredients", JSONArray().put(JSONObject().put("id", "flour${suffix.length}").put("name", "Flour")
+            .put("quantity", grams).put("unit", "g").put("mapping", JSONObject().put("inventoryItemLabel", "AP"))))
+
+    @Test fun legacyRecipeRefreshHoldsCompetingStepsAndPreservesIndependentChanges() {
+        val api = Api().apply { bread = bread("Rest") }
+        val sync = ServerSync(api, home)
+        val first = KitchenStore(app, key).use { db ->
+            sync.run(db, rules, false)
+            val row = db.recipes().single()
+            db.saveRecipeEdit(row, row.copy(steps = listOf(row.steps.single().copy(text = "Rest 10 minutes"))))
+            api.bread = bread("Rest 15 minutes", 400, "from owner")
+            sync.run(db, rules, false)
+            val review = db.syncOverview(rules)!!.recipes.single()
+            assertEquals(setOf(RecipePart.Steps), review.parts)
+            assertEquals(400.0, review.mine.ingredients.single().quantity!!, 0.0)
+            assertEquals("Note from owner", review.mine.notes)
+            assertEquals("Rest 10 minutes", review.mine.steps.single().text)
+            assertEquals("Rest 15 minutes", review.theirs.steps.single().text)
+            assertEquals(RECIPE_NOTICE, assertThrows(ServerIssue::class.java) { sync.run(db, rules, true) }.explanation)
+            review
+        }
+        KitchenStore(app, key).use { db ->
+            assertEquals(first, db.recipeReviews().single())
+            db.resolveRecipe(first, RecipeChoice.Device)
+            api.bread = bread("Rest 20 minutes", 400, "changed again")
+            assertEquals(RECIPE_NOTICE, assertThrows(ServerIssue::class.java) { sync.run(db, rules, true) }.explanation)
+            assertTrue(api.batches.isEmpty())
+            assertThrows(StalePlan::class.java) { db.resolveRecipe(first, RecipeChoice.Device) }
+            db.resolveRecipe(db.recipeReviews().single(), RecipeChoice.Both)
+            assertEquals("Rest 20 minutes", db.storedRecipe(first.mine.id)!!.steps.single().text)
+            assertEquals("Rest 10 minutes", db.recipes().single { it.id != first.mine.id }.steps.single().text)
+            val change = serverChanges(db.serverBase(), db.serverRows()).single()
+            assertFalse(change.op.has("remoteId"))
+        }
+    }
+
+    @Test fun recipeGuardUsesOnlyChangedListsAndRechecksAfterInterruptedDownload() {
+        val api = Api().apply { recipeReview = true; bread = bread("Rest") }
+        val sync = ServerSync(api, home)
+        KitchenStore(app, key).use { db ->
+            sync.run(db, rules, false)
+            val dish = db.recipes().single()
+            db.saveRecipeEdit(dish, dish.copy(ingredients = emptyList()))
+            api.answer = { input ->
+                val op = input.getJSONArray("changes").getJSONObject(0)
+                val expected = op.getJSONObject("expectedRecipe")
+                assertFalse(expected.has("steps"))
+                val flour = expected.getJSONArray("ingredients").getJSONObject(0)
+                assertEquals("AP", flour.getJSONObject("mapping").getString("inventoryItemLabel"))
+                assertEquals(300, flour.getInt("quantity"))
+                assertEquals(0, op.getJSONObject("fields").getJSONArray("ingredients").length())
+                api.bread = bread("Knead", 450, "owner")
+                reply(input, false)
+            }
+            api.failPull = true
+            assertEquals("Lost download", assertThrows(IOException::class.java) { sync.run(db, rules, true) }.message)
+            assertNull(db.readableDatabase.serverPending())
+            api.failPull = false
+            assertEquals(RECIPE_NOTICE, assertThrows(ServerIssue::class.java) { sync.run(db, rules, true) }.explanation)
+            val review = db.recipeReviews().single()
+            assertEquals(setOf(RecipePart.Ingredients), review.parts)
+            assertEquals("Knead", review.mine.steps.single().text)
+            assertEquals(450.0, review.theirs.ingredients.single().quantity!!, 0.0)
+            assertTrue(review.mine.ingredients.isEmpty())
+            assertNull(review.attempted)
+            assertEquals(2, api.batches.size)
+            // An incomplete list is not a decision. A later complete
+            // refresh with matching values may settle it automatically.
+            api.bread = null
+            sync.run(db, rules, false)
+            assertEquals(review, db.recipeReviews().single())
+            api.bread = bread("Knead", 450, "new").put("ingredients", JSONArray())
+            sync.run(db, rules, false)
+            assertTrue(db.recipeReviews().isEmpty())
+            assertEquals(0, db.syncOverview(rules)!!.total)
+            assertThrows(StalePlan::class.java) { db.resolveRecipe(review, RecipeChoice.Device) }
+        }
+    }
+
+    @Test fun regeneratedServerRowIdsDoNotReplaceDeviceIdsOrSendAnotherUpdate() {
+        val api = Api().apply { bread = bread("Rest") }
+        val sync = ServerSync(api, home)
+        KitchenStore(app, key).use { db ->
+            sync.run(db, rules, false)
+            val dish = db.recipes().single()
+            val edited = dish.copy(steps = listOf(RecipeStep("Fold")))
+            db.saveRecipeEdit(dish, edited)
+            api.answer = { input ->
+                val op = input.getJSONArray("changes").getJSONObject(0)
+                assertFalse(op.has("expectedRecipe"))
+                assertEquals(setOf("steps"), op.getJSONObject("fields").keys().asSequence().toSet())
+                api.bread = bread("Fold", 300, "again")
+                reply(input).also { it.getJSONArray("results").getJSONObject(0).put("id", "bread") }
+            }
+            sync.run(db, rules, true)
+            sync.run(db, rules, true)
+            assertEquals(1, api.batches.size)
+            val current = db.recipes().single()
+            assertEquals(edited.steps, current.steps)
+            assertEquals(edited.ingredients, current.ingredients)
+            assertEquals(CloudRecords.recipe(current), db.serverBase().getValue(dish.id).row)
+            assertTrue(db.recipeReviews().isEmpty())
+        }
+    }
+
+    @Test fun acceptingHouseholdListsReattachesAPausedTimerAndCheckedIngredient() {
+        val api = Api().apply { bread = bread("Bake") }
+        val sync = ServerSync(api, home)
+        KitchenStore(app, key).use { db ->
+            sync.run(db, rules, false)
+            val dish = db.recipes().single()
+            val local = dish.copy(steps = dish.steps + RecipeStep("Serve"),
+                ingredients = dish.ingredients + Ingredient("Salt"))
+            db.saveRecipeEdit(dish, local)
+            val timer = CookTimer("Step 1", 600)
+            val pause = CookSession(dish.id, 1.0, page = 1, showing = false,
+                gathered = setOf(dish.ingredients.single().id), timers = listOf(timer))
+            db.updateSession(pause)
+            val changed = bread("Bake", suffix = "owner")
+            changed.getJSONArray("ingredients").put(JSONObject().put("id", "oil").put("name", "Oil"))
+            changed.put("steps", JSONArray().put(JSONObject().put("id", "preheat").put("text", "Preheat"))
+                .put(changed.getJSONArray("steps").getJSONObject(0)))
+            api.bread = changed
+            sync.run(db, rules, false)
+            val review = db.recipeReviews().single()
+            assertEquals(RecipePart.entries.toSet(), review.parts)
+            db.resolveRecipe(review, RecipeChoice.Household)
+            assertEquals(pause.copy(page = 2, timers = listOf(timer.copy(label = "Step 2")),
+                gathered = setOf(review.theirs.ingredients.first().id)), db.cookSession())
         }
     }
 

@@ -17,7 +17,7 @@ requires a provisioned site and live verification.
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, removal review across household edits, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts, review of competing offline purchases and updated iCloud and server requests | Live iOS and Android checkouts and physical folding layout checks |
 | Community | Branded recipe links, guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email and Apple sign-in, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Site association for direct taps, TalkBack review, Apple Services ID setup and real Chrome return, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with a header shortcut, pull-down review, per-kitchen confirmation times, isolated offline caches and batched uploads, field and recipe line merges, recipe, amount and unit review, and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
-| Companion server | [HTTPS and confirmed local HTTP](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, separate opt-in HTTPS background sync, pull-to-refresh, offline edits, field merge, amount and unit review, purchase review, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Overnight delivery, reboot recovery, home Wi-Fi connections and public certificate chains. Public HTTP stays blocked. |
+| Companion server | [HTTPS and confirmed local HTTP](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, separate opt-in HTTPS background sync, pull-to-refresh, offline edits, field merge, recipe, amount and unit review, purchase review, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Overnight delivery, reboot recovery, home Wi-Fi connections and public certificate chains. Public HTTP stays blocked. |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
 | Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders with recipe and pantry actions, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera and exact alarm checks, physical launcher placement, lock screen delivery, silent mode behavior and background household refresh |
 
@@ -247,7 +247,8 @@ requires a provisioned site and live verification.
   removed or already cooked meal skips stock changes. Manual server sync is available for the same paused kitchen.
   Background sync and switching server kitchens still wait.
 - The [Pixel companion test](../android/app/src/androidTest/java/com/georgevina/souschef/ServerCookDeviceTest.kt)
-  used a disposable SQLite server. The server replaced recipe lines,
+  used a disposable SQLite server. As in the [iOS companion refresh](../ios/SousChef/Server/CompanionServer.swift),
+  an unchanged round trip kept ingredient and step IDs. The server then replaced recipe lines,
   moved the timed step from second to first and changed four portions to
   six. After reopening, the checked ingredient and timer followed the
   replacement rows. Syncing a removed meal prevented another deduction.
@@ -432,6 +433,29 @@ requires a provisioned site and live verification.
   in the shared kitchen. Only manual sync sent the later change to 425 g
   and a new recipe. The member’s default kitchen stayed empty. This used
   a loopback test server and the real Android Keystore.
+- The [iOS companion client](../ios/SousChef/Server/CompanionServer.swift)
+  treats recipe ingredients and instructions as two whole fields.
+  [Android](../android/app/src/main/java/com/georgevina/souschef/ServerSync.kt)
+  sends `expectedRecipe` for just the changed lists when the
+  [SQLite server](../src/server/kitchen/companion.ts) advertises
+  `recipeReview`. It checks the ordered values before applying the
+  batch. A changed list can pause uploads for review. This also protects
+  a cook or stock adjustment in that batch. List IDs may change after
+  an edit. Equal values preserve the phone’s row IDs. An older v1 server
+  has a race between the list check and commit. Older clients can still
+  send edits without this check. No schema migration is needed.
+  In a [Pixel test](../android/app/src/androidTest/java/com/georgevina/souschef/ServerCheckoutDeviceTest.kt)
+  with two accounts on a disposable server, the owner changed the
+  recipe after a member prepared an upload. The member lost the
+  rejection, reopened and recovered the owner’s flour amount and note.
+  A second owner edit triggered another review. Saving both kept the
+  member’s ten-minute rest on a copy, the twenty-minute rest on the
+  original and the planned meal linked to it. The paused timer followed
+  the baking step from second to third without restarting. A later edit
+  cleared the original ingredients only. The copy kept its pantry match.
+  [Double text size](../android/app/src/testDebug/java/com/georgevina/souschef/SyncStorageFlowTest.kt)
+  coverage includes cancellation, offline review, disabled upload and
+  continued access to refresh.
 - The [iOS companion merge](../ios/SousChef/Server/SyncMerge.swift)
   sends a relative pantry adjustment when the unit stays the same.
   [Android](../android/app/src/main/java/com/georgevina/souschef/ServerSync.kt)

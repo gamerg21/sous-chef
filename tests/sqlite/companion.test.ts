@@ -18,6 +18,53 @@ async function setup() {
   return { t, client, owner, batch, edit, other, remaining };
 }
 
+test('a later recipe edit declines the entire page and its receipt survives a lost reply', async () => {
+  const { client, batch, remaining, edit } = await setup();
+  const householdId = batch.householdId;
+  expect((await client.query(api.companion.capabilities, { householdId })).recipeReview).toBe(true);
+  const steps = [{ text: 'Rest' }, { text: 'Bake' }];
+  const id = await client.mutation(api.recipes.create, { householdId, title: 'Bread', ingredients: [], steps });
+  const change = { kind: 'Recipe' as const, localId: randomUUID(), remoteId: id, expectedRecipe: { steps },
+    fields: { steps: [{ text: 'Rest ten minutes' }] } };
+  const request = { ...batch, changes: [edit, change] };
+  const owner = [...steps].reverse();
+  await client.mutation(api.recipes.update, { id, steps: owner, notes: 'From owner' });
+  const receipt = await client.mutation(api.companion.commit, request);
+  expect(receipt).toMatchObject({ applied: false, results: [] });
+  expect(await remaining()).toBe(500);
+  expect(await client.mutation(api.companion.commit, { ...request, settle: true })).toEqual(receipt);
+  const before = await client.query(api.recipes.getById, { id });
+  expect(before.steps.map(step => step.text)).toEqual(['Bake', 'Rest']);
+  const retry = { ...batch, sequence: 2, changes: [edit, { ...change, expectedRecipe: { steps: owner } }] };
+  expect((await client.mutation(api.companion.commit, retry)).applied).toBe(true);
+  expect(await remaining()).toBe(400);
+  expect(await client.query(api.recipes.getById, { id })).toMatchObject({ steps: change.fields.steps, notes: 'From owner' });
+});
+
+test('ingredient review includes mapping, unit and note, ignores regenerated IDs and scopes the kitchen', async () => {
+  const { client, batch, other } = await setup();
+  const householdId = batch.householdId;
+  const ingredient = { name: 'Flour', quantity: 200, unit: 'g', note: 'Sifted', mapping: { inventoryItemLabel: 'AP' } };
+  const ingredients = [ingredient];
+  const recipe = { title: 'Bread', ingredients, steps: [] };
+  const id = await client.mutation(api.recipes.create, { ...recipe, householdId });
+  const foreign = await client.mutation(api.recipes.create, { ...recipe, householdId: other });
+  const change = { kind: 'Recipe' as const, localId: randomUUID(), remoteId: id, expectedRecipe: { ingredients },
+    fields: { ingredients: [] } };
+  const commit = api.companion.commit;
+  await expect(client.mutation(commit, { ...batch, changes: [{ ...change, remoteId: foreign }] })).rejects.toThrow(/Permission/);
+  await expect(client.mutation(commit, { ...batch, changes: [{ ...change, fields: { steps: [] } }] })).rejects.toThrow(/recipe review/);
+  let sequence = 1;
+  for (const patch of [{ mapping: { inventoryItemLabel: 'Wheat' } }, { unit: 'cups' }, { note: 'Packed' }, { quantity: 150 }]) {
+    await client.mutation(api.recipes.update, { id, ingredients: [{ ...ingredient, ...patch }] });
+    expect((await client.mutation(commit, { ...batch, sequence: sequence++, changes: [change] })).applied).toBe(false);
+  }
+  const steps = [{ text: 'Knead' }];
+  await client.mutation(api.recipes.update, { id, ingredients, steps });
+  expect((await client.mutation(commit, { ...batch, sequence, changes: [change] })).applied).toBe(true);
+  expect(await client.query(api.recipes.getById, { id })).toMatchObject({ ingredients: [], steps });
+});
+
 test('lost replies, stale commits and late requests cannot double deduct', async () => {
   const { client, batch, remaining, edit } = await setup();
   const commit = api.companion.commit;

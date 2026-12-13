@@ -36,6 +36,25 @@ private fun JSONObject.positive(key: String) = finite(key)?.toInt()?.also { requ
 private fun serverUuid(type: String, id: String) =
     UUID.nameUUIDFromBytes("souschef-server/$type/$id".toByteArray()).toString().uppercase()
 
+private fun JSONObject.serverIngredients() = rows("ingredients", 2000) {
+    Ingredient(it.required("name", 4096), it.finite("quantity"), it.stringOrEmpty("unit"),
+        it.stringOrEmpty("note"), it.optJSONObject("mapping")?.stringOrEmpty("inventoryItemLabel").orEmpty(),
+        serverUuid("ingredient", it.id()))
+}
+
+private fun JSONObject.serverSteps() = rows("steps", 2000) {
+    RecipeStep(it.required("text", 65_536), serverUuid("step", it.id()))
+}
+
+// Older companion servers cannot compare a list during commit. Check the
+// same normalized fields used by a download before sending the first page.
+internal fun ServerBase.matchesRecipeLists(download: JSONObject, expected: JSONObject): Boolean {
+    val current = CloudRecords.toRecipe(row).copy(
+        ingredients = download.serverIngredients(), steps = download.serverSteps())
+    val args = CloudRecords.recipe(current).arguments()
+    return expected.keys().asSequence().all { args.getJSONArray(it).toString() == expected.getJSONArray(it).toString() }
+}
+
 // Compare the same six editable fields on download, older-server
 // preflight and atomic checkout. Keep server IDs and local dates out.
 internal fun CloudRecord.expectedGrocery(): JSONObject {
@@ -110,13 +129,7 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                 carbsGrams = finite("carbsGrams"), fatGrams = finite("fatGrams"),
                 createdAt = day("updatedAt")?.millis() ?: now,
                 tags = optJSONArray("tags")?.let { tags -> List(tags.length()) { tags.getString(it) } }.orEmpty(),
-                ingredients = row.rows("ingredients", 2000) {
-                    Ingredient(it.required("name", 4096), it.finite("quantity"), it.stringOrEmpty("unit"),
-                        it.stringOrEmpty("note"), it.optJSONObject("mapping")?.stringOrEmpty("inventoryItemLabel").orEmpty(),
-                        serverId("ingredient", it.id()))
-                }, steps = row.rows("steps", 2000) {
-                    RecipeStep(it.required("text", 65_536), serverId("step", it.id()))
-                })
+                ingredients = row.serverIngredients(), steps = row.serverSteps())
             add(row, CloudRecords.recipe(recipe))
         }
         for ((index, row) in rows("shoppingList:get", "items").withIndex()) with(row) {
@@ -176,6 +189,7 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                 val food = store.items().associateBy { it.id }
                 val local = store.serverRows()
                 val reviewing = amountMarkers()
+                val recipes = RecipeMerge(this)
                 val spent = mutableMapOf<String, CheckoutLink>()
                 val purchases = checkouts(base.mapValues { it.value.row }, local) { spent[it.grocery] = it }
                     .associateBy { it.grocery }
@@ -232,6 +246,7 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                             if (fields["foodFactsJSON"] == null) kept.add("foodFactsJSON")
                         }
                         if (row.type == CloudType.Recipe) {
+                            recipes.serverLists(before, mine, row, kept, incoming)
                             kept.add("communityAuthor")
                             if (fields["lastCookedAt"] == null) kept.add("lastCookedAt")
                         }
@@ -244,6 +259,7 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                             // pair with the phone's pair. Converged absolute
                             // changes no longer need an upload.
                             if (changed && !relative && (field == "quantity" || field == "unit")) continue
+                            if (row.type == CloudType.Recipe && RecipePart.entries.any { it.field == field }) continue
                             val original = before.fields[field]
                             if (original == null) incoming.remove(field) else incoming[field] = original
                         }
@@ -266,6 +282,7 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                         put("received", now)
                     })
                 }
+                recipes.persist(serverRows = remote.keys)
                 store.refreshCooking(local)
                 if (refreshingCook) execSQL("UPDATE server_writes SET pending=NULL")
                 execSQL("INSERT OR REPLACE INTO server_refresh VALUES (1, ?, ?, ?, ?)",

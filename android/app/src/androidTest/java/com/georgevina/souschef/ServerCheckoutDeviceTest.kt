@@ -3,6 +3,7 @@ package com.georgevina.souschef
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.IOException
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -11,6 +12,106 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ServerCheckoutDeviceTest {
+    @Test fun householdRecipesRecheckAChangedListAfterALostRejectionAndKeepMealLinks() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val address = "http://127.0.0.1:18064"
+        val owner = fixtureClient(address, "owner-${newId()}@example.org", newId(), true, "Owner")
+        val member = fixtureClient(address, "member-${newId()}@example.org", newId(), true, "Member")
+        var file: String? = null
+        try {
+            val home = owner.homes().single()
+            fun args() = JSONObject().put("householdId", home.id)
+            owner.call("households:addMember", args().put("email", member.session.email))
+            val shared = member.homes().single { it.id == home.id }
+            val key = member.session.key(shared)
+            check(!app.getDatabasePath(key.database).exists())
+            file = key.database
+            val rules = Placement(app.assets)
+            val sync = ServerSync(member, shared)
+            assertTrue(member.rows(shared, "companion:capabilities").getBoolean("recipeReview"))
+            fun steps(minutes: Int) = JSONArray().put(JSONObject().put("text", "Rest $minutes minutes.")).apply {
+                if (minutes == 20) put(JSONObject().put("text", "Preheat."))
+                put(JSONObject().put("text", "Bake."))
+            }
+            val timer = CookTimer("Step 2", 600)
+            fun flour(grams: Int) = JSONArray().put(JSONObject().put("name", "Flour").put("unit", "g")
+                .put("quantity", grams).put("mapping", JSONObject().put("inventoryItemLabel", "Bread flour")))
+            val id = owner.call("recipes:create", args().put("title", "Pita").put("ingredients", flour(300))
+                .put("steps", steps(5))) as String
+            owner.call("mealPlan:add", args().put("recipeId", id).put("slot", "dinner")
+                .put("date", java.time.LocalDate.now().toString()))
+            fun recipes() = owner.rows(home, "recipes:list").rows("recipes", 10) { it }
+            fun instruction(row: JSONObject) = row.getJSONArray("steps").getJSONObject(0).getString("text")
+            val lost = object : ServerWriter by member {
+                override fun commit(batch: JSONObject): JSONObject {
+                    val op = batch.getJSONArray("changes").getJSONObject(0)
+                    val expected = op.getJSONObject("expectedRecipe")
+                    assertEquals("Rest 5 minutes.", instruction(expected))
+                    assertFalse(expected.has("ingredients"))
+                    owner.call("recipes:update", JSONObject().put("id", id).put("steps", steps(15))
+                        .put("ingredients", flour(450)).put("notes", "Whole wheat"))
+                    assertFalse(member.commit(batch).getBoolean("applied"))
+                    throw IOException("Dropped recipe receipt")
+                }
+            }
+            KitchenStore(app, key).use { db ->
+                sync.run(db, rules, false)
+                val dish = db.recipes().single()
+                db.saveRecipeEdit(dish, dish.copy(steps = listOf(dish.steps.first().copy(text = "Rest 10 minutes."), dish.steps.last())))
+                db.updateSession(CookSession(dish.id, 1.0, page = 2, showing = false,
+                    mealId = db.meals().single().id, timers = listOf(timer)))
+                assertEquals("Dropped recipe receipt", assertThrows(IOException::class.java) {
+                    ServerSync(lost, shared).run(db, rules, true)
+                }.message)
+                assertNotNull(db.readableDatabase.serverPending())
+                assertEquals("Rest 15 minutes.", instruction(recipes().single()))
+            }
+            KitchenStore(app, key).use { db ->
+                assertEquals(RECIPE_NOTICE, assertThrows(ServerIssue::class.java) { sync.run(db, rules, true) }.explanation)
+                assertNull(db.readableDatabase.serverPending())
+                val review = db.syncOverview(rules)!!.recipes.single()
+                assertEquals(setOf(RecipePart.Steps), review.parts)
+                assertEquals(450.0, review.mine.ingredients.single().quantity!!, 0.0)
+                assertEquals("Whole wheat", review.mine.notes)
+                db.resolveRecipe(review, RecipeChoice.Device)
+                owner.call("recipes:update", JSONObject().put("id", id).put("steps", steps(20)))
+                assertEquals(RECIPE_NOTICE, assertThrows(ServerIssue::class.java) { sync.run(db, rules, true) }.explanation)
+                val newer = db.recipeReviews().single()
+                assertEquals("Rest 20 minutes.", newer.theirs.steps.first().text)
+                db.resolveRecipe(newer, RecipeChoice.Both)
+                sync.run(db, rules, true)
+                sync.run(db, rules, true)
+                assertEquals(0, db.syncOverview(rules)!!.total)
+                assertEquals(2, db.recipes().size)
+                assertEquals(review.mine.id, db.meals().single().recipeId)
+                val pause = requireNotNull(db.cookSession())
+                assertEquals(db.meals().single().id, pause.mealId)
+                assertEquals(3, pause.page)
+                assertEquals(timer.copy(label = "Step 3"), pause.timers.single())
+                db.updateSession(null)
+                val original = db.storedRecipe(review.mine.id)!!
+                db.saveRecipeEdit(original, original.copy(ingredients = emptyList()))
+                sync.run(db, rules, true)
+                assertTrue(db.storedRecipe(original.id)!!.ingredients.isEmpty())
+            }
+            val rows = recipes()
+            assertEquals(2, rows.size)
+            val original = rows.single { it.id() == id }
+            val copy = rows.single { it.id() != id }
+            assertEquals("Rest 20 minutes.", instruction(original))
+            assertEquals(0, original.getJSONArray("ingredients").length())
+            assertEquals("Pita (copy)", copy.getString("title"))
+            assertEquals("Rest 10 minutes.", instruction(copy))
+            assertEquals("Bread flour", copy.getJSONArray("ingredients").getJSONObject(0)
+                .getJSONObject("mapping").getString("inventoryItemLabel"))
+        } finally {
+            file?.let { app.deleteDatabase(it) }
+            runCatching { member.signOut() }
+            runCatching { owner.signOut() }
+        }
+    }
+
     @Test fun ownerRemeasurementRejectsTheWholeBatchAndSurvivesALostReply() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext
