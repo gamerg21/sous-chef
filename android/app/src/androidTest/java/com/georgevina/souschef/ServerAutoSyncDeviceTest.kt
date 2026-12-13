@@ -51,6 +51,10 @@ class ServerAutoSyncDeviceTest {
             }
             KitchenStore(app, client.session.key(home)).use { db ->
                 val key = db.scopeId
+                assertTrue(server.restore(db).homes.isEmpty())
+                assertEquals(setOf(home.id, second.id), server.availableHomes(client.session.key(home), home).map { it.id }.toSet())
+                assertEquals(SyncOverview(1, 0, 0, false), db.syncOverview(rules))
+                assertEquals(0, client.rows(home, "inventory:list").getJSONArray("items").length())
                 runBlocking {
                     val events = Channel<Result<Unit>>(Channel.UNLIMITED)
                     val main = CoroutineScope(coroutineContext + Dispatchers.Main.immediate)
@@ -70,8 +74,10 @@ class ServerAutoSyncDeviceTest {
                     withContext(Dispatchers.Main.immediate) { scheduler.resume(key) }
                     waitForSync()
                     assertEquals(500, remote().getInt("quantity"))
+                    assertEquals(SyncOverview(0, 0, 0, false), db.syncOverview(rules))
                     val rice = db.items().single()
                     db.save(rice.copy(quantity = 425.toBigDecimal()))
+                    assertEquals(SyncOverview(0, 1, 0, false), db.syncOverview(rules))
                     withContext(Dispatchers.Main.immediate) { repeat(3) { scheduler.edited(key) } }
                     waitForSync()
                     assertEquals(425, remote().getInt("quantity"))

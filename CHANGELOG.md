@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Sync and Storage now shows the current kitchen’s pending additions, edits and deletions. Unconfirmed server and CloudKit writes take priority over empty counts. Shared server controls support manual sync, foreground sync preferences, account and kitchen selection, and disconnection. The kitchen list refreshes independently of the data, checks the session again on return and can retry after an outage. CloudKit controls reflect build availability and keep the existing browser and household checks. Added Compose, offline SQLite and isolated Pixel tests.
+
 - Android keeps paused cooking progress in the same transaction as recipe and meal changes from CloudKit or the companion server. Step position, checked ingredients, timers and planned portions follow the merged recipe. Companion edits that regenerate child IDs use exact, unique matches. Manual refresh and sync now work in the same server kitchen while cooking is paused. A removed or already cooked meal offers Finish without a second stock deduction. Added lost-reply, offline reopen, Compose and isolated Pixel coverage.
 
 - Android recipe editing now supports drag and arrow reordering, inline instructions, pantry name matching, a unit picker, time and serving controls, and individual tags. Cancelling a review asks before discarding it. Edits preserve existing tags containing commas and remap paused cooking progress by step ID in the same transaction. Stale edits cannot overwrite or recreate a changed recipe. Added Compose and offline Pixel coverage.

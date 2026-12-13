@@ -527,6 +527,30 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun storageOverviewSeparatesEditsFromAnUnconfirmedReplyAfterReverting() {
+        remote.set(CloudRecords.food(food))
+        remote.set(CloudRecords.recipe(recipe))
+        val new = Food(name = "Lemon")
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.removeRecipe(recipe.id)
+            db.save(food.copy(note = "Use first"))
+            db.save(new)
+            assertEquals(SyncOverview(1, 1, 1, false), db.syncOverview(placement))
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            db.saveRecipe(recipe)
+            db.remove(new)
+            db.save(food)
+        }
+        KitchenStore(app, key).use { db ->
+            assertEquals(SyncOverview(0, 0, 0, true), db.syncOverview(placement))
+            assertEquals(1, remote.requests)
+            assertTrue(CloudSync(db, placement).awaitingReceipt())
+        }
+    }
+
     @Test fun leaveWaitsForWriteReceiptEvenAfterLocalRevertAndDatabaseReopen() {
         var leaves = 0
         val guest = object : CloudGateway by remote {

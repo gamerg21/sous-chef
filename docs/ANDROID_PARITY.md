@@ -9,7 +9,7 @@ requires a provisioned site and live verification.
 
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
-| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Live model verification, large text in secondary screens, physical TalkBack and visual review |
+| App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with pending changes, kitchen switching and recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Live model verification, large text in secondary screens, physical TalkBack and visual review |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, live label inference and physical folding display review |
 | Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, ingredient links, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook verification, live provider and on-device output, physical folding display review |
 | Cook | Today’s planned meal with scaled cooking, ranked suggestions, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, saved timers, expanded countdowns, Stop and Open alerts, stock preview, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, unlocked Pixel cooking UI |
@@ -46,8 +46,23 @@ requires a provisioned site and live verification.
   covered an offline note and a simultaneous household reorder. Physical
   screen interaction and live Apple delivery remain unverified for this flow.
 - [Sync and Storage](../android/app/src/main/java/com/georgevina/souschef/SyncStorage.kt)
-  shows the selected kitchen and routes to existing server or household
-  controls. [Recipe backup](../android/README.md#recipe-backup) uses
+  follows the [iOS settings screen](../ios/SousChef/Features/Settings/SyncSettingsView.swift)
+  with the current kitchen, server account, last download, automatic sync,
+  manual sync, kitchen switching and disconnect. CloudKit uses an explicit
+  Chrome connection on enabled builds. Household still handles invitations,
+  leaving and owner removal. The [change summary](../android/app/src/main/java/com/georgevina/souschef/SyncOverview.kt)
+  reads the upload diff and receipt state together. The read-only server
+  kitchen list checks the account before and after the request.
+- [Compose tests](../android/app/src/testDebug/java/com/georgevina/souschef/SyncStorageFlowTest.kt)
+  exercised a 320 dp phone at double text size, offline list retry, sync
+  confirmation cancellation and separation of iCloud and server controls.
+  The Pixel checked two kitchens against a disposable SQLite server.
+  Listing them left an offline item unsent. After a lost reply the Pixel
+  reported an unconfirmed edit until recovery. Separate simulated CloudKit
+  tests covered three pending additions and a lost receipt in both shared
+  and personal kitchens. Physical screen interaction and hosted sign-in
+  remain open.
+- [Recipe backup](../android/README.md#recipe-backup) uses
   Android’s document picker in place of the iOS file sheet. Android
   previews a file before writing and checks the destination again at
   confirmation. The offline copy and active iCloud kitchen have distinct
@@ -90,7 +105,8 @@ requires a provisioned site and live verification.
 - The [iOS server client](../ios/SousChef/Server/CompanionServer.swift)
   links the working kitchen to one server and pushes edits before pulling.
   Android uses a separate offline copy for each server, account and kitchen.
-  Sync now confirms uploads and Refresh only downloads. The opt-in
+  Sync now confirms uploads. Refresh checks any interrupted request and
+  downloads without sending new edits. The opt-in
   automatic switch is saved per kitchen in the encrypted session. The
   [foreground scheduler](../android/app/src/main/java/com/georgevina/souschef/ServerAutoSync.kt)
   follows iOS’s 1.5-second edit delay and active-app trigger. Pulling down in

@@ -228,7 +228,10 @@ class ServerCookDeviceTest {
                 .put("expiresOn", day.plusDays(2).toString()))
             TimeZone.setDefault(TimeZone.getTimeZone("America/Los_Angeles"))
             KitchenStore(app, key).use { db ->
+                assertEquals(SyncOverview(0, 1, 0, true), db.syncOverview(rules))
+                assertEquals(2, requests)
                 sync.run(db, rules, true)
+                assertEquals(SyncOverview(0, 0, 0, false), db.syncOverview(rules))
                 assertEquals(day.plusDays(2), db.items().single().expires)
                 assertEquals("Use first", db.items().single().note)
                 assertEquals(day.plusDays(2).toString(), remote().getString("expiresOn"))

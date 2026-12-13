@@ -142,6 +142,55 @@ class ServerSyncTest {
         }
     }
 
+    @Test fun restoringKitchenListDoesNotUploadOrSettleAndRejectsChangedAccount() {
+        val api = Api()
+        val secret = javax.crypto.KeyGenerator.getInstance("AES").generateKey()
+        val vault = ServerVault(EncryptedAccountFile(app, newId()) { secret })
+        val other = home.copy(id = "second", name = "Second kitchen", current = false)
+        var changeAccount = false
+        var lists = 0
+        val reader = object : ServerWriter by api {
+            override fun homes(): List<ServerHome> {
+                lists++
+                if (changeAccount) vault.save(ServerSession(session.base, session.email, "B".repeat(43)))
+                return listOf(home, other)
+            }
+        }
+        val server = CompanionServer(app, vault) { reader }
+        vault.save(session)
+        KitchenStore(app, key).use { db ->
+            ServerMirror(api, home).refresh(db, rules)
+            val food = db.items().single()
+            db.save(food.copy(brand = "Phone only"))
+            assertEquals(SyncOverview(0, 0, 0, false), db.syncOverview(rules))
+            db.save(food.copy(quantity = 425.toBigDecimal()))
+            db.saveRecipe(Recipe(title = "Test recipe"))
+            assertEquals(SyncOverview(1, 1, 0, false), db.syncOverview(rules))
+            val sync = ServerSync(api, home)
+            api.answer = { throw IOException("Lost receipt") }
+            assertThrows(IOException::class.java) { sync.run(db, rules, true) }
+            val pending = db.readableDatabase.serverPending()
+            assertNotNull(pending)
+            assertEquals(SyncOverview(1, 1, 0, true), db.syncOverview(rules))
+            val calls = api.calls
+            assertEquals(listOf(home, other), server.availableHomes(key, home))
+            assertEquals(calls, api.calls)
+            assertEquals(1, api.batches.size)
+            assertEquals(pending, db.readableDatabase.serverPending())
+            assertThrows(ServerIssue::class.java) { server.availableHomes(session.key(other), home) }
+            assertEquals(1, lists)
+            changeAccount = true
+            assertThrows(ServerSessionEnded::class.java) { server.availableHomes(key, home) }
+            assertEquals(2, lists)
+            db.remove(food)
+            assertEquals(SyncOverview(1, 0, 1, true), db.syncOverview(rules))
+        }
+        KitchenStore(app, session.key(other)).use { db ->
+            assertEquals(SyncOverview(0, 0, 0, false), db.syncOverview(rules))
+        }
+        KitchenStore(app).use { db -> assertNull(db.syncOverview(rules)) }
+    }
+
     @Test fun interruptedRequestSettlesBeforeRefreshAndNeverUploadsLaterEditsWithoutConsent() {
         val api = Api()
         val sync = ServerSync(api, home)

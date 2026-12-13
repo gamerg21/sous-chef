@@ -75,6 +75,16 @@ private fun OfflineCopies(kitchen: Kitchen, owner: HouseholdKey?, enabled: Boole
 }
 
 @Composable
+internal fun CloudSyncButton(kitchen: Kitchen, current: HouseholdKey?, ready: Boolean) {
+    val context = LocalContext.current
+    Button({
+        if (current == kitchen.currentHousehold) kitchen.exchange(CloudTab(context, current).start())
+    }, enabled = ready, modifier = Modifier.fillMaxWidth()) {
+        Text(if (current == null) "Connect with iCloud" else "Sync with iCloud")
+    }
+}
+
+@Composable
 internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
     val context = LocalContext.current
     val current = kitchen.currentHousehold
@@ -138,11 +148,7 @@ internal fun CloudHousehold(kitchen: Kitchen, state: KitchenState) {
             style = MaterialTheme.typography.titleMedium)
         Text(if (development) "Only the isolated Android test kitchen can open here. The development website must verify this build first."
              else "Sign in with Apple in Chrome to open an existing kitchen or accept a private invitation. Your Apple sign-in stays in the browser.")
-        Button({
-            kitchen.exchange(CloudTab(context, current).start())
-        }, enabled = ready, modifier = Modifier.fillMaxWidth()) {
-            Text(if (current == null) "Connect with iCloud" else "Sync with iCloud")
-        }
+        CloudSyncButton(kitchen, current, ready)
         if (current == null) {
             var asking by rememberSaveable { mutableStateOf(false) }
             val label = if (development) "Create test kitchen" else "Create iCloud kitchen"

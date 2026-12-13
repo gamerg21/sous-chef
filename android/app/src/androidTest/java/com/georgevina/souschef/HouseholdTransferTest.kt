@@ -89,6 +89,7 @@ class HouseholdTransferTest {
                     assertNull(member.photos.read(digest))
                     transfer.confirm(review)
                     assertEquals(3, sync.pending())
+                    assertEquals(SyncOverview(3, 0, 0, false), member.syncOverview(rules))
                     assertEquals(0, writes)
                 }
             }
@@ -99,6 +100,7 @@ class HouseholdTransferTest {
                 val sync = CloudSync(member, rules)
                 assertEquals("CHANNEL_CLOSED", assertThrows(CloudFailure::class.java) { sync.sync(server) }.code)
                 assertTrue(sync.awaitingReceipt())
+                assertEquals(SyncOverview(3, 0, 0, true), member.syncOverview(rules))
             }
             KitchenStore(isolated).use { local ->
                 assertEquals(listOf(recipe), local.recipes())
@@ -109,6 +111,7 @@ class HouseholdTransferTest {
                     val sync = CloudSync(member, rules)
                     assertEquals(0, sync.sync(server))
                     assertFalse(sync.awaitingReceipt())
+                    assertEquals(SyncOverview(0, 0, 0, false), member.syncOverview(rules))
                     assertEquals(0, KitchenTransfer(local, member, rules).review().total)
                     assertEquals(1, uploads)
                     assertEquals(1, writes)

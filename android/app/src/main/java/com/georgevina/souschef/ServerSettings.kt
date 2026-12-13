@@ -18,22 +18,30 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-internal fun ServerSettings(state: KitchenState, server: ServerStatus, send: (ServerCommand) -> Unit) {
+internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: Kitchen? = null,
+                            embedded: Boolean = false, send: (ServerCommand) -> Unit) {
     if (state.selected.startsWith("household-")) {
         Text("Return to your local kitchen before connecting a companion server. Your iCloud household stays separate.")
         return
     }
-    var sync by remember(server.selected?.id) { mutableStateOf(false) }
-    var disconnect by remember { mutableStateOf(false) }
-    var enable by remember(server.selected?.id) { mutableStateOf(false) }
-    val ready = server.loaded && !state.busy && !server.syncing
-    Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+    val scope = listOf(state.selected, server.host, server.email, server.selected?.id)
+    var sync by remember(scope) { mutableStateOf(false) }
+    var disconnect by remember(scope) { mutableStateOf(false) }
+    var enable by remember(scope) { mutableStateOf(false) }
+    val ready = server.loaded && !state.busy && !server.syncing && server.importReview == null
+    val controls = ready && !state.error && state.serverCook == ServerCookState.None
+    val canSwitch = controls && state.session?.keep != true
+    val frame = if (embedded) Modifier.fillMaxWidth()
+        else Modifier.imePadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)
+    Column(frame,
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (!ready) LinearProgressIndicator(Modifier.fillMaxWidth())
-        server.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+        if (!server.loaded || server.syncing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        server.message?.let { Text(it, color = if (server.needsAttention) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.primary) }
+        if (kitchen != null && state.selected.startsWith("server-")) SyncChanges(kitchen, state, server = true)
         if (server.host != null) {
-            SectionTitle(server.selected?.name ?: "Server kitchen")
-            Text(server.host)
+            if (!embedded) SectionTitle(server.selected?.name ?: "Server kitchen")
+            if (!embedded) Text(server.host)
             Text(listOfNotNull(server.email, server.selected?.role).joinToString(" · "))
             server.refreshed?.let {
                 Text("Last download " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)))
@@ -41,11 +49,11 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, send: (Se
             Text("${state.items.count { !it.shopping }} pantry items · ${state.recipes.size} recipes · " +
                 "${state.items.count { it.shopping && !it.checked }} to buy · ${state.meals.size} planned meals")
             server.selected?.let { home ->
-                Row(Modifier.fillMaxWidth().toggleable(server.automatic, enabled = ready, role = Role.Switch) { on ->
+                Row(Modifier.fillMaxWidth().toggleable(server.automatic, enabled = canSwitch, role = Role.Switch) { on ->
                     if (on) enable = true else send(ServerCommand.Automatic(home.id, false))
                 }, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Text("Sync automatically", Modifier.weight(1f))
-                    Switch(server.automatic, onCheckedChange = null, enabled = ready)
+                    Switch(server.automatic, onCheckedChange = null, enabled = canSwitch)
                 }
                 Text(when {
                     state.session?.showing == false -> "While cooking is paused, pull down to download changes. Sync now also sends your edits and deletions."
@@ -53,31 +61,24 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, send: (Se
                     else -> "Pull down or refresh to download changes. Sync now also sends your edits and deletions."
                 }, style = MaterialTheme.typography.bodyMedium)
             }
-            if (server.selected != null) Button({ sync = true }, Modifier.fillMaxWidth(), enabled = ready) { Text("Sync now") }
+            if (server.selected != null) Button({ sync = true }, Modifier.fillMaxWidth(), enabled = controls) { Text("Sync now") }
             OutlinedButton({ send(ServerCommand.Refresh) }, Modifier.fillMaxWidth(), enabled = ready) { Text("Refresh from server") }
-            if (server.selected != null) OutlinedButton({ send(ServerCommand.ReviewImport) },
-                Modifier.fillMaxWidth(), enabled = ready) { Text("Import local kitchen") }
-            if (server.homes.size > 1 || server.selected == null && server.homes.isNotEmpty()) {
-                SectionTitle("Switch kitchen")
-                Text("Each kitchen keeps its own offline copy on this phone.")
-                for (home in server.homes) if (home.id != server.selected?.id) {
-                    OutlinedButton({ send(ServerCommand.Open(home)) }, Modifier.fillMaxWidth(), enabled = ready) {
-                        Text(home.name + " · " + home.role)
-                    }
-                }
-            }
+            if (!embedded && server.selected != null) OutlinedButton({ send(ServerCommand.ReviewImport) },
+                Modifier.fillMaxWidth(), enabled = canSwitch) { Text("Import local kitchen") }
+            ServerKitchenList(kitchen, state, server, controls, send)
         } else if (server.loaded && !server.damaged) {
-            ServerSignIn(ready, send)
+            if (embedded) Text("Sign in again through Companion server. Your offline kitchen is still on this phone.")
+            else ServerSignIn(ready, send)
         }
         if (server.host != null || server.damaged || state.selected.startsWith("server-")) {
-            TextButton({ disconnect = true }, enabled = ready) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
+            TextButton({ disconnect = true }, enabled = ready && (state.session?.keep != true || state.serverCook != ServerCookState.None)) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
         }
     }
     if (enable && server.selected != null) AlertDialog(onDismissRequest = { enable = false },
         title = { Text("Sync ${server.selected.name} automatically?") },
         text = { Text("Send existing offline changes and future edits, including photos and deletions, to this kitchen while the app is open. Other members will see them. Disconnecting turns this off.") },
         confirmButton = {
-            TextButton({ enable = false; send(ServerCommand.Automatic(server.selected.id, true)) }, enabled = ready) {
+            TextButton({ enable = false; send(ServerCommand.Automatic(server.selected.id, true)) }, enabled = canSwitch) {
                 Text("Turn on sync")
             }
         }, dismissButton = { TextButton({ enable = false }) { Text("Cancel") } })
@@ -85,7 +86,7 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, send: (Se
         title = { Text("Sync with ${server.selected.name}?") },
         text = { Text("Send offline changes, including photos and deletions, to this shared kitchen and download the latest changes. Other members can see each batch as it arrives, even if a later batch fails.") },
         confirmButton = {
-            TextButton({ sync = false; send(ServerCommand.Sync) }, enabled = ready) { Text("Send changes") }
+            TextButton({ sync = false; send(ServerCommand.Sync) }, enabled = controls) { Text("Send changes") }
         }, dismissButton = { TextButton({ sync = false }) { Text("Cancel") } })
     if (disconnect) AlertDialog(onDismissRequest = { disconnect = false },
         title = { Text("Disconnect server?") },

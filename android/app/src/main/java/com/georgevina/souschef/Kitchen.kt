@@ -227,6 +227,10 @@ data class KitchenState(
     val deletion: DeleteNotice? = null,
 )
 
+// Settings opens a short-lived reader. Drain it before deleting a revoked
+// cache without holding the widget lock while waiting on a SQLite writer.
+private val overviewReaders = Any()
+
 class Kitchen internal constructor(application: Application, private val companionServer: CompanionServer) :
     AndroidViewModel(application) {
     constructor(application: Application) : this(application, CompanionServer(application))
@@ -626,6 +630,29 @@ class Kitchen internal constructor(application: Application, private val compani
             pending = sync?.pending() ?: 0, awaitingReceipt = sync?.awaitingReceipt() == true)
     }
 
+    internal suspend fun availableHomes(scope: String, selected: ServerHome): List<ServerHome> {
+        val active = store.source as? ServerKey ?: throw ServerSessionEnded()
+        require(active.database == scope && serverStatus.value.selected?.id == selected.id)
+        val result = withContext(Dispatchers.IO) { companionServer.availableHomes(active, selected) }
+        require(store.source == active && serverStatus.value.selected?.id == selected.id)
+        return result
+    }
+
+    // Compute the potentially large upload diff only while settings is open.
+    internal suspend fun syncOverview(scope: String): SyncOverview? {
+        val source = store.source ?: return null
+        val rules = mutable.value.placement ?: return null
+        if (scope != source.database || source is OfflineKitchen) return null
+        val app = getApplication<Application>()
+        val result = withContext(Dispatchers.IO) {
+            synchronized(overviewReaders) {
+                if (selection.current() != source || !app.getDatabasePath(scope).isFile) null
+                else KitchenStore(app, source).use { it.syncOverview(rules) }
+            }
+        }
+        return result.takeIf { store.source == source }
+    }
+
     internal val serverStatus = androidx.compose.runtime.mutableStateOf(ServerStatus())
 
     internal val mealEditorOpen = androidx.compose.runtime.mutableStateOf(false)
@@ -854,7 +881,9 @@ class Kitchen internal constructor(application: Application, private val compani
             ExpiryAlerts.sync(app)
             store.close()
             val removed = !remove || runCatching {
-                app.deleteDatabase(key.database) || !app.getDatabasePath(key.database).exists()
+                synchronized(overviewReaders) {
+                    app.deleteDatabase(key.database) || !app.getDatabasePath(key.database).exists()
+                }
             }.getOrDefault(false)
             store = KitchenStore(app)
             val notice = if (removed) message else "$message The previous copy couldn’t be removed."

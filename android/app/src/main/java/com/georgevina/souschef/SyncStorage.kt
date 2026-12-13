@@ -28,7 +28,9 @@ internal fun KitchenState.householdOptions() = householdSummary ?: when {
 
 internal fun KitchenState.storageLabel(household: HouseholdKey?, server: ServerStatus) = when {
     offline -> "Offline kitchen · This device"
-    selected.startsWith("server-") -> listOfNotNull(server.host ?: "Companion server", serverName).joinToString(" · ")
+    selected.startsWith("server-") -> listOfNotNull(
+        server.host?.removePrefix("https://")?.trimEnd('/') ?: "Companion server", serverName
+    ).joinToString(" · ")
     household != null -> (if (BuildConfig.DEBUG) "Test iCloud" else "iCloud") +
         when {
             household.shared || people?.any { !it.me } == true -> " · Shared"
@@ -92,22 +94,41 @@ internal fun SyncStorage(kitchen: Kitchen, state: KitchenState, open: (String) -
         InfoPanel(destination, when {
             state.offline -> "This copy stays on this phone. Open Household to review your saved kitchens."
             companion -> when {
-                server.needsAttention -> "Check server sync before continuing."
                 server.syncing -> "Syncing with your server…"
+                server.needsAttention -> "Check server sync before continuing."
+                server.loaded && server.host == null -> "Working from the offline copy on this phone."
+                state.session?.showing == false -> "Automatic sync waits while cooking is paused."
                 server.automatic -> "Automatic sync is on while Sous Chef is open."
-                else -> "Open Companion server to manage sync."
+                else -> "Changes stay on this phone until you sync."
             }
             household != null -> when {
-                state.awaitingReceipt -> "Sync again to verify your last update."
                 state.syncing -> "Syncing with iCloud…"
-                else -> (if (household.shared) "Member" else "Owner") + " · " +
-                    if (state.pending == 1) "1 pending change" else "${state.pending} pending changes"
+                household.shared -> "Member · This kitchen is stored on this phone and in the owner’s iCloud. Your personal kitchen stays separate."
+                else -> "Owner · This kitchen is stored on this phone and in your iCloud. People you invite can see shared changes."
             }
             else -> "Your kitchen stays on this phone and works offline."
         })
+        if (companion) {
+            ServerSettings(state, server, kitchen, embedded = true, send = kitchen::server)
+        } else if (!state.offline) {
+            if (household != null) SyncChanges(kitchen, state, server = false)
+            state.syncStatus?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            when {
+                state.syncing -> OutlinedButton({ kitchen.cancelSync() }) { Text("Cancel sync") }
+                !BuildConfig.CLOUD_TAB || household != null && !CloudSite.current.accepts(household) ->
+                    Text("iCloud connection is unavailable in this build.", style = MaterialTheme.typography.bodyMedium)
+                else -> {
+                    Text(if (CloudSite.current == CloudSite.Development)
+                        "Development only. Chrome opens the isolated test kitchen."
+                    else "Sign in with Apple in Chrome to sync. Keep the browser open until the transfer finishes.",
+                        style = MaterialTheme.typography.bodyMedium)
+                    CloudSyncButton(kitchen, household, ready && pickerScope == null && review == null)
+                }
+            }
+        }
         if (!companion) SettingLink(SettingPage.Household, state.householdOptions(), open)
         if (household == null && !state.offline) SettingLink(SettingPage.Server,
-            if (companion) server.email ?: "Manage your connection" else "Connect a self-hosted kitchen", open)
+            if (companion) "Account settings and local import" else "Connect a self-hosted kitchen", open)
         SectionTitle("Recipe backup")
         Text("${recipeCount(state.recipes.size)} in this kitchen. A JSON backup includes notes and available photos. " +
             "Keep the file somewhere private.", style = MaterialTheme.typography.bodyMedium)

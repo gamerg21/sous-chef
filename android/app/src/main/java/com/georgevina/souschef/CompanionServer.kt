@@ -43,6 +43,16 @@ internal class CompanionServer(private val context: Context, private val vault: 
             automatic = session != null && home != null && store.scopeId in session.automatic)
     }
 
+    // Listing the account's kitchens never exchanges records or settles an
+    // interrupted batch. Discard a response if the account changed meanwhile.
+    fun availableHomes(key: ServerKey, selected: ServerHome): List<ServerHome> {
+        val api = checkedWriter(key, selected)
+        val homes = api.homes()
+        val active = vault.load() ?: throw ServerSessionEnded()
+        if (active.key(selected) != key || active.token != api.session.token) throw ServerSessionEnded()
+        return homes
+    }
+
     fun run(command: ServerCommand, original: KitchenStore, rules: Placement,
             activate: (KitchenStore) -> Unit): ServerStatus {
         require(original.household == null)

@@ -294,7 +294,7 @@ internal fun KitchenSettings(kitchen: Kitchen, state: KitchenState, prefs: Pantr
                         if (!state.busy && !server.loaded && kitchen.currentHousehold == null)
                             kitchen.server(ServerCommand.Restore)
                     }
-                    ServerSettings(state, server, kitchen::server)
+                    ServerSettings(state, server, kitchen, send = kitchen::server)
                 }
                 "Intelligence and Lookups" -> IntelligenceSettings(kitchen, state) { detail = "Companion server" }
                 "Notifications" -> Notifications(prefs, kitchen)

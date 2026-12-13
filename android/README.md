@@ -19,9 +19,14 @@ Uninstalling deletes the local kitchen.
   The tiles stack when the text needs more room. A screen reader’s
   actions menu lets you use or add stock, copy food to Shopping and
   delete a food or grocery without swiping.
-- **Settings → Sync and Storage** shows the active kitchen, its sync
-  controls and [recipe backup](#recipe-backup). **Household** and
-  **Companion server** are also available directly from Settings.
+- **Settings → Sync and Storage** shows the active kitchen, sync controls
+  and [recipe backup](#recipe-backup). In a connected kitchen you can
+  check how many records are new, edited or deleted on this phone. If a
+  reply was lost, the screen asks you to verify the last update even
+  after an undo. Use **Refresh from server** for a companion kitchen or
+  **Sync with iCloud** for an enabled iCloud kitchen. iCloud sync can
+  also send other pending edits. **Household** and **Companion server**
+  remain available directly from Settings.
 - **Settings → Undo deletions** offers two independent options, both off
   by default. Turn on **Undo button after deleting** for a five-second
   action after deleting food, groceries, a recipe or a planned meal.
@@ -374,16 +379,20 @@ previous copy and downloads changes to fields you haven’t edited locally.
 The active copy works offline after an app restart, including widgets,
 cooking, timers, shopping and reminders.
 
+Open **Sync and Storage** or **Companion server** to check the kitchens
+available to your account. This list request sends no kitchen changes.
+If you’re offline, use **Retry kitchen list** when you reconnect. Choose
+another kitchen under **Switch kitchen** to open its own offline copy.
+
 Use **Refresh from server** to check membership and download pantry items,
 recipes, photos, groceries, meal plans and this month’s and last month’s
-pantry outcomes. After refreshing, select another kitchen under **Switch
-kitchen** if your account belongs to several. **Disconnect** forgets the
-saved session and reopens the local kitchen. Offline copies stay on the phone.
+pantry outcomes. Refresh also checks interrupted requests. **Disconnect**
+forgets the saved session and reopens the local kitchen. Offline copies stay on the phone.
 Signing back in to the same account and kitchen reopens those edits.
 
 Use **Sync now → Send changes** to publish offline edits to the named
 server kitchen. Other members will see the changes, including deletions.
-With automatic sync off, Refresh alone keeps local edits private. Sync sends changed fields and
+With automatic sync off, Refresh leaves new edits on your phone. Sync sends changed fields and
 uses relative pantry amounts when the unit is unchanged. It downloads
 the latest values and confirms missing rows individually before removing
 unchanged offline copies. Outcome history is append-only.

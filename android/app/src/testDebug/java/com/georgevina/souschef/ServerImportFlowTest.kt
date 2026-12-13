@@ -33,7 +33,7 @@ class ServerImportFlowTest {
         }
         ui.setContent {
             MaterialTheme {
-                ServerSettings(KitchenState(selected = key.database), status, ::send)
+                ServerSettings(KitchenState(selected = key.database), status, send = ::send)
                 status.importReview?.let { ServerImportDialog(it, true, ::send) }
             }
         }

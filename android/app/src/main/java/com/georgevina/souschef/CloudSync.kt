@@ -139,7 +139,9 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         }
     }
 
-    fun pending() = CloudMerge.changes(baseline(), local()).size
+    internal fun pendingOperations() = CloudMerge.changes(baseline(), local())
+
+    fun pending() = pendingOperations().size
 
     // Reverting a local edit can make the diff empty while its previous
     // upload still lacks a receipt. A sync must reconcile that write first.

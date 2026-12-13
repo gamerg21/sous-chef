@@ -1,0 +1,156 @@
+package com.georgevina.souschef
+
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import org.json.JSONObject
+import org.json.JSONArray
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w320dp-h640dp-mdpi")
+class SyncStorageFlowTest {
+    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+
+    private val home = ServerHome("one", "Kitchen A", "owner", true)
+    private val second = ServerHome("two", "Kitchen B", "member", false)
+    @Volatile private var offline = false
+    private var reads = 0
+    private val api = object : ServerWriter {
+        override val session = ServerSession(serverAddress("https://example.org")!!, "cook@example.org", "A".repeat(43))
+        override fun homes(): List<ServerHome> {
+            if (offline) throw java.io.IOException("Offline")
+            return listOf(home, second)
+        }
+        override fun upload(bytes: ByteArray): String = error("Unexpected upload")
+        override fun photo(path: String): ByteArray = error("Unexpected photo")
+        override fun absent(home: ServerHome, records: JSONArray) = error("Unexpected check")
+        override fun commit(batch: JSONObject): JSONObject = error("Unexpected sync")
+        override fun rows(home: ServerHome, operation: String, month: String?): JSONObject {
+            reads++
+            val key = when (operation) {
+                "recipes:list" -> "recipes"
+                "inventory:list", "shoppingList:get" -> "items"
+                "mealPlan:list" -> "entries"
+                "expiry:list" -> "outcomes"
+                else -> error(operation)
+            }
+            return JSONObject().put(key, JSONArray())
+        }
+    }
+
+    private fun launch(cloud: Boolean = false): Kitchen {
+        val app = ui.activity.application
+        val active = if (cloud) HouseholdKey(newId(), newId(), TEST_ZONE, true, "development") else api.session.key(home)
+        val secret = javax.crypto.KeyGenerator.getInstance("AES").generateKey()
+        val vault = ServerVault(EncryptedAccountFile(app, newId()) { secret })
+        if (!cloud) vault.save(api.session)
+        KitchenStore(app, active).use { db ->
+            if (!cloud) ServerMirror(api, home).refresh(db, Placement(app.assets))
+            db.save(Food(name = "Beans"))
+            db.saveRecipe(Recipe(title = "Soup"))
+        }
+        KitchenSelection(app).select(active)
+        val kitchen = ui.runOnIdle {
+            ViewModelProvider(ui.activity, object : ViewModelProvider.Factory {
+                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                    modelClass.cast(Kitchen(app, CompanionServer(app, vault) { api }))!!
+            })[Kitchen::class.java]
+        }
+        ui.waitUntil(8_000) { ui.waitForIdle(); kitchen.state.value.placement != null && !kitchen.state.value.busy }
+        if (!cloud) {
+            ui.runOnIdle { kitchen.server(ServerCommand.Restore) }
+            ui.waitUntil(8_000) { ui.waitForIdle(); kitchen.serverStatus.value.loaded }
+        }
+        reads = 0
+        offline = true
+        ui.setContent {
+            val state by kitchen.state.collectAsState()
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                MaterialTheme(colorScheme = kitchenColors()) {
+                    androidx.compose.material3.Surface {
+                        Box(Modifier.padding(horizontal = 20.dp)) { SyncStorage(kitchen, state) {} }
+                    }
+                }
+            }
+        }
+        return kitchen
+    }
+
+    private fun visible(label: String): SemanticsNodeInteraction {
+        ui.waitUntil(8_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+        return ui.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun storedServerGetsKitchenChoicesWithoutExchangingData() {
+        val kitchen = launch()
+        visible("2 pending changes")
+        visible("2 new")
+        visible("Sync now").performClick()
+        ui.onNodeWithText("Send changes").assertIsDisplayed()
+        ui.onNodeWithText("Cancel").performClick()
+        offline = false
+        visible("Retry kitchen list").performClick()
+        visible("Kitchen B · member").assertIsEnabled()
+        visible("Sync automatically").performClick()
+        ui.onNodeWithText("Cancel").performClick()
+        assertFalse(kitchen.serverStatus.value.automatic)
+        assertEquals(0, reads)
+        assertEquals(api.session.key(home).database, kitchen.state.value.selected)
+        visible("Export recipes").assertIsEnabled()
+    }
+
+    @Test fun householdShowsPendingChangesWithoutServerControls() {
+        launch(cloud = true)
+        visible("2 pending changes")
+        visible("2 new")
+        ui.onNodeWithText("Sync automatically").assertDoesNotExist()
+        ui.onNodeWithText("Companion server").assertDoesNotExist()
+        ui.onNodeWithText("Refresh from server").assertDoesNotExist()
+        visible("Household")
+        visible("Recipe backup")
+    }
+
+    @Test fun delayedReaderCannotReopenARevokedCache() {
+        val kitchen = launch(cloud = true)
+        visible("2 pending changes")
+        val app = ui.activity.application
+        val scope = kitchen.state.value.selected
+        val key = requireNotNull(kitchen.currentHousehold)
+        val revoked = object : HouseholdConnection {
+            override fun open(): CloudGateway = throw SharedZoneRemoved(key)
+            override fun finish(success: Boolean) = Unit
+            override fun close() = Unit
+        }
+        ui.runOnIdle { kitchen.exchange(revoked) }
+        ui.waitUntil(8_000) { ui.waitForIdle(); !kitchen.state.value.busy && kitchen.state.value.selected == "local" }
+        assertFalse(app.getDatabasePath(scope).exists())
+        assertNull(kotlinx.coroutines.runBlocking { kitchen.syncOverview(scope) })
+        assertFalse(app.getDatabasePath(scope).exists())
+        ui.onNodeWithText("2 pending changes").assertDoesNotExist()
+    }
+
+    @Test fun uncertainReplyTakesPrecedenceOverAnEmptyQueue() {
+        ui.setContent {
+            MaterialTheme { SyncChangesText(SyncOverview(0, 0, 0, true), server = false) }
+        }
+        ui.onNodeWithText("No pending changes on this device").assertDoesNotExist()
+        ui.onNodeWithText("iCloud may have received the last update.", substring = true).assertIsDisplayed()
+    }
+}
