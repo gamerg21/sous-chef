@@ -191,7 +191,16 @@ internal fun StockActions(scope: String, food: Food, today: LocalDate, ready: Bo
                     })
                 }
             }
-            DropdownMenuItem({ Text("Copy to shopping list") }, {
+            DropdownMenuItem({ Text("Add to shopping list") }, {
+                show(false)
+                kitchen.addToList(scope, food)
+            }, leadingIcon = { Icon(painterResource(R.drawable.shopping), null) })
+            DropdownMenuItem({
+                Column {
+                    Text("Copy to shopping list")
+                    Text("Include details and notes", style = MaterialTheme.typography.bodySmall)
+                }
+            }, {
                 show(false)
                 kitchen.copyToList(scope, food)
             })

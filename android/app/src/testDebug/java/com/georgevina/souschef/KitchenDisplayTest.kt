@@ -2,6 +2,8 @@ package com.georgevina.souschef
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -340,6 +342,60 @@ class KitchenDisplayTest {
         tap("Back to list")
         ui.onNodeWithText("Put away (1)").assertDoesNotExist()
         assertEquals(lemon.copy(checked = false), kitchen.state.value.items.single { it.id == lemon.id })
+    }
+
+    @Test fun partialPantrySwipeOffersBothChoicesAndReversesInRtl() {
+        val app = ui.activity.application
+        val milk = Food(name = "Milk", unit = "ml", quantity = 300.toBigDecimal(), expires = LocalDate.now())
+        KitchenStore(app).use { it.save(milk) }
+        val kitchen = ui.runOnIdle {
+            ViewModelProvider(ui.activity, ViewModelProvider.AndroidViewModelFactory(app))[Kitchen::class.java]
+                .also { it.setup.complete() }
+        }
+        var rtl by androidx.compose.runtime.mutableStateOf(false)
+        ui.setContent {
+            CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalLayoutDirection provides
+                    if (rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr,
+                LocalDensity provides Density(LocalDensity.current.density, if (rtl) 2f else 1f),
+            ) { SousChef(kitchen) }
+        }
+        ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        fun swipe(prefix: String, right: Boolean) {
+            val target = hasTestTag("$prefix-${milk.id}")
+            ui.onNodeWithTag("pantryList").performScrollToNode(target)
+            ui.onNode(target).performScrollTo().performTouchInput {
+                swipe(center, center.copy(x = width * if (right) .87f else .13f), 380)
+            }
+            ui.waitForIdle()
+        }
+        val use = ui.onNodeWithContentDescription("Use 50 ml of Milk")
+        val add = ui.onNodeWithContentDescription("Add 50 ml to Milk")
+        val toList = ui.onNodeWithContentDescription("Add Milk to shopping list")
+        val remove = ui.onNodeWithContentDescription("Delete Milk")
+        swipe("soon", true)
+        use.assertIsDisplayed()
+        add.assertIsDisplayed()
+        assertEquals(listOf(milk), kitchen.state.value.items)
+        swipe("stock", false)
+        use.assertDoesNotExist()
+        remove.assertIsDisplayed()
+        toList.assertIsDisplayed()
+        ui.runOnIdle { kitchen.save(milk.copy(note = "Edited elsewhere")) }
+        ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        remove.assertDoesNotExist()
+        assertEquals("Edited elsewhere", kitchen.state.value.items.single().note)
+        ui.runOnIdle { rtl = true }
+        swipe("soon", false)
+        use.assertIsDisplayed()
+        add.assertIsDisplayed().performClick()
+        ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.items.single().amount == "350 ml" }
+        swipe("soon", true)
+        remove.assertIsDisplayed()
+        toList.assertIsDisplayed().performClick()
+        ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.items.size == 2 }
+        assertTrue(kitchen.state.value.items.single { it.shopping }.unspecified)
+        assertEquals("350 ml", kitchen.state.value.items.single { !it.shopping }.amount)
     }
 
     @Test fun accessibleActionsChangeOnlyTheSelectedFoodAndGrocery() {

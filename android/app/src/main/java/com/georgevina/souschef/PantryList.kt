@@ -1,5 +1,6 @@
 package com.georgevina.souschef
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,6 +40,9 @@ internal fun PantryList(
         if (searching || soon) emptyList() else rows.expiring(today, settings.days)
     }
     val tally = if (!split && !searching && !soon && (!paired || place == null)) state.outcomes.tally(today) else null
+    val swipes = remember(state.selected, ready, rows, paired, today, searching, soon) { PantrySwipes() }
+    BackHandler(swipes.row != null) { swipes.close() }
+    LaunchedEffect(scroll.isScrollInProgress) { if (scroll.isScrollInProgress) swipes.close() }
     fun LazyListScope.foodRows(foods: List<Food>, section: String, showPlace: Boolean) {
         val columns = if (paired) 2 else 1
         items(count = (foods.size + columns - 1) / columns, key = { "$section-${foods[it * columns].id}" }) { index ->
@@ -50,7 +54,7 @@ internal fun PantryList(
                         // the first. Never carry its actions over to a different lot.
                         if (food != null) key(food.id) {
                             PantryRow(state.selected, food, today, ready, kitchen, section, showPlace || food.out,
-                                swipe = !paired) { edit(food.id) }
+                                swipes, swipe = !paired) { edit(food.id) }
                         }
                     }
                 }
@@ -72,6 +76,7 @@ internal fun PantryList(
             when {
                 visible.isEmpty() -> {
                     InfoPanel("What’s in your kitchen?", "Add your first food to track how much you have and when to use it.")
+                    Button({ edit("new") }, enabled = ready) { Text("Add an item") }
                     OutlinedButton({ edit("scan") }, enabled = ready) {
                         Icon(painterResource(R.drawable.barcode), null)
                         Text("Scan a barcode", Modifier.padding(start = 8.dp))
@@ -112,7 +117,7 @@ internal fun PantryList(
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun PantryRow(scope: String, item: Food, today: LocalDate, ready: Boolean, kitchen: Kitchen,
-                      section: String, showPlace: Boolean, swipe: Boolean, edit: () -> Unit) {
+                      section: String, showPlace: Boolean, swipes: PantrySwipes, swipe: Boolean, edit: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     var askedVersion by rememberSaveable(item.id) { mutableStateOf<String?>(null) }
@@ -129,8 +134,10 @@ private fun PantryRow(scope: String, item: Food, today: LocalDate, ready: Boolea
         askedVersion = null
         kitchen.adjustStock(scope, item, item.copy(quantity = java.math.BigDecimal.ZERO), wasted)
     }
-    SwipeActions(ready && swipe, ::remove, if (item.out) "Add $step ${item.unit}" else "Use $step ${item.unit}",
-        { if (item.out) kitchen.adjustStock(scope, item, item.adjust(true)) else use() }) {
+    fun add() = kitchen.adjustStock(scope, item, item.adjust(true))
+    fun toList() = kitchen.addToList(scope, item)
+    PantrySwipe(swipes, "$section-${item.id}", item, step, ready && swipe,
+        ::use, ::add, ::toList, ::remove) {
         Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
             val large = largeText()
             Row(Modifier.testTag("$section-${item.id}").combinedClickable(enabled = ready, onClickLabel = "Edit food", onClick = edit,
@@ -138,7 +145,8 @@ private fun PantryRow(scope: String, item: Food, today: LocalDate, ready: Boolea
                 .semantics {
                     if (ready) customActions = buildList {
                         if (!item.out) add(CustomAccessibilityAction("Use $step ${item.unit}") { use(); true })
-                        add(CustomAccessibilityAction("Add $step ${item.unit}") { kitchen.adjustStock(scope, item, item.adjust(true)); true })
+                        add(CustomAccessibilityAction("Add $step ${item.unit}") { add(); true })
+                        add(CustomAccessibilityAction("Add to shopping list") { toList(); true })
                         add(CustomAccessibilityAction("Copy to shopping list") { kitchen.copyToList(scope, item); true })
                         add(CustomAccessibilityAction("Delete") { remove(); true })
                     }

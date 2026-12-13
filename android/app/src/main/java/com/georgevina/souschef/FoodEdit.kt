@@ -77,9 +77,17 @@ internal fun KitchenStore.markBought(scope: String, row: Food) = writableDatabas
     if (latest.checked == row.checked) save(latest.copy(checked = !row.checked))
 }
 
-internal fun KitchenStore.copyToList(scope: String, row: Food) = writableDatabase.transaction {
+// The iOS "To list" action uses the same parser as quick entry. Copying
+// the current amount and notes is a separate, explicit Android action.
+internal fun KitchenStore.addToList(scope: String, row: Food, rules: Placement) =
+    listFromStock(scope, row) { shoppingEntry(row.name, rules) }
+
+internal fun KitchenStore.copyToList(scope: String, row: Food) =
+    listFromStock(scope, row) { row.asPurchase() }
+
+private fun KitchenStore.listFromStock(scope: String, row: Food, entry: () -> Food) = writableDatabase.transaction {
     if (scope != scopeId || row.shopping || items().none { it == row }) throw FoodChanged()
-    save(row.asPurchase())
+    save(entry())
 }
 
 // A draft may survive a restart. Keep a compact snapshot of the original

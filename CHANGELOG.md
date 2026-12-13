@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Pantry now reveals Use and Add or To list and Delete on a partial swipe. Kept full-swipe shortcuts, past-date review and Undo. Added an empty-pantry shortcut, a name-based shopping action with a transactional stale-item check and tests for canceled gestures, offline edits, right-to-left layouts, large text and paired cards.
+
 - Android can now recover a CloudKit upload that changed only pantry or shopping amounts when the reply was lost and the household changed again. The review shows the attempted, offline and household amounts. SQLite preserves each choice across restarts and defers duplicate cleanup. Added sync tests, a Pixel review check and five paired browser phases covering account changes and repeat edits with simulated Apple responses.
 
 - Android recipe details group editing, planning, optional on-device chat, sharing, publishing and deletion in the toolbar. Added household and linked meal information to the deletion confirmation. Aligned the photo placeholder, favorite tint, cooking history, pantry gauge, serving controls and ingredient rows with iOS. Added Pixel and Compose checks for cancellation, text scaling, sharing and navigation.

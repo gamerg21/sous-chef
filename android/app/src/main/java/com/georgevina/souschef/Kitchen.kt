@@ -478,6 +478,11 @@ class Kitchen internal constructor(
 
     internal fun markBought(scope: String, row: Food) = foodChange(scope) { this.markBought(scope, row) }
 
+    internal fun addToList(scope: String, row: Food) {
+        val rules = mutable.value.placement ?: return
+        foodChange(scope) { this.addToList(scope, row, rules) }
+    }
+
     internal fun copyToList(scope: String, row: Food, done: () -> Unit = {}) =
         foodChange(scope, done = done) { this.copyToList(scope, row) }
 

@@ -10,7 +10,7 @@ requires a provisioned site and live verification.
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with pending changes, kitchen switching and recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Physical TalkBack, full visual comparison and large text in remaining dialogs |
-| Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, natural name sorting, location counts, accent-insensitive search with location filters, Use soon preview, relative expiry labels and adaptive two-column sections, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode and package camera capture, physical folding display review |
+| Pantry | Add, edit, partial and full swipes, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, natural name sorting, location counts, accent-insensitive search with location filters, Use soon preview, relative expiry labels and adaptive two-column sections, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode and package camera capture, physical folding display review |
 | Recipes | Adaptive grid, grouped add menu, accent-insensitive search with position recovery, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, searchable ingredient links, draft recovery after conflicting edits, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares with offline lookup of saved pages, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook camera capture, live companion provider output and physical folding display review |
 | Cook | Today’s planned meal with scaled cooking and a refreshed review after household edits, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, Stop and Open alerts, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold, audible alerts and physical-device exact alarm timing, real shared household changes during cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, accent-insensitive recipe search, drag to add and move, serving steppers, notes, snacks, review of concurrent changes, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries with separate addition and top-up counts, `souschef://plan` | Physical folding display review and live household sync |
@@ -833,13 +833,26 @@ requires a provisioned site and live verification.
   swipe and menu state in each row refers to the same versioned lot.
   Android also keeps a **Use soon** filter on phones for reminder links
   and counts in-stock items on the location tiles as in the iOS glance
-  strip. Android exposes secondary swipe choices through the row menu,
-  long press and accessibility actions. On the Pixel a single swipe
+  strip. On the Pixel a single swipe
   changed 500 ml of milk to 450 ml in both views. The
   [device test](../android/app/src/androidTest/java/com/georgevina/souschef/PantryDeviceTest.kt)
   checked the reminder destination, narrowed a brand search for `cote`
   to the fridge, found Café with `cafe` and reopened the database to
   verify the other five items were unchanged.
+- The [Android swipe controls](../android/app/src/main/java/com/georgevina/souschef/PantrySwipe.kt)
+  expose the iOS **Use**, **Add**, **To list** and **Delete** choices
+  on a partial swipe. Full swipes keep the one-step shortcuts, including
+  a refill on an empty row. Only one set of actions opens at a time.
+  The shopping shortcut runs the name through quick entry as in
+  [iOS](../ios/SousChef/Domain/Kitchen.swift). Android keeps a separate
+  **Copy to shopping list** command for the amount and notes. Both
+  commands check the kitchen and stored item again before writing.
+  Compose tests cover a household edit while actions are open, reversed
+  swipes and double text. On the Pixel, a canceled drag left expired
+  rice intact. Adding and using 50 g returned it to 200 g. **To list**
+  added one grocery without a quantity or the pantry note. After
+  **Delete** and **Thrown away**, the same lot stayed Out. Refilling it
+  and reopening SQLite showed 50 g and the separate grocery.
 - Android adapts the iOS unfolded Pantry to continuous portrait windows
   from 600 to under 700 dp. It needs room for two 250 dp cells scaled
   with text and keeps a single column at large text sizes. Paired cells

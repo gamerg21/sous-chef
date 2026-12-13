@@ -173,9 +173,16 @@ Uninstalling deletes the local kitchen.
   menu to change the quantity or copy it to Shopping. Empty items remain
   available to refill. When dated food runs out, the monthly tally counts
   it as used or asks what happened if it was past its date.
-- Swipe a pantry row right to use one step or refill an empty item. Swipe
-  left to delete. Long press for quantity, shopping and deletion actions.
+- In an empty pantry, tap **Add an item** or **Scan a barcode**. With a
+  left-to-right layout, swipe a row partway right to choose **Use** or
+  **Add**. Swipe partway left for **To list** and **Delete**. Directions
+  reverse for right-to-left layouts. Tap the item or press Back to close.
+  A full swipe uses one step, refills an empty item or requests deletion.
   Past-date food still in stock asks what happened and stays as Out.
+- **To list** uses the food name just like typing it in Shopping. To
+  carry over the amount and notes, long press and choose **Copy to
+  shopping list**. Long press, the row menu and accessibility actions
+  also work when the pantry shows two items side by side.
 - Tap the barcode icon in **Pantry** or choose **Scan barcode → Live
   camera** in a food draft. Use **Scan offline** to keep the code on the
   device. With online lookups turned off the button says **Start camera**.
@@ -1186,9 +1193,12 @@ The test creates a disposable six-item kitchen, swipes a **Use soon**
 row, checks its storage row, follows a reminder destination, filters
 search results and reopens the database to verify every item. On a
 portrait phone the test changes Compose density inside the fixture to
-exercise a 669 dp window, then restores the original width. Pass
+exercise a 669 dp window, then restores the original width. A second
+test opens the empty pantry editor, cancels a drag and exercises the
+four swipe actions, the past-date prompt and a refill. Pass
 `-e capturePantry true` before the runner to keep synthetic screenshots
-in the debug app’s cache as `pantry-fixture-{home,storage,filtered,paired}.png`.
+in the debug app’s cache as
+`pantry-fixture-{home,storage,filtered,paired,swipe-list,swipe-stock}.png`.
 
 ### Isolated reminder check
 

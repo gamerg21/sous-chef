@@ -89,6 +89,30 @@ class FoodEditTest {
         }
     }
 
+    @Test fun addByNameMatchesQuickEntryAndNeverCopiesPrivateLotDetailsOrReplacesExistingGroceries() {
+        val rules = Placement(app.assets)
+        val lot = Food(name = "Milk", note = "Opened yesterday", brand = "Farm", barcode = "01234",
+            unit = "ml", quantity = 250.toBigDecimal(), expires = LocalDate.now())
+        val listed = lot.asPurchase().copy(checked = true)
+        KitchenStore(app).use { db ->
+            db.save(lot)
+            db.save(listed)
+            assertThrows(FoodChanged::class.java) { db.addToList("elsewhere", lot, rules) }
+            assertThrows(FoodChanged::class.java) { db.addToList("local", lot.copy(note = ""), rules) }
+            assertThrows(FoodChanged::class.java) { db.addToList("local", listed, rules) }
+            assertEquals(setOf(lot, listed), db.items().toSet())
+            db.addToList("local", lot, rules)
+            val added = db.items().single { it.shopping && !it.checked }
+            assertEquals(shoppingEntry("Milk", rules).copy(id = added.id, createdAt = added.createdAt), added)
+            assertTrue(added.unspecified)
+            assertEquals(setOf(lot, listed, added), db.items().toSet())
+            db.copyToList("local", lot)
+            val copy = db.items().single { it.shopping && !it.checked && it.id != added.id }
+            assertEquals("250 ml", copy.amount)
+            assertEquals(lot.note, copy.note)
+        }
+    }
+
     @Test fun staleBatchCannotChangeNutritionWastePhotosOrPurchase() {
         KitchenStore(app).use { db ->
             val old = row.copy(shopping = false, expires = LocalDate.now().minusDays(1))

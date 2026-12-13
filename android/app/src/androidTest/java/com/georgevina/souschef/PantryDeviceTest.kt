@@ -25,6 +25,102 @@ import java.time.LocalDate
 class PantryDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun partialSwipesAdjustListAndSettleTheOriginalLotOffline() {
+        val host = ui.activity
+        val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val rice = Food(name = "Rice", category = "Grains & Rice", quantity = 200.toBigDecimal(),
+            unit = "g", note = "Opened yesterday", expires = LocalDate.now().minusDays(1))
+        val models = ViewModelStore()
+        FixtureApplication(host.application, source).use { app ->
+            val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
+            var visible by mutableStateOf(true)
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            fun ready() = ui.waitUntil(10_000) {
+                ui.waitForIdle()
+                !kitchen.state.value.busy && kitchen.state.value.placement != null
+            }
+            fun reveal(right: Boolean, section: String = "soon") {
+                ui.onNodeWithTag("$section-${rice.id}").performScrollTo().performTouchInput {
+                    swipe(center, center.copy(x = width * if (right) .87f else .13f), 400)
+                }
+                ui.waitForIdle()
+            }
+            fun action(label: String) = ui.onNodeWithContentDescription(label).assertIsDisplayed()
+            fun capture(name: String) {
+                if (InstrumentationRegistry.getArguments().getString("capturePantry") != "true") return
+                val bitmap = ui.onRoot().captureToImage().asAndroidBitmap()
+                File(host.cacheDir, "pantry-fixture-$name.png").outputStream().use {
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            }
+            try {
+                ui.setContent {
+                    CompositionLocalProvider(LocalContext provides context) { if (visible) SousChef(kitchen) }
+                }
+                ready()
+                ui.onNodeWithText("Add an item").assertIsDisplayed().performClick()
+                ui.onNodeWithText("New food").assertIsDisplayed()
+                ui.onNodeWithText("Cancel").performClick()
+                ui.runOnIdle { kitchen.save(rice) }
+                ready()
+                val row = ui.onNodeWithTag("soon-${rice.id}")
+                // Android can cancel a drag even after the full-swipe threshold.
+                row.performTouchInput {
+                    down(center.copy(x = width * .95f))
+                    moveTo(center.copy(x = width * .05f), 350)
+                    cancel()
+                }
+                ui.waitForIdle()
+                ui.onNodeWithText("What happened to Rice?").assertDoesNotExist()
+                reveal(false)
+                action("Delete Rice")
+                action("Add Rice to shopping list")
+                capture("swipe-list")
+                androidx.test.espresso.Espresso.pressBack()
+                ui.onNodeWithContentDescription("Delete Rice").assertDoesNotExist()
+                assertEquals(listOf(rice), kitchen.state.value.items)
+                reveal(true)
+                action("Use 50 g of Rice")
+                capture("swipe-stock")
+                action("Add 50 g to Rice").performClick()
+                ready()
+                row.assertTextContains("250 g")
+                reveal(true)
+                action("Use 50 g of Rice").performClick()
+                ready()
+                row.assertTextContains("200 g")
+                reveal(false)
+                action("Add Rice to shopping list").performClick()
+                ready()
+                val grocery = kitchen.state.value.items.single { it.shopping }
+                assertTrue(grocery.unspecified && grocery.unit.isBlank() && grocery.note.isBlank())
+                assertEquals(rice, kitchen.state.value.items.single { !it.shopping })
+                reveal(false)
+                action("Delete Rice").performClick()
+                ui.onNodeWithText("What happened to Rice?").assertIsDisplayed()
+                ui.onNodeWithText("Thrown away").performClick()
+                ready()
+                assertTrue(kitchen.state.value.items.single { !it.shopping }.out)
+                assertTrue(kitchen.state.value.outcomes.single().wasted)
+                reveal(true, "stock")
+                action("Add 50 g to Rice").performClick()
+                ready()
+                ui.onNode(hasText("Shopping") or hasContentDescription("Shopping")).performClick()
+                ui.onNodeWithText("Rice").assertIsDisplayed()
+            } finally {
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+            KitchenStore(app, source).use { db ->
+                val stock = db.items().single { !it.shopping }
+                assertEquals(rice.copy(quantity = 50.toBigDecimal(), expires = null), stock)
+                assertTrue(db.items().single { it.shopping }.unspecified)
+            }
+        }
+    }
+
     @Test fun expiryPreviewAndStorageEditOneLotAndSearchStaysScoped() {
         val host = ui.activity
         val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
