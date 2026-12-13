@@ -14,6 +14,96 @@ import org.junit.runner.RunWith
 // with a sleeping display. Create only unique per-test server databases.
 @RunWith(AndroidJUnit4::class)
 class ServerAutoSyncDeviceTest {
+    @Test fun expiredMemberRestoresOnlyTheOfflineKitchenAndSettlesTheInterruptedWrite() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val vault = ServerVault(EncryptedAccountFile(app, "fixture-${newId()}"))
+        val server = CompanionServer(app, vault)
+        val address = "http://127.0.0.1:18064"
+        val email = "member-${newId().lowercase()}@example.org"
+        val password = newId()
+        val owner = CompanionClient.authenticate(address, "owner-${newId().lowercase()}@example.org", newId(), true, "Owner")
+        var file: String? = null
+        try {
+            val client = CompanionClient.authenticate(address, email, password, true, "Member")
+            vault.save(client.session)
+            val personal = client.homes().single()
+            val shared = owner.homes().single()
+            fun invite() {
+                owner.call("households:addMember", JSONObject().put("householdId", shared.id).put("email", email))
+            }
+            fun stock() = owner.rows(shared, "inventory:list").getJSONArray("items")
+            invite()
+            val selected = client.homes().single { it.id == shared.id }
+            assertFalse(selected.current)
+            val key = client.session.key(selected)
+            check(!app.getDatabasePath(key.database).exists())
+            file = key.database
+            val rules = Placement(app.assets)
+            val recipe = Recipe(title = "Rice", steps = listOf(RecipeStep("Wash"), RecipeStep("Simmer")))
+            val paused = CookSession(recipe.id, 1.0, page = 2, showing = false)
+            KitchenStore(app, key).use { db ->
+                ServerMirror(client, selected).refresh(db, rules)
+                server.run(ServerCommand.Automatic(selected.id, true), db, rules) { fail() }
+                db.save(Food(name = "Rice", quantity = 500.toBigDecimal(), unit = "g"))
+                val lostReply = object : ServerWriter by client {
+                    override fun commit(batch: JSONObject): JSONObject {
+                        client.commit(batch)
+                        throw java.io.IOException("Lost reply")
+                    }
+                }
+                assertThrows(java.io.IOException::class.java) { ServerSync(lostReply, selected).run(db, rules, true) }
+                assertEquals(500, stock().getJSONObject(0).getInt("quantity"))
+                db.save(db.items().single().copy(quantity = 425.toBigDecimal()))
+                db.saveRecipe(recipe)
+                db.updateSession(paused)
+                client.signOut()
+                assertThrows(ServerSessionEnded::class.java) { server.run(ServerCommand.Refresh, db, rules) { fail() } }
+                assertNull(vault.load())
+            }
+            val members = (owner.call("households:getMembers", JSONObject().put("householdId", shared.id)) as JSONObject)
+                .getJSONArray("users")
+            val member = List(members.length()) { members.getJSONObject(it) }.single { it.getString("email") == email }
+            owner.call("households:removeMember", JSONObject().put("householdId", shared.id).put("memberId", member.id()))
+            KitchenStore(app, key).use { db ->
+                fun connect() = ServerCommand.Connect("$address/", email.uppercase(), password, false, "")
+                val pending = requireNotNull(db.readableDatabase.serverPending())
+                val denied = assertThrows(ServerIssue::class.java) { server.run(connect(), db, rules) { fail() } }
+                assertTrue(denied.explanation.contains("no longer has access"))
+                assertNull(vault.load())
+                assertEquals(pending, db.readableDatabase.serverPending())
+                assertEquals(paused, db.cookSession())
+                invite()
+                val status = server.run(connect(), db, rules) { assertSame(db, it) }
+                assertEquals(shared.id, status.selected?.id)
+                assertEquals(personal.id, status.homes.single { it.current }.id)
+                assertFalse(status.automatic)
+                assertNull(db.readableDatabase.serverPending())
+                assertEquals(paused, db.cookSession())
+                assertEquals(425, db.items().single().quantity.toInt())
+                assertEquals(SyncOverview(1, 1, 0, false), db.syncOverview(rules))
+                assertEquals(1, stock().length())
+                assertEquals(500, stock().getJSONObject(0).getInt("quantity"))
+                assertEquals(0, owner.rows(shared, "recipes:list").getJSONArray("recipes").length())
+            }
+            KitchenStore(app, key).use { db ->
+                val active = CompanionClient(requireNotNull(vault.load()))
+                assertEquals(shared.id, server.restore(db).selected?.id)
+                runBlocking { server.cook(db, rules, ServerCommand.Sync) }
+                assertEquals(425, stock().getJSONObject(0).getInt("quantity"))
+                assertEquals(1, owner.rows(shared, "recipes:list").getJSONArray("recipes").length())
+                assertEquals(0, active.rows(personal, "inventory:list").getJSONArray("items").length())
+                assertEquals(0, active.rows(personal, "recipes:list").getJSONArray("recipes").length())
+                assertEquals(paused, db.cookSession())
+            }
+        } finally {
+            runCatching { vault.load()?.let { CompanionClient(it).signOut() } }
+            runCatching { owner.signOut() }
+            vault.clear()
+            file?.let { app.deleteDatabase(it) }
+        }
+    }
+
     @Test fun sendsAndFetchesAfterResumeWithoutLeakingBetweenKitchens() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableServer") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext

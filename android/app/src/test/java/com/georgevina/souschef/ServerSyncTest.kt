@@ -142,6 +142,58 @@ class ServerSyncTest {
         }
     }
 
+    @Test fun expiredSessionRejectsOtherAccountsAndPathsBeforeAuthentication() {
+        val secret = javax.crypto.KeyGenerator.getInstance("AES").generateKey()
+        val vault = ServerVault(EncryptedAccountFile(app, newId()) { secret })
+        val server = CompanionServer(app, vault)
+        KitchenStore(app, key).use { db ->
+            ServerMirror(Api(), home).refresh(db, rules)
+            db.save(Food(name = "Phone only"))
+            val address = session.base.toString()
+            fun reject(url: String = address, email: String = session.email, create: Boolean = false) {
+                val error = assertThrows(ServerIssue::class.java) {
+                    server.run(ServerCommand.Connect(url, email, "", create, ""), db, rules) { fail() }
+                }
+                assertTrue(error.explanation.contains("original server address"))
+                assertNull(vault.load())
+                assertEquals(home.id, server.restore(db).selected?.id)
+                assertEquals(SyncOverview(1, 0, 0, false), db.syncOverview(rules))
+            }
+            reject("other.example.org")
+            reject(address + "mirror")
+            reject(email = "other@example.org")
+            reject(create = true)
+            db.writableDatabase.delete("server_refresh", null, null)
+            assertThrows(ServerIssue::class.java) {
+                server.run(ServerCommand.Connect(address, session.email, "", false, ""), db, rules) { fail() }
+            }
+        }
+    }
+
+    @Test fun lateUnauthorizedReplyDoesNotForgetAReplacementSession() {
+        val secret = javax.crypto.KeyGenerator.getInstance("AES").generateKey()
+        val vault = ServerVault(EncryptedAccountFile(app, newId()) { secret })
+        val initial = ServerSession(session.base, session.email, session.token, setOf(key.database))
+        val replacement = ServerSession(session.base, session.email, "R".repeat(43))
+        vault.save(initial)
+        val api = Api()
+        val stale = object : ServerWriter by api {
+            override fun homes(): List<ServerHome> {
+                vault.save(replacement)
+                throw ServerSessionEnded()
+            }
+        }
+        KitchenStore(app, key).use { db ->
+            ServerMirror(api, home).refresh(db, rules)
+            val server = CompanionServer(app, vault) { stale }
+            assertThrows(ServerSessionEnded::class.java) {
+                kotlinx.coroutines.runBlocking { server.automatic(db, rules) { it() } }
+            }
+            assertTrue(vault.load()?.token == replacement.token)
+            assertFalse(server.restore(db).automatic)
+        }
+    }
+
     @Test fun restoringKitchenListDoesNotUploadOrSettleAndRejectsChangedAccount() {
         val api = Api()
         val secret = javax.crypto.KeyGenerator.getInstance("AES").generateKey()

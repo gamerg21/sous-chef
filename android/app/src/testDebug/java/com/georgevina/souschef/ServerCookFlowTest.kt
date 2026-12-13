@@ -24,11 +24,12 @@ class ServerCookFlowTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
     private val home = ServerHome("first", "Test kitchen", "member", true)
     @Volatile private var amount = 500
+    @Volatile private var expired = false
     @Volatile private var requests = 0
     @Volatile private var steps = listOf("Simmer")
     private val api = object : ServerWriter {
         override val session = ServerSession(serverAddress("https://example.org")!!, "cook@example.org", "A".repeat(43))
-        override fun homes() = listOf(home)
+        override fun homes() = if (expired) throw ServerSessionEnded() else listOf(home)
         override fun upload(bytes: ByteArray) = error("Unexpected upload")
         override fun photo(path: String) = error("Unexpected photo")
         override fun absent(home: ServerHome, records: JSONArray) = emptySet<String>()
@@ -86,6 +87,32 @@ class ServerCookFlowTest {
     private fun tap(label: String) {
         ui.waitUntil(8_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText(label).performClick()
+    }
+
+    @Test fun expiredSignInWhilePausedKeepsTheCookAndRestrictsTheForm() {
+        steps = listOf("Wash", "Simmer")
+        val kitchen = start(paused = true)
+        ui.waitUntil(8_000) { ui.waitForIdle(); kitchen.serverStatus.value.loaded && !kitchen.state.value.busy }
+        val before = kitchen.state.value
+        expired = true
+        ui.runOnIdle { kitchen.server(ServerCommand.Refresh) }
+        ui.waitUntil(8_000) { ui.waitForIdle(); !kitchen.state.value.busy && kitchen.serverStatus.value.host == null }
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Companion server")
+        ui.onNodeWithText("Reconnect to Test kitchen").assertExists()
+        ui.onNodeWithText("Create an account").assertDoesNotExist()
+        val inputs = ui.onAllNodes(hasSetTextAction())
+        inputs[0].performTextReplacement("example.org")
+        inputs[1].performTextReplacement("other@example.org")
+        inputs[2].performTextReplacement("temporary")
+        ui.onNodeWithText("Sign in to server").performScrollTo().performClick()
+        ui.waitUntil(8_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ui.onNodeWithText("Use the original server address and email for this kitchen.", substring = true).assertExists()
+        ui.onNodeWithText("Sign in to server").assertIsNotEnabled()
+        ui.onNodeWithText("Disconnect").assertIsNotEnabled()
+        assertEquals(before.selected, kitchen.state.value.selected)
+        assertEquals(before.session, kitchen.state.value.session)
+        assertEquals(0, requests)
     }
 
     @Test fun manualRefreshKeepsThePausedStepAndRejectsSwitchingKitchens() {

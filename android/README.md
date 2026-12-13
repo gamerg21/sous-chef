@@ -379,6 +379,15 @@ previous copy and downloads changes to fields you haven’t edited locally.
 The active copy works offline after an app restart, including widgets,
 cooking, timers, shopping and reminders.
 
+If your session expires, open **Companion server** and sign in with the
+original server address and email. Android reopens the kitchen you were
+using on this phone, even if you selected a different kitchen on the web.
+It checks any interrupted upload and keeps newer edits on the phone until
+you choose **Sync now** or turn automatic sync back on. You can reconnect
+while cooking is paused. If you’ve lost access, your offline copy stays
+on the phone. Finish or end the paused cook before using **Disconnect**
+to change accounts.
+
 Open **Sync and Storage** or **Companion server** to check the kitchens
 available to your account. This list request sends no kitchen changes.
 If you’re offline, use **Retry kitchen list** when you reconnect. Choose
@@ -633,9 +642,9 @@ Use a standalone build of this repository with a new temporary
 `SOUS_CHEF_DATA_DIR`, sign-up enabled, and no production credentials.
 Bind to loopback and set `APP_URL=http://127.0.0.1:18064`, `PORT=18064`
 and `HOSTNAME=127.0.0.1`. With debug and instrumentation APKs
-installed, forward only this port to the device. The test creates a random
-account and two test kitchens, uses a separate Android Keystore alias and
-database filenames, and verifies sign-out. Keep the screen unlocked for
+installed, forward only this port to the device. The tests create random
+accounts and isolated test kitchens, use separate Android Keystore aliases
+and database filenames, and verify sign-out. Keep the screen unlocked for
 the Compose test. The other three test classes run without a visible
 activity. They cover the foreground scheduler, shared cooking, offline
 refills, interrupted uploads and imports into a populated kitchen.
@@ -646,7 +655,9 @@ on the server and reopens the kitchen under another time zone. It changes
 only the test process’s time zone and restores it afterward. The paused
 cook test replaces ingredients and steps on the server, changes servings,
 reopens the offline copy and checks that the meal cannot deduct stock
-after removal. All four classes require the opt-in argument.
+after removal. The reconnection test removes and restores a test member’s
+access after a lost reply. It checks the shared and personal kitchens before
+and after manual sync. All four classes require the opt-in argument.
 
 ```sh
 adb reverse --no-rebind tcp:18064 tcp:18064

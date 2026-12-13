@@ -48,15 +48,19 @@ internal fun serverKey(base: String, email: String, home: ServerHome) = ServerKe
     photoDigest("$base\u0000$email\u0000${home.id}".toByteArray()) + ".db")
 
 internal class ServerVault(private val file: EncryptedAccountFile) {
-    fun load() = file.read()?.let {
+    @Synchronized fun load() = file.read()?.let {
         ServerSession(requireNotNull(serverAddress(it.required("base", 2048))), it.required("email", 320), it.required("token"),
             it.optJSONArray("automatic")?.let { keys -> List(keys.length()) { index -> keys.getString(index) }.toSet() }.orEmpty())
     }
-    fun save(session: ServerSession) {
+    @Synchronized fun save(session: ServerSession) {
         file.write(JSONObject().put("base", session.base.toString()).put("email", session.email).put("token", session.token)
             .put("automatic", JSONArray(session.automatic)))
     }
-    fun clear() = file.clear()
+    @Synchronized fun clear() = file.clear()
+    @Synchronized fun clearIfCurrent(session: ServerSession) {
+        val current = load() ?: return
+        if (current.base == session.base && current.email == session.email && current.token == session.token) clear()
+    }
 }
 
 internal interface ServerReader {

@@ -726,13 +726,14 @@ class Kitchen internal constructor(application: Application, private val compani
         val recovering = before.serverCook != ServerCookState.None &&
             (command is ServerCommand.Connect || command == ServerCommand.Disconnect ||
                 command == ServerCommand.Refresh || command is ServerCommand.Open)
-        // Only explicit sync of this same kitchen can update a paused cook.
-        // Keep background downloads, imports and kitchen switches deferred.
-        val pausedSync = store.source is ServerKey && before.session?.showing == false &&
-            before.serverCook == ServerCookState.None && !before.error &&
-            (command == ServerCommand.Sync || command == ServerCommand.Refresh)
+        // A paused cook can refresh or reauthenticate only in this exact
+        // kitchen. CompanionServer checks the offline key before signing in.
+        val pausedServer = store.source is ServerKey && before.session?.showing == false &&
+            before.serverCook == ServerCookState.None && !before.error
+        val pausedSync = pausedServer && (command == ServerCommand.Sync || command == ServerCommand.Refresh)
+        val reconnect = pausedServer && command is ServerCommand.Connect && !command.create
         if (!cooking && !recovering && command != ServerCommand.Restore &&
-            (before.session?.keep == true && !pausedSync || before.sharedRecipe != null)) {
+            (before.session?.keep == true && !pausedSync && !reconnect || before.sharedRecipe != null)) {
             serverStatus.value = serverStatus.value.copy(message = "Finish cooking or reviewing a shared recipe first.")
             return
         }
@@ -771,7 +772,8 @@ class Kitchen internal constructor(application: Application, private val compani
                 val restored = withContext(Dispatchers.IO) {
                     // A receipt can be durable even when the following download
                     // fails. Never show an editable pre-commit cook in that case.
-                    if (importing || cooking || before.serverCook != ServerCookState.None ||
+                    if (importing || cooking || command is ServerCommand.Connect && store.source is ServerKey ||
+                        before.serverCook != ServerCookState.None ||
                         command == ServerCommand.Sync || command == ServerCommand.Refresh)
                         after = runCatching { load(store, rules) }.getOrElse { before.copy(error = true) }
                     companionServer.restore(store)

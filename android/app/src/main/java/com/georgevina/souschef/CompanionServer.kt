@@ -77,6 +77,15 @@ internal class CompanionServer(private val context: Context, private val vault: 
         val connecting = command is ServerCommand.Connect
         val client = if (command is ServerCommand.Connect) {
             check(vault.load() == null)
+            // After expiry the encrypted session is gone, but the database
+            // still identifies the exact server, account and household.
+            if (original.source is ServerKey) {
+                val cached = original.serverHome()
+                val base = serverAddress(command.address)
+                if (command.create || cached == null || base == null ||
+                    serverKey(base.toString(), command.email.trim().lowercase(), cached) != original.source)
+                    throw ServerIssue("Use the original server address and email for this kitchen. Disconnect to use a different account.")
+            }
             CompanionClient.authenticate(command.address, command.email, command.password, command.create, command.name)
         } else CompanionClient(vault.load() ?: throw ServerSessionEnded())
         var saved = false
@@ -85,9 +94,11 @@ internal class CompanionServer(private val context: Context, private val vault: 
             val session = client.session
             val home = when {
                 command is ServerCommand.Open -> homes.singleOrNull { it.id == command.home.id }
-                !connecting && original.source is ServerKey -> homes.singleOrNull { session.key(it) == original.source }
+                original.source is ServerKey -> homes.singleOrNull { session.key(it) == original.source }
                 else -> homes.firstOrNull { it.current } ?: homes.first()
             }
+            if (home == null && connecting)
+                throw ServerIssue("This account no longer has access to the selected kitchen. Your offline copy is still here. Disconnect to choose another kitchen.")
             if (home == null) return ServerStatus(true, session.base.toString(), session.email, homes = homes,
                 message = "The selected kitchen is unavailable. Choose a kitchen you still belong to.")
             val key = session.key(home)
@@ -109,8 +120,8 @@ internal class CompanionServer(private val context: Context, private val vault: 
                 throw error
             }
         } catch (error: Exception) {
-            if (connecting && !saved) runCatching { client.signOut() }
-            if (error is ServerSessionEnded && !connecting) vault.clear()
+            if (connecting) runCatching { client.signOut() }
+            if (saved || (!connecting && error is ServerSessionEnded)) vault.clearIfCurrent(client.session)
             throw error
         }
     }
@@ -192,7 +203,7 @@ internal class CompanionServer(private val context: Context, private val vault: 
             return ServerStatus(true, session.base.toString(), session.email, current, homes,
                 store.lastServerRefresh(), automatic = enabled)
         } catch (error: ServerSessionEnded) {
-            vault.clear()
+            vault.clearIfCurrent(session)
             throw error
         }
     }

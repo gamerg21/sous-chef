@@ -68,7 +68,11 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: 
             ServerKitchenList(kitchen, state, server, controls, send)
         } else if (server.loaded && !server.damaged) {
             if (embedded) Text("Sign in again through Companion server. Your offline kitchen is still on this phone.")
-            else ServerSignIn(ready, send)
+            else key(state.selected) {
+                val reconnect = state.selected.startsWith("server-")
+                if (reconnect) SectionTitle("Reconnect to ${state.serverName ?: "your kitchen"}")
+                ServerSignIn(ready, reconnect, send)
+            }
         }
         if (server.host != null || server.damaged || state.selected.startsWith("server-")) {
             TextButton({ disconnect = true }, enabled = ready && (state.session?.keep != true || state.serverCook != ServerCookState.None)) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
@@ -97,14 +101,15 @@ internal fun ServerSettings(state: KitchenState, server: ServerStatus, kitchen: 
 }
 
 @Composable
-private fun ServerSignIn(ready: Boolean, send: (ServerCommand) -> Unit) {
+private fun ServerSignIn(ready: Boolean, reconnect: Boolean, send: (ServerCommand) -> Unit) {
     var address by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
     var create by rememberSaveable { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
     val focus = LocalFocusManager.current
-    Text("Open a separate offline copy of your self-hosted kitchen. Your local kitchen stays on this phone.")
+    Text(if (reconnect) "Use the original server address and email. Your offline changes stay in this kitchen. Disconnect to use another account."
+        else "Open a separate offline copy of your self-hosted kitchen. Your local kitchen stays on this phone.")
     Text("Use Sync now to share offline edits with your server kitchen.",
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), enabled = ready,
@@ -125,7 +130,7 @@ private fun ServerSignIn(ready: Boolean, send: (ServerCommand) -> Unit) {
     }, Modifier.fillMaxWidth(), enabled = ready && address.isNotBlank() && email.isNotBlank() && password.isNotEmpty()) {
         Text(if (create) "Create server account" else "Sign in to server")
     }
-    TextButton({ create = !create; password = "" }, enabled = ready) {
+    if (!reconnect) TextButton({ create = !create; password = "" }, enabled = ready) {
         Text(if (create) "Use an existing account" else "Create an account")
     }
 }
