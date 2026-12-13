@@ -91,6 +91,7 @@ export async function pixelSessions(port, transfer) {
       "amount-confirm",
       "amount-readback",
       "recipe-merge",
+      "recipe-switch",
       "recipe-review",
       "recipe-recheck",
       "recipe-confirm",
@@ -112,7 +113,7 @@ export async function pixelSessions(port, transfer) {
       const race = phase === "checkout-race";
       const amountReview = phase === "amount-review" || phase === "amount-recheck";
       const recipeReview = phase === "recipe-review" || phase === "recipe-recheck";
-      const recipeWrite = phase === "recipe-merge" || phase === "recipe-confirm";
+      const recipeWrite = ["recipe-merge", "recipe-switch", "recipe-confirm"].includes(phase);
       const reviewing = race || phase === "checkout-review" || amountReview || recipeReview;
       if (phase.startsWith("recipe-")) {
         const recipe = [...rows.values()].find((row) => row.recordType === "Recipe");
@@ -120,8 +121,10 @@ export async function pixelSessions(port, transfer) {
         if (phase === "recipe-merge") {
           assert.deepEqual(list.map((step) => step.text), ["Mix."]);
           list.push({ id: randomUUID().toUpperCase(), text: "Rest." });
+        } else if (phase === "recipe-switch") {
+          assert.equal(list[1].text, "Rest.");
         } else if (recipeReview) {
-          assert.equal(list[1].text, phase === "recipe-review" ? "Rest." : "Rest 10 minutes.");
+          assert.equal(list[1].text, phase === "recipe-review" ? "Rest 4 minutes." : "Rest 10 minutes.");
           list[1].text = phase === "recipe-review" ? "Rest 10 minutes." : "Rest 15 minutes.";
         } else {
           assert.equal(list[1].text, recipeWrite ? "Rest 15 minutes." : "Rest 5 minutes.");
@@ -160,7 +163,7 @@ export async function pixelSessions(port, transfer) {
             relay(page, origin, socket, phase === "join", interrupted || changed || reviewing),
           switched: () =>
             (phase === "page-switch" && pages > 0) ||
-            (stockOnly && changed && writes > 0) ||
+            ((stockOnly || recipeWrite) && changed && writes > 0) ||
             (phase === "photo-switch" && downloads > 0),
           photo: () => {
             downloads++;
@@ -207,7 +210,7 @@ export async function pixelSessions(port, transfer) {
               const [mix, rest] = steps(old.fields);
               assert.deepEqual(steps(record.fields), [
                 { ...mix, text: "Mix gently." },
-                { ...rest, text: phase === "recipe-merge" ? "Rest." : "Rest 5 minutes." },
+                { ...rest, text: phase === "recipe-merge" ? "Rest." : changed ? "Rest 4 minutes." : "Rest 5 minutes." },
               ]);
               old.fields.stepsJSON = record.fields.stepsJSON;
               old.recordChangeTag = phase;

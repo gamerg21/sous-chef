@@ -44,6 +44,166 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun interruptedRecipeShowsThreeVersionsAndRechecksTheHousehold() {
+        fun rest(minutes: Int) = recipe.copy(steps = listOf(recipe.steps.single().copy(text = "Rest $minutes minutes")),
+            updatedAt = recipe.updatedAt + minutes)
+        remote.set(CloudRecords.recipe(recipe))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.saveRecipeEdit(recipe, rest(10))
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            db.saveRecipeEdit(rest(10), rest(12))
+        }
+        remote.interrupted = false
+        remote.set(CloudRecords.recipe(rest(15).copy(notes = "Covered")))
+        val review = KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals("RECIPE_CONFLICT", assertThrows(CloudFailure::class.java) { sync.sync(remote) }.code)
+            assertFalse(sync.awaitingReceipt())
+            db.recipeReviews().single()
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertEquals(review, db.recipeReviews().single())
+            assertEquals(rest(10).steps, review.attempted!!.steps)
+            assertEquals(setOf(RecipePart.Steps), review.submitted)
+            assertEquals(rest(12).steps, review.mine.steps)
+            assertEquals("Covered", review.mine.notes)
+            assertEquals(rest(15).steps, review.theirs.steps)
+            remote.set(CloudRecords.recipe(rest(16)))
+            assertThrows(RecipeConflict::class.java) { sync.sync(remote) }
+            assertThrows(StalePlan::class.java) { db.resolveRecipe(review, RecipeChoice.Device) }
+            assertEquals(1, remote.requests)
+            assertEquals(rest(10).steps, db.recipeReviews().single().attempted!!.steps)
+            db.resolveRecipe(db.recipeReviews().single(), RecipeChoice.Device)
+            remote.set(CloudRecords.recipe(rest(18)))
+            assertThrows(RecipeConflict::class.java) { sync.sync(remote) }
+            assertEquals(1, remote.requests)
+            assertNull(db.recipeReviews().single().attempted)
+            db.resolveRecipe(db.recipeReviews().single(), RecipeChoice.Household)
+            assertEquals(0, sync.sync(remote))
+            assertEquals(rest(18), db.storedRecipe(recipe.id))
+        }
+    }
+
+    @Test fun interruptedRecipeBatchKeepsClearedListAndRevertedStepsAfterRestart() {
+        val second = recipe.copy(id = newId(), title = "Rolls")
+        val cleared = recipe.copy(ingredients = emptyList())
+        val stir = second.copy(steps = listOf(RecipeStep("Stir")))
+        val owner = recipe.copy(ingredients = listOf(Ingredient("Yeast")))
+        val knead = second.copy(steps = listOf(RecipeStep("Knead")))
+        remote.set(CloudRecords.recipe(recipe))
+        remote.set(CloudRecords.recipe(second))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.saveRecipeEdit(recipe, cleared)
+            db.saveRecipeEdit(second, stir)
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            db.saveRecipeEdit(stir, second)
+            remote.set(CloudRecords.recipe(owner))
+            remote.set(CloudRecords.recipe(knead))
+            assertThrows(RecipeConflict::class.java) { sync.sync(remote) }
+        }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            val reviews = db.recipeReviews().associateBy { it.mine.id }
+            assertEquals(2, reviews.size)
+            val ingredients = reviews.getValue(recipe.id)
+            assertEquals(setOf(RecipePart.Ingredients), ingredients.submitted)
+            assertEquals(emptyList<Ingredient>(), ingredients.attempted!!.ingredients)
+            db.resolveRecipe(ingredients, RecipeChoice.Household)
+            val steps = reviews.getValue(second.id)
+            assertEquals(stir.steps, steps.attempted!!.steps)
+            assertEquals(second, steps.mine)
+            db.resolveRecipe(steps, RecipeChoice.Device)
+            remote.interrupted = false
+            assertEquals(1, sync.sync(remote))
+            assertEquals(owner, db.storedRecipe(recipe.id))
+            assertEquals(second, CloudRecords.toRecipe(remote.rows.getValue(second.id)))
+            assertEquals(2, remote.requests)
+            assertEquals(0, sync.pending())
+        }
+    }
+
+    @Test fun interruptedRecipeConvergingOfflineNeedsNoWriteOrDecision() {
+        remote.set(CloudRecords.recipe(recipe))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            val draft = recipe.copy(steps = emptyList())
+            db.saveRecipeEdit(recipe, draft)
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            db.saveRecipeEdit(draft, recipe)
+            remote.set(CloudRecords.recipe(recipe.copy(notes = "Family recipe")))
+            assertEquals(0, sync.sync(remote))
+            assertEquals("Family recipe", db.storedRecipe(recipe.id)!!.notes)
+            assertEquals(1, remote.requests)
+            assertFalse(sync.awaitingReceipt())
+            assertTrue(db.recipeReviews().isEmpty())
+        }
+    }
+
+    @Test fun interruptedRecipeBatchWithUnsupportedEditOrReplacementKeepsEntireJournal() {
+        val second = recipe.copy(id = newId(), title = "Rolls")
+        val cleared = recipe.copy(ingredients = emptyList())
+        val changed = second.copy(steps = emptyList(), notes = "New notes")
+        remote.set(CloudRecords.recipe(recipe))
+        remote.set(CloudRecords.recipe(second))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.saveRecipeEdit(recipe, cleared)
+            db.saveRecipeEdit(second, changed)
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            remote.set(CloudRecords.recipe(recipe.copy(notes = "From owner")))
+            remote.set(CloudRecords.recipe(second))
+            for (other in listOf(recipe, recipe.copy(createdAt = recipe.createdAt + 1), null)) {
+                if (other == null) remote.rows.remove(recipe.id)
+                else remote.set(CloudRecords.recipe(other.copy(notes = "From owner")))
+                assertEquals("UNCONFIRMED_WRITE", assertThrows(CloudFailure::class.java) { sync.sync(remote) }.code)
+                assertTrue(sync.awaitingReceipt())
+                assertEquals(cleared, db.storedRecipe(recipe.id))
+                assertEquals(changed, db.storedRecipe(second.id))
+                assertTrue(db.recipeReviews().isEmpty())
+                assertEquals(1, remote.requests)
+                assertEquals(2, db.readableDatabase.rawQuery("SELECT id FROM cloud_attempt", null).use { it.count })
+            }
+        }
+    }
+
+    @Test fun interruptedRecipeClearsLastUploadIfLaterEditsMatchTheHousehold() {
+        val cleared = recipe.copy(steps = emptyList(), ingredients = emptyList())
+        val owner = recipe.copy(ingredients = listOf(Ingredient("Wheat")), steps = listOf(RecipeStep("Knead")))
+        remote.set(CloudRecords.recipe(recipe))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.saveRecipeEdit(recipe, cleared)
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            remote.set(CloudRecords.recipe(owner))
+            assertThrows(RecipeConflict::class.java) { sync.sync(remote) }
+            val partial = cleared.copy(steps = owner.steps)
+            db.saveRecipeEdit(cleared, partial)
+            assertThrows(RecipeConflict::class.java) { sync.sync(remote) }
+            assertEquals(setOf(RecipePart.Ingredients), db.recipeReviews().single().submitted)
+            db.saveRecipeEdit(partial, owner)
+            assertEquals(0, sync.sync(remote))
+            assertTrue(db.recipeReviews().isEmpty())
+            db.readableDatabase.rawQuery("SELECT fields FROM cloud_base", null).use {
+                assertTrue(it.moveToFirst())
+                assertFalse(JSONObject(it.getString(0)).has("attemptedRecipe"))
+            }
+            assertEquals(1, remote.requests)
+        }
+    }
+
     @Test fun version16PreservesAnUnconfirmedUploadAndDoesNotInventASyncTime() {
         KitchenStore(app, key).use { db ->
             db.save(food)

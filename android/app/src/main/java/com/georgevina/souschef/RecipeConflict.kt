@@ -2,6 +2,7 @@ package com.georgevina.souschef
 
 import android.database.sqlite.SQLiteDatabase
 import androidx.core.database.sqlite.transaction
+import org.json.JSONObject
 
 internal const val RECIPE_NOTICE = "Review recipe changes in Sync and Storage before syncing again."
 internal class RecipeConflict : CloudFailure("RECIPE_CONFLICT")
@@ -61,11 +62,19 @@ internal class RecipeMerge(private val db: SQLiteDatabase) {
     private val reviewing = db.recipeMarkers()
     private val held = mutableSetOf<RecipeMarker>()
 
-    fun combine(base: CloudRecord, local: CloudRecord, remote: CloudRecord, merged: CloudRecord): CloudRecord {
+    fun combine(
+        base: CloudRecord, local: CloudRecord, remote: CloudRecord, merged: CloudRecord,
+        interrupted: CloudRecord? = null,
+    ): CloudRecord {
+        // A later edit may even have undone the submitted change. The
+        // pre-upload list is no longer a trustworthy common ancestor.
+        fun uncertain(part: RecipePart) = interrupted != null &&
+            interrupted.fields[part.field] != base.fields[part.field]
         val parts = RecipePart.entries.filter { part ->
             val field = part.field
-            local.fields[field] != remote.fields[field] && local.fields[field] != base.fields[field] &&
-                (remote.fields[field] != base.fields[field] || RecipeMarker(local.id, part) in reviewing)
+            local.fields[field] != remote.fields[field] &&
+                (uncertain(part) || RecipeMarker(local.id, part) in reviewing ||
+                    local.fields[field] != base.fields[field] && remote.fields[field] != base.fields[field])
         }
         if (parts.isEmpty()) return merged
         val old = CloudRecords.toRecipe(base)
@@ -74,7 +83,7 @@ internal class RecipeMerge(private val db: SQLiteDatabase) {
         val fields = merged.fields.toMutableMap()
         for (part in parts) {
             val marker = RecipeMarker(local.id, part)
-            val combined = if (marker in reviewing) null else when (part) {
+            val combined = if (uncertain(part) || marker in reviewing) null else when (part) {
                 RecipePart.Ingredients -> mergeRecipeLines(old.ingredients, mine.ingredients, theirs.ingredients, Ingredient::id)
                     ?.let { CloudRecords.recipe(mine.copy(ingredients = it)) }
                 RecipePart.Steps -> mergeRecipeLines(old.steps, mine.steps, theirs.steps, RecipeStep::id)
@@ -87,16 +96,56 @@ internal class RecipeMerge(private val db: SQLiteDatabase) {
         return merged.copy(fields = fields)
     }
 
+    fun receipt(id: String, base: CloudRecord? = null, sent: CloudRecord? = null): JSONObject? {
+        val parts = RecipePart.entries.filter {
+            val marker = RecipeMarker(id, it)
+            marker in held && (sent != null || marker in reviewing)
+        }
+        if (parts.isEmpty()) return null
+        val previous = if (sent == null) db.recipeReceipt(id) else null
+        return JSONObject().apply {
+            for (part in parts) {
+                val field = part.field
+                if (sent != null && sent.fields[field] != base?.fields?.get(field))
+                    put(field, sent.fields[field] ?: JSONObject.NULL)
+                else if (previous?.has(field) == true) put(field, previous.get(field))
+            }
+        }.takeIf { it.length() > 0 }
+    }
+
     fun persist(): Boolean {
         check(db.inTransaction())
-        for (marker in reviewing - held) db.delete("sync_groups", "action=?", arrayOf(marker.action))
+        for (marker in reviewing - held) {
+            db.delete("sync_groups", "action=?", arrayOf(marker.action))
+            // Editing back to the household version can settle a section
+            // without a dialog or a new server tag.
+            db.clearRecipeReceipt(marker.id, marker.part)
+        }
         for (marker in held - reviewing) db.execSQL("INSERT INTO sync_groups(action,record) VALUES (?,?)",
             arrayOf(marker.action, marker.id))
         return held.isNotEmpty()
     }
 }
 
-internal data class RecipeReview(val scope: String, val mine: Recipe, val household: CloudRecord, val parts: Set<RecipePart>) {
+private fun SQLiteDatabase.recipeCache(id: String): JSONObject? =
+    rawQuery("SELECT fields FROM cloud_base WHERE id=?", arrayOf(id)).use { rows ->
+        if (rows.moveToFirst()) JSONObject(rows.getString(0)) else null
+    }
+
+private fun SQLiteDatabase.recipeReceipt(id: String) = recipeCache(id)?.optJSONObject("attemptedRecipe")
+
+private fun SQLiteDatabase.clearRecipeReceipt(id: String, part: RecipePart? = null) {
+    val cached = recipeCache(id) ?: return
+    val receipt = cached.optJSONObject("attemptedRecipe") ?: return
+    if (part != null && receipt.remove(part.field) == null) return
+    if (part == null || receipt.length() == 0) cached.remove("attemptedRecipe")
+    execSQL("UPDATE cloud_base SET fields=? WHERE id=?", arrayOf(cached.toString(), id))
+}
+
+internal data class RecipeReview(
+    val scope: String, val mine: Recipe, val household: CloudRecord, val parts: Set<RecipePart>,
+    val submitted: Set<RecipePart> = emptySet(), val attempted: Recipe? = null,
+) {
     val theirs get() = CloudRecords.toRecipe(household)
 }
 
@@ -110,7 +159,18 @@ internal fun KitchenStore.recipeReviews(): List<RecipeReview> {
         val local = CloudRecords.recipe(recipe)
         val other = baseline[id] ?: return@mapNotNull null
         val parts = rows.map { it.part }.filterTo(mutableSetOf()) { local.fields[it.field] != other.fields[it.field] }
-        if (parts.isEmpty()) null else RecipeReview(scopeId, recipe, other, parts)
+        if (parts.isEmpty()) return@mapNotNull null
+        val receipt = readableDatabase.recipeReceipt(id)
+        val submitted = parts.filterTo(mutableSetOf()) { receipt?.has(it.field) == true }
+        val attempted = if (submitted.isEmpty()) null else {
+            val fields = other.fields.toMutableMap()
+            for (part in submitted) {
+                val value = receipt?.opt(part.field) as? String
+                if (value == null) fields.remove(part.field) else fields[part.field] = value
+            }
+            CloudRecords.toRecipe(other.copy(fields = fields))
+        }
+        RecipeReview(scopeId, recipe, other, parts, submitted, attempted)
     }
 }
 
@@ -133,6 +193,7 @@ internal fun KitchenStore.resolveRecipe(review: RecipeReview, choice: RecipeChoi
                 linkEdits(listOf(mine.id, copy.id))
             }
         }
+        clearRecipeReceipt(mine.id)
         delete("sync_groups", "action LIKE 'recipe:%' AND record=?", arrayOf(mine.id))
     }
 }

@@ -575,9 +575,9 @@ and [record change tags](https://developer.apple.com/documentation/cloudkit/ckre
 When another row changed, a missing creation, an unchanged guard or
 matching content under a newer tag cannot establish rejection. If the
 result is still uncertain, keep the journal and pause the upload unless
-the entire page qualifies for amount review.
+the entire page qualifies for amount or recipe review.
 
-For that exception, every operation must change only quantity or unit on
+For amount review, every operation must change only quantity or unit on
 an existing food with a new household tag. The original tag must match
 the submitted tag. Check the ID, type, creation time and name against
 the saved, sent, local and household versions. A missing row, mixed edit
@@ -608,8 +608,20 @@ A decision checks the active kitchen, both versions and their tag under
 one SQLite transaction. Saving both uses new recipe and row IDs for the
 copy. The original keeps its linked meals and paused cooking session.
 These decisions apply to Android’s iCloud path. The iOS client still
-merges each encoded list as one field. An uncertain write that cannot
-be confirmed by the journal rules above still pauses sync.
+merges each encoded list as one field.
+
+For recipe review after a lost reply, every operation must update at
+least one list of an existing recipe. Only the lists and `updatedAt` may
+have changed in the upload. Check the ID, type, creation time, title
+and tags as for amount review. If two current lists differ and that
+section was submitted, hold it even if a cook has since undone the edit.
+Save only the disputed submitted lists in local `attemptedRecipe` metadata.
+An empty list uses JSON null. Preserve independent changes and replace
+the journal with the review in one transaction. Remove the metadata at
+confirmation or when both lists match. It never goes to CloudKit.
+
+Missing recipes, mixed operations and receipts that would push a cached
+row over 1,800,000 bytes keep the original journal and pause sync.
 
 On a shopping update the app combines duplicate open rows using the same
 name, unit, oldest identity, largest quantity and first filled metadata
@@ -950,7 +962,7 @@ attached to the browser host, run this from the repository root in Bash.
 )
 ```
 
-Check both the Android result and all 22 browser phases.
+Check both the Android result and all 23 browser phases.
 
 1. **Join** reads two pages. Offline, the Pixel uses 100 g of 500 g of
    rice, checks off oats and saves a recipe with a generated JPEG.
@@ -992,14 +1004,17 @@ Check both the Android result and all 22 browser phases.
 17. **Amount readback** confirms 250 g without another upload.
 18. **Recipe merge** combines a step edited offline with an instruction
     added by the owner. The Pixel sends only `stepsJSON` with both IDs.
-19. **Recipe review** changes the same rest time to five minutes on the
+19. **Recipe switch** saves a four-minute rest and changes accounts
+    before the phone can confirm the upload.
+20. **Recipe review** changes the same rest time to five minutes on the
     phone and ten in the household. The phone reopens the review from
-    SQLite and chooses the five-minute version without uploading.
-20. **Recipe recheck** changes the household time to 15 minutes. The
+    SQLite, checks the four-minute upload and chooses the five-minute
+    version without uploading.
+21. **Recipe recheck** changes the household time to 15 minutes. The
     phone pauses for another choice before it can submit the edit.
-21. **Recipe confirm** sends the five-minute instruction once under the
+22. **Recipe confirm** sends the five-minute instruction once under the
     latest change tag. The updated photo is checked on the receipt.
-22. **Recipe readback** verifies both instructions and the original
+23. **Recipe readback** verifies both instructions and the original
     photo bytes with no more writes or downloads.
 
 In a separate local compatibility run, a temporary Mac harness compiled

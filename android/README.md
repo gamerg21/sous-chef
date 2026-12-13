@@ -1502,10 +1502,11 @@ check explicit sync, interrupted uploads, and an offline stock adjustment
 while the household changes units. They also cover a lost reply followed
 by new deductions on both devices. Add `-e captureAmount true` before the
 runner to save both synthetic reviews in `cache/amount-fixture.png` and
-`cache/lost-amount-fixture.png`. The recipe test edits one instruction,
-reopens the kitchen after a conflict, cancels a decision and saves both
-versions. Add `-e captureRecipeReview true` to save the comparison in
-`cache/recipe-review-fixture.png`.
+`cache/lost-amount-fixture.png`. The recipe tests edit one instruction,
+reopen the kitchen after a conflict, cancel a decision and save both
+versions. One test loses an upload reply before both cooks edit again.
+Add `-e captureRecipeReview true` to save the comparisons in
+`cache/recipe-review-fixture.png` and `cache/lost-recipe-review-fixture.png`.
 
 ### Isolated checkout check
 
@@ -1763,6 +1764,10 @@ ingredients and steps, even if the other cook moved them. If the same
 line changed in two ways, or the order is unclear, sync pauses. Tap
 **Review recipe changes** or open **Settings → Sync and Storage**.
 Compare the complete lists shown for your device and household.
+
+If iCloud didn’t confirm a recipe upload, you may also see **Last upload**.
+It shows the ingredients or steps your phone tried to send before you
+lost the connection. The choices apply to the two current versions.
 
 - **Use my changes** keeps your lists for the next sync.
 - **Use household changes** replaces those lists on this phone.

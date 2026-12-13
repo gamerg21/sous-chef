@@ -147,11 +147,18 @@ private fun RecipeDecision(review: RecipeReview, count: Int, confirm: (RecipeCho
             Text(if (count == 1) "Review recipe changes" else "Review recipe changes ($count)",
                 style = MaterialTheme.typography.titleMedium)
             Text(title, style = MaterialTheme.typography.titleLarge)
-            Text("Two devices changed the $sections. Choose a version for the sections below. Other edits stay in place.")
+            Text(if (review.attempted != null)
+                "iCloud didn’t confirm your last upload. Compare it with both current versions, then choose which to keep."
+            else "Two devices changed the $sections. Choose a version for the sections below. Other edits stay in place.")
             val household = review.theirs
             for (part in review.parts) {
                 Text(part.name, style = MaterialTheme.typography.titleMedium)
-                for ((label, recipe) in listOf("This device" to review.mine, "Household" to household)) {
+                val versions = buildList {
+                    if (part in review.submitted && review.attempted != null) add("Last upload" to review.attempted)
+                    add("This device" to review.mine)
+                    add("Household" to household)
+                }
+                for ((label, recipe) in versions) {
                     Text(label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                     val lines = when (part) {
                         RecipePart.Steps -> recipe.steps.mapIndexed { index, step -> "${index + 1}. ${step.text}" }

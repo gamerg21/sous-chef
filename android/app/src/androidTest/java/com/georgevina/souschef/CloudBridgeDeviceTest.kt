@@ -273,9 +273,22 @@ class CloudBridgeDeviceTest {
                     val merged = db.recipes().single()
                     assertEquals(listOf("Mix gently.", "Rest."), merged.steps.map { it.text })
                     assertEquals(recipe.steps.single().id, merged.steps.first().id)
-                    val edited = merged.steps.last().copy(text = "Rest 5 minutes.")
+                    val edited = merged.steps.last().copy(text = "Rest 4 minutes.")
                     recipe = merged.copy(steps = listOf(merged.steps.first(), edited))
                     db.saveRecipeEdit(merged, recipe)
+                }
+            }
+            // The upload lands but the browser session changes before
+            // confirmation. Both cooks keep editing the same step.
+            exchange(endpoint, interrupted = true) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals("ACCOUNT_CHANGED", assertThrows(CloudFailure::class.java) { sync.sync(api) }.code)
+                    assertTrue(sync.awaitingReceipt())
+                    val edited = recipe.steps.last().copy(text = "Rest 5 minutes.")
+                    val newer = recipe.copy(steps = listOf(recipe.steps.first(), edited))
+                    db.saveRecipeEdit(recipe, newer)
+                    recipe = newer
                 }
             }
             // The same step changes again after the first decision.
@@ -289,6 +302,7 @@ class CloudBridgeDeviceTest {
                     val decision = db.syncOverview(rules)!!.recipes.single()
                     assertEquals(setOf(RecipePart.Steps), decision.parts)
                     assertEquals(recipe, decision.mine)
+                    assertEquals(if (minutes == 10) "Rest 4 minutes." else null, decision.attempted?.steps?.last()?.text)
                     assertEquals("Rest $minutes minutes.", decision.theirs.steps.last().text)
                     db.resolveRecipe(decision, RecipeChoice.Device)
                 }

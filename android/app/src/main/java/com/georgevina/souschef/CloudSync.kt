@@ -321,7 +321,10 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         gateway.leave()
     }
 
-    private fun saveBase(record: CloudRecord, observed: CloudRecord = record, attempted: String? = null) {
+    private fun saveBase(
+        record: CloudRecord, observed: CloudRecord = record, attempted: String? = null,
+        attemptedRecipe: JSONObject? = null,
+    ) {
         cloudCheck(!record.tag.isNullOrEmpty(), "MISSING_CHANGE_TAG")
         database.replaceOrThrow("cloud_base", null, ContentValues().apply {
             put("id", record.id)
@@ -329,9 +332,14 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             put("tag", record.tag)
             put("fields", record.cached().apply {
                 if (attempted != null) put("attemptedAmount", attempted)
+                if (attemptedRecipe != null) put("attemptedRecipe", attemptedRecipe)
                 val photo = record.fields["photo"] as? String
                 if (photo != null && observed.fields["photo"] == photo) put("verifiedPhoto", photo)
-            }.toString())
+            }.toString().also {
+                // Leave the original journal intact if adding the receipt
+                // would make the cached row too large for a cursor window.
+                if (attemptedRecipe != null) cloudCheck(it.toByteArray().size <= 1_800_000, "UNCONFIRMED_WRITE")
+            })
         })
     }
 
@@ -394,7 +402,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
 
     // If the process died during a write, use the complete atomic batch to
     // establish whether it landed before merging further offline changes.
-    private fun recover(before: MutableMap<String, CloudRecord>, remote: MutableMap<String, CloudRecord>): Boolean {
+    private fun recover(before: MutableMap<String, CloudRecord>, remote: MutableMap<String, CloudRecord>): CloudFailure? {
         val groceries = mutableMapOf<String, GroceryMerge>()
         val attempt = database.rawQuery("SELECT id,operation FROM cloud_attempt", null).use { cursor ->
             buildMap {
@@ -407,7 +415,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
                 }
             }
         }
-        if (attempt.isEmpty()) return false
+        if (attempt.isEmpty()) return null
         for ((id, sent) in attempt) remote[id]?.let { remote[id] = it.keepKnownDay(sent) }
         val landed = attempt.all { (id, sent) ->
             val server = remote[id]
@@ -451,13 +459,48 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             }
             if (!missed && attempt.keys.any { before[it]?.tag != remote[it]?.tag }) {
                 cloudCheck(groceries.isEmpty(), "UNCONFIRMED_WRITE")
-                val paused = reviewInterruptedAmounts(attempt, before, remote)
+                val review = if (attempt.values.all { it?.type == CloudType.Recipe }) {
+                    if (reviewInterruptedRecipes(attempt, before, remote)) RecipeConflict() else null
+                } else if (reviewInterruptedAmounts(attempt, before, remote)) AmountConflict() else null
                 database.delete("cloud_attempt", null, null)
-                return paused
+                return review
             }
         }
         database.delete("cloud_attempt", null, null)
-        return false
+        return null
+    }
+
+    // Only updates of existing lists can be turned into section choices.
+    // Reject the entire batch if any record has changed identity or also
+    // submitted unrelated edits, including a photo or a new recipe.
+    private fun reviewInterruptedRecipes(
+        attempt: Map<String, CloudRecord?>, before: MutableMap<String, CloudRecord>,
+        remote: Map<String, CloudRecord>,
+    ): Boolean {
+        val recipes = RecipeMerge(database)
+        val local = mutableMapOf<String, CloudRecord>()
+        val lists = RecipePart.entries.map { it.field }
+        for ((id, candidate) in attempt) {
+            val old = before[id] ?: throw CloudFailure("UNCONFIRMED_WRITE")
+            val sent = candidate ?: throw CloudFailure("UNCONFIRMED_WRITE")
+            val observed = remote[id] ?: throw CloudFailure("UNCONFIRMED_WRITE")
+            val mine = CloudRecords.recipe(store.storedRecipe(id) ?: throw CloudFailure("UNCONFIRMED_WRITE"))
+            cloudCheck(!old.tag.isNullOrBlank() && old.tag == sent.tag && !observed.tag.isNullOrBlank() &&
+                old.tag != observed.tag && lists.any { old.fields[it] != sent.fields[it] } &&
+                (old.fields.keys + sent.fields.keys).all {
+                    it in lists || it == "updatedAt" || old.fields[it] == sent.fields[it]
+                } && listOf(old, mine, sent, observed).all {
+                    it.id == id && it.type == CloudType.Recipe && it.fields["createdAt"] == old.fields["createdAt"] &&
+                        it.string("title") == old.string("title")
+                }, "UNCONFIRMED_WRITE")
+            local[id] = mine
+            val merged = recipes.combine(old, mine, observed, requireNotNull(CloudMerge.reconcile(old, mine, observed)), sent)
+            if (merged.fields != mine.fields) apply(merged, null)
+            saveBase(observed, attemptedRecipe = recipes.receipt(id, old, sent))
+            before[id] = observed
+        }
+        store.refreshCooking(local)
+        return recipes.persist()
     }
 
     // A later write may have replaced the uploaded amount. Never guess
@@ -514,7 +557,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
     ): Plan = database.transaction {
         val before = baseline().toMutableMap()
         val remote = snapshot.mapValuesTo(linkedMapOf()) { (id, row) -> row.keepKnownDay(before[id]) }
-        if (recover(before, remote)) return@transaction Result.failure(AmountConflict())
+        recover(before, remote)?.let { return@transaction Result.failure(it) }
         val local = local()
         // Resolve a lost response first. Our own confirmed deletion is no
         // longer in before, so it cannot be mistaken for another checkout.
@@ -571,7 +614,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             if (server == null) delete("cloud_base", "id = ?", arrayOf(id))
             else if (server != before[id] || photos.needsConfirmation(id)) {
                 val attempted = if (id in held && id in reviewing) attemptedAmount(id) else null
-                saveBase(server, attempted = attempted)
+                saveBase(server, attempted = attempted, attemptedRecipe = recipes.receipt(id))
             }
             if (id in chosen && (id in held || merged == null || server == null || merged.sameAmount(server)))
                 delete("sync_groups", "action=?", arrayOf("chosen:$id"))

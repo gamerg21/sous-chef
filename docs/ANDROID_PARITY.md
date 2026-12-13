@@ -206,9 +206,14 @@ requires a provisioned site and live verification.
   decision. Cancel kept both versions available. Saving both preserved
   the original meal link and the household note, then a second sync
   found no pending changes. The [paired browser test](ANDROID_CLOUDKIT_PROBE.md#paired-pixel-and-browser-check)
-  verified the merged steps, a second review after another household
-  edit and a single tagged update after confirmation. A real concurrent
-  iPhone edit and live Apple delivery remain unverified.
+  verified the merged steps and interrupted a four-minute step update
+  after the simulated service saved it. After reopening, the Pixel
+  compared that upload with five minutes locally and ten in the
+  household. A further change to 15 minutes required another review.
+  Only the chosen steps were sent under the latest tag. A separate
+  Pixel UI check compared three times, kept both current recipes and
+  retained the original meal link. A real concurrent iPhone edit and
+  live Apple delivery remain unverified.
 - The [Android CloudKit amount review](../android/app/src/main/java/com/georgevina/souschef/AmountConflict.kt)
   extends the iOS field merge when combining a quantity and a changed
   unit could invent a third measurement. During a
