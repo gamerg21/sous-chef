@@ -226,6 +226,7 @@ class Kitchen internal constructor(application: Application, private val compani
     AndroidViewModel(application) {
     constructor(application: Application) : this(application, CompanionServer(application))
 
+    internal val requestedTimer = androidx.compose.runtime.mutableStateOf<TimerTarget?>(null)
     internal val navigation = androidx.compose.runtime.mutableStateOf<KitchenRequest?>(null)
 
     internal fun navigate(request: KitchenRequest) {
@@ -434,7 +435,8 @@ class Kitchen internal constructor(application: Application, private val compani
                     store.operation()
                     val after = if (sessionOnly && !before.error) before.copy(session = store.cookSession())
                         else load(store, rules)
-                    if (before.placement == null || before.session?.timers != after.session?.timers)
+                    if (before.placement == null || before.session?.timers != after.session?.timers ||
+                        (after.session?.timers?.isNotEmpty() == true && before.recipes != after.recipes))
                         TimerAlerts.sync(getApplication())
                     if (before.items != after.items) ExpiryAlerts.sync(getApplication())
                     if (before.placement == null || before.items != after.items ||

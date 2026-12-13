@@ -207,11 +207,13 @@ class KitchenFlowTest {
     @Test fun settingsPreserveNotificationChoiceAndWindow() {
         ui.onNodeWithContentDescription("Settings").performClick()
         tap("Notifications")
+        ui.onNodeWithText("Repeat timer sound").assertIsOff().performScrollTo().performClick()
         ui.onNodeWithText("Daily expiry reminder").assertIsOff()
         tap("7 days")
         ui.activityRule.scenario.recreate()
         await("7 days")
         ui.onNodeWithText("7 days").assertIsSelected()
+        ui.onNodeWithText("Repeat timer sound").assertIsOn().performScrollTo().performClick()
         ui.onNodeWithText("Daily expiry reminder").assertIsOff()
         ui.onNodeWithContentDescription("Back").performClick()
         tap("Community")
@@ -923,14 +925,20 @@ class KitchenFlowTest {
         ready()
         ui.onNodeWithContentDescription("Add food").performClick()
         ui.onAllNodes(hasSetTextAction())[0].performTextInput("Unsaved basil")
-        fun open(id: String) = ui.runOnIdle {
+        fun open(target: TimerTarget) = ui.runOnIdle {
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(
-                ui.activity, android.content.Intent(TimerAlerts.OPEN).putExtra(TimerAlerts.TIMER_ID, id))
+                ui.activity, android.content.Intent(TimerAlerts.OPEN).setData(target.address)
+                    .putExtra(TimerAlerts.TIMER_ID, target.id))
         }
-        open(newId())
-        ui.waitForIdle()
-        ui.onNodeWithText("Unsaved basil").assertExists()
-        open(timer.id)
+        for (stale in listOf(TimerTarget(newId(), null),
+            TimerTarget.forTimer("another", recipe.id, timer),
+            TimerTarget.forTimer("local", newId(), timer),
+            TimerTarget.forTimer("local", recipe.id, timer.copy(started = timer.started - 1)))) {
+            open(stale)
+            ui.waitForIdle()
+            ui.onNodeWithText("Unsaved basil").assertExists()
+        }
+        open(TimerTarget.forTimer("local", recipe.id, timer))
         await("Step 1 of 1")
         tap("Close")
         await("Unsaved basil")

@@ -43,8 +43,6 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 class MainActivity : ComponentActivity() {
-    private var timerRequest by mutableStateOf<String?>(null)
-
     // Keep the kitchen and setup preferences on this application's storage.
     // The default factory can retain another Application across test runs.
     private val kitchen by viewModels<Kitchen> {
@@ -70,7 +68,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (intent.action == TimerAlerts.OPEN) {
-            timerRequest = intent.getStringExtra(TimerAlerts.TIMER_ID)
+            intent.getStringExtra(TimerAlerts.TIMER_ID)?.let {
+                kitchen.requestedTimer.value = TimerTarget(it, intent.data)
+            }
             intent.removeExtra(TimerAlerts.TIMER_ID)
         }
     }
@@ -94,12 +94,16 @@ class MainActivity : ComponentActivity() {
                     if (!accepted) showMessage("Review your pending recipes before sharing more.")
                 }
             }
-            LaunchedEffect(timerRequest, state.busy, state.placement) {
-                val id = timerRequest ?: return@LaunchedEffect
-                if (!state.busy && state.placement != null) {
-                    state.session?.takeIf { session -> !session.showing && session.timers.any { it.id == id } }
-                        ?.let { kitchen.session(it.copy(showing = true)) }
-                    timerRequest = null
+            val timerRequest = kitchen.requestedTimer.value
+            LaunchedEffect(timerRequest, state.busy, state.placement, state.error) {
+                val target = timerRequest ?: return@LaunchedEffect
+                if (!state.busy && (state.placement != null || state.error) && kitchen.requestedTimer.value == target) {
+                    kitchen.requestedTimer.value = null
+                    state.session?.takeIf { !state.error && it.active(System.currentTimeMillis()) &&
+                        target.matches(state.selected, it) }?.let { session ->
+                        TimerAlerts.silence(application, target.address)
+                        if (!session.showing) kitchen.session(session.copy(showing = true))
+                    }
                 }
             }
             SousChef(kitchen)

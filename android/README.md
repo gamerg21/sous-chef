@@ -201,6 +201,16 @@ Uninstalling deletes the local kitchen.
   background delivery without **Exact alarms** access. The active kitchen
   alone supplies the countdown notification. Switching kitchens hides its
   timers. The deadlines remain with the original kitchen on this device.
+- Expand the cooking notification to see the recipe, the next timer and
+  its finish time. Other running timers appear first, then finished ones
+  marked **Done**. Tap the notification to return to Cook. On a finished
+  alert, **Open** returns to the recipe. **Stop** silences that alert and
+  keeps its timer in Cook. Other timers continue.
+- **Settings → Notifications → Repeat timer sound** is off by default.
+  Turn it on to request a repeating alert for up to five minutes. Android
+  may silence it when you open notifications. Alerts delivered more than
+  a minute late use the regular sound. Notification and Do Not Disturb
+  settings still apply. See [Android’s sound behavior](https://developer.android.com/reference/android/app/Notification#FLAG_INSISTENT).
 - Open **Cook → Meal plan**, follow `souschef://plan` or tap
   **Add to meal plan** on a recipe. Choose a day,
   meal slot and portions. Add the week's shortages to Shopping, or cook a

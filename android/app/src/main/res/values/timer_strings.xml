@@ -1,0 +1,10 @@
+<resources>
+    <string name="timer_done">Done</string>
+    <string name="timer_when">Done at %1$s</string>
+    <plurals name="timer_more">
+        <item quantity="one">+%1$d more</item>
+        <item quantity="other">+%1$d more</item>
+    </plurals>
+    <string name="timer_stop">Stop</string>
+    <string name="timer_open">Open</string>
+</resources>

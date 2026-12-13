@@ -184,6 +184,17 @@ private fun Notifications(settings: PantrySettings) {
                 FilterChip(settings.days == n, { settings.window(n) }, { Text(if (n == 1) "1 day" else "$n days") })
             }
         }
+        SectionTitle("Cooking timers")
+        var repeat by remember { mutableStateOf(TimerAlerts.repeating(context)) }
+        Row(Modifier.fillMaxWidth().toggleable(repeat, role = Role.Switch) {
+            TimerAlerts.repeatSound(context, it)
+            repeat = it
+        }, verticalAlignment = Alignment.CenterVertically) {
+            Text("Repeat timer sound", Modifier.weight(1f))
+            Switch(repeat, null)
+        }
+        Text("Ask Android to repeat the sound for up to five minutes. Opening notifications may silence it. " +
+            "Stop silences the alert and leaves the timer in Cook. Sound depends on your phone settings.")
         SettingRow("Android notification settings", "Cooking timers and expiry reminders") {
             context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))

@@ -1,0 +1,14 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal" android:gravity="center_vertical" android:paddingTop="3dp">
+    <TextView android:id="@+id/countdown_other_name" android:layout_width="0dp"
+        android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginEnd="8dp"
+        android:maxLines="1" android:ellipsize="end"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification" />
+    <Chronometer android:id="@+id/countdown_other_clock" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:maxLines="1" android:fontFeatureSettings="tnum"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification" />
+    <TextView android:id="@+id/countdown_done" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:maxLines="1" android:text="@string/timer_done"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification.Emphasis" />
+</LinearLayout>

@@ -1,0 +1,141 @@
+package com.georgevina.souschef
+
+import android.app.Notification
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Parcel
+import android.os.SystemClock
+import android.view.View
+import android.widget.Chronometer
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.createBitmap
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import kotlin.math.roundToInt
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class TimerNotificationDeviceTest {
+    private fun transported(notice: Notification): Notification {
+        val parcel = Parcel.obtain()
+        return try {
+            notice.writeToParcel(parcel, 0)
+            parcel.setDataPosition(0)
+            Notification.CREATOR.createFromParcel(parcel)
+        } finally { parcel.recycle() }
+    }
+
+    // Build and inflate the real platform notification from an isolated cache.
+    // Never post it, change notification settings or switch the active kitchen.
+    @Test fun restoredTimersMoveBetweenLiveCountdownAndDoneAcrossDeadlines() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        check(!app.getDatabasePath(key.database).exists())
+        val now = System.currentTimeMillis()
+        val recipe = Recipe(title = "Lemon and asparagus risotto")
+        val rice = CookTimer("Rice", 576, now)
+        val vegetables = CookTimer("Steam asparagus", 1165, now)
+        val stock = CookTimer("Vegetable stock", 10751, now)
+        val extra = CookTimer("Cool overnight batch", 14400, now)
+        val saved = CookSession(recipe.id, 1.0, showing = false).add(stock).add(rice).add(vegetables)
+        val preview = InstrumentationRegistry.getArguments().getString("preview") == "true"
+        try {
+            KitchenStore(app, key).use { db -> db.saveRecipe(recipe); db.updateSession(saved) }
+            val session = KitchenStore(app, key).use { requireNotNull(it.cookSession(now)) }
+            assertEquals(saved, session)
+            val target = TimerTarget.forTimer(key.database, recipe.id, rice)
+            assertTrue(target.matches(key.database, session))
+            assertFalse(target.matches("local", session))
+            val finish = transported(TimerAlerts.finishedNotice(app, rice, recipe.title, target, rice.ends))
+            assertEquals(listOf("Stop", "Open"), finish.actions.map { it.title.toString() })
+            assertEquals(finish.contentIntent, finish.actions.last().actionIntent)
+            assertNotEquals(finish.contentIntent, finish.actions.first().actionIntent)
+            assertEquals(Notification.VISIBILITY_PRIVATE, finish.visibility)
+            val density = app.resources.displayMetrics.density
+            fun px(dp: Int) = (dp * density).roundToInt()
+            val sheet = if (preview) createBitmap(px(380), px(775)) else null
+            instrumentation.runOnMainSync {
+                val canvas = sheet?.let { Canvas(it) }
+                val night = app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+                    Configuration.UI_MODE_NIGHT_YES
+                val background = if (night) 0xff242625.toInt() else 0xfff6f7f4.toInt()
+                canvas?.drawColor(background)
+                val host = FrameLayout(app)
+                var previous: View? = null
+                fun show(index: Int, at: Long, timers: List<CookTimer>): View {
+                    val sorted = timers.ordered(at)
+                    val first = sorted.first()
+                    val opening = TimerTarget.forTimer(key.database, recipe.id, first)
+                    val elapsed = SystemClock.elapsedRealtime()
+                    val countdown = transported(TimerAlerts.countdownNotice(app, recipe.title, sorted, opening, at, elapsed))
+                    assertEquals(first.ends, countdown.`when`)
+                    assertEquals(Notification.VISIBILITY_PRIVATE, countdown.visibility)
+                    assertEquals(TimerAlerts.RUNNING, countdown.channelId)
+                    val builder = Notification.Builder.recoverBuilder(app, countdown)
+                    val small = builder.createContentView().apply(app, host)
+                    small.measure(View.MeasureSpec.makeMeasureSpec(px(360), View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(px(90), View.MeasureSpec.AT_MOST))
+                    small.layout(0, 0, small.measuredWidth, small.measuredHeight)
+                    val smallClock = small.findViewById<Chronometer>(R.id.countdown_clock)
+                    assertTrue(smallClock.isCountDown)
+                    assertEquals(elapsed + first.ends - at, smallClock.base)
+                    if (index == 0) canvas?.apply {
+                        save()
+                        translate(px(10).toFloat(), px(6).toFloat())
+                        small.draw(this)
+                        restore()
+                    }
+                    val expanded = requireNotNull(builder.createBigContentView())
+                    val view = previous?.also { expanded.reapply(app, it) } ?: expanded.apply(app, host)
+                    previous = view
+                    val clock = view.findViewById<Chronometer>(R.id.countdown_clock)
+                    assertTrue(clock.isCountDown)
+                    assertEquals(elapsed + first.ends - at, clock.base)
+                    view.measure(View.MeasureSpec.makeMeasureSpec(px(360), View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(px(252), View.MeasureSpec.AT_MOST))
+                    view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+                    assertTrue(clock.width > 0 && clock.height > 0)
+                    for (id in listOf(R.id.countdown_recipe, R.id.countdown_name, R.id.countdown_clock, R.id.countdown_when)) {
+                        val text = view.findViewById<TextView>(id)
+                        assertTrue(ColorUtils.calculateContrast(text.currentTextColor, background) >= 4.5)
+                    }
+                    assertEquals(first.label, view.findViewById<TextView>(R.id.countdown_name).text.toString())
+                    canvas?.apply {
+                        save()
+                        translate(px(10).toFloat(), px(index * 222 + 105).toFloat())
+                        view.draw(this)
+                        restore()
+                    }
+                    return view
+                }
+                val crowded = show(0, now, session.timers + extra)
+                val compact = app.resources.configuration.fontScale > 1.35f
+                val overflow = crowded.findViewById<TextView>(R.id.countdown_more)
+                assertEquals(if (compact) "+3 more" else "+2 more", overflow.text.toString())
+                val next = show(1, rice.ends, session.timers)
+                val rows = next.findViewById<LinearLayout>(R.id.countdown_others)
+                if (!compact) {
+                    assertEquals(2, rows.childCount)
+                    val done = rows.getChildAt(1)
+                    assertEquals("Rice", done.findViewById<TextView>(R.id.countdown_other_name).text.toString())
+                    assertEquals(View.VISIBLE, done.findViewById<View>(R.id.countdown_done).visibility)
+                }
+                val single = show(2, vegetables.ends, listOf(stock))
+                assertEquals(0, single.findViewById<LinearLayout>(R.id.countdown_others).childCount)
+                assertEquals(View.GONE, single.findViewById<View>(R.id.countdown_more).visibility)
+            }
+            if (sheet != null) File(app.cacheDir, "cook-notice-test.png").outputStream().use {
+                check(sheet.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+            KitchenStore(app, key).use { assertEquals(saved, it.cookSession(now)) }
+        } finally { app.deleteDatabase(key.database) }
+    }
+}

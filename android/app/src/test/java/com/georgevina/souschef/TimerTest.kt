@@ -5,6 +5,13 @@ import android.app.AlarmManager
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.view.View
+import android.widget.Chronometer
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,6 +28,15 @@ class TimerTest {
     private val recipe = Recipe(title = "Soup", steps = listOf(RecipeStep("Heat for 1–2 minutes")))
     private val now = System.currentTimeMillis()
     private val timer = CookTimer("Step 1", 120, now)
+
+    private fun tag(value: CookTimer) = TimerTarget.forTimer("local", recipe.id, value).address.toString()
+
+    private fun allow(): NotificationManager {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = app.getSystemService(NotificationManager::class.java)!!
+        shadowOf(manager).setNotificationsEnabled(true)
+        return manager
+    }
 
     @Test fun iosDurationExamplesAndBoundaries() {
         assertEquals(listOf(600, 7200), CookTimer.durations("Simmer for 10 minutes, then bake 1-2 hours."))
@@ -127,19 +143,137 @@ class TimerTest {
         assertEquals(other.id, shadowOf(countdown.contentIntent).savedIntent.getStringExtra(TimerAlerts.TIMER_ID))
         TimerAlerts.refresh(app, other.ends)
         assertEquals(timer.ends, alarm.scheduledAlarms.single().triggerAtMs)
-        val done = manager.activeNotifications.single { it.tag == other.id }
+        val done = manager.activeNotifications.single { it.tag == tag(other) }
         assertEquals("Cool done", done.notification.extras.getString(Notification.EXTRA_TITLE))
         manager.cancel(done.tag, done.id)
         TimerAlerts.refresh(app, other.ends + 2000)
         assertEquals(1, manager.activeNotifications.size)
         TimerAlerts.refresh(app, timer.ends)
         assertTrue(alarm.scheduledAlarms.isEmpty())
-        assertEquals(timer.id, manager.activeNotifications.single().tag)
+        assertEquals(tag(timer), manager.activeNotifications.single().tag)
         KitchenSelection(app).select(HouseholdKey("guest", "owner", TEST_ZONE, true, "development"))
         TimerAlerts.refresh(app, timer.ends)
         assertTrue(manager.activeNotifications.isEmpty())
         assertTrue(alarm.scheduledAlarms.isEmpty())
         KitchenSelection(app).select(null)
+    }
+
+    @Test fun expandedCountdownReordersAtDeadlineAndClearsAllPreviousRowsWhenReused() {
+        val first = CookTimer("Noodles", 30, now, 0)
+        val last = CookTimer("Braise", 10751, now)
+        val warm = CookTimer("Warm", 15000, now)
+        val host = FrameLayout(app)
+        val elapsed = 1_234_000L
+        fun card(title: String, time: Long, vararg timers: CookTimer) =
+            timerBoard(app, title, timers.toList().ordered(time), time, elapsed)
+        val view = card("Soup", now, warm, first, last, timer).apply(app, host)
+        val others = view.findViewById<LinearLayout>(R.id.countdown_others)
+        fun text(id: Int) = view.findViewById<TextView>(id).text.toString()
+        val clock = view.findViewById<Chronometer>(R.id.countdown_clock)
+        assertTrue(clock.isCountDown)
+        assertEquals(elapsed + 30_000L, clock.base)
+        assertEquals(first.label, text(R.id.countdown_name))
+        assertTrue(text(R.id.countdown_when).startsWith("Done at "))
+        assertEquals(1, others.childCount)
+        assertEquals(timer.label, text(R.id.countdown_other_name))
+        assertEquals("+2 more", text(R.id.countdown_more))
+        card("Soup", first.ends, first, last, timer).reapply(app, view)
+        assertEquals(timer.label, text(R.id.countdown_name))
+        assertEquals(elapsed + 90_000L, clock.base)
+        assertEquals(2, others.childCount)
+        val other = others.getChildAt(0).findViewById<Chronometer>(R.id.countdown_other_clock)
+        assertTrue(other.isCountDown)
+        assertEquals(elapsed + last.ends - first.ends, other.base)
+        assertEquals(View.VISIBLE, others.getChildAt(1).findViewById<View>(R.id.countdown_done).visibility)
+        assertEquals(View.GONE, others.getChildAt(1).findViewById<View>(R.id.countdown_other_clock).visibility)
+        assertEquals(View.GONE, view.findViewById<View>(R.id.countdown_more).visibility)
+        card("Different recipe", now, warm).reapply(app, view)
+        assertEquals("Different recipe", text(R.id.countdown_recipe))
+        assertEquals("Warm", text(R.id.countdown_name))
+        assertEquals("", text(R.id.countdown_more))
+        assertEquals(0, others.childCount)
+    }
+
+    @Test fun stopSilencesOnlyMatchingDeadlineAndDoesNotReplayAfterSwitchOrPermissionChange() {
+        val manager = allow()
+        val other = CookTimer("Other", 120, now)
+        val saved = CookSession(recipe.id, 1.0, showing = false).add(timer).add(other)
+        fun refresh() = TimerAlerts.refresh(app, timer.ends)
+        KitchenStore(app).use { db -> db.saveRecipe(recipe); db.updateSession(saved) }
+        refresh()
+        val notice = manager.activeNotifications.single { it.tag == tag(timer) }.notification
+        assertEquals(Notification.VISIBILITY_PRIVATE, notice.visibility)
+        assertEquals(0, notice.flags and Notification.FLAG_INSISTENT)
+        assertEquals(listOf("Stop", "Open"), notice.actions.map { it.title.toString() })
+        val stop: PendingIntent = notice.actions.first().actionIntent
+        assertTrue(shadowOf(stop).isBroadcast)
+        val stopIntent = shadowOf(stop).savedIntent
+        assertEquals(TimerAlerts.STOP, stopIntent.action)
+        assertEquals(TimerReceiver::class.java.name, stopIntent.component?.className)
+        assertEquals(tag(timer), stopIntent.dataString)
+        assertNull(stopIntent.extras)
+        val open = shadowOf(notice.actions.last().actionIntent).savedIntent
+        assertEquals(TimerAlerts.OPEN, open.action)
+        assertEquals(timer.id, open.getStringExtra(TimerAlerts.TIMER_ID))
+        assertEquals(stopIntent.data, open.data)
+        TimerReceiver().onReceive(app, stopIntent)
+        assertEquals(tag(other), manager.activeNotifications.single().tag)
+        KitchenSelection(app).select(HouseholdKey("guest", "owner", TEST_ZONE, true, "development"))
+        refresh()
+        assertTrue(manager.activeNotifications.isEmpty())
+        KitchenSelection(app).select(null)
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        refresh()
+        allow()
+        refresh()
+        assertTrue(manager.activeNotifications.isEmpty())
+        KitchenStore(app).use { db -> assertEquals(saved, db.cookSession(timer.ends)) }
+        val replaced = timer.copy(seconds = timer.seconds - 1)
+        KitchenStore(app).use { db -> db.updateSession(saved.copy(timers = listOf(replaced))) }
+        refresh()
+        TimerReceiver().onReceive(app, stopIntent)
+        assertEquals(tag(replaced), manager.activeNotifications.single().tag)
+    }
+
+    @Test fun repeatingSoundIsOptInTimeBoundAndCanBeStoppedWithoutModifyingFood() {
+        val manager = allow()
+        val late = CookTimer("Late", 55, now)
+        val expired = CookTimer("Old", 10, now - 600_000)
+        KitchenStore(app).use { db ->
+            db.saveRecipe(recipe)
+            db.updateSession(CookSession(recipe.id, 1.0, showing = false).add(timer).add(late).add(expired))
+        }
+        assertFalse(TimerAlerts.repeating(app))
+        TimerAlerts.repeatSound(app, true)
+        TimerAlerts.refresh(app, timer.ends)
+        val notices = manager.activeNotifications.associate { it.tag to it.notification }
+        assertEquals(setOf(tag(timer), tag(late)), notices.keys)
+        val fresh = notices.getValue(tag(timer))
+        assertTrue(fresh.flags and Notification.FLAG_INSISTENT != 0)
+        assertEquals(300_000L, fresh.timeoutAfter)
+        assertEquals(0, notices.getValue(tag(late)).flags and Notification.FLAG_INSISTENT)
+        TimerAlerts.repeatSound(app, false)
+        TimerAlerts.refresh(app, timer.ends)
+        assertEquals(tag(late), manager.activeNotifications.single().tag)
+        KitchenStore(app).use { db ->
+            assertEquals(3, db.cookSession(timer.ends)!!.timers.size)
+            assertTrue(db.items().isEmpty())
+        }
+    }
+
+    @Test fun previouslyDeliveredTimerDoesNotRingAgainOnUpgrade() {
+        val manager = allow()
+        KitchenStore(app).use { db ->
+            db.saveRecipe(recipe)
+            db.updateSession(CookSession(recipe.id, 1.0, showing = false).add(timer))
+        }
+        val prefs = app.getSharedPreferences("cook-notices", Context.MODE_PRIVATE)
+        prefs.edit().putStringSet("delivered", setOf(timer.id)).apply()
+        TimerAlerts.refresh(app, timer.ends)
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertEquals(setOf(tag(timer)), prefs.getStringSet("delivered", null))
+        TimerAlerts.refresh(app, timer.ends + 601_000)
+        assertTrue(prefs.getStringSet("recent", null)!!.isEmpty())
     }
 
     @Test fun deniedNotificationPermissionPreservesOfflineTimersAndInexactModeHasAFallback() {

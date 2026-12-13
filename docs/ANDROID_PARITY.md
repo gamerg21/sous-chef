@@ -12,14 +12,14 @@ requires a provisioned site and live verification.
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Live model verification, large text in secondary screens, physical TalkBack and visual review |
 | Pantry | Add, edit, swipe, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, sorting, location counts, search, Use soon, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode capture, live label inference and physical folding display review |
 | Recipes | Adaptive grid, search, favorites, long press, delete and undo with linked meals, ready and tag filters, manual editor, parsed ingredient and step lines, links, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library and detail views, on-device recipe chat | Physical cookbook verification, live provider and on-device output, physical folding display review |
-| Cook | Today’s planned meal with scaled cooking, ranked suggestions, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, saved timers, notifications, stock preview, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, unlocked Pixel cooking UI |
+| Cook | Today’s planned meal with scaled cooking, ranked suggestions, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, saved timers, expanded countdowns, Stop and Open alerts, stock preview, offline and shared server cooking with receipt recovery | Physical fold and alert delivery tests, unlocked Pixel cooking UI |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, searchable picker, drag to add and move, portions, notes, snacks, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries and list reconciliation, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit, share open rows, notes, optional amounts, category editor, multi-select, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights and purchase review | Live model and physical folding layout checks |
 | Community | Guest browsing, search, tags, sorting, pagination, email accounts, profiles, likes, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service | Apple-only accounts, live login and recovery, production report delivery and companion moderation sync |
 | Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with isolated offline caches and batched uploads, field merges, photo transfer, member list, owner controls in Chrome, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner share changes and migration |
 | Companion server | [HTTPS account connection](../android/README.md#companion-server), server account creation, protected session, scoped household selection, manual and automatic foreground sync, pull-to-refresh, offline edits, field merge, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Unlocked Pixel gesture and lifecycle verification, HTTP home servers and live HTTPS device verification |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
-| Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen equivalents and background household refresh |
+| Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera, gallery and reminder delivery checks, launcher placement, lock screen delivery, silent mode behavior and background household refresh |
 
 ## Evidence and boundaries
 
@@ -345,9 +345,29 @@ requires a provisioned site and live verification.
   Timer detection uses the upper bound of ranges and accepts durations up
   to 24 hours. Manually set timers support 12 hours. The resume bar and
   notifications open the same cooking session. On Android the lock-screen
-  equivalent to a Live Activity is a countdown notification for the nearest
-  deadline. A separate channel handles finished timers. Alert sound and
-  timing depend on Android permissions and system settings.
+  equivalent to the [iOS Live Activity](../ios/SousChefWidgets/CookTimerLiveActivity.swift)
+  is a private [custom notification](https://developer.android.com/develop/ui/views/notifications/custom-notification).
+  Android runs the visible clocks. The compact view counts down the next
+  deadline. Expanding shows the finish time and up to two more rows, with
+  an overflow count when needed. Running timers appear soonest first,
+  followed by completed timers newest first. Large type uses one extra row.
+- Finished timers use a separate alert channel. **Stop** cancels one alert
+  and **Open** returns to the matching session. Each action is scoped to
+  the kitchen, recipe, timer and deadline. Legacy open links match the
+  original timer ID. A ten-minute delivery history prevents replay on
+  switching kitchens, app upgrades and notification permission changes.
+  Repeat sound is opt-in, uses [Android’s repeated notification flag](https://developer.android.com/reference/android/app/Notification#FLAG_INSISTENT)
+  and requests a five-minute timeout. Delivery more than one minute late
+  skips repetition. Android controls sound, visibility and timing. There
+  is no override of silent mode or Do Not Disturb.
+- The [Pixel notification test](../android/app/src/androidTest/java/com/georgevina/souschef/TimerNotificationDeviceTest.kt)
+  reopened an isolated cooking session and passed notifications through
+  Android parcel serialization and the system template builder. The test
+  inflated and reused views with four, three and one timers. The dark
+  preview showed matching compact and expanded clocks, the overflow
+  count, a completed timer and the next deadline. No alert was posted.
+  [Automated tests](../android/app/src/test/java/com/georgevina/souschef/TimerTest.kt)
+  also cover simultaneous deadlines, stale Stop actions and a late wake.
 - Pixel testing used a disposable recipe. A 12-second timer finished while
   another counted down across tabs and an in-place APK update. The resume
   bar reopened the right step. Canceling one timer left the other running

@@ -10,14 +10,36 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.media.AudioAttributes
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.edit
+import androidx.core.net.toUri
+import java.util.UUID
 import kotlin.concurrent.thread
+
+// One immutable identity for the lifetime of a deadline. The notification
+// host needs no recipe name or household identifier in a pending intent.
+internal data class TimerTarget(val id: String, val address: Uri?) {
+    fun matches(scope: String, session: CookSession): Boolean {
+        val timer = session.timers.singleOrNull { it.id == id } ?: return false
+        // Older installed countdowns only supplied the randomly generated ID.
+        return address == null || address == forTimer(scope, session.recipeId, timer).address
+    }
+
+    companion object {
+        fun forTimer(scope: String, recipe: String, timer: CookTimer): TimerTarget {
+            val key = UUID.nameUUIDFromBytes("$scope/$recipe/${timer.id}/${timer.ends}".toByteArray())
+            return TimerTarget(timer.id, "souschef-timer://deadline/$key".toUri())
+        }
+    }
+}
 
 internal object TimerAlerts {
     const val TICK = "com.georgevina.souschef.COOK_TIMER_DUE"
+    const val STOP = "com.georgevina.souschef.STOP_COOK_ALERT"
     const val OPEN = "com.georgevina.souschef.OPEN_TIMER"
     const val TIMER_ID = "timer"
     const val DONE = "cook-finished"
@@ -37,36 +59,112 @@ internal object TimerAlerts {
     fun exact(context: Context) = Build.VERSION.SDK_INT < 31 ||
         context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
 
-    private fun resume(context: Context, timer: CookTimer): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java).setAction(OPEN)
-            .putExtra(TIMER_ID, timer.id)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        return PendingIntent.getActivity(context, timer.id.hashCode(), intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    private const val WINDOW = 600_000L
+    private const val REPEAT = "repeat-sound"
+
+    private fun preferences(context: Context) =
+        context.getSharedPreferences("cook-notices", Context.MODE_PRIVATE)
+
+    fun repeating(context: Context) = preferences(context).getBoolean(REPEAT, false)
+
+    @Synchronized
+    fun repeatSound(context: Context, enabled: Boolean) {
+        preferences(context).edit { putBoolean(REPEAT, enabled) }
+        if (!enabled) runCatching {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return@runCatching
+            for (active in manager.activeNotifications) {
+                if (active.id == ALERT_ID && active.notification.channelId == DONE &&
+                    active.notification.flags and Notification.FLAG_INSISTENT != 0)
+                    manager.cancel(active.tag, ALERT_ID)
+            }
+        }
     }
 
-    private fun notice(context: Context, channel: String, timer: CookTimer, recipe: String) =
+    private fun resume(context: Context, target: TimerTarget): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).setAction(OPEN).setData(target.address)
+            .putExtra(TIMER_ID, target.id)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun stop(context: Context, target: TimerTarget): PendingIntent {
+        val intent = Intent(context, TimerReceiver::class.java).setAction(STOP).setData(target.address)
+        return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    // Stop only silences the alert, leaving the timer marked Done in Cook.
+    // A stale notification cannot address a different timer or deadline.
+    fun silence(context: Context, address: Uri?) {
+        if (address == null) return
+        runCatching {
+            context.getSystemService(NotificationManager::class.java)?.cancel(address.toString(), ALERT_ID)
+        }
+    }
+
+    private fun notice(context: Context, channel: String, timer: CookTimer, recipe: String, target: TimerTarget) =
         Notification.Builder(context, channel).setSmallIcon(R.drawable.timer)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setContentIntent(resume(context, timer)).setWhen(timer.ends).setContentText(recipe)
+            .setContentIntent(resume(context, target)).setWhen(timer.ends).setContentText(recipe)
+
+    internal fun countdownNotice(context: Context, recipe: String, timers: List<CookTimer>,
+                                 target: TimerTarget, now: Long, elapsed: Long): Notification {
+        val next = timers.first()
+        val others = timers.size - 1
+        val suffix = if (others > 0) " · " + context.resources.getQuantityString(R.plurals.timer_more, others, others) else ""
+        val title = next.label + suffix
+        // Give each view a single live clock. A system header chronometer
+        // alongside a custom clock can disagree after a wall-clock change.
+        return notice(context, RUNNING, next, recipe, target)
+            .setContentTitle(title).setShowWhen(false)
+            .setStyle(Notification.DecoratedCustomViewStyle())
+            .setCustomContentView(timerBoard(context, recipe, timers, now, elapsed, title))
+            .setCustomBigContentView(timerBoard(context, recipe, timers, now, elapsed))
+            .setOngoing(true).setOnlyAlertOnce(true).setTimeoutAfter(next.ends - now).build()
+    }
+
+    internal fun finishedNotice(context: Context, timer: CookTimer, recipe: String,
+                                target: TimerTarget, now: Long): Notification {
+        // Late delivery after a reboot must not start a repeating alarm.
+        val repeat = repeating(context) && now - timer.ends in 0L..60_000L
+        val icon = Icon.createWithResource(context, R.drawable.timer)
+        return notice(context, DONE, timer, recipe, target)
+            .setContentTitle("${timer.label} done").setCategory(Notification.CATEGORY_ALARM)
+            .addAction(Notification.Action.Builder(icon, context.getString(R.string.timer_stop), stop(context, target)).build())
+            .addAction(Notification.Action.Builder(icon, context.getString(R.string.timer_open), resume(context, target)).build())
+            .setAutoCancel(true).setTimeoutAfter(if (repeat) 300_000L else 3_600_000L).build().apply {
+                if (repeat) flags = flags or Notification.FLAG_INSISTENT
+            }
+    }
 
     // Notifications are a projection of committed data. A delayed broadcast
     // contains no recipe or household data and always checks the active kitchen.
     @Synchronized
     fun refresh(context: Context, now: Long = System.currentTimeMillis()) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val elapsed = android.os.SystemClock.elapsedRealtime()
         val alarm = context.getSystemService(AlarmManager::class.java) ?: return
         val tick = PendingIntent.getBroadcast(context, 0, Intent(context, TimerReceiver::class.java).setAction(TICK),
             PendingIntent.FLAG_IMMUTABLE)
-        val prefs = context.getSharedPreferences("cook-notices", Context.MODE_PRIVATE)
+        val prefs = preferences(context)
         val delivered = prefs.getStringSet("delivered", emptySet()).orEmpty()
+        val recent = prefs.getStringSet("recent", emptySet()).orEmpty()
+        // Remember delivery through a kitchen switch or temporary loss of
+        // notification permission. Only opaque deadlines live in preferences.
+        val seen = recent.filterTo(mutableSetOf()) {
+            val deadline = it.substringBefore('|').toLongOrNull()
+            deadline != null && deadline >= now - WINDOW
+        }
         var title = ""
+        var scope = ""
+        var recipe = ""
         val timers = try {
             val key = KitchenSelection(context).current()
             val file = context.getDatabasePath(key?.database ?: "kitchen.db")
             if (!file.exists() || !enabled(context)) emptyList() else KitchenStore(context, key).use { db ->
                 val session = db.cookSession(now) ?: return@use emptyList()
                 if (session.timers.isEmpty()) return@use emptyList()
+                scope = db.scopeId
+                recipe = session.recipeId
                 title = db.readableDatabase.rawQuery("SELECT data FROM recipes WHERE id=?",
                     arrayOf(session.recipeId)).use { cursor ->
                     if (!cursor.moveToFirst()) null else RecipeCodec.decode(cursor.getString(0)).title
@@ -77,7 +175,9 @@ internal object TimerAlerts {
             emptyList()
         }
         val done = timers.filter { it.ends <= now }
-        val ids = done.mapTo(mutableSetOf()) { it.id }
+        fun target(timer: CookTimer) = TimerTarget.forTimer(scope, recipe, timer)
+        val finished = done.associateWith { target(it) }
+        val ids = finished.values.mapTo(mutableSetOf()) { it.address.toString() }
         for (id in delivered - ids) manager.cancel(id, ALERT_ID)
         val next = timers.firstOrNull { it.ends > now }
         if (next == null) {
@@ -103,23 +203,21 @@ internal object TimerAlerts {
                     AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
             })
             if (next != null) {
-                val others = timers.size - done.size - 1
-                val suffix = if (others > 0) " · +$others more" else ""
-                val notification = notice(context, RUNNING, next, title)
-                    .setContentTitle(next.label + suffix).setUsesChronometer(true).setChronometerCountDown(true)
-                    .setOngoing(true).setOnlyAlertOnce(true).setTimeoutAfter(next.ends - now).build()
+                val notification = countdownNotice(context, title, timers, target(next), now, elapsed)
                 manager.notify(COUNTDOWN_ID, notification)
             }
-            for (timer in done) {
-                // Don't replay hours-old alerts after a reboot or account switch.
-                if (timer.id in delivered || now - timer.ends > 600_000L) continue
-                val notification = notice(context, DONE, timer, title)
-                    .setContentTitle("${timer.label} done").setCategory(Notification.CATEGORY_ALARM)
-                    .setAutoCancel(true).setTimeoutAfter(3_600_000L).build()
-                manager.notify(timer.id, ALERT_ID, notification)
+            for ((timer, target) in finished) {
+                val tag = target.address.toString()
+                if (now - timer.ends > WINDOW || !seen.add("${timer.ends}|$tag")) continue
+                // Migrate the previous version's timer-ID-only delivery records.
+                if (tag in delivered || timer.id in delivered) continue
+                manager.notify(tag, ALERT_ID, finishedNotice(context, timer, title, target, now))
             }
         }
-        if (ids != delivered) prefs.edit { putStringSet("delivered", ids) }
+        if (ids != delivered || seen != recent) prefs.edit {
+            putStringSet("delivered", ids)
+            putStringSet("recent", seen)
+        }
     }
 
     // Access may have been revoked between checking it and posting a notice.
@@ -131,6 +229,10 @@ internal object TimerAlerts {
 
 class TimerReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == TimerAlerts.STOP) {
+            TimerAlerts.silence(context, intent.data)
+            return
+        }
         when (intent.action) {
             KitchenWidgets.TICK, ExpiryAlerts.TICK, Intent.ACTION_TIMEZONE_CHANGED,
             TimerAlerts.TICK, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
