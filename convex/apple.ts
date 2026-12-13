@@ -1,5 +1,6 @@
 import { v } from 'convex/values';
 import { internalAction, internalMutation, internalQuery } from './_generated/server';
+import { internal } from './_generated/api';
 import { storePublisherToken } from './hub';
 import { FILTER_MESSAGE, isObjectionable } from '../src/lib/community-filter';
 import { adjustProfile, adjustRecipe, deleteMade, deleteRecipe, profileOf } from './hubLib';
@@ -11,9 +12,9 @@ import { APPLE_ISSUER, DEFAULT_DISPLAY_NAME, appleClientSecret, appleConfig, cle
  * name only on first authorization, so an existing name is never replaced.
  */
 export const signIn = internalMutation({
-  args: { sub: v.string(), fullName: v.optional(v.string()), refreshToken: v.optional(v.string()), tokenHash: v.string() },
+  args: { sub: v.string(), fullName: v.optional(v.string()), refreshToken: v.optional(v.string()), webClientId: v.optional(v.string()), tokenHash: v.string() },
   returns: v.union(v.object({ userId: v.id('users'), name: v.string() }), v.null()),
-  handler: async (ctx, { sub, fullName, refreshToken, tokenHash }) => {
+  handler: async (ctx, { sub, fullName, refreshToken, webClientId, tokenHash }) => {
     // A name the word filter refuses is dropped, like a missing one; sign-in still works.
     const offered = cleanDisplayName(fullName);
     const name = isObjectionable(offered) ? undefined : offered;
@@ -26,7 +27,7 @@ export const signIn = internalMutation({
       .unique();
     const credential = await ctx.db.query('appleCredentials').withIndex('by_sub', (q) => q.eq('sub', sub)).unique();
     // Without a refresh token the account could not be revoked on deletion.
-    if (!refreshToken && !credential) return null;
+    if (!refreshToken && (webClientId || !credential?.refreshToken || credential.userId !== account?.userId)) return null;
 
     let userId = account?.userId;
     let user = userId ? await ctx.db.get(userId) : null;
@@ -39,11 +40,14 @@ export const signIn = internalMutation({
       await ctx.db.patch(user._id, { name });
     }
 
-    if (credential && credential.userId !== userId) await ctx.db.delete(credential._id);
-    if (credential && credential.userId === userId) {
-      if (refreshToken) await ctx.db.patch(credential._id, { refreshToken, createdAt: Date.now() });
-    } else {
-      await ctx.db.insert('appleCredentials', { userId: userId!, sub, refreshToken: refreshToken ?? credential!.refreshToken, createdAt: Date.now() });
+    if (refreshToken) {
+      const update = webClientId ? { web: { clientId: webClientId, token: refreshToken } } : { refreshToken };
+      if (credential && credential.userId === userId) {
+        await ctx.db.patch(credential._id, { ...update, createdAt: Date.now() });
+      } else {
+        if (credential) await ctx.db.delete(credential._id);
+        await ctx.db.insert('appleCredentials', { userId: userId!, sub, ...update, createdAt: Date.now() });
+      }
     }
 
     await storePublisherToken(ctx, userId!, tokenHash, { replaceOldest: true });
@@ -60,10 +64,13 @@ export const isSuspended = internalQuery({
 
 export const refreshTokensForUser = internalQuery({
   args: { userId: v.id('users') },
-  returns: v.array(v.string()),
+  returns: v.array(v.object({ clientId: v.optional(v.string()), token: v.string() })),
   handler: async (ctx, { userId }) => {
     const rows = await ctx.db.query('appleCredentials').withIndex('by_userId', (q) => q.eq('userId', userId)).take(20);
-    return rows.map((row) => row.refreshToken);
+    return rows.flatMap((row) => [
+      ...(row.refreshToken ? [{ token: row.refreshToken, clientId: undefined }] : []),
+      ...(row.web ? [row.web] : []),
+    ]);
   },
 });
 
@@ -165,5 +172,55 @@ export const checkConfig = internalAction({
     });
     const error = ((await response.json().catch(() => ({}))) as { error?: string }).error ?? String(response.status);
     return { configured: true, appleResponse: error, clientAccepted: error === 'invalid_grant' };
+  },
+});
+
+const androidLifetime = 10 * 60_000;
+const androidKey = { stateHash: v.string(), clientId: v.string() };
+
+export const beginAndroid = internalMutation({
+  args: { ...androidKey, challenge: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const id = await ctx.db.insert('appleAndroidSessions', args);
+    await ctx.scheduler.runAfter(androidLifetime, internal.apple.expireAndroid, { id });
+    return null;
+  },
+});
+
+export const expireAndroid = internalMutation({
+  args: { id: v.id('appleAndroidSessions') },
+  returns: v.null(),
+  handler: async (ctx, { id }) => {
+    if (await ctx.db.get(id)) await ctx.db.delete(id);
+    return null;
+  },
+});
+
+// The browser has only state and a new ticket. The app also has to prove
+// possession of the nonce it generated before launching the browser.
+export const receiveAndroid = internalMutation({
+  args: { ...androidKey, ticketHash: v.string(), code: v.optional(v.string()), name: v.optional(v.string()) },
+  returns: v.boolean(),
+  handler: async (ctx, { stateHash, clientId, ticketHash, code, name }) => {
+    const session = await ctx.db.query('appleAndroidSessions').withIndex('by_stateHash', q => q.eq('stateHash', stateHash)).unique();
+    if (!session || session.clientId !== clientId || session.response || Date.now() >= session._creationTime + androidLifetime) return false;
+    if (!code) await ctx.db.delete(session._id);
+    else await ctx.db.patch(session._id, { response: { ticketHash, code, name, received: Date.now() } });
+    return true;
+  },
+});
+
+export const takeAndroid = internalMutation({
+  args: { ...androidKey, ticketHash: v.string(), challenge: v.string() },
+  returns: v.union(v.null(), v.object({ code: v.string(), name: v.optional(v.string()) })),
+  handler: async (ctx, { stateHash, clientId, ticketHash, challenge }) => {
+    const session = await ctx.db.query('appleAndroidSessions').withIndex('by_stateHash', q => q.eq('stateHash', stateHash)).unique();
+    if (!session?.response || session.clientId !== clientId || session.response.ticketHash !== ticketHash ||
+        session.challenge !== challenge) return null;
+    await ctx.db.delete(session._id);
+    const { code, name, received } = session.response;
+    if (Date.now() >= session._creationTime + androidLifetime || Date.now() >= received + 4 * 60_000) return null;
+    return { code, name };
   },
 });

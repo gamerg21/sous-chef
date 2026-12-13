@@ -97,6 +97,62 @@ class CommunityFlowTest {
         assertFalse(PantrySettings(app).remind)
     }
 
+    @Test fun appleButtonOpensOnlyTheAppleSiteAndCancelLeavesEmailSignInAvailable() {
+        val app = ui.activity.application
+        val config = CommunityConfig(app)
+        val key = javax.crypto.KeyGenerator.getInstance("AES").generateKey()
+        val store = CommunityVault(app, newId()) { key }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+        val account = CommunityAccount(config, store, scope) { request ->
+            assertEquals("/api/v1/apple/android/start", request.url.encodedPath)
+            CommunityReply(200, JSONObject().put("state", "c".repeat(64)).put("clientId", "test.service"))
+        }
+        try {
+            ui.setContent { MaterialTheme { AccountButton(account) } }
+            ui.waitUntil(10_000) { !account.state.value.busy }
+            tap("Sign in")
+            tap("Sign in with Apple")
+            ui.waitUntil(10_000) { ui.onAllNodesWithText("Cancel Apple sign-in").fetchSemanticsNodes().isNotEmpty() }
+            val system = org.robolectric.Shadows.shadowOf(app)
+            val intent = system.nextStartedActivity
+            assertEquals("com.android.chrome", intent.`package`)
+            val url = requireNotNull(intent.data)
+            assertEquals("https", url.scheme)
+            assertEquals("appleid.apple.com", url.host)
+            assertEquals("/auth/authorize", url.path)
+            assertEquals("test.service", url.getQueryParameter("client_id"))
+            assertNull(system.nextStartedActivity)
+            tap("Cancel Apple sign-in")
+            assertNull(account.state.value.apple)
+            ui.onNodeWithText("Community email").performScrollTo().assertIsEnabled()
+            assertNull(store.load())
+        } finally { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel(); store.clear() }
+    }
+
+    @Test fun appleUnavailableKeepsTheEmailFlowAndTheGuestAccount() {
+        val app = ui.activity.application
+        val config = CommunityConfig(app)
+        val key = javax.crypto.KeyGenerator.getInstance("AES").generateKey()
+        val store = CommunityVault(app, newId()) { key }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+        val account = CommunityAccount(config, store, scope) { request ->
+            assertEquals("/api/v1/apple/android/start", request.url.encodedPath)
+            CommunityReply(503, JSONObject())
+        }
+        try {
+            ui.setContent { MaterialTheme { AccountButton(account) } }
+            ui.waitUntil(10_000) { !account.state.value.busy }
+            tap("Sign in")
+            tap("Sign in with Apple")
+            val message = "This Community hasn’t enabled Sign in with Apple for Android."
+            ui.waitUntil(10_000) { ui.onAllNodesWithText(message).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Community email").performScrollTo().assertIsEnabled()
+            tap("Done")
+            ui.onNodeWithText("Browse as a guest").assertExists()
+            assertNull(store.load())
+        } finally { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel(); store.clear() }
+    }
+
     @Test fun accountSignupEditConfirmationAndLocalSignOut() {
         val app = ui.activity.application
         val config = CommunityConfig(app)

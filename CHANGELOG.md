@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Community can sign in through Chrome on a service with an Apple Services ID. A single-use browser return and a nonce held by the app bind the code exchange to the original attempt. The server verifies Apple’s signed identity and uses the existing iOS cook ID. Added expiring `appleAndroidSessions` rows and separate optional web and native revocation credentials on `appleCredentials`. Existing iOS credentials, password accounts and private kitchen stores stay in place. Tested the Android client against an in-memory issuer and Community service on a Pixel. Live configuration and browser verification remain outstanding.
+
 - Android routes branded Community recipe links from the share sheet and HTTPS intents to recipe details after guidelines acceptance. It preserves kitchen drafts, checks the selected kitchen, filters duplicate deliveries, and keeps unlisted IDs out of the recipe inbox and custom services. Direct Sous Chef listings without a share URL now offer a canonical link. No kitchen schema changes.
 
 - Android separates household invitations from recipe shares. A private link opens an in-memory review, waits for unfinished editors and goes to the verified Chrome session only after sign-in. Chrome checks the owner, kitchen title and account again before acceptance. Members can start fresh or request a local copy review. Existing offline edits remain in the original kitchen. Added browser SDK, Compose, protocol and isolated Pixel tests. Branded link verification and the hosted iCloud connection still require provisioning.

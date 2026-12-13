@@ -1,6 +1,11 @@
 package com.georgevina.souschef
 
 import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import org.junit.Rule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -9,6 +14,7 @@ import java.net.Socket
 import java.security.KeyStore
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import okhttp3.RequestBody.Companion.toRequestBody
 import okio.Buffer
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -164,8 +170,51 @@ class CommunityDeviceTest {
         assertFalse(app.getDatabasePath(guest.database).exists())
     }
 
-    // Optional adb reverse to the in-memory Convex test harness. The adapter
-    // is present in the instrumentation APK only. Never use real accounts.
+    @Test fun isolatedAppleSessionReopensIosPublicationsAndRevokesBothClients() = runBlocking {
+        val port = InstrumentationRegistry.getArguments().getString("appleFixture")?.toIntOrNull()
+        assumeTrue(port != null)
+        val alias = "community-apple-test-" + newId()
+        val config = CommunityConfig(app, alias)
+        config.select(origin)
+        val vault = CommunityVault(app, alias)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val wire = fixtureWire(requireNotNull(port))
+        suspend fun CommunityAccount.ready() = withTimeout(15000) { state.first { !it.busy } }
+        try {
+            val account = CommunityAccount(config, vault, scope, wire)
+            assertNull(account.ready().profile)
+            account.beginApple(origin)
+            val pending = requireNotNull(account.ready().apple)
+            val url = requireNotNull(pending.launchOnce())
+            assertNull(pending.launchOnce())
+            val request = okhttp3.Request.Builder().url("$origin/fixture/authorize")
+                .post(JSONObject().put("url", url.toString()).toString().toRequestBody()).build()
+            val result = wire.send(request).data.getString("callback")
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(result))
+                .setPackage(app.packageName).addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+            val info = app.packageManager.queryIntentActivities(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+            assertEquals(MainActivity::class.java.name, info.single().activityInfo.name)
+            assertTrue(account.returnFromApple(requireNotNull(AppleCommunity.callback(intent))))
+            assertFalse(account.returnFromApple(result))
+            val signedIn = account.ready()
+            assertEquals("Orchard", signedIn.profile?.name)
+            val recipe = account.myRecipes(requireNotNull(signedIn.publisher), null).rows.single()
+            assertEquals("Pear jam", recipe.listing.title)
+            assertEquals("Unlisted", recipe.status)
+            val reopened = CommunityAccount(config, CommunityVault(app, alias), scope, wire)
+            assertEquals(signedIn.publisher, reopened.ready().publisher)
+            reopened.refresh(origin)
+            assertEquals("Orchard", reopened.ready().profile?.name)
+            reopened.delete(origin)
+            assertNull(reopened.ready().profile)
+            assertNull(vault.load())
+        } finally {
+            scope.cancel()
+            vault.clear()
+            app.deleteSharedPreferences(alias)
+        }
+    }
+
     @Test fun isolatedPasswordSessionAndProfile() = runBlocking {
         val port = InstrumentationRegistry.getArguments().getString("accountFixture")?.toIntOrNull()
         assumeTrue(port != null)
@@ -174,21 +223,7 @@ class CommunityDeviceTest {
         config.select(origin)
         val vault = CommunityVault(app, alias)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val wire = CommunityTransport { request ->
-            require(request.url.host in setOf("android-test.convex.site", "android-test.convex.cloud"))
-            val bytes = Buffer()
-            request.body?.writeTo(bytes)
-            val path = request.url.encodedPath + (request.url.encodedQuery?.let { "?$it" } ?: "")
-            val json = JSONObject().put("method", request.method).put("path", path).put("body", bytes.readUtf8())
-                .put("authorization", request.header("Authorization"))
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress("127.0.0.1", requireNotNull(port)), 3000)
-                socket.soTimeout = 10_000
-                socket.getOutputStream().write((json.toString() + "\n").toByteArray())
-                val response = JSONObject(socket.getInputStream().bufferedReader().readLine())
-                CommunityReply(response.getInt("status"), response.getJSONObject("data"))
-            }
-        }
+        val wire = fixtureWire(requireNotNull(port))
         suspend fun CommunityAccount.ready() = withTimeout(15000) {
             state.first { !it.busy }.also { if (it.profile == null && it.message != null)
                 check(it.message!!.startsWith("Community account deleted")) { it.message!! } }
@@ -320,6 +355,91 @@ class CommunityDeviceTest {
             reopened.delete(origin)
             assertNull(reopened.ready().profile)
             assertNull(vault.load())
+        } finally {
+            scope.cancel()
+            vault.clear()
+            app.deleteSharedPreferences(alias)
+        }
+    }
+}
+
+// Optional adb reverse to the in-memory Convex test harness. The adapter
+// is present in the instrumentation APK only. Never use real accounts.
+private fun fixtureWire(port: Int) = CommunityTransport { request ->
+    require(request.url.host in setOf("android-test.convex.site", "android-test.convex.cloud"))
+    val bytes = Buffer()
+    request.body?.writeTo(bytes)
+    val path = request.url.encodedPath + (request.url.encodedQuery?.let { "?$it" } ?: "")
+    val json = JSONObject().put("method", request.method).put("path", path).put("body", bytes.readUtf8())
+        .put("authorization", request.header("Authorization"))
+    Socket().use { socket ->
+        socket.connect(InetSocketAddress("127.0.0.1", port), 3000)
+        socket.soTimeout = 10_000
+        socket.getOutputStream().write((json.toString() + "\n").toByteArray())
+        val response = JSONObject(socket.getInputStream().bufferedReader().readLine())
+        CommunityReply(response.getInt("status"), response.getJSONObject("data"))
+    }
+}
+
+// Same fixture and production dialog as the account path. Cover taps
+// without sending a fictional identity to a real browser or provider.
+@RunWith(AndroidJUnit4::class)
+class CommunityAppleUiTest {
+    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+
+    private fun node(text: String): SemanticsNodeInteraction {
+        ui.waitUntil(10_000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        return ui.onNodeWithText(text)
+    }
+
+    private fun tap(text: String) {
+        val target = node(text)
+        if (!target.isDisplayed()) target.performScrollTo()
+        target.assertIsEnabled().performClick()
+    }
+
+    @Test fun openExistingAppleCookAndSignOut() = runBlocking {
+        val port = InstrumentationRegistry.getArguments().getString("appleFixture")?.toIntOrNull()
+        assumeTrue(port != null)
+        val app = ui.activity.application
+        val origin = "https://android-test.convex.site"
+        val alias = "community-apple-ui-" + newId()
+        val config = CommunityConfig(app, alias).apply { select(origin) }
+        val vault = CommunityVault(app, alias)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val wire = fixtureWire(requireNotNull(port))
+        suspend fun CommunityAccount.ready() = withTimeout(15_000) { state.first { !it.busy } }
+        try {
+            val account = CommunityAccount(config, vault, scope, wire)
+            assertNull(account.ready().profile)
+            val browser = CompletableDeferred<String>()
+            ui.setContent {
+                MaterialTheme {
+                    AccountDialog(account, launchApple = { _, url -> check(browser.complete(url.toString())) }) {}
+                }
+            }
+            tap("Sign in with Apple")
+            node("Cancel Apple sign-in").assertExists()
+            val url = withTimeout(10_000) { browser.await() }
+            val request = okhttp3.Request.Builder().url("$origin/fixture/authorize")
+                .post(JSONObject().put("url", url).toString().toRequestBody()).build()
+            val callback = wire.send(request).data.getString("callback")
+            assertTrue(account.returnFromApple(callback))
+            node("Orchard").assertExists()
+            tap("My shared recipes")
+            node("Pear jam").assertExists()
+            node("Unlisted").assertExists()
+            tap("Close")
+            // The second instance represents another signed-in device.
+            val otherDevice = CommunityAccount(config, CommunityVault(app, alias), scope, wire)
+            assertEquals("Orchard", otherDevice.ready().profile?.name)
+            otherDevice.refresh(origin)
+            assertEquals("Orchard", otherDevice.ready().profile?.name)
+            tap("Sign out")
+            node("Sign in with Apple").assertExists()
+            assertNull(vault.load())
+            otherDevice.delete(origin)
+            assertNull(otherDevice.ready().profile)
         } finally {
             scope.cancel()
             vault.clear()

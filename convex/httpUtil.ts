@@ -7,11 +7,15 @@ export const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{
 
 export class BodyTooLarge extends Error {}
 
-/** Reads at most `limit` bytes, including chunked requests, then parses JSON. */
-export async function readBoundedJson(request:Request,limit:number):Promise<unknown> {
+/** Reads a bounded body, including chunked requests. */
+export async function readBoundedText(request:Request,limit:number):Promise<string> {
   const reader=request.body?.getReader();let size=0;let text='';const decoder=new TextDecoder();
   if(reader)while(true){const part=await reader.read();if(part.done)break;size+=part.value.length;if(size>limit){await reader.cancel();throw new BodyTooLarge();}text+=decoder.decode(part.value,{stream:true});}
-  text+=decoder.decode();return JSON.parse(text||'{}');
+  return text+decoder.decode();
+}
+
+export async function readBoundedJson(request:Request,limit:number):Promise<unknown> {
+  return JSON.parse((await readBoundedText(request,limit))||'{}');
 }
 
 /** Resolves a `Bearer` publisher token to its user, or null. */

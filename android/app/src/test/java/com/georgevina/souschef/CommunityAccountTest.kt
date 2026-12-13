@@ -36,6 +36,95 @@ class CommunityAccountTest {
     }
     private suspend fun CommunityAccount.ready() = withTimeout(5000) { state.first { !it.busy } }
 
+    @Test fun appleReturnRequiresTheInitiatingCommunityAndOneLiveAttempt() = runBlocking {
+        val state = "c".repeat(64)
+        val ticket = "d".repeat(64)
+        val callback = "${AppleCommunity.RETURN}$state.$ticket"
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val calls = mutableListOf<String>()
+        var challenge = ""
+        val account = CommunityAccount(config, vault, scope) { req ->
+            assertEquals("community-test.convex.site", req.url.host)
+            val step = req.url.pathSegments.last()
+            calls.add(step)
+            val body = req.json()
+            val response = when (step) {
+                "start" -> {
+                    assertNull(req.header("Authorization"))
+                    assertEquals(1, body.length())
+                    challenge = body.getString("challenge")
+                    JSONObject().put("state", state).put("clientId", "test.service")
+                }
+                "finish" -> {
+                    assertNull(req.header("Authorization"))
+                    val nonce = body.getString("nonce")
+                    val hash = java.security.MessageDigest.getInstance("SHA-256").digest(nonce.toByteArray())
+                    assertEquals(challenge, hash.joinToString("") { "%02x".format(it) })
+                    assertEquals(ticket, body.getString("ticket"))
+                    assertEquals(state, body.getString("state"))
+                    JSONObject().put("user", JSONObject().put("id", "cook")).put("token", token)
+                }
+                "me" -> {
+                    assertEquals("Bearer $token", req.header("Authorization"))
+                    JSONObject().put("id", "cook").put("name", "Pear").put("moderator", false)
+                }
+                else -> error("Unexpected endpoint")
+            }
+            CommunityReply(200, response)
+        }
+        try {
+            account.ready()
+            assertFalse(account.returnFromApple(callback))
+            account.beginApple(origin)
+            val pending = requireNotNull(account.ready().apple)
+            assertFalse(account.returnFromApple(callback))
+            val url = requireNotNull(pending.launchOnce())
+            assertEquals("appleid.apple.com", url.host)
+            assertEquals("$origin/api/v1/apple/android/return", url.getQueryParameter("redirect_uri"))
+            assertEquals(challenge, url.getQueryParameter("nonce"))
+            assertNull(pending.launchOnce())
+            assertNull(vault.load())
+            assertTrue(runCatching { pending.finish(CommunityAccess(origin), ticket, Long.MAX_VALUE) }.exceptionOrNull() is CommunityProblem)
+            for (invalid in listOf(callback + "?other", callback.replace(state, ticket), callback.replace("apple/", "apple.evil/"),
+                callback.replace(ticket, "abc"), callback.replace("/return", "/return/"))) assertFalse(account.returnFromApple(invalid))
+            assertTrue(account.returnFromApple(callback))
+            assertFalse(account.returnFromApple(callback))
+            assertEquals("Pear", account.ready().profile?.name)
+            assertEquals(token, vault.load()?.token)
+            account.signOut(origin)
+            assertNull(account.ready().profile)
+            assertNull(vault.load())
+            account.beginApple(origin)
+            requireNotNull(account.ready().apple).launchOnce()
+            assertTrue(account.returnFromApple(callback.replace(ticket, "cancel")))
+            assertFalse(account.returnFromApple(callback))
+            account.beginApple(origin)
+            requireNotNull(account.ready().apple).launchOnce()
+            account.select(origin, other)
+            assertEquals(other, account.ready().origin)
+            assertFalse(account.returnFromApple(callback))
+            assertEquals(listOf("start", "finish", "me", "start", "start"), calls)
+        } finally { scope.cancel(); vault.clear() }
+    }
+
+    @Test fun lateAppleStartAfterDismissingAnAccountCannotLaunchOrWrite() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val account = CommunityAccount(config, vault, scope) {
+            check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            CommunityReply(200, JSONObject().put("state", "e".repeat(64)).put("clientId", "test.web"))
+        }
+        try {
+            account.ready()
+            account.beginApple(origin)
+            account.dismissApple()
+            release.countDown()
+            account.ready()
+            assertNull(account.state.value.apple)
+            assertNull(vault.load())
+        } finally { scope.cancel(); vault.clear() }
+    }
+
     @Test fun authOnlyTargetsTheExactDeploymentAndNeverForwardsThePassword() {
         for (bad in listOf("http://cook.convex.site", "https://cook.convex.site.fake.org",
             "https://fake.convex.site@evil.example", "https://cook.convex.site/base", "https://a.b.convex.site",

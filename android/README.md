@@ -106,12 +106,18 @@ Uninstalling deletes the local kitchen.
   you can review and email yourself. Opening a draft doesn’t confirm delivery.
   Showing a hidden recipe again leaves the report with the moderators.
   **Block cook** asks for confirmation before hiding their recipes and tips.
-- **Community → Sign in** uses an optional Community email and password.
+- **Community → Sign in → Sign in with Apple** opens Chrome on
+  [configured services](../docs/COMMUNITY.md#sign-in-with-apple-on-android).
+  Use the same Apple Account and Community service as on your iPhone to
+  reach your public profile and **My shared recipes**. Signing in to
+  Community leaves the private kitchen and iCloud connection unchanged.
+  Restart sign-in if you close the app or the browser return expires.
+- **Community → Sign in** also accepts a Community email and password.
   You can create a profile, request a password reset link, edit your
   public name and bio, or delete your Community account. Check the
   service address before entering credentials. Sign-in requires the
-  standard paired Convex site and cloud addresses. An Apple-only iOS
-  Community account has no Android sign-in route yet.
+  standard paired Convex site and cloud addresses. An email account
+  and an Apple account with the same address remain separate.
 - Tap a cook’s name on a recipe or tip to see their profile, public
   recipes and counts. Use the profile menu to block that cook. **Unblock**
   is available on the blocked profile and in Community settings. Back
@@ -924,6 +930,37 @@ A separate test reads two synthetic pages, reopens an isolated pantry,
 adds missing cream and checks the new order without another request.
 The fixture disables moderator emails. The account test skips the
 remote exchange when `accountFixture` is absent. It does not test public HTTPS or email delivery.
+
+### Isolated Apple account test
+
+Start a fresh fixture from the repository root with
+`ANDROID_APPLE_FIXTURE=1 corepack pnpm exec vitest run --config scripts/android-account/vitest.config.mts`.
+Use the same loopback port with one connected test phone. Run the
+following once the service is ready.
+
+```sh
+(
+  set -e
+  adb reverse --no-rebind tcp:23594 tcp:23594
+  trap 'adb reverse --remove tcp:23594' EXIT
+  adb shell am instrument -w -e appleFixture 23594 \
+    -e class 'com.georgevina.souschef.CommunityDeviceTest#isolatedAppleSessionReopensIosPublicationsAndRevokesBothClients' \
+    com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+)
+```
+
+The fixture creates a fictional cook through the iOS endpoint, publishes
+an unlisted recipe and signs synthetic Apple responses with temporary
+keys. The test checks the installed return handler, repeated delivery,
+the reopened Android Keystore session, the cook’s unlisted publication
+and both revocations. The browser and Apple are simulated. Run the
+password test separately with the default fixture.
+
+For the on-screen test, restart the Apple fixture and replace the test
+class and method above with `com.georgevina.souschef.CommunityAppleUiTest`.
+It taps **Sign in with Apple** in the production dialog, substitutes the
+fixture at the browser launch, opens **My shared recipes**, checks the
+unlisted recipe and signs out. It uses a disposable Keystore alias.
 
 ## CloudKit on a test phone
 

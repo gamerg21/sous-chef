@@ -102,7 +102,7 @@ describe('Apple community accounts', () => {
     expect(again?.name).toBe('Ada Lovelace');
     expect(await t.query(internal.hub.identify, { hash: 'h1' })).toBe(first?.userId);
     expect(await t.query(internal.hub.identify, { hash: 'h2' })).toBe(first?.userId);
-    expect(await t.query(internal.apple.refreshTokensForUser, { userId: first!.userId })).toEqual(['r2']);
+    expect(await t.query(internal.apple.refreshTokensForUser, { userId: first!.userId })).toEqual([{ token: 'r2' }]);
     const accounts = await t.run((ctx) => ctx.db.query('authAccounts').collect());
     expect(accounts).toEqual([expect.objectContaining({ provider: 'apple', providerAccountId: 'apple-1', userId: first!.userId })]);
   });

@@ -55,6 +55,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receive(intent: Intent) {
+        AppleCommunity.callback(intent)?.let { callback ->
+            if (this.intent === intent) setIntent(Intent(Intent.ACTION_MAIN))
+            if (!kitchen.community.returnFromApple(callback)) showMessage("Start Sign in with Apple again in Community.")
+            return
+        }
         kitchen.setup.onLaunch(intent.action)
         val text = intent.recipeInput()
         if (KitchenInvitation.receive(intent, text) { invite ->

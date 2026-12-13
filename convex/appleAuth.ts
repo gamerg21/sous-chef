@@ -138,6 +138,25 @@ export async function exchangeAuthorizationCode(config: AppleConfig, code: strin
   return body.refresh_token;
 }
 
+// Apple web authorizations use the Services ID and the registered HTTPS
+// callback. Trust only the ID token returned by the code exchange.
+export async function exchangeAndroidCode(config: AppleConfig, code: string, redirect: string, rawNonce: string) {
+  const response = await postForm('/auth/token', {
+    client_id: config.bundleId,
+    client_secret: await appleClientSecret(config),
+    code,
+    redirect_uri: redirect,
+    grant_type: 'authorization_code',
+  });
+  if (!response.ok) throw new AppleTokenError('Apple code exchange failed');
+  const body = (await response.json()) as { id_token?: unknown; refresh_token?: unknown };
+  if (typeof body.id_token !== 'string' || typeof body.refresh_token !== 'string' || !body.refresh_token) {
+    throw new AppleTokenError('Incomplete authorization');
+  }
+  const { sub } = await verifyIdentityToken(body.id_token, { audience: config.bundleId, rawNonce });
+  return { sub, refreshToken: body.refresh_token };
+}
+
 export async function revokeAppleToken(config: AppleConfig, refreshToken: string): Promise<void> {
   const response = await postForm('/auth/revoke', {
     client_id: config.bundleId,

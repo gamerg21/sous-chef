@@ -135,6 +135,19 @@ internal class CommunityAccess(val origin: String, private val transport: Commun
         return profile(publisher)
     }
 
+    fun apple(step: String, body: JSONObject): JSONObject {
+        require(auth != null && step in setOf("start", "finish"))
+        val response = request(service.newBuilder().addPathSegments("api/v1/apple/android/$step").build(), body)
+        return when (response.status) {
+            200 -> response.data
+            404, 405, 501, 503 -> throw CommunityProblem("This Community hasn’t enabled Sign in with Apple for Android.")
+            400, 401 -> throw CommunityProblem("Apple sign-in expired or couldn’t be verified. Start again.")
+            403 -> throw CommunityProblem("This Community account is suspended.")
+            429 -> throw CommunityProblem("Too many sign-in attempts. Try again later.")
+            else -> throw CommunityProblem("Apple sign-in is unavailable. Try again later.")
+        }
+    }
+
     private fun api(url: HttpUrl, body: JSONObject?, token: String): JSONObject {
         require(auth != null && url.scheme == service.scheme && url.host == service.host &&
             url.port == service.port && url.username.isEmpty() && url.password.isEmpty() &&

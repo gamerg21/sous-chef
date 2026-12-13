@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { createServer } from 'node:net';
+import { appleFixture, base, clientId, nativeId, redirect } from './apple';
 import { generateKeyPairSync, verify } from 'node:crypto';
 import { convexTest } from 'convex-test';
 import { test, vi, expect } from 'vitest';
@@ -10,7 +11,7 @@ const modules = import.meta.glob('../../convex/**/*.ts');
 
 // Standalone device fixture. Never proxy requests to the network. Only expose
 // the account and social operations exercised with fictional cooks.
-test('Android signs up, edits, reconnects and deletes its test profile', async () => {
+test.skipIf(process.env.ANDROID_APPLE_FIXTURE === '1')('Android signs up, edits, reconnects and deletes its test profile', async () => {
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
   vi.stubEnv('JWT_PRIVATE_KEY', keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
   vi.stubEnv('CONVEX_SITE_URL', 'https://android-test.convex.site');
@@ -34,7 +35,6 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
   const revisions = '/api/v2/revisions?ids=' + id;
   let revision = 1;
   const calls: string[] = [];
-  type Frame = { method: string; path: string; body: string; authorization?: string };
   async function handle({ method, path, body, authorization }: Frame) {
     if (method === 'POST' && path === '/api/action') {
       const { path: name, format, args } = JSON.parse(body);
@@ -135,6 +135,32 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
     }
     return { status: response.status, data };
   }
+  try {
+    await driveDevice(handle, calls);
+    expect(calls).toEqual(['auth:signIn', 'hub:issueToken', 'auth:signOut', '/api/v2/me',
+      '/api/v2/me/profile', '/api/v2/me', 'auth:signIn', 'hub:issueToken', 'auth:signOut',
+      '/api/v2/me', reads[0], profile, byCook, '/api/v2/follow', profile,
+      '/api/v2/feed/following', '/api/v2/like', reads[1],
+      '/api/v2/made', reads[2], '/api/v2/made', reads[1], 'guest report', 'guest report', '/api/v2/made/delete', '/api/v2/like',
+      '/api/v2/follow', profile, '/api/v2/feed/following', '/api/v2/save', '/api/v2/save', revisions, revisions,
+      reads[1], 'signed report', '/api/v2/mod/reports', '/api/v1/publish', '/api/v2/me/recipes', reads[0],
+      '/api/v1/publish', '/api/v2/me/recipes', reads[0], '/api/v1/unpublish', '/api/v2/me/recipes',
+      reads[0], '/api/v1/account/delete']);
+    expect(revision).toBe(3);
+    expect(await backend.run(ctx => ctx.db.query('hubSaves').collect())).toHaveLength(1);
+    const users = await backend.run(ctx => ctx.db.query('users').collect());
+    expect(users.map(user => user._id)).toEqual([author]);
+    expect(await backend.run(ctx => ctx.db.query('hubMade').first())).toBeNull();
+    expect(await backend.run(ctx => ctx.db.query('hubFollows').first())).toBeNull();
+    expect(await backend.run(ctx => ctx.db.query('hubLikes').first())).toBeNull();
+    expect(await backend.run(ctx => ctx.db.query('hubTokens').first())).toBeNull();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+type Frame = { method: string; path: string; body: string; authorization?: string };
+async function driveDevice(handle: (frame: Frame) => Promise<unknown>, calls: string[]) {
   const server = createServer();
   try {
     await new Promise<void>((resolve, reject) => {
@@ -158,25 +184,50 @@ test('Android signs up, edits, reconnects and deletes its test profile', async (
       });
       server.listen(23594, '127.0.0.1', () => console.log('Isolated Community fixture ready'));
     });
-    expect(calls).toEqual(['auth:signIn', 'hub:issueToken', 'auth:signOut', '/api/v2/me',
-      '/api/v2/me/profile', '/api/v2/me', 'auth:signIn', 'hub:issueToken', 'auth:signOut',
-      '/api/v2/me', reads[0], profile, byCook, '/api/v2/follow', profile,
-      '/api/v2/feed/following', '/api/v2/like', reads[1],
-      '/api/v2/made', reads[2], '/api/v2/made', reads[1], 'guest report', 'guest report', '/api/v2/made/delete', '/api/v2/like',
-      '/api/v2/follow', profile, '/api/v2/feed/following', '/api/v2/save', '/api/v2/save', revisions, revisions,
-      reads[1], 'signed report', '/api/v2/mod/reports', '/api/v1/publish', '/api/v2/me/recipes', reads[0],
-      '/api/v1/publish', '/api/v2/me/recipes', reads[0], '/api/v1/unpublish', '/api/v2/me/recipes',
-      reads[0], '/api/v1/account/delete']);
-    expect(revision).toBe(3);
-    expect(await backend.run(ctx => ctx.db.query('hubSaves').collect())).toHaveLength(1);
-    const users = await backend.run(ctx => ctx.db.query('users').collect());
-    expect(users.map(user => user._id)).toEqual([author]);
-    expect(await backend.run(ctx => ctx.db.query('hubMade').first())).toBeNull();
-    expect(await backend.run(ctx => ctx.db.query('hubFollows').first())).toBeNull();
-    expect(await backend.run(ctx => ctx.db.query('hubLikes').first())).toBeNull();
-    expect(await backend.run(ctx => ctx.db.query('hubTokens').first())).toBeNull();
   } finally {
     server.close();
+  }
+}
+
+test.runIf(process.env.ANDROID_APPLE_FIXTURE === '1')('Android opens the existing iOS Apple cook and unlisted recipe', async () => {
+  const { backend, seedIos, authorize, revoked } = await appleFixture();
+  const calls: string[] = [];
+  try {
+    const ios = await seedIos();
+    async function handle({ method, path, body, authorization }: Frame) {
+      calls.push(path);
+      if (method !== 'POST') throw new Error();
+      if (path === '/fixture/authorize') {
+        if (authorization) throw new Error();
+        const url = new URL(JSON.parse(body).url);
+        expect(url.origin + url.pathname).toBe('https://appleid.apple.com/auth/authorize');
+        const params = url.searchParams;
+        expect(params.get('redirect_uri')).toBe(redirect);
+        expect(params.get('client_id')).toBe(clientId);
+        expect(params.get('scope')).toBe('name');
+        expect(params.get('response_type')).toBe('code');
+        expect(params.get('response_mode')).toBe('form_post');
+        const callback = await authorize(params.get('state')!, params.get('nonce')!);
+        return { status: 200, data: { callback } };
+      }
+      if (![base + 'start', base + 'finish', '/api/v2/me', '/api/v2/me/recipes', '/api/v1/account/delete'].includes(path))
+        throw new Error();
+      if (path.startsWith(base) && authorization) throw new Error();
+      const reply = await backend.fetch(path, { method, body,
+        headers: { 'Content-Type': 'application/json', ...(authorization ? { Authorization: authorization } : {}) },
+      });
+      const data = await reply.json();
+      if (path === base + 'finish') expect(data.user.id).toBe(ios.id);
+      return { status: reply.status, data };
+    }
+    await driveDevice(handle, calls);
+    expect(calls).toEqual([base + 'start', '/fixture/authorize', base + 'finish', '/api/v2/me',
+      '/api/v2/me/recipes', '/api/v2/me', '/api/v1/account/delete']);
+    expect(revoked.sort()).toEqual([clientId, nativeId].sort());
+    expect(await backend.run(ctx => ctx.db.query('users').first())).toBeNull();
+    expect(await backend.run(ctx => ctx.db.query('appleAndroidSessions').first())).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   }
 });

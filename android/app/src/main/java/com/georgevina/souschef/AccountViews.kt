@@ -1,5 +1,8 @@
 package com.georgevina.souschef
 
+import android.content.Context
+import android.net.Uri
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,7 +36,8 @@ internal fun AccountButton(account: CommunityAccount) {
 }
 
 @Composable
-internal fun AccountDialog(account: CommunityAccount, close: () -> Unit) {
+internal fun AccountDialog(account: CommunityAccount, launchApple: (Context, Uri) -> Unit = ::openAppleTab,
+                           close: () -> Unit) {
     val state by account.state.collectAsStateWithLifecycle()
     val origin = state.origin
     val profile = state.profile
@@ -47,14 +51,18 @@ internal fun AccountDialog(account: CommunityAccount, close: () -> Unit) {
         MySharedRecipes(account, owner) { shared = false }
         return
     }
-    Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn)) {
+    fun dismiss() {
+        account.dismissApple()
+        close()
+    }
+    Dialog(::dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn)) {
         Surface(Modifier.widthIn(max = 530.dp).fillMaxWidth().padding(12.dp), shape = RoundedCornerShape(24.dp)) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Community account", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold)
-                    TextButton(close) { Text("Done") }
+                    TextButton(::dismiss) { Text("Done") }
                 }
                 Text(origin, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -62,7 +70,8 @@ internal fun AccountDialog(account: CommunityAccount, close: () -> Unit) {
                 if (accountHost(origin) == null) {
                     Text("This address supports public browsing. For sign-in, use a Community address ending in .convex.site.")
                 } else if (profile == null) {
-                    Text("Use your Community email and password. Your Apple Account and private kitchen have separate sign-ins.")
+                    if (!create) AppleSignIn(account, state, launchApple)
+                    Text(if (create) "Create an email account for Community." else "Or use your Community email and password.")
                     var email by remember { mutableStateOf("") }
                     var password by remember { mutableStateOf("") }
                     var name by remember { mutableStateOf("") }
@@ -88,7 +97,7 @@ internal fun AccountDialog(account: CommunityAccount, close: () -> Unit) {
                         (!create || name.isNotBlank())) {
                         Text(if (create) "Create Community account" else "Sign in to Community")
                     }
-                    TextButton({ create = !create; password = "" }, enabled = !state.busy) {
+                    TextButton({ state.apple?.let { account.cancelApple(it) }; create = !create; password = "" }, enabled = !state.busy) {
                         Text(if (create) "I already have an account" else "Create an account")
                     }
                     if (!create) TextButton({ account.reset(origin, email) }, enabled = valid && !state.busy) {
@@ -133,4 +142,34 @@ internal fun AccountDialog(account: CommunityAccount, close: () -> Unit) {
                 }
             }, dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } })
     }
+}
+
+private fun openAppleTab(context: Context, url: Uri) {
+    val tab = CustomTabsIntent.Builder().setShowTitle(true).build()
+    tab.intent.setPackage("com.android.chrome")
+    tab.launchUrl(context, url)
+}
+
+@Composable
+private fun AppleSignIn(account: CommunityAccount, state: AccountState, launch: (Context, Uri) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val pending = state.apple
+    LaunchedEffect(pending) {
+        val url = pending?.launchOnce() ?: return@LaunchedEffect
+        try {
+            launch(context, url)
+        } catch (_: android.content.ActivityNotFoundException) {
+            account.cancelApple(pending, "Open or install Chrome to sign in with Apple.")
+        } catch (_: SecurityException) {
+            account.cancelApple(pending, "Chrome couldn’t open. Check your browser settings.")
+        }
+    }
+    Button({ account.beginApple(state.origin) }, Modifier.fillMaxWidth(), enabled = !state.busy,
+        colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color.Black,
+            contentColor = androidx.compose.ui.graphics.Color.White)) {
+        Text(if (pending == null) "Sign in with Apple" else "Restart Apple sign-in")
+    }
+    if (pending != null) TextButton({ account.cancelApple(pending) }) { Text("Cancel Apple sign-in") }
+    Text("Use the Apple Account you used for your iPhone Community profile. Your private kitchen stays separate.",
+        style = MaterialTheme.typography.bodyMedium)
 }

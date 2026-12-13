@@ -10,7 +10,7 @@ import org.json.JSONObject
 
 internal data class AccountState(
     val origin: String, val profile: PublicCook? = null, val moderator: Boolean = false,
-    val busy: Boolean = false, val message: String? = null, val revision: Int = 0
+    val busy: Boolean = false, val message: String? = null, val revision: Int = 0, val apple: AppleCommunity? = null
 )
 
 internal class CommunityAccount(
@@ -43,10 +43,10 @@ internal class CommunityAccount(
         }
     }
 
-    private fun show(message: String? = null, changed: Boolean = false) {
+    private fun show(message: String? = null, changed: Boolean = false, apple: AppleCommunity? = null) {
         val active = connection
         status.value = AccountState(config.origin, active?.profile, active?.moderator == true,
-            message = message, revision = status.value.revision + if (changed) 1 else 0)
+            message = message, apple = apple, revision = status.value.revision + if (changed) 1 else 0)
     }
 
     private fun forget(message: String? = null) {
@@ -71,10 +71,10 @@ internal class CommunityAccount(
 
     // Account operations outlive a screen rotation. Only one may commit at a
     // time. The origin check also covers a click from an obsolete screen.
-    private fun change(expected: String, action: () -> Unit) {
+    private fun change(expected: String, pending: AppleCommunity? = null, action: () -> Unit) {
         val before = status.value
-        if (expected != before.origin || before.busy) return
-        if (!status.compareAndSet(before, before.copy(busy = true, message = null))) return
+        if (expected != before.origin || before.busy || pending != null && pending !== before.apple) return
+        if (!status.compareAndSet(before, before.copy(busy = true, message = null, apple = null))) return
         scope.launch(Dispatchers.IO) {
             mutex.withLock {
                 if (expected != config.origin || before.revision != status.value.revision) {
@@ -111,6 +111,43 @@ internal class CommunityAccount(
     fun signIn(origin: String, email: String, password: String, newName: String?) = change(origin) {
         check(connection == null)
         keep(api.login(email, password, newName))
+    }
+
+    private val appleLock = Any()
+    private var appleGeneration = 0L
+
+    fun beginApple(origin: String) {
+        val generation = synchronized(appleLock) { appleGeneration }
+        change(origin) {
+            check(connection == null)
+            val pending = AppleCommunity.start(api)
+            synchronized(appleLock) {
+                show(apple = pending.takeIf { generation == appleGeneration })
+            }
+        }
+    }
+
+    // A dialog can close while the start request is still in flight. Don't
+    // unexpectedly launch its browser when the dialog is reopened.
+    fun dismissApple() = synchronized(appleLock) {
+        appleGeneration++
+        status.value.apple?.let { cancelApple(it) }
+    }
+
+    fun cancelApple(pending: AppleCommunity, message: String? = null) {
+        val current = status.value
+        if (current.apple === pending) status.compareAndSet(current, current.copy(apple = null, message = message))
+    }
+
+    fun returnFromApple(callback: String): Boolean {
+        val pending = status.value.apple ?: return false
+        val ticket = pending.ticket(callback) ?: return false
+        if (ticket == "cancel") cancelApple(pending, "Apple sign-in was canceled.")
+        else change(pending.origin, pending) {
+            check(connection == null)
+            keep(pending.finish(api, ticket))
+        }
+        return true
     }
 
     fun reset(origin: String, email: String) = change(origin) {

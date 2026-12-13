@@ -89,6 +89,16 @@ export default defineSchema({
   // Server-only: Apple refresh tokens, kept so account deletion can revoke them.
   // Moderator bans; an Apple sub keeps a banned cook from returning after deleting their account.
   hubBans:defineTable({userId:v.optional(v.id('users')),appleSub:v.optional(v.string()),reason:v.string(),createdAt:v.number()}).index('by_userId',['userId']).index('by_appleSub',['appleSub']),
-  appleCredentials:defineTable({userId:v.id('users'),sub:v.string(),refreshToken:v.string(),createdAt:v.number()}).index('by_userId',['userId']).index('by_sub',['sub']),
+  // The native app and its associated Services ID require distinct revocations.
+  appleCredentials: defineTable({
+    userId: v.id('users'), sub: v.string(), refreshToken: v.optional(v.string()), createdAt: v.number(),
+    web: v.optional(v.object({ clientId: v.string(), token: v.string() })),
+  }).index('by_userId', ['userId']).index('by_sub', ['sub']),
+  appleAndroidSessions: defineTable({
+    stateHash: v.string(), challenge: v.string(), clientId: v.string(),
+    response: v.optional(v.object({
+      ticketHash: v.string(), code: v.string(), name: v.optional(v.string()), received: v.number(),
+    })),
+  }).index('by_stateHash', ['stateHash']),
   authRateLimitEvents:defineTable({scope:v.string(),subjectHash:v.string(),ipHash:v.string(),windowStart:v.number(),count:v.number()}).index('by_scope',['scope']).index('by_windowStart',['windowStart']).index('by_scope_and_subjectHash_and_ipHash_and_windowStart',['scope','subjectHash','ipHash','windowStart']),
 });

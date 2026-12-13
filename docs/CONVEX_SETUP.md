@@ -19,6 +19,9 @@ For a new community deployment:
    `APPLE_PRIVATE_KEY` (the key's `.p8` contents). Pass the key from its file
    without printing it: `pnpm exec convex env set APPLE_PRIVATE_KEY -- "$(cat AuthKey_XXXX.p8)" >/dev/null`.
    Verify with `pnpm exec convex run apple:checkConfig`.
+   For [Android Community sign-in](COMMUNITY.md#sign-in-with-apple-on-android),
+   associate an Apple Services ID with the same primary app, register the
+   HTTPS callback and configure `APPLE_SERVICES_ID` separately.
 7. Deploy to the explicitly selected dev deployment with `pnpm exec convex dev --once`.
    Use the production deploy command only after identifying and authorizing that target.
 8. Configure the web app's `COMMUNITY_API_URL` (`.convex.site`) and

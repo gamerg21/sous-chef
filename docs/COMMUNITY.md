@@ -189,6 +189,61 @@ People report recipes and tips, hide recipes and block cooks from the More menu
 on community screens. Hidden recipes and blocked cooks are kept on the local
 server and listed under Community → Connect community account → Hidden & blocked.
 
+## Sign in with Apple on Android
+
+Android direct Community access can reuse the same cook as iOS. Guest
+access and Community email accounts continue to work without Apple.
+This login has no access to private kitchens or CloudKit. Connecting
+a companion server remains a separate operation.
+
+### Service setup
+
+1. Keep the [iOS Apple configuration](#sign-in-with-apple-ios-app) and
+   existing signing key. Follow [Apple’s web setup](https://developer.apple.com/help/account/capabilities/configure-sign-in-with-apple-for-the-web/)
+   to associate a Services ID with the same primary App ID as the iOS app.
+2. Register the Community service’s exact `<deployment>.convex.site`
+   domain and `https://<deployment>.convex.site/api/v1/apple/android/return`
+   return URL. Use the actual deployment name. The callback is derived from
+   `CONVEX_SITE_URL`. The app never supplies a redirect destination.
+3. Set `APPLE_SERVICES_ID` to that Services ID on the selected Community
+   deployment. Keep `APPLE_BUNDLE_ID` set to the native bundle ID. A
+   service without the new configuration returns 503 on Android sign-in.
+   A successful `apple:checkConfig` checks the native settings only.
+4. On a test deployment, use a test cook with an existing iOS publication.
+   In Android Community sign in with the same Apple Account. Confirm the
+   cook name and the same publication in **My shared recipes**, cancel
+   and retry a second sign-in, then reopen offline. Test account deletion
+   only with disposable accounts. It removes the shared profile on both
+   platforms. The automated issuer does not validate Apple Developer
+   settings or Chrome handoff.
+
+### Browser exchange
+
+- `POST /api/v1/apple/android/start` takes a SHA-256 nonce challenge
+  and returns the configured Services ID and random state. The app
+  keeps the raw nonce in memory. Chrome opens Apple’s authorize endpoint
+  with name scope, the challenge and state.
+- `POST /api/v1/apple/android/return` accepts Apple’s bounded form post
+  once. The server holds the code and optional display name until exchange
+  or cleanup. A fixed app link carries state and a random one-use ticket
+  or a cancellation marker. It never carries an Apple code, profile or
+  publisher token. Discarded attempts are cleaned up after ten minutes.
+- `POST /api/v1/apple/android/finish` requires the original state,
+  ticket and raw nonce. A transaction checks the hashes and consumes
+  the grant before the network exchange. The attempt expires at ten
+  minutes and the posted code at four minutes, whichever comes first.
+  Only the identity token from Apple’s code exchange is trusted. The
+  service verifies its signature, issuer, Services ID, expiry and nonce,
+  then uses the same verified Apple subject, ban checks and publisher
+  tokens as iOS. No accounts are linked by email.
+
+The Community schema adds an expiring sign-in table and an optional
+web credential on each Apple account. Older native credentials require
+no backfill. A web-only cook can have no native refresh token. Deletion
+attempts revocation separately for each client before the existing
+account cleanup. The previous server schema requires a native credential,
+so check compatibility before rolling back after web-only sign-ins.
+
 ## Sign in with Apple (iOS app)
 
 The iOS app publishes directly to a community with Sign in with Apple when no
