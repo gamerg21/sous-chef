@@ -877,7 +877,9 @@ async function transfer(
         ({ environment, commands, leaving, ownerAction, personal, exit, setup, removal, nativeInvite }) => {
           const pair = (name) => {
             const bus = new MessageChannel();
-            window.postMessage(
+            // Chrome sends the port in an empty message, then the app's
+            // start message arrives over that port.
+            bus.port1.postMessage(
               JSON.stringify({
                 protocol: "souschef.cloudkit.1",
                 environment: name,
@@ -901,9 +903,8 @@ async function transfer(
                               ? "invite"
                               : "connect",
               }),
-              location.origin,
-              [bus.port2],
             );
+            window.postMessage("", location.origin, [bus.port2]);
             return bus.port1;
           };
           window.pair = pair;

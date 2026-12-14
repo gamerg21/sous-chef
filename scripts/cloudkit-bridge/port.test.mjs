@@ -3,27 +3,53 @@ import { test } from "node:test";
 import { MessageChannel } from "node:worker_threads";
 import { openPort, messages } from "./port.mjs";
 
-test("only the expected site, app environment and protocol can start a session", () => {
+test("only Chrome's verified handoff from the expected site can start a session", async () => {
   const site = { origin: "https://cloud.example", environment: "development" };
   const config = { protocol: "souschef.cloudkit.1", environment: "development", mode: "guest" };
+  const handoff = (origin = "android-app://cloud.example") => {
+    const { port1, port2 } = new MessageChannel();
+    return { event: { origin, ports: [port1], data: "" }, phone: port2 };
+  };
   const { port1, port2 } = new MessageChannel();
-  const event = { origin: site.origin, ports: [port1], data: JSON.stringify(config) };
   for (const bad of [
-    { origin: site.origin + ".invalid" },
+    { origin: "https://cloud.example.invalid" },
+    { origin: "android-app://cloud.example.invalid" },
+    { origin: "android-app://com.example.app" },
     { origin: "null" },
     { ports: [] },
     { ports: [port1, port2] },
-    { data: "{" },
-    { data: config },
-    { data: JSON.stringify({ ...config, protocol: "old" }) },
-    { data: JSON.stringify({ ...config, environment: "production" }) },
-    { data: JSON.stringify({ ...config, mode: "admin" }) },
+    { data: JSON.stringify(config) },
+    { data: undefined },
   ])
-    assert.equal(openPort({ ...event, ...bad }, site), null);
-  const pair = openPort(event, site);
-  assert.equal(pair.mode, "guest");
-  pair.close();
+    assert.equal(openPort({ ...handoff().event, ...bad }, site), null);
+  port1.close();
   port2.close();
+
+  // A wrong start message closes that port without starting a session.
+  for (const start of [
+    "{",
+    config,
+    JSON.stringify({ ...config, protocol: "old" }),
+    JSON.stringify({ ...config, environment: "production" }),
+    JSON.stringify({ ...config, mode: "admin" }),
+    "x".repeat(257),
+  ]) {
+    const { event, phone } = handoff();
+    const opening = openPort(event, site);
+    phone.postMessage(start);
+    assert.equal(await opening, null);
+    phone.close();
+  }
+
+  for (const origin of ["android-app://cloud.example", site.origin]) {
+    const { event, phone } = handoff(origin);
+    const opening = openPort(event, site);
+    phone.postMessage(JSON.stringify(config));
+    const pair = await opening;
+    assert.equal(pair.mode, "guest");
+    pair.close();
+    phone.close();
+  }
 });
 
 test("discard malformed frames, bad receipts, replays and oversized messages", async () => {

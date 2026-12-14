@@ -1,5 +1,7 @@
 ## Unreleased
 
+- The Android iCloud page now accepts the connection Chrome actually delivers. Chrome sends the port in an empty message from `android-app://<site host>` and relays the app start message over it. The page previously expected the start message in the first window message, so a live tab on the Pixel waited forever. Unit, mobile browser and Pixel fixture tests now use the real handoff. The development site is hosted on Vercel at `icloud-dev.souschefkitchen.app`.
+
 - Android 16 adds an opt-in status bar countdown for cooking timers. Android owns the running clock as a Live Update, secondary timers show fixed finish times, and finished alerts or the redacted lock screen version are never promoted. Devices without Live Updates keep the existing countdown. A Pixel check confirmed promotion, switching off and on without changing deadlines, and the redacted public version.
 
 - Android and the CloudKit page now signal interruptions in either direction. Closing the page can release a waiting sync, and cancelling on Android stops the page before a pending submission. Unconfirmed writes stay in the SQLite journal for the next sync. Added paired Pixel checks for cancellation, lost replies and readback without a duplicate write.

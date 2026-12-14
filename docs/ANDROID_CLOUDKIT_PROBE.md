@@ -39,7 +39,11 @@ separate database. Connecting alone never imports them.
 
 The app uses [Chrome's verified messaging channel](https://developer.chrome.com/docs/android/post-message-twa).
 It pins the source and target origin and checks the protocol, environment,
-zone, account and owner. Native messages contain kitchen data, member labels and
+zone, account and owner. Chrome opens the channel only after the site
+verifies the app. It hands the page a port in an empty message from
+`android-app://<site host>`. The app start message then arrives on that
+port. The page takes only one port and closes it after a malformed or
+missing start message. Native messages contain kitchen data, member labels and
 opaque identifiers. The Apple session and signed asset URLs stay in Chrome.
 Remembering the Apple session is opt-in. The foreground page and the
 Android app exchange numbered fragments of up to 32,768 base64 characters.

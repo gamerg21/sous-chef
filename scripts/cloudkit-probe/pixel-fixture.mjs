@@ -25,7 +25,8 @@ async function relay(page, origin, socket, phase, interrupted, review, lostAccep
     const channel = new MessageChannel();
     window.phone = channel.port1;
     window.phone.onmessage = (e) => window.deliverToAndroid(e.data);
-    window.postMessage(start, location.origin, [channel.port2]);
+    window.postMessage("", location.origin, [channel.port2]);
+    window.phone.postMessage(start);
   }, start);
   async function pump() {
     for await (const line of lines) {

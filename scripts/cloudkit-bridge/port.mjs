@@ -6,38 +6,54 @@ const limit = 8388608;
 const protocol = "souschef.cloudkit.1";
 const closedFrame = "sc1:closed";
 
-export function openPort(event, site, onDisconnect) {
-  if (
-    (event.origin !== site.origin && event.origin !== site.origin + "/") ||
-    event.ports?.length !== 1 ||
-    typeof event.data !== "string" ||
-    event.data.length > 256
-  )
-    return null;
+const modes = [
+  "owner",
+  "guest",
+  "connect",
+  "invite",
+  "leave",
+  "manage",
+  "personal",
+  "create",
+  "remove",
+  "restore",
+];
+
+function startMode(data, site) {
+  if (typeof data !== "string" || data.length > 256) return null;
   let config;
   try {
-    config = JSON.parse(event.data);
+    config = JSON.parse(data);
   } catch {
     return null;
   }
-  if (
-    config?.protocol !== protocol ||
-    config.environment !== site.environment ||
-    ![
-      "owner",
-      "guest",
-      "connect",
-      "invite",
-      "leave",
-      "manage",
-      "personal",
-      "create",
-      "remove",
-      "restore",
-    ].includes(config.mode)
-  )
+  if (config?.protocol !== protocol || config.environment !== site.environment || !modes.includes(config.mode))
     return null;
-  return { mode: config.mode, ...messages(event.ports[0], onDisconnect) };
+  return config.mode;
+}
+
+// Chrome hands this page a port in an empty message, then relays the app's
+// start message over that port. Chrome opens the channel only after Digital
+// Asset Links verify the calling app for this host, and it reports the
+// sender as android-app://<verified host>. Returns null for any other event,
+// or a promise for the session, which is null if the start message is wrong
+// or never arrives.
+export function openPort(event, site, onDisconnect) {
+  const origins = [site.origin, site.origin + "/", "android-app://" + new URL(site.origin).host];
+  if (!origins.includes(event.origin) || event.ports?.length !== 1 || event.data !== "") return null;
+  const port = event.ports[0];
+  return new Promise((resolve) => {
+    function finish(mode) {
+      clearTimeout(timer);
+      port.onmessage = port.onmessageerror = null;
+      if (mode) return resolve({ mode, ...messages(port, onDisconnect) });
+      port.close();
+      resolve(null);
+    }
+    const timer = setTimeout(() => finish(null), 30000);
+    port.onmessageerror = () => finish(null);
+    port.onmessage = (message) => finish(startMode(message.data, site));
+  });
 }
 
 export function messages(port, onDisconnect = () => {}) {

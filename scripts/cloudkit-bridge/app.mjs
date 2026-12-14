@@ -64,10 +64,13 @@ const timeout = setTimeout(
   280000,
 );
 
-function pair(event) {
+let pairing = false;
+
+async function pair(event) {
   if (
     done ||
     channel ||
+    pairing ||
     window.top !== window ||
     location.origin !== site.origin ||
     location.pathname !== "/" ||
@@ -75,10 +78,16 @@ function pair(event) {
     location.hash
   )
     return;
-  channel = openPort(event, site, () => {
+  const opening = openPort(event, site, () => {
     void stop("Connection closed on your phone. Return to Sous Chef to check your kitchen.");
   });
-  if (!channel) return;
+  if (!opening) return;
+  pairing = true;
+  const session = await opening;
+  pairing = false;
+  if (!session) return;
+  if (done) return session.close();
+  channel = session;
   window.removeEventListener("message", pair);
   el("setup").hidden = el("cancel").hidden = false;
   const development = site.environment === "development";
