@@ -138,6 +138,8 @@ internal val KitchenState.householdReview: HouseholdReview? get() = when {
 }
 
 internal interface HouseholdConnection : AutoCloseable {
+    // Available only until the first browser response or explicit cancellation.
+    val unsentInvitation: KitchenInvitation? get() = null
     val creating: Boolean get() = false
     val removing: Boolean get() = false
     val restoring: Boolean get() = false

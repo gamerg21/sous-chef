@@ -67,6 +67,23 @@ requires a provisioned site and live verification.
   generated household data and did not test an active server connection,
   live iCloud membership or TalkBack during this flow.
 
+- The [iOS join sheet](../ios/SousChef/Features/Settings/JoinHouseholdSheet.swift)
+  keeps the invitation open after a join error. The
+  [Android review](../android/app/src/main/java/com/georgevina/souschef/KitchenInvitation.kt)
+  offers a manual retry for connection failures before the first Chrome
+  reply. Once the page responds, reopen the original link to check
+  membership because acceptance may have succeeded. Cancellation and
+  process death discard the code. [Transport tests](../android/app/src/test/java/com/georgevina/souschef/CloudTabTest.kt)
+  cover remote errors and interrupted sends. Compose tests cover rotation,
+  cancellation and deferral during publication. The
+  [isolated Pixel flow](../android/app/src/androidTest/java/com/georgevina/souschef/InvitationDeviceTest.kt)
+  waited for a recipe draft to close, simulated a site verification
+  failure, then opened a simulated shared kitchen on explicit retry.
+  Local food stayed in its own SQLite database. In a second run, the
+  Pixel used Chrome’s verification service against the unresolved
+  development host. The same retry dialog appeared before any code
+  transfer. The successful retry used the simulated gateway in both runs.
+  Neither run changed Apple membership.
 - The [paired Pixel and browser test](ANDROID_CLOUDKIT_PROBE.md#paired-pixel-and-browser-check)
   verified a development invitation, two-page reads, offline edits, a
   missing write receipt, concurrent owner changes and a clean restore

@@ -1,5 +1,6 @@
 package com.georgevina.souschef
 
+import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -7,11 +8,22 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 
 // An invitation belongs to one in-memory review. Keep it out of recipe
 // storage, saved navigation state, logs, launch URLs and clipboard history.
-internal class KitchenInvitation private constructor(val code: String) {
+internal class KitchenInvitation private constructor(val code: String, val retryMessage: String? = null) {
+    fun retryAfter(reason: String?): KitchenInvitation? {
+        val message = when (reason) {
+            "SITE_UNAVAILABLE" -> "Chrome couldn’t verify the Sous Chef site. Check your connection and try again."
+            "BROWSER_UNAVAILABLE" -> "Chrome couldn’t open. Check that Chrome is installed and enabled."
+            "CHANNEL_CLOSED", "TIMEOUT" -> "The connection to Chrome was interrupted. Check your connection and try again."
+            else -> return null
+        }
+        return KitchenInvitation(code, message)
+    }
+
     companion object {
         private val link = Regex("""https://(?:souschefkitchen\.app/join/?#|www\.icloud\.com/share/)([A-Za-z0-9_-]{8,128})""")
         private val candidate = Regex("""(?i)https?://(?:souschefkitchen\.app/join\b|www\.icloud\.com/share\b)""")
@@ -40,13 +52,18 @@ internal class KitchenInvitation private constructor(val code: String) {
     }
 }
 
+internal val LocalInvitationConnection = staticCompositionLocalOf<(Context, KitchenInvitation) -> HouseholdConnection> {
+    { context, invite -> CloudTab(context, null, invitation = invite).start() }
+}
+
 @Composable
 internal fun InvitationReview(kitchen: Kitchen, state: KitchenState, openHousehold: () -> Unit) {
     val invite = kitchen.invitation.value ?: return
     val server = kitchen.serverStatus.value
     if (state.busy || state.syncing || state.householdNotice != null || state.sharedRecipe != null ||
         kitchen.incomingRecipes.isNotEmpty() || kitchen.transferReview.value != null ||
-        server.importReview != null || server.syncing || kitchen.mealEditorOpen.value) return
+        server.importReview != null || server.syncing || kitchen.mealEditorOpen.value || kitchen.publicationOpen.value) return
+    val connect = LocalInvitationConnection.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val problem = when {
         !BuildConfig.CLOUD_TAB -> "This build can’t open iCloud invitations."
@@ -58,7 +75,8 @@ internal fun InvitationReview(kitchen: Kitchen, state: KitchenState, openHouseho
     val local = state.selected == "local"
     val message = problem ?: when {
         !local -> "Switch to your local kitchen to review this invitation. Your current kitchen and unsent changes stay on this phone. You won’t leave a household."
-        else -> (if (BuildConfig.DEBUG) "Only an Android test kitchen can open in this build. " else "") +
+        else -> invite.retryMessage?.let { "$it\n\n" }.orEmpty() +
+            (if (BuildConfig.DEBUG) "Only an Android test kitchen can open in this build. " else "") +
             "Use the invited Apple Account in Chrome. You’ll review the invitation before joining. " +
             "Sync includes any offline edits to that household. Your local kitchen stays separate."
     }
@@ -75,10 +93,14 @@ internal fun InvitationReview(kitchen: Kitchen, state: KitchenState, openHouseho
                     if (local) {
                         dismiss()
                         openHousehold()
-                        kitchen.exchange(CloudTab(context, null, invitation = invite).start())
+                        kitchen.exchange(connect(context, invite))
                     } else kitchen.useLocal()
                 }
-            }) { Text(if (local) "Review in Chrome" else "Switch to local kitchen") }
+            }) { Text(when {
+                !local -> "Switch to local kitchen"
+                invite.retryMessage != null -> "Try again"
+                else -> "Review in Chrome"
+            }) }
         },
         dismissButton = { if (problem == null) TextButton(::dismiss) { Text("Cancel") } })
 }

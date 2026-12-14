@@ -56,6 +56,36 @@ class CloudTabTest {
         assertNull(KitchenState().householdReview)
     }
 
+    @Test fun onlyLocalConnectionFailuresBeforeTheFirstReplyCanOfferAnotherReview() {
+        val invite = requireNotNull(KitchenInvitation.parse("https://souschefkitchen.app/join#caseSensitive_12"))
+        for (reason in listOf("TIMEOUT", "CHANNEL_CLOSED", "BROWSER_UNAVAILABLE", "SITE_UNAVAILABLE",
+            "CANCELLED", "INVALID_FRAME", "INVALID_INVITATION", "ACCOUNT_CHANGED", "UNKNOWN")) {
+            val messages = TabMessages { fail("Unexpected send") }
+            val channel = TabExchange(dev, null, messages, invitation = invite)
+            messages.fail(reason)
+            expect(reason) { channel.open() }
+            val retry = channel.unsentInvitation?.retryAfter(reason)
+            if (reason in setOf("TIMEOUT", "CHANNEL_CLOSED", "BROWSER_UNAVAILABLE", "SITE_UNAVAILABLE")) {
+                assertEquals(invite.code, retry?.code)
+                assertFalse(requireNotNull(retry?.retryMessage).contains(invite.code))
+                assertFalse(retry.toString().contains(invite.code))
+            } else assertNull(retry)
+            channel.close()
+            assertNull(channel.unsentInvitation)
+        }
+        // A remote error or an ambiguous post must never enable replay.
+        for (request in listOf(JSONObject().put("sequence", 0).put("error", "TIMEOUT"),
+            JSONObject().put("sequence", 0).put("account", "me").put("invitation", true)
+                .put("environment", dev.environment).put("zone", dev.zone))) {
+            val messages = TabMessages { throw CloudFailure("TIMEOUT") }
+            val channel = TabExchange(dev, null, messages, invitation = invite)
+            messages.accept(frame(0, request))
+            expect("TIMEOUT") { channel.open() }
+            assertNull(channel.unsentInvitation)
+            channel.close()
+        }
+    }
+
     @Test fun invitationIsReleasedOnlyAfterSignInAndBindsTheGuestAccount() {
         val invite = requireNotNull(KitchenInvitation.parse("https://souschefkitchen.app/join#caseSensitive_12"))
         val request = JSONObject().put("sequence", 0).put("account", "me").put("invitation", true)
@@ -79,6 +109,7 @@ class CloudTabTest {
             messages.accept(frame(0, first))
             if (second != null) messages.accept(frame(1, second))
             if (error != null) expect(error) { channel.open() } else assertEquals(guest, channel.open().key)
+            assertNull(channel.unsentInvitation)
             if (second == null) assertTrue(sent.isEmpty()) else {
                 val reply = JSONObject(String(Base64.getDecoder().decode(sent.single().substringAfterLast(':'))))
                 assertEquals(1, reply.length())

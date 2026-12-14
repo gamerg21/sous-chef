@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android keeps a household invitation available for manual retry if Chrome cannot connect before the first reply. A reply or cancellation clears the retry option before any possible code transfer. The dialog also waits for an open Community publication. Added transport, rotation, cancellation and isolated Pixel checks for draft protection and separate local and shared food. No storage or CloudKit schema changes.
+
 - Android can recover a lost iCloud reply after cooking when another cook changes the remaining stock. The SQLite transaction verifies linked completion times, depleted lots, outcomes and matching creations before offering an absolute amount choice. Unverified changes keep the full journal. Added rollback and restart tests, a Pixel meal review and three paired browser phases using simulated CloudKit responses. A Mac test verified the second deduction and readback with the iOS SwiftData models and CloudKit mapper. A signed owner adapter also checked the records and JPEG in the live private development zone, with simulated guest access, then verified cleanup. No storage migration or CloudKit schema change.
 
 - Android now tracks cooking deadlines across kitchen screens with a single foreground clock. When finished notifications are blocked, a banner opens the saved step without losing a pantry draft. The resume bar exposes the next timer’s name and remaining time to screen readers. Added Compose and Pixel checks for navigation, grouped alerts, keyboard placement and delivery after process exit. Timer storage is unchanged.

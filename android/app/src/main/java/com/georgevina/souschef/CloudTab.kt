@@ -118,7 +118,7 @@ internal class TabExchange(
     override val creating: Boolean = false,
     override val removing: Boolean = false,
     override val restoring: Boolean = false,
-    private val invitation: KitchenInvitation? = null,
+    invitation: KitchenInvitation? = null,
     private val disconnect: () -> Unit = {},
 ) : HouseholdConnection, CloudTransport {
     init {
@@ -131,6 +131,9 @@ internal class TabExchange(
         require(!managing || current?.shared == false)
         require(!preview || current?.shared == false && !leaving && !managing)
     }
+    private val inviting = invitation != null
+    @Volatile override var unsentInvitation = invitation
+        private set
     override val environment = site.environment
     override var reviewLocal: Boolean? = null
         private set
@@ -149,7 +152,7 @@ internal class TabExchange(
             preview -> "personal"
             managing -> "manage"
             leaving -> "leave"
-            invitation != null -> "invite"
+            inviting -> "invite"
             current == null -> "connect"
             current.shared -> "guest"
             else -> "owner"
@@ -158,6 +161,9 @@ internal class TabExchange(
 
     private fun response(wait: Long): JSONObject {
         val value = messages.receive(wait)
+        // Never replay after a browser reply, even if posting the code
+        // throws or we lose the subsequent acceptance acknowledgement.
+        unsentInvitation = null
         cloudCheck(value.getInt("sequence") == sequence, "INVALID_FRAME")
         connected = true
         if (value.has("error")) throw CloudFailure(value.getString("error"))
@@ -168,15 +174,16 @@ internal class TabExchange(
         cloudCheck(!connected && personalRead == null, "INVALID_SESSION")
         // The page requests the code over the verified port only after
         // sign-in. The launch message contains no invitation or account.
-        val invitedAccount = invitation?.let {
+        val invitedAccount = if (inviting) {
+            val invite = unsentInvitation ?: throw CloudFailure("CANCELLED")
             val request = response(300)
             cloudCheck(request.opt("invitation") == true && request.optString("environment") == environment &&
                 request.optString("zone") == site.zone && request.length() == 5, "INVALID_INVITATION")
             val account = request.opt("account") as? String
             cloudCheck(!account.isNullOrBlank() && account != "_defaultOwner", "MISSING_IDENTITY")
-            messages.send(JSONObject().put("invitation", it.code))
+            messages.send(JSONObject().put("invitation", invite.code))
             account
-        }
+        } else null
         val hello = response(300)
         cloudCheck(hello.getString("environment") == environment && hello.getString("zone") == site.zone,
             "WRONG_HOUSEHOLD")
@@ -263,6 +270,7 @@ internal class TabExchange(
 
     override fun close() {
         messages.fail("CANCELLED")
+        unsentInvitation = null
         disconnect()
     }
 }

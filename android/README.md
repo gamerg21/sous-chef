@@ -1592,6 +1592,27 @@ while you edit a note, checks the linked paused cook and recovers a lost
 reply after reopening. Add `-e captureMeal true` to capture the synthetic
 editor in `cache/meal-fixture.png`.
 
+### Isolated invitation check
+
+With both debug APKs installed on an unlocked phone, run the following.
+
+```sh
+adb shell am instrument -w -e class com.georgevina.souschef.InvitationDeviceTest \
+  com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+A synthetic invitation waits for the recipe editor to close. The first
+connection simulates a site verification failure. Tapping **Try again**
+opens a simulated shared kitchen and leaves the local food separate.
+Add `-e captureInvite true` before the runner to save the dialog in
+`cache/invite-retry-fixture.png`. The default check runs offline.
+
+Only while the development host has no DNS record, add
+`-e verifyMissingInviteSite true` to test the first connection with
+Chrome’s real site verification service. The expected result is
+**Try again** without opening a tab. The second connection still
+uses the simulated shared kitchen.
+
 ### Isolated household sync check
 
 With both debug APKs installed on an unlocked phone, run the following.
@@ -1838,6 +1859,12 @@ and its offline edits stay on this phone. The companion server must be
 disconnected before joining.
 
 Choose **Review in Chrome** and sign in with the invited Apple Account.
+If Chrome can’t connect before the first reply, check your connection
+and tap **Try again**. The invitation stays in memory through rotation.
+Cancelling or closing the app process clears it. After Chrome requests
+the code, reopen the original link if interrupted. Choose **I already
+joined** if the invitation was accepted.
+
 Check the kitchen name if available. **Start fresh with theirs** keeps
 your local items separate. **Bring my kitchen along** offers a review
 in Sous Chef after connecting. Only confirming that review queues copies.

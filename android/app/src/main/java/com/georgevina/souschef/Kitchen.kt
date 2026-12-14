@@ -1547,7 +1547,12 @@ class Kitchen internal constructor(
                 if (!revoked) withContext(Dispatchers.IO) {
                     runCatching { channel?.finish(detached && e is PersonalZoneRemoved) }
                 }
-                mutable.value = result
+                val retry = channel?.unsentInvitation?.retryAfter(code)
+                if (retry != null && before.selected == "local" && result.selected == "local" &&
+                    !result.error && invitation.value == null) {
+                    invitation.value = retry
+                    mutable.value = result.copy(syncStatus = null)
+                } else mutable.value = result
             } finally {
                 channel?.close()
                 connection = null

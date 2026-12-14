@@ -93,6 +93,14 @@ before it can reach the recipe inbox. A pending invitation lives in memory
 through rotation. Cancelling discards it. The sender’s message never names
 the kitchen in the review.
 
+A site verification failure, unavailable Chrome, interrupted channel or
+timeout before the first reply returns to the invitation with **Try again**.
+Retry requires a tap. The code stays in memory only. The first browser
+reply clears the retry option before validation or sending the code.
+Even a lost acknowledgement or a browser error named `TIMEOUT` cannot
+trigger a replay. After an interruption at that point, reopen the link
+and check membership before accepting again.
+
 The app opens the same fixed Chrome origin as a normal connection.
 The public launch message contains only protocol, environment and mode.
 After Apple sign-in the page requests the invitation on the verified port.
@@ -475,7 +483,10 @@ return gesture independently of site verification and Apple sign-in.
 Mobile Chromium tests build both site variants with synthetic settings,
 load Apple's CloudKit JS SDK and intercept account, invitation, photo and
 database requests. They exercise the browser end of the channel with a
-simulated phone. The Pixel rejected an unverified site and stayed local.
+simulated phone. The [Pixel invitation check](../android/README.md#isolated-invitation-check)
+used Chrome’s verification service with the unresolved development host.
+The phone kept the local kitchen and offered another review without
+sending the code. The retry used a simulated gateway.
 A separate instrumented test on the Pixel used a simulated tab and a
 fresh random SQLite household. It transferred a generated recipe photo,
 reopened offline, added a purchase, lost the write receipt and retried

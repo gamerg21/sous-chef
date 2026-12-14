@@ -1521,6 +1521,36 @@ class KitchenFlowTest {
         KitchenStore(ui.activity).use { assertEquals(null, it.nextImport()) }
     }
 
+    @Test fun incomingInvitationRetrySurvivesRotationAndHonorsDismissalAndCancellation() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val invite = requireNotNull(KitchenInvitation.parse("https://souschefkitchen.app/join#Test_Cook-19"))
+        fun failure(reason: String) {
+            val messages = TabMessages { error("No invitation should leave the phone") }
+            messages.fail(reason)
+            ui.runOnIdle {
+                kitchen.exchange(TabExchange(CloudSite.Development, null, messages, invitation = invite))
+            }
+            ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        }
+        ui.runOnIdle { kitchen.publicationOpen.value = true }
+        failure("SITE_UNAVAILABLE")
+        ui.onNodeWithText("Household invitation").assertDoesNotExist()
+        ui.runOnIdle { kitchen.publicationOpen.value = false }
+        await("Try again")
+        ui.activityRule.scenario.recreate()
+        await("Try again")
+        assertEquals(invite.code, kitchen.invitation.value?.code)
+        ui.onNodeWithText(invite.code, substring = true).assertDoesNotExist()
+        tap("Cancel")
+        ui.waitForIdle()
+        assertEquals(null, kitchen.invitation.value)
+        failure("CANCELLED")
+        assertEquals(null, kitchen.invitation.value)
+        ui.onNodeWithText("Household invitation").assertDoesNotExist()
+        assertEquals("local", kitchen.state.value.selected)
+    }
+
     @Test fun incomingJoinChoiceOffersReviewOnlyAndNeverCopiesWithoutConfirmation() {
         await("What’s in your kitchen?")
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
