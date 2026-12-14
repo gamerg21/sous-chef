@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android now tracks cooking deadlines across kitchen screens with a single foreground clock. When finished notifications are blocked, a banner opens the saved step without losing a pantry draft. The resume bar exposes the next timer’s name and remaining time to screen readers. Added Compose and Pixel checks for navigation, grouped alerts, keyboard placement and delivery after process exit. Timer storage is unchanged.
+
 - Android can recover a lost iCloud reply for a single batch of quantity or unit changes and recipe ingredient or step edits. Both reviews commit together in SQLite. Unsupported edits retain the original journal. Added rollback, convergence, restart and Pixel UI tests plus four paired browser phases with simulated Apple responses. A Mac compatibility run verified the competing updates and final readback using the iOS SwiftData models and CloudRecordMapping. No storage migration or CloudKit schema change.
 
 - Android Pantry now shows the four iOS summary tiles on medium portrait screens, with mutually exclusive location and expiry filters and a full dashboard that keeps its scroll position through edits. Updated the freshness legend, time remaining rings, category bars and monthly outcomes. Shared natural batch ordering across expiry views and notifications. Added unit, Compose and offline Pixel checks for undated stock, filtering, batch selection, resizing, larger text and SQLite persistence. The tablet shopping test also checks the first aisle, projected recipe count and cleared input before the second quick entry.

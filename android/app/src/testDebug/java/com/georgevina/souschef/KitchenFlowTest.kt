@@ -440,6 +440,7 @@ class KitchenFlowTest {
         await("Needs attention · Notifications are off")
         tap("Notifications")
         ui.onNodeWithText("Allow notifications").performScrollTo().assertIsEnabled()
+        ui.onNodeWithText("Keep Sous Chef open for timer alerts.", substring = true).performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Daily expiry reminder").assertIsOff()
         ui.onNodeWithText("App notifications").performScrollTo().performClick()
         val appIntent = system.nextStartedActivity

@@ -38,6 +38,87 @@ class CookDeviceTest {
     @Test fun plannedCookPausesReopensOfflineAndUpdatesStockOnce() = cook(ownerFinished = false)
     @Test fun ownerFinishedDuringPauseMovesTimersAndBlocksSecondDeduction() = cook(ownerFinished = true)
 
+    @Test fun pausedCountdownFinishesOverAPantryDraftAndReopensTheSavedStep() {
+        val host = ui.activity
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val recipe = Recipe(title = "Lemon rice", steps = listOf(RecipeStep("Rest for 8 seconds.")))
+        val models = ViewModelStore()
+        FixtureApplication(host.application, key).use { app ->
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+                // Exercise the in-app fallback even on test devices with alerts enabled.
+                override fun getSystemService(name: String): Any? =
+                    if (name == android.content.Context.NOTIFICATION_SERVICE) null else super.getSystemService(name)
+            }
+            context.intelligenceSettings().edit().putBoolean("enabled", false).apply()
+            KitchenStore(app, key).use { db ->
+                db.saveRecipe(recipe)
+                // A second countdown must retain its deadline through both pauses.
+                db.updateSession(CookSession(recipe.id, 1.0, page = 1, showing = false,
+                    timers = listOf(CookTimer("Stock", 600))))
+            }
+            val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
+            var visible by mutableStateOf(true)
+            fun await(text: String) = ui.waitUntil(14_000) {
+                ui.waitForIdle()
+                check(!kitchen.state.value.error)
+                !kitchen.state.value.busy && ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+            }
+            fun tap(text: String) {
+                await(text)
+                ui.onNodeWithText(text).assertIsEnabled().performClick()
+            }
+            try {
+                ui.setContent {
+                    CompositionLocalProvider(LocalContext provides context, LocalDeviceModel provides model) {
+                        if (visible) SousChef(kitchen)
+                    }
+                }
+                tap("Resume · Step 1 of 1")
+                tap("Start 8-second timer")
+                ui.waitUntil(8_000) { ui.waitForIdle(); kitchen.state.value.session?.timers?.size == 2 }
+                val timers = requireNotNull(kitchen.state.value.session).timers
+                val deadline = timers.single { it.label == "Step 1" }.ends
+                ui.onNodeWithContentDescription("Close").assertIsEnabled().performClick()
+                await("Resume · Step 1 of 1")
+                ui.onNodeWithContentDescription("Add food").performClick()
+                ui.onAllNodes(hasSetTextAction())[0].performTextInput("Unsaved basil")
+                assertTrue(System.currentTimeMillis() < deadline)
+                await("Step 1 done")
+                assertTrue(System.currentTimeMillis() >= deadline)
+                ui.onNodeWithText("Unsaved basil").assertExists()
+                ui.onNodeWithText("Step 1 done").assertIsDisplayed()
+                val alert = ui.onNodeWithContentDescription("Dismiss timer alert").assertIsDisplayed()
+                val save = ui.onNodeWithText("Save").assertIsDisplayed()
+                assertTrue(alert.fetchSemanticsNode().boundsInRoot.top > save.fetchSemanticsNode().boundsInRoot.bottom)
+                if (InstrumentationRegistry.getArguments().getString("captureTimerBanner") == "true") {
+                    val image = ui.onRoot().captureToImage().asAndroidBitmap()
+                    File(host.cacheDir, "timer-banner-fixture.png").outputStream().use {
+                        check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                }
+                tap("Open Cook")
+                await("Timer done")
+                ui.onNodeWithText("Step 1 of 1").assertIsDisplayed()
+                ui.onNodeWithText("Open Cook").assertDoesNotExist()
+                ui.onNodeWithContentDescription("Close").performClick()
+                await("Unsaved basil")
+                ui.onNodeWithText("Open Cook").assertDoesNotExist()
+                KitchenStore(app, key).use { db ->
+                    assertTrue(db.items().isEmpty())
+                    val saved = requireNotNull(db.cookSession())
+                    assertEquals(timers, saved.timers)
+                    assertFalse(saved.showing)
+                    assertEquals(1, saved.page)
+                }
+            } finally {
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+        }
+        assertFalse(host.getDatabasePath(key.database).exists())
+    }
+
     @Test fun syncWhilePausedMovesTheTimerButDoesNotRetimeIt() {
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         val rice = Ingredient("Rice", 100.0, "g")
@@ -363,7 +444,8 @@ class CookDeviceTest {
                 ui.onNodeWithContentDescription("Close").performClick()
                 ready()
                 val resume = "Resume · Step 1 of 2"
-                ui.onNodeWithText(resume).assertIsDisplayed()
+                ui.onNode(hasText(resume) and hasText("Step 1 (5 min) timer,", substring = true)).assertIsDisplayed()
+                capture("paused")
                 stop()
                 if (ownerFinished) {
                     val cooked = System.currentTimeMillis()

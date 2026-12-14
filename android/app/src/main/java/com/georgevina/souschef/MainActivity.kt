@@ -208,13 +208,15 @@ fun SousChef(kitchen: Kitchen = viewModel()) {
             // launch window's light background when the device is in dark mode.
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize(), color = colors.background, contentColor = colors.onBackground) {
-                    if (!kitchen.setup.finished && !state.error) {
-                        Welcome(settings, kitchen.setup::complete)
-                    } else if (current != null && cooking != null) {
-                        CookMode(current, cooking, state, kitchen)
-                    } else {
-                        // Opening a timer while editing must not discard a draft.
-                        saved.SaveableStateProvider("kitchen") { KitchenScreens(kitchen, state, colors, settings) }
+                    CookTimerHost(kitchen, state) {
+                        if (!kitchen.setup.finished && !state.error) {
+                            Welcome(settings, kitchen.setup::complete)
+                        } else if (current != null && cooking != null) {
+                            CookMode(current, cooking, state, kitchen)
+                        } else {
+                            // Opening a timer while editing must not discard a draft.
+                            saved.SaveableStateProvider("kitchen") { KitchenScreens(kitchen, state, colors, settings) }
+                        }
                     }
                 }
             }

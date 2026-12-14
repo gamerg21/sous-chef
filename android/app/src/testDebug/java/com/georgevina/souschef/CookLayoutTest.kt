@@ -120,6 +120,126 @@ class CookLayoutTest {
         counter.assertIsDisplayed()
     }
 
+    private var now = System.currentTimeMillis()
+
+    private fun paused(vararg timers: CookTimer): Kitchen {
+        val app = ui.activity.application
+        org.robolectric.Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val kitchen = ui.runOnIdle {
+            ViewModelProvider(ui.activity,
+                ViewModelProvider.AndroidViewModelFactory(app))[Kitchen::class.java]
+        }
+        fun ready() = ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        ready()
+        ui.runOnIdle { kitchen.saveRecipe(recipe) }
+        ready()
+        ui.runOnIdle {
+            kitchen.setup.complete()
+            kitchen.session(CookSession(recipe.id, 1.0, page = 1, showing = false, timers = timers.toList()))
+        }
+        ready()
+        ui.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(LocalTimerNow provides { now }) { SousChef(kitchen) }
+        }
+        ui.waitForIdle()
+        return kitchen
+    }
+
+    private fun elapse(seconds: Long) {
+        ui.runOnIdle { now += seconds * 1_000L }
+        ui.mainClock.advanceTimeBy(1_100)
+        ui.waitForIdle()
+    }
+
+    @Test fun pausedTimersAlertOverAnEditorAndOpenWithoutLosingTheDraft() {
+        val rice = CookTimer("Rice", 60, now, 0)
+        val beans = CookTimer("Beans", 60, now, 0)
+        val later = CookTimer("Stock", 180, now, 0)
+        val kitchen = paused(rice, beans, later)
+        ui.onNodeWithContentDescription("Add food").performClick()
+        ui.onAllNodes(hasSetTextAction())[0].performTextInput("Unsaved basil")
+        elapse(61)
+        ui.onNodeWithText("2 timers done").assertIsDisplayed()
+        ui.onNodeWithText("Unsaved basil").assertExists()
+        ui.onNodeWithContentDescription("Dismiss timer alert").assertIsDisplayed().performClick()
+        ui.onNodeWithText("2 timers done").assertDoesNotExist()
+        assertEquals(listOf(rice, beans, later), kitchen.state.value.session!!.timers)
+        elapse(120)
+        ui.onNodeWithText("Stock done").assertIsDisplayed()
+        ui.onNodeWithText("Open Cook").assertIsEnabled().performClick()
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("Step 1 of 2").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Open Cook").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Close").assertIsDisplayed().performClick()
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("Unsaved basil").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Open Cook").assertDoesNotExist()
+        assertTrue(kitchen.state.value.items.isEmpty())
+    }
+
+    @Test fun mutedTimersDoNotReplayAcrossStopOrHideAReplacementDeadline() {
+        val first = CookTimer("Pasta", 60, now, 0)
+        val second = CookTimer("Pasta", 120, now, 0)
+        val third = CookTimer("Stock", 180, now, 0)
+        val kitchen = paused(first, second, third)
+        ui.onNodeWithContentDescription("Settings").performClick()
+        elapse(61)
+        ui.onNodeWithText("Pasta (1 min) done").assertIsDisplayed()
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        now += 65_000L
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        ui.waitForIdle()
+        ui.onNodeWithText("Open Cook").assertDoesNotExist()
+        elapse(60)
+        ui.onNodeWithText("Stock done").assertIsDisplayed()
+        ui.runOnIdle { kitchen.session(null) }
+        ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.session == null }
+        ui.onNodeWithText("Open Cook").assertDoesNotExist()
+    }
+
+    @Config(sdk = [34], qualifiers = "w320dp-h640dp")
+    @Test fun timerBannerReflowsAtDoubleTextSizeAndDismissesWithoutOpeningCook() {
+        var dismissed = false
+        ui.setContent {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
+                androidx.compose.ui.unit.Density(density.density, 2f)) {
+                MaterialTheme {
+                    TimerBanner("Rice done", "Lemon rice", enabled = true,
+                        dismiss = { dismissed = true }, open = { error("Unexpected resume") })
+                }
+            }
+        }
+        val title = ui.onNodeWithText("Rice done").assertIsDisplayed()
+        val open = ui.onNodeWithText("Open Cook").assertIsDisplayed()
+        assertTrue(open.fetchSemanticsNode().boundsInRoot.top >= title.fetchSemanticsNode().boundsInRoot.bottom)
+        ui.onNodeWithContentDescription("Dismiss timer alert").assertIsDisplayed().performClick()
+        assertTrue(dismissed)
+    }
+
+    @Test fun resumeBarNamesTheNextTimerAndAnnouncesItsRemainingTimeInWords() {
+        paused(CookTimer("Rice", 120, now, 0), CookTimer("Rice", 60, now, 0))
+        ui.onNode(hasText("Tossed salad") and hasText("Resume · Step 1 of 2") and
+            hasText("Rice (1 min) timer, 1 minute left")).assertIsDisplayed()
+        elapse(61)
+        ui.onNodeWithContentDescription("Dismiss timer alert").performClick()
+        ui.onNode(hasText("Rice (2 min) timer, 59 seconds left") and hasText("1 done")).assertIsDisplayed()
+        elapse(60)
+        ui.onNodeWithContentDescription("Dismiss timer alert").performClick()
+        ui.onNodeWithText("2 done").assertIsDisplayed()
+        ui.onNodeWithText("seconds left", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun enabledFinishChannelUsesTheSystemInsteadOfShowingTwoAlerts() {
+        paused(CookTimer("Peas", 60, now, 0))
+        val app = ui.activity.application
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.NotificationManager::class.java)!!)
+            .setNotificationsEnabled(true)
+        assertTrue(app.alertAccess().canFinish)
+        elapse(61)
+        ui.onNodeWithText("1 done").assertIsDisplayed()
+        ui.onNodeWithText("Open Cook").assertDoesNotExist()
+    }
+
     @Test fun editedStepShowsTheEarlierTimerUntilDismissedEvenOnTheFold() {
         val earlier = CookTimer("Step 1", 120, System.currentTimeMillis() - 130_000)
         val current = CookTimer("Step 1", 300)

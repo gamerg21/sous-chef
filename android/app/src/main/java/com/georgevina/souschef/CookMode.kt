@@ -238,7 +238,7 @@ internal fun CookPages(session: CookSession, recipe: Recipe, state: KitchenState
     val plan = remember(recipe, state.items, session.scale) { kitchen.preview(recipe, session.scale, state.items) }
     var ending by rememberSaveable { mutableStateOf(false) }
     var choosing by remember(recipe.id, session.mealId) { mutableStateOf(false) }
-    val clock = timerClock(session.timers, kitchen)
+    val clock = cookClock(session.timers)
     val haptic = LocalHapticFeedback.current
     var timerCount by remember { mutableIntStateOf(session.timers.size) }
     var committed by remember { mutableStateOf(session.added != null) }

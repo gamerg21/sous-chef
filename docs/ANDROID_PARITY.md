@@ -12,7 +12,7 @@ requires a provisioned site and live verification.
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with pending changes, kitchen switching and recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Physical TalkBack, full visual comparison and large text in remaining dialogs |
 | Pantry | Add, edit, partial and full swipes, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, natural name sorting, location counts, accent-insensitive search with location filters, Use soon preview, relative expiry labels and adaptive two-column sections, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode and package camera capture, physical folding display review |
 | Recipes | Adaptive grid, grouped add menu, accent-insensitive search with position recovery, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, searchable ingredient links, draft recovery after conflicting edits, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares with offline lookup of saved pages, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook camera capture, live companion provider output and physical folding display review |
-| Cook | Today’s planned meal with scaled cooking and a refreshed review after household edits, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, Stop and Open alerts, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold, audible alerts and physical-device exact alarm timing, real shared household changes during cooking |
+| Cook | Today’s planned meal with scaled cooking and a refreshed review after household edits, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, foreground alerts across screens, Stop and Open actions, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold, audible alerts and physical-device exact alarm timing, real shared household changes during cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, accent-insensitive recipe search, drag to add and move, serving steppers, notes, snacks, review of concurrent changes, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries with separate addition and top-up counts, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Partial and full swipes to delete, quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, removal review across household edits, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts, review of competing offline purchases and updated iCloud and server requests | Live iOS and Android checkouts and physical folding layout checks |
 | Community | Branded recipe links, guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email and Apple sign-in, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Site association for direct taps, TalkBack review, Apple Services ID setup and real Chrome return, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
@@ -1176,6 +1176,35 @@ requires a provisioned site and live verification.
   timer’s JSON round trip preserved a 40-character name ending in a single
   multi-code-point emoji. The test invokes accessibility actions directly.
   Spoken TalkBack feedback and physical haptics remain unverified.
+- The [iOS notification delegate](../ios/SousChef/Domain/AppNotifications.swift)
+  presents timer alerts while the app is open. Android keeps one
+  [foreground clock](../android/app/src/main/java/com/georgevina/souschef/TimerViews.kt)
+  across Cook, Settings and editors. When Android cannot post a finished
+  alert and Cook is paused, a banner groups completions and offers **Open
+  Cook**. The [layout tests](../android/app/src/testDebug/java/com/georgevina/souschef/CookLayoutTest.kt)
+  cover double text size, dismissal, notification access and missed deadlines
+  while stopped. On the Pixel an eight-second timer finished over a pantry
+  draft with notification access simulated as blocked. The banner sat above
+  the keyboard. Opening the step and returning preserved the draft and
+  the longer timer.
+- Like the [iOS resume bar](../ios/SousChef/Features/Cook/CookResume.swift),
+  Android names the next timer for screen readers. It uses the duration
+  to distinguish repeated names and spells out the time left. The
+  bar retains the recipe and step, and Android also shows how many
+  earlier timers have finished. The Compose test advances two Rice
+  timers through both deadlines. With two Step 1 timers on the Pixel,
+  the resume action included the current step, the five-minute timer’s
+  label and its remaining time. Spoken TalkBack feedback and direct
+  visual comparison with the iOS simulator remain unverified.
+- A separate [offline Pixel check](../android/app/src/reminderCheck/java/com/georgevina/souschef/ReminderCheck.kt)
+  used silent notifications without exact alarm access. With Settings open,
+  Rice posted 55 ms and 70 ms after its deadline in two runs with no
+  duplicate banner. After process exit Android started a new process and
+  posted Beans 45,793 ms and 45,740 ms late respectively. These are
+  individual observations. **Stop** cleared Rice alone.
+  **Open** on Beans restored the Lemon rice step with both timers done.
+  The temporary package was removed. Audible delivery and exact alarm
+  timing on hardware still need verification.
 - Finished timers use a separate alert channel. **Stop** cancels one alert
   and **Open** returns to the matching session. Each action is scoped to
   the kitchen, recipe, timer and deadline. Legacy open links match the

@@ -118,8 +118,8 @@ internal fun AlertPermissions(controls: AlertControls, remind: Boolean) {
     }
     if (controls.canRequest) Button(controls.request, Modifier.fillMaxWidth()) { Text("Allow notifications") }
     val explanation = when {
-        !access.notifications -> "Timers still run in Cook. Allow notifications to see countdowns and get alerts outside Sous Chef."
-        !access.canFinish -> "Finished timers won’t alert you. Tap Finished timers to change that in Android."
+        !access.notifications -> "Keep Sous Chef open for timer alerts. Allow notifications to see countdowns and get alerts outside the app."
+        !access.canFinish -> "Keep Sous Chef open for timer alerts. Tap Finished timers to enable alerts outside the app."
         access.finished == ChannelState.Silent -> "Finished timers are silent. Tap Finished timers to check the sound in Android."
         !access.exact -> "Timer alerts may arrive late. Tap Exact alarms to allow precise timing."
         !access.canCountDown -> "Tap Live countdowns to see running timers outside Sous Chef."
@@ -135,8 +135,8 @@ internal fun AlertOptions(kitchen: Kitchen) {
     val controls = rememberAlertControls(kitchen)
     val access = controls.access
     val (message, label, destination) = when {
-        !access.notifications -> Triple("Notifications are off. Check your timers in Cook.", "Enable alerts", AlertDestination.App)
-        !access.canFinish -> Triple("Finished timer alerts are off.", "Timer alerts", AlertDestination.Finish)
+        !access.notifications -> Triple("Keep Sous Chef open for timer alerts.", "Enable alerts", AlertDestination.App)
+        !access.canFinish -> Triple("Keep Sous Chef open for timer alerts.", "Timer alerts", AlertDestination.Finish)
         access.finished == ChannelState.Silent -> Triple("Finished timers are silent.", "Timer sound", AlertDestination.Finish)
         !access.exact -> Triple("Background alerts may be late without exact alarms.", "Exact alarms", AlertDestination.Exact)
         !access.canCountDown -> Triple("Live countdowns are off.", "Countdowns", AlertDestination.Countdown)

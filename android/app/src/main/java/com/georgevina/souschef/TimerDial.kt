@@ -55,7 +55,7 @@ internal fun timerName(value: String): String {
     return if (end == android.icu.text.BreakIterator.DONE) value else value.substring(0, end)
 }
 
-private fun timerLength(seconds: Int) = buildList {
+internal fun timerLength(seconds: Int) = buildList {
     fun unit(count: Int, name: String) {
         if (count > 0) add("$count $name" + if (count == 1) "" else "s")
     }

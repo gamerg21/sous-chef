@@ -400,9 +400,15 @@ Uninstalling deletes the local kitchen.
   **Add one minute** or **Subtract one minute** with a screen reader.
   Names can include up to 40 characters, including emoji. Closing Cook
   keeps timers going. Tap the bar above the tabs to resume or stop the
-  session.
+  session. The bar shows the next countdown and the number finished.
+  Screen readers get the next timer’s name and remaining time in words.
+- While Sous Chef stays open with Cook paused, a timer that finishes
+  when notifications or the finished timer channel are off shows a
+  banner above the keyboard. **Open Cook** returns to the saved step.
+  Dismiss the banner to keep editing. Timers that finish together share
+  a banner and stay marked **Done** in Cook.
 - For alerts outside Sous Chef, use **Enable alerts** in Cook. Without
-  notification permission, check the timer in the app. Android may delay
+  notification permission, keep Sous Chef open. Android may delay
   background delivery without **Exact alarms** access. If you turn this
   access off during cooking, an inexact backup can still alert you late.
   Only the active kitchen shows countdowns and finished alerts. Switching
@@ -1331,6 +1337,20 @@ may also post a group summary.
    **Open**. Confirm Cook resumes Lemon rice with both timers done.
 3. Remove the fresh package with `pixel uninstall "$pkg"`.
 
+To compare foreground and background delivery, start with a fresh offline
+installation and grant notifications as above.
+
+1. Run `checkReminder timersAcrossScreens`. Expect `timers`, two Unix
+   timestamps and the exact alarm access state. Open Settings in the app
+   before Rice ends at 25 seconds. Check for a finished notification (202),
+   a continuing countdown (201) and no duplicate in-app banner.
+2. Return to the launcher. Run `pixel shell am kill "$pkg"` and confirm
+   `pixel shell pidof "$pkg"` is empty before Beans ends at 85 seconds.
+   Allow for inexact delivery. Wait for two finished alerts and no countdown.
+3. Run `checkReminder timerTiming`. This matches the posted alerts to the
+   saved deadlines and reports each delay in milliseconds. Repeat the
+   **Stop** and **Open** checks above and uninstall the fresh package.
+
 To check timers across a notification grant on Android 13 or later,
 install the fresh offline package as above and **skip the initial
 notification grant**. Use a test phone where the package starts with
@@ -1501,13 +1521,15 @@ contain only test data.
 ### Isolated cooking checks
 
 On an unlocked test phone with both debug APKs installed, run the cooking
-checks from the launcher. Four use disposable kitchens. Two exercise
+checks from the launcher. Five use disposable kitchens. Two exercise
 scaled portions, timer resumption and pantry updates. One syncs a moved
 step with a different cooking time through the household button using
 simulated CloudKit replies. It starts both timers, cancels the earlier one
 and checks the saved session. Another changes the planned meal time and
 serving count during a switch and checks the unchanged pantry. The fifth
-opens the timer at double text size, adjusts the duration and verifies a
+checks a timer finishing over an unsaved pantry draft with alerts blocked,
+reopens the saved step and returns to the draft. The last test opens
+the timer at double text size, adjusts the duration and verifies a
 saved name containing an emoji. The device clock, font settings, alerts,
 shortcuts, widgets and active kitchen stay separate.
 
@@ -1516,8 +1538,9 @@ adb shell am instrument -w -e class com.georgevina.souschef.CookDeviceTest \
   com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-Add `-e captureCook true` before the runner to save the timer, edited step,
-review, confirmation and enlarged dial screens as `cache/cook-fixture-*.png` in
+Add `-e captureTimerBanner true` to save `cache/timer-banner-fixture.png`.
+Add `-e captureCook true` before the runner to save the timer, paused
+session, edited step, review, confirmation and enlarged dial screens as `cache/cook-fixture-*.png` in
 the debug app. These captures contain only fixture data and use the
 device’s theme.
 

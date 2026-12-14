@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -13,38 +14,123 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 
+internal val LocalTimerNow = staticCompositionLocalOf<() -> Long> { System::currentTimeMillis }
+
+// Recipe details can show a resume bar inside a dialog while the tab bar
+// is still composed. Both use the same clock, including across the dialog.
+private val LocalCookClock = staticCompositionLocalOf<State<Long>?> { null }
+
+@Composable
+internal fun cookClock(timers: List<CookTimer>): State<Long> =
+    LocalCookClock.current ?: timerClock(timers)
+
 // The wall clock is authoritative. There is no background polling loop.
 @Composable
-internal fun timerClock(timers: List<CookTimer>, kitchen: Kitchen): State<Long> {
+private fun timerClock(timers: List<CookTimer>, onFinish: (List<CookTimer>) -> Unit = {}): State<Long> {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val haptic = LocalHapticFeedback.current
-    return produceState(System.currentTimeMillis(), timers, lifecycle) {
+    val finished by rememberUpdatedState(onFinish)
+    val now = LocalTimerNow.current
+    return produceState(now(), timers, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            var previous = System.currentTimeMillis()
+            var previous = now()
             while (true) {
-                value = System.currentTimeMillis()
-                if (timers.any { it.ends > previous && it.ends <= value }) {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    kitchen.refreshTimers()
-                }
+                value = now()
+                val due = timers.filter { it.ends > previous && it.ends <= value }
+                if (due.isNotEmpty()) finished(due)
                 previous = value
                 val wait = timers.filter { it.ends > previous }.minOfOrNull { (it.ends - previous - 1) % 1000 + 1 }
                     ?: break
                 delay(wait.coerceAtLeast(16L))
             }
         }
+    }
+}
+
+// One foreground clock survives navigation between Cook, the resume bar
+// and full-screen editors. Only the visible clocks read its value per tick.
+@Composable
+internal fun CookTimerHost(kitchen: Kitchen, state: KitchenState, content: @Composable () -> Unit) {
+    val session = state.session
+    val timers = session?.timers.orEmpty()
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    var notice by remember(state.selected, session?.recipeId, session?.showing) {
+        mutableStateOf(emptyList<CookTimer>())
+    }
+    val clock = timerClock(timers) { due ->
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        kitchen.refreshTimers()
+        // Cook already marks completed timers inline. Elsewhere let Android
+        // deliver its own alert when possible, avoiding a second banner.
+        if (session?.showing == false && !state.error && !context.alertAccess().canFinish) {
+            notice = (notice + due).distinctBy { it.id }
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalCookClock provides clock, content = content)
+        if (notice.isNotEmpty() && session != null) {
+            val title = state.recipes.firstOrNull { it.id == session.recipeId }?.title
+            val due = timers.filter { timer -> notice.any { it.id == timer.id && it.ends == timer.ends } }
+            if (due.isEmpty() || title == null || state.error) {
+                LaunchedEffect(Unit) { notice = emptyList() }
+            } else {
+                val label = if (due.size == 1) "${timers.displayLabels().getValue(due.single().id)} done"
+                    else "${due.size} timers done"
+                val timeout = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
+                    8_000L, containsText = true, containsControls = true) ?: 8_000L
+                LaunchedEffect(notice, timeout) {
+                    delay(timeout)
+                    notice = emptyList()
+                }
+                LifecycleStartEffect(Unit) { onStopOrDispose { notice = emptyList() } }
+                TimerBanner(label, title, !state.busy, Modifier.align(Alignment.BottomCenter),
+                    dismiss = { notice = emptyList() },
+                    open = { kitchen.session(session.copy(showing = true), state) })
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TimerBanner(label: String, recipe: String, enabled: Boolean, modifier: Modifier = Modifier,
+                         dismiss: () -> Unit, open: () -> Unit) {
+    Surface(modifier.safeDrawingPadding().widthIn(max = 520.dp).padding(12.dp),
+        shape = MaterialTheme.shapes.large, shadowElevation = 6.dp,
+        color = MaterialTheme.colorScheme.primaryContainer) {
+        TrailingDetailRow(Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            minimumLeadingWidth = 148.dp, leading = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(painterResource(R.drawable.timer), null, Modifier.size(24.dp))
+                    Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+                        Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(recipe, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }, trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(open, enabled = enabled) { Text("Open Cook") }
+                    IconButton(dismiss) { Icon(Icons.Default.Close, "Dismiss timer alert") }
+                }
+            })
     }
 }
 
@@ -153,7 +239,7 @@ internal fun ResumeBar(state: KitchenState, kitchen: Kitchen) {
     val recipe = state.recipes.firstOrNull { it.id == session.recipeId } ?: return
     val canStop = state.serverCook == ServerCookState.None
     var end by remember(state.selected, session, canStop) { mutableStateOf(false) }
-    val now by timerClock(session.timers, kitchen)
+    val now by cookClock(session.timers)
     val next = session.timers.ordered(now).firstOrNull()
     val done = session.timers.count { it.ends <= now }
     if (end) ConfirmCookExit(session, recipe.title, null, null, !state.busy && canStop, { end = false }) {
@@ -164,6 +250,8 @@ internal fun ResumeBar(state: KitchenState, kitchen: Kitchen) {
         color = MaterialTheme.colorScheme.primaryContainer) {
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val showIcons = !largeText()
+            if (showIcons) Icon(painterResource(R.drawable.cook), null, Modifier.size(22.dp))
             Column(Modifier.weight(1f)) {
                 Text(recipe.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(when (state.serverCook) {
@@ -173,8 +261,20 @@ internal fun ResumeBar(state: KitchenState, kitchen: Kitchen) {
                 }, style = MaterialTheme.typography.bodySmall)
             }
             if (next != null) Column(horizontalAlignment = Alignment.End) {
-                if (next.ends > now) Text(CookTimer.clock(next.remaining(now)), fontWeight = FontWeight.Bold)
-                if (done > 0) Text("$done done", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                if (next.ends > now) {
+                    val remaining = next.remaining(now)
+                    val name = remember(session.timers, next.id) { session.timers.displayLabels().getValue(next.id) }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (showIcons) Icon(painterResource(R.drawable.timer), null, Modifier.size(18.dp))
+                        Text(CookTimer.clock(remaining), Modifier.clearAndSetSemantics {
+                            text = AnnotatedString("$name timer, ${timerLength(remaining)} left")
+                        }, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (done > 0) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (showIcons) Icon(Icons.Default.Notifications, null, Modifier.size(18.dp))
+                    Text("$done done", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
             }
             if (canStop) IconButton({ end = true }, enabled = !state.busy) { Icon(Icons.Default.Close, "Stop cooking") }
         }

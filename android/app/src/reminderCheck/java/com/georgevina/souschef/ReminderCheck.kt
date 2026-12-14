@@ -36,6 +36,11 @@ class ReminderCheck : Activity() {
                     "widgetSeed", "widgetLocal", "widgetBack" -> widgetKitchen(step)
                     "pinShopping", "pinExpiry", "pinTonight" -> pin(step.removePrefix("pin"))
                     "timers" -> timers()
+                    "timersAcrossScreens" -> {
+                        timers(acrossScreens = true)
+                        startActivity(android.content.Intent(this, MainActivity::class.java))
+                    }
+                    "timerTiming" -> timerTiming()
                     "timersMuted" -> timers(muted = true)
                     "timersAllowed", "timersAway", "timersBack" -> restoreTimers(step)
                     "restart" -> {
@@ -130,7 +135,7 @@ class ReminderCheck : Activity() {
         check(stored.sound == null && !stored.shouldVibrate())
     }
 
-    private fun timers(existing: KitchenSource? = null, muted: Boolean = false) {
+    private fun timers(existing: KitchenSource? = null, muted: Boolean = false, acrossScreens: Boolean = false) {
         check(alertAccess().notifications == !muted && KitchenSelection(this).current() == existing)
         silentChannel(TimerAlerts.RUNNING)
         silentChannel(TimerAlerts.DONE)
@@ -141,7 +146,12 @@ class ReminderCheck : Activity() {
         val recipe = Recipe(title = "Lemon rice", steps = listOf(RecipeStep("Stir in the lemon.")))
         val now = System.currentTimeMillis()
         val rice = CookTimer("Rice", if (muted) 12 else if (existing == null) 25 else 120, now, 0)
-        val beans = CookTimer("Beans", if (muted) 70 else if (existing == null) 25 else 165, now, 0)
+        val beans = CookTimer("Beans", when {
+            acrossScreens -> 85
+            muted -> 70
+            existing == null -> 25
+            else -> 165
+        }, now, 0)
         KitchenStore(this, kitchen).use { db ->
             db.saveRecipe(recipe)
             db.updateSession(CookSession(recipe.id, 1.0, page = 1, showing = false).add(rice).add(beans))
@@ -156,8 +166,27 @@ class ReminderCheck : Activity() {
         val countdown = manager.activeNotifications.single().notification
         check(countdown.channelId == TimerAlerts.RUNNING && countdown.timeoutAfter > 0)
         val times = "timers ${rice.ends / 1000}"
-        report.writeText(if (existing == null) times else
-            "${report.readText()} $times ${beans.ends / 1000} exact=${TimerAlerts.exact(this)}")
+        report.writeText(when {
+            acrossScreens -> "$times ${beans.ends / 1000} exact=${TimerAlerts.exact(this)}"
+            existing == null -> times
+            else -> "${report.readText()} $times ${beans.ends / 1000} exact=${TimerAlerts.exact(this)}"
+        })
+    }
+
+    // Inspect just this disposable package's notices, without refreshing them.
+    private fun timerTiming() {
+        val active = manager.activeNotifications.filter { it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
+        check(active.size == 2 && active.all { it.notification.channelId == TimerAlerts.DONE })
+        val key = requireNotNull(KitchenSelection(this).current())
+        val session = KitchenStore(this, key).use { requireNotNull(it.cookSession()) }
+        check(!session.showing && session.timers.size == 2)
+        val times = session.timers.joinToString(" ") { timer ->
+            val target = TimerTarget.forTimer(key.database, session.recipeId, timer)
+            val posted = active.single { it.tag == target.address.toString() }
+            check(posted.notification.`when` == timer.ends && posted.postTime >= timer.ends)
+            "${timer.label}=${posted.postTime - timer.ends}ms"
+        }
+        report.writeText(times)
     }
 
     private val timerKitchen = HouseholdKey("timer-guest", "timer-owner", TEST_ZONE, true, "development")

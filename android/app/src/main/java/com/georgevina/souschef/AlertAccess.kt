@@ -29,7 +29,7 @@ internal data class AlertAccess(
 
     fun warning(remind: Boolean) = when {
         !notifications -> "Notifications are off"
-        !canFinish -> "Finished timer alerts are off"
+        !canFinish -> "Timer notifications are off"
         finished == ChannelState.Silent -> "Timer sound is off"
         remind && !canRemind -> "Expiry reminders are blocked"
         !exact -> "Timer alerts may be late"
