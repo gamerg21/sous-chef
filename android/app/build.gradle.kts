@@ -31,7 +31,7 @@ val debugActions = tasks.register<Sync>("prepareDebugActions") {
 
 android {
     namespace = "com.georgevina.souschef"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "com.georgevina.souschef"
         minSdk = 26

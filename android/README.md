@@ -57,6 +57,12 @@ Uninstalling deletes the local kitchen.
   timer names. It doesn’t change Android’s notification settings. If your
   phone shows full notifications, it can still show names. If it hides
   all notifications, the clock can stay hidden too.
+- On Android 16, **Settings → Notifications → Status bar countdown** is
+  off by default. Turn it on to ask Android to show the next cooking timer
+  as a Live Update in the status bar. The notification lists finish times
+  for other timers. If Android doesn’t allow Live Updates for Sous Chef,
+  the regular countdown stays in the notification shade. Finished alerts
+  and the lock screen countdown never appear in the status bar.
 - If **Exact alarms** is off, tap that row to review access. Timers still
   count down in the app. Android may deliver background alerts late.
 - In **Settings → Notifications**, choose the reminder time and how many

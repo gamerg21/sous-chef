@@ -1,10 +1,28 @@
 package com.georgevina.souschef
 
+import android.app.NotificationManager
 import android.content.Context
+import android.os.Build
 import android.text.format.DateFormat
 import android.view.View
 import android.widget.RemoteViews
 import java.util.Date
+
+// Public Notification.EXTRA_REQUEST_PROMOTED_ONGOING key. The base
+// API 36 SDK exposes the capability check but lacks the constant.
+internal const val REQUEST_LIVE = "android.requestPromotedOngoing"
+
+internal fun canPromoteCountdown(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < 36) return false
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+    return try {
+        manager.canPostPromotedNotifications() &&
+            (manager.getNotificationChannel(TimerAlerts.RUNNING)?.importance
+                ?: NotificationManager.IMPORTANCE_LOW) >= NotificationManager.IMPORTANCE_LOW
+    } catch (_: SecurityException) {
+        false
+    }
+}
 
 internal fun timerFinishTime(context: Context, deadline: Long): String =
     context.getString(R.string.timer_when, DateFormat.getTimeFormat(context).format(Date(deadline)))

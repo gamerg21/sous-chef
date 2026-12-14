@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android 16 adds an opt-in status bar countdown for cooking timers. Android owns the running clock as a Live Update, secondary timers show fixed finish times, and finished alerts or the redacted lock screen version are never promoted. Devices without Live Updates keep the existing countdown. A Pixel check confirmed promotion, switching off and on without changing deadlines, and the redacted public version.
+
 - Android and the CloudKit page now signal interruptions in either direction. Closing the page can release a waiting sync, and cancelling on Android stops the page before a pending submission. Unconfirmed writes stay in the SQLite journal for the next sync. Added paired Pixel checks for cancellation, lost replies and readback without a duplicate write.
 
 - Android Shopping keeps the keyboard ready for repeated entry, tracks the submitted row through tab changes and preserves new typing during a save. Shopping and recipe parsing follow iOS package, size, serving and preparation rules. Pixel tests cover retry, offline duplicates and lost checkout receipts. A separate Mac-backed development CloudKit run verified the merge, checkmark and atomic move into the pantry.

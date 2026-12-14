@@ -220,6 +220,19 @@ private fun Notifications(settings: PantrySettings, kitchen: Kitchen) {
             }
         }
         SectionTitle("Cooking timers")
+        if (Build.VERSION.SDK_INT >= 36) {
+            var live by remember(context) { mutableStateOf(TimerAlerts.liveCountdown(context)) }
+            Row(Modifier.fillMaxWidth().toggleable(live, role = Role.Switch) {
+                TimerAlerts.showLiveCountdown(context, it)
+                live = it
+                kitchen.refreshTimers()
+            }, verticalAlignment = Alignment.CenterVertically) {
+                Text("Status bar countdown", Modifier.weight(1f))
+                Switch(live, null)
+            }
+            Text("Ask Android to show the next timer as a Live Update. Other timers show finish times in the notification. " +
+                "If Live Updates are unavailable, the regular countdown stays in the notification shade.")
+        }
         var clock by remember(context) { mutableStateOf(TimerAlerts.lockScreenClock(context)) }
         Row(Modifier.fillMaxWidth().toggleable(clock, role = Role.Switch) {
             TimerAlerts.showLockScreenClock(context, it)

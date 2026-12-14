@@ -36,6 +36,22 @@ class ReminderCheck : Activity() {
                     "widgetSeed", "widgetLocal", "widgetBack" -> widgetKitchen(step)
                     "pinShopping", "pinExpiry", "pinTonight" -> pin(step.removePrefix("pin"))
                     "timers" -> timers()
+                    "liveStart" -> {
+                        check(!TimerAlerts.liveCountdown(this) && !TimerAlerts.lockScreenClock(this))
+                        TimerAlerts.showLiveCountdown(this, true)
+                        timers()
+                    }
+                    "liveOff", "liveOn", "liveCheck" -> {
+                        check(android.os.Build.VERSION.SDK_INT >= 36)
+                        val enabled = step != "liveOn"
+                        val result = inspectLive(enabled, step != "liveOff")
+                        if (step != "liveCheck") {
+                            TimerAlerts.showLockScreenClock(this, true)
+                            TimerAlerts.showLiveCountdown(this, !enabled)
+                            TimerAlerts.refresh(this)
+                        }
+                        report.writeText("$step $result")
+                    }
                     "clockStart" -> {
                         check(!TimerAlerts.lockScreenClock(this))
                         TimerAlerts.showLockScreenClock(this, true)
@@ -189,6 +205,27 @@ class ReminderCheck : Activity() {
             existing == null -> times
             else -> "${report.readText()} $times ${beans.ends / 1000} exact=${TimerAlerts.exact(this)}"
         })
+    }
+
+    @androidx.annotation.RequiresApi(36)
+    private fun inspectLive(enabled: Boolean, publicClock: Boolean): String {
+        inspectClock(publicClock)
+        check(TimerAlerts.liveCountdown(this) == enabled)
+        val card = manager.activeNotifications.single().notification
+        val allowed = canPromoteCountdown(this)
+        val requested = card.extras.getBoolean(REQUEST_LIVE)
+        val promoted = card.flags and Notification.FLAG_PROMOTED_ONGOING != 0
+        val eligible = card.hasPromotableCharacteristics()
+        check(requested == (enabled && allowed))
+        if (requested) {
+            check(eligible && card.contentView == null && card.bigContentView == null)
+            check(card.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+            val details = card.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+            check(details.contains("Beans") && details.contains("Lemon rice"))
+        } else {
+            check(!promoted && card.contentView != null && card.bigContentView != null)
+        }
+        return "allowed=$allowed requested=$requested eligible=$eligible promoted=$promoted exact=${TimerAlerts.exact(this)}"
     }
 
     private fun inspectClock(enabled: Boolean) {

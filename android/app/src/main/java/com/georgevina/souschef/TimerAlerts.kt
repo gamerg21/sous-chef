@@ -51,6 +51,7 @@ internal object TimerAlerts {
 
     private const val WINDOW = 600_000L
     private const val REPEAT = "repeat-sound"
+    private const val LIVE = "live-countdown"
     private const val CLOCK = "lock-screen-clock"
     private const val ARMED = "armed"
     private const val KITCHEN = "kitchen"
@@ -58,6 +59,12 @@ internal object TimerAlerts {
 
     private fun preferences(context: Context) =
         context.getSharedPreferences("cook-notices", Context.MODE_PRIVATE)
+
+    fun liveCountdown(context: Context) = preferences(context).getBoolean(LIVE, false)
+
+    fun showLiveCountdown(context: Context, enabled: Boolean) {
+        preferences(context).edit { putBoolean(LIVE, enabled) }
+    }
 
     fun lockScreenClock(context: Context) = preferences(context).getBoolean(CLOCK, false)
 
@@ -130,6 +137,9 @@ internal object TimerAlerts {
         val others = timers.size - 1
         val suffix = if (others > 0) " · " + context.resources.getQuantityString(R.plurals.timer_more, others, others) else ""
         val title = next.label + suffix
+        if (liveCountdown(context) && canPromoteCountdown(context)) {
+            return liveNotice(context, recipe, timers, target, now, title)
+        }
         // Give each view a single live clock. A system header chronometer
         // alongside a custom clock can disagree after a wall-clock change.
         return notice(context, RUNNING, next, recipe, target)
@@ -139,6 +149,31 @@ internal object TimerAlerts {
             .setCustomContentView(timerBoard(context, recipe, timers, now, elapsed, title))
             .setCustomBigContentView(timerBoard(context, recipe, timers, now, elapsed))
             .setOngoing(true).setOnlyAlertOnce(true).setTimeoutAfter(next.ends - now).build()
+    }
+
+    // Live Updates require a standard template. Android owns the running
+    // clock, even after process exit. Give secondary timers fixed finish
+    // times so the chip and expanded text never disagree about seconds.
+    internal fun liveNotice(context: Context, recipe: String, timers: List<CookTimer>,
+                            target: TimerTarget, now: Long, title: String): Notification {
+        val next = timers.first()
+        val details = buildString {
+            append(recipe.take(160)).append(" · ").append(timerFinishTime(context, next.ends))
+            val shown = if (timers.size > 3) 2 else timers.size
+            for (timer in timers.subList(1, shown)) {
+                append('\n').append(timer.label.take(120)).append(" · ")
+                append(if (timer.ends > now) timerFinishTime(context, timer.ends) else context.getString(R.string.timer_done))
+            }
+            val hidden = timers.size - shown
+            if (hidden > 0) append('\n').append(context.resources.getQuantityString(R.plurals.timer_more, hidden, hidden))
+        }
+        return notice(context, RUNNING, next, recipe, target)
+            .apply { if (lockScreenClock(context)) setPublicVersion(publicClock(context, next.ends, now)) }
+            .setContentTitle(title).setOngoing(true).setOnlyAlertOnce(true)
+            .setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
+            .setStyle(Notification.BigTextStyle().bigText(details))
+            .addExtras(android.os.Bundle().apply { putBoolean(REQUEST_LIVE, true) })
+            .setTimeoutAfter(next.ends - now).build()
     }
 
     internal fun finishedNotice(context: Context, timer: CookTimer, recipe: String,

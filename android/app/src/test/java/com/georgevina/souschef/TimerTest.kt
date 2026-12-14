@@ -355,6 +355,64 @@ class TimerTest {
         KitchenSelection(app).select(null)
     }
 
+    @Test fun liveCountdownKeepsOneClockAndNeverPromotesFinishedOrRedactedAlerts() {
+        allow()
+        val short = CookTimer("Rice", 10, now)
+        val later = CookTimer("Beans", 800, now)
+        val last = CookTimer("Rest", 900, now)
+        fun target(value: CookTimer) = TimerTarget.forTimer("local", recipe.id, value)
+        fun live(at: Long, vararg values: CookTimer): Notification {
+            val ordered = values.toList().ordered(at)
+            val next = ordered.first()
+            return TimerAlerts.liveNotice(app, recipe.title, ordered, target(next), at, next.label)
+        }
+        val first = live(now, later, short, last, timer)
+        assertEquals(short.ends, first.`when`)
+        assertEquals(10_000L, first.timeoutAfter)
+        assertTrue(first.extras.getBoolean(REQUEST_LIVE))
+        assertTrue(first.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+        assertTrue(first.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+        assertTrue(first.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        assertEquals(Notification.VISIBILITY_PRIVATE, first.visibility)
+        assertNull(first.publicVersion)
+        assertNull(first.contentView)
+        assertNull(first.bigContentView)
+        val details = first.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+        assertEquals(listOf("Soup · ${timerFinishTime(app, short.ends)}",
+            "Step 1 · ${timerFinishTime(app, timer.ends)}", "+2 more"), details.lines())
+
+        TimerAlerts.showLockScreenClock(app, true)
+        val second = live(short.ends, timer, short, later)
+        assertEquals(timer.ends, second.`when`)
+        assertNotEquals(first.contentIntent, second.contentIntent)
+        assertEquals(110_000L, second.timeoutAfter)
+        val body = second.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+        assertTrue(body.endsWith("Rice · Done"))
+        assertTrue(body.contains("Beans · ${timerFinishTime(app, later.ends)}"))
+        val redacted = requireNotNull(second.publicVersion)
+        assertEquals(timer.ends, redacted.`when`)
+        assertFalse(redacted.extras.getBoolean(REQUEST_LIVE))
+        assertNull(redacted.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+        assertNull(redacted.contentIntent)
+        val alert = TimerAlerts.finishedNotice(app, short, recipe.title, target(short), short.ends)
+        assertFalse(alert.extras.getBoolean(REQUEST_LIVE))
+    }
+
+    @Test fun unsupportedDevicesKeepAllCountdownClocksEvenWithThePreferenceEnabled() {
+        allow()
+        assertFalse(TimerAlerts.liveCountdown(app))
+        TimerAlerts.showLiveCountdown(app, true)
+        assertTrue(TimerAlerts.liveCountdown(app))
+        assertFalse(canPromoteCountdown(app))
+        val target = TimerTarget.forTimer("local", recipe.id, timer)
+        val fallback = TimerAlerts.countdownNotice(app, recipe.title, listOf(timer), target, now, 1000)
+        assertFalse(fallback.extras.getBoolean(REQUEST_LIVE))
+        assertNotNull(fallback.contentView)
+        assertNotNull(fallback.bigContentView)
+        TimerAlerts.showLiveCountdown(app, false)
+        assertFalse(TimerAlerts.liveCountdown(app))
+    }
+
     @Test fun expandedCountdownReordersAtDeadlineAndClearsAllPreviousRowsWhenReused() {
         val first = CookTimer("Noodles", 30, now, 0)
         val last = CookTimer("Braise", 10751, now)
