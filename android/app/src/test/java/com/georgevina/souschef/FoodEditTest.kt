@@ -38,10 +38,10 @@ class FoodEditTest {
             val later = other.copy(checked = true, note = "Black", quantity = 6.toBigDecimal())
             db.save(later)
             assertThrows(FoodChanged::class.java) {
-                db.saveReviewedFood("local", before, draft, decision = GroceryDecision(other.foodVersion("local"), true))
+                db.saveReviewedFood("local", before, draft, decision = FoodDecision(other.foodVersion("local"), true))
             }
             assertEquals(later, db.items().single())
-            db.saveReviewedFood("local", before, draft, decision = GroceryDecision(later.foodVersion("local"), true))
+            db.saveReviewedFood("local", before, draft, decision = FoodDecision(later.foodVersion("local"), true))
             assertEquals(draft.copy(checked = true, note = "Black"), db.items().single())
         }
     }
@@ -50,7 +50,7 @@ class FoodEditTest {
         KitchenStore(app).use { db ->
             val other = row.copy(quantity = 4.toBigDecimal(), note = "Black")
             val draft = row.copy(unit = "bag", note = "Mint", category = "Beverages")
-            val decision = GroceryDecision(other.foodVersion("local"), false)
+            val decision = FoodDecision(other.foodVersion("local"), false)
             db.save(row)
             assertThrows(FoodChanged::class.java) {
                 db.saveReviewedFood("local", before, draft, decision = decision)
@@ -110,6 +110,67 @@ class FoodEditTest {
             val copy = db.items().single { it.shopping && !it.checked && it.id != added.id }
             assertEquals("250 ml", copy.amount)
             assertEquals(lot.note, copy.note)
+        }
+    }
+
+    @Test fun pantryReviewCombinesIndependentChangesAndRechecksTheWholeVersion() {
+        val start = row.copy(shopping = false, brand = "Farm", foodFactsJSON = """{ "future": 1 }""")
+        val review = FoodReview.editor("local", start)
+        val draft = start.copy(note = "Loose", place = Place.Fridge)
+        val remote = start.copy(quantity = 3.toBigDecimal(), unit = "bag", category = "Beverages")
+        KitchenStore(app).use { db ->
+            db.save(remote)
+            db.saveReviewedFood("local", review, draft)
+            assertEquals(remote.copy(note = draft.note, place = draft.place), db.items().single())
+            val overlapping = remote.copy(note = "Black")
+            db.save(overlapping)
+            assertThrows(FoodChanged::class.java) { db.saveReviewedFood("local", review, draft) }
+            val latest = overlapping.copy(brand = "Highland")
+            db.save(latest)
+            assertThrows(FoodChanged::class.java) { db.saveReviewedFood("local", review, draft,
+                decision = FoodDecision(overlapping.foodVersion("local"), true)) }
+            assertEquals(latest, db.items().single())
+            db.saveReviewedFood("local", review, draft, decision = FoodDecision(latest.foodVersion("local"), false))
+            assertEquals(latest.copy(place = draft.place), db.items().single())
+        }
+    }
+
+    @Test fun pantryReviewNeverReattachesOldProductDetailsOrResurrectsAnotherLot() {
+        val start = row.copy(shopping = false, barcode = "049000028911")
+        val review = FoodReview.editor("local", start)
+        val draft = start.copy(note = "For Sunday")
+        KitchenStore(app).use { db ->
+            for (other in listOf(start.copy(name = "Other"), start.copy(createdAt = start.createdAt + 1),
+                start.copy(quantity = 0.toBigDecimal()), start.copy(nutritionJSON = "{}"),
+                start.copy(foodFactsJSON = "{}"), start.copy(barcode = "96385074"))) {
+                db.save(other)
+                assertThrows(FoodChanged::class.java) { db.saveReviewedFood("local", review, draft,
+                    decision = FoodDecision(other.foodVersion("local"), true)) }
+                assertEquals(other, db.items().single())
+            }
+            db.remove(db.items().single())
+            assertThrows(FoodChanged::class.java) { db.saveReviewedFood("local", review, draft) }
+            assertTrue(db.items().isEmpty())
+        }
+    }
+
+    @Test fun runOutReviewsAmountAndExpiryTogetherAndRecordsOnlyTheChosenOutcome() {
+        val start = row.copy(shopping = false, expires = LocalDate.now().minusDays(2))
+        val draft = start.copy(quantity = 0.toBigDecimal(), note = "Used up")
+        val changed = start.copy(expires = LocalDate.now().plusDays(5), quantity = 3.toBigDecimal(), unit = "bag")
+        val review = FoodReview.editor("local", start)
+        KitchenStore(app).use { db ->
+            db.save(changed)
+            assertThrows(FoodChanged::class.java) { db.saveReviewedFood("local", review, draft, true) }
+            assertTrue(db.outcomes().isEmpty())
+            db.saveReviewedFood("local", review, draft, true, FoodDecision(changed.foodVersion("local"), false))
+            val kept = db.items().single()
+            assertEquals(changed.copy(note = draft.note), kept)
+            assertTrue(db.outcomes().isEmpty())
+            db.saveReviewedFood("local", review, draft, true, FoodDecision(kept.foodVersion("local"), true))
+            assertEquals(draft.copy(expires = null), db.items().single())
+            assertTrue(db.outcomes().single().wasted)
+            assertEquals(start.expires, db.outcomes().single().expires)
         }
     }
 

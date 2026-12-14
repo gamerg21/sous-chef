@@ -16,7 +16,8 @@ internal fun stem(word: String): String {
 
 // Same vocabulary and precedence as src/lib/storage-placement.ts.
 class Placement(assets: AssetManager) {
-    private data class Term(val place: Place, val parts: List<String>, val exact: Boolean)
+    internal data class Suggestion(val place: Place, val basis: String)
+    private data class Term(val suggestion: Suggestion, val parts: List<String>, val exact: Boolean)
     private val modifiers: List<Term>
     private val foods: List<Term>
 
@@ -33,36 +34,41 @@ class Placement(assets: AssetManager) {
                 val raw = entries.getString(i)
                 val parts = words(raw)
                 val exact = raw.startsWith("=")
-                add(Term(place, if (exact) parts else parts.map(::stem), exact))
+                add(Term(Suggestion(place, raw.removePrefix("=")), if (exact) parts else parts.map(::stem), exact))
             }
         }
     }
 
-    fun suggest(name: String, category: String = ""): Place? {
+    fun suggest(name: String, category: String = ""): Place? = suggestion(name, category)?.place
+
+    internal fun suggestion(name: String, category: String = ""): Suggestion? {
         val parts = words(name)
-        if (parts == listOf("ice")) return Place.Freezer
+        if (parts == listOf("ice")) return Suggestion(Place.Freezer, "ice")
         val stems = parts.map(::stem)
         fun matches(term: Term, end: Int): Boolean {
             val input = if (term.exact) parts else stems
             val start = end - term.parts.size
             return start >= 0 && term.parts.indices.all { term.parts[it] == input[start + it] }
         }
-        modifiers.firstOrNull { term -> (1..parts.size).any { matches(term, it) } }?.let { return it.place }
-        fun best(limit: Int): Place? {
+        modifiers.firstOrNull { term -> (1..parts.size).any { matches(term, it) } }?.let { return it.suggestion }
+        fun best(limit: Int): Suggestion? {
             for (end in limit downTo 1) {
                 foods.asSequence().filter { matches(it, end) }
                     .maxWithOrNull(compareBy<Term> { it.parts.size }.thenBy { it.exact })
-                    ?.let { return it.place }
+                    ?.let { return it.suggestion }
             }
             return null
         }
         val cut = parts.indexOfFirst { it in listOf("with", "in", "for", "from") }
-        return best(cut) ?: best(parts.size) ?: when (normalizeName(category)) {
+        best(cut)?.let { return it }
+        best(parts.size)?.let { return it }
+        val place = when (normalizeName(category)) {
             "dairy", "meat & seafood", "produce" -> Place.Fridge
             "frozen" -> Place.Freezer
             "pantry", "bakery", "canned goods", "grains & rice", "pasta & noodles",
             "spices & seasonings", "condiments & sauces", "snacks" -> Place.Pantry
-            else -> null
+            else -> return null
         }
+        return Suggestion(place, category.trim())
     }
 }

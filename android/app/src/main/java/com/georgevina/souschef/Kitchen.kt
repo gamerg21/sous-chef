@@ -470,7 +470,7 @@ class Kitchen internal constructor(
     }
 
     internal fun commitFood(scope: String, before: FoodReview?, draft: Food, wasted: Boolean?,
-                            decision: GroceryDecision?, changed: (() -> Unit)?, done: () -> Unit) =
+                            decision: FoodDecision?, changed: (() -> Unit)?, done: () -> Unit) =
         foodChange(scope, draft.photo, done, changed) {
             saveReviewedFood(scope, before, draft, wasted, decision)
         }

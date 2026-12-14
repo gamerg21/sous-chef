@@ -25,6 +25,139 @@ import java.time.LocalDate
 class PantryDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun offlineRefillAndCompetingEditsKeepTheReviewedBatch() {
+        val host = ui.activity
+        val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val tea = Food(name = "Café tea", quantity = 0.toBigDecimal(), place = Place.Freezer,
+            note = "Use first", foodFactsJSON = """{"futureField":true}""")
+        val milk = Food(name = "Milk", quantity = 0.toBigDecimal(), place = Place.Fridge)
+        val models = ViewModelStore()
+        FixtureApplication(host.application, source).use { app ->
+            val rules = Placement(app.assets)
+            val uploads = mutableListOf<Set<String>>()
+            var remote = CloudRecords.food(tea).copy(tag = newId())
+            val unchanged = CloudRecords.food(milk).copy(tag = newId())
+            val gateway = object : CloudGateway {
+                override val key = source
+                override fun snapshot() = mapOf(tea.id to remote, milk.id to unchanged)
+                override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                    val change = operations.single()
+                    assertEquals("update", change.kind)
+                    assertEquals(tea.id, change.record.id)
+                    assertEquals(remote.tag, change.record.tag)
+                    uploads.add(change.keys)
+                    remote = change.record.copy(tag = newId())
+                    return snapshot()
+                }
+            }
+            // A second connection receives changes while the editor holds
+            // its original snapshot, just before the transaction starts.
+            fun exchange(owner: Food? = null, writes: Int = 0) {
+                if (owner != null) remote = CloudRecords.food(owner).copy(tag = newId())
+                KitchenStore(app, source).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals(writes, sync.sync(gateway))
+                    assertEquals(0, sync.pending())
+                }
+            }
+            exchange()
+            val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            context.intelligenceSettings().edit().putBoolean("enabled", false).apply()
+            var visible by mutableStateOf(true)
+            fun ready() = ui.waitUntil(10_000) {
+                ui.waitForIdle()
+                val state = kitchen.state.value
+                !state.busy && !state.error && state.selected == source.database && state.placement != null
+            }
+            fun capture(name: String, dialog: Boolean = false) {
+                if (InstrumentationRegistry.getArguments().getString("captureEditor") != "true") return
+                val image = (if (dialog) ui.onNode(isDialog()) else ui.onRoot()).captureToImage().asAndroidBitmap()
+                File(host.cacheDir, "editor-$name.png").outputStream().use {
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            }
+            fun open() {
+                ui.onNodeWithTag("pantryList").performScrollToNode(hasTestTag("stock-${tea.id}"))
+                ui.onNodeWithTag("stock-${tea.id}").performClick()
+                ui.onNodeWithText("Edit item").assertExists()
+            }
+            fun save() {
+                ui.onNodeWithText("Save").performClick()
+                ready()
+            }
+            try {
+                ui.setContent {
+                    CompositionLocalProvider(LocalContext provides context) { if (visible) SousChef(kitchen) }
+                }
+                ready()
+                ui.onNodeWithContentDescription("Add food").performClick()
+                val name = ui.onNodeWithText("Food name")
+                name.performTextReplacement("cafe")
+                ui.onNodeWithText(tea.name).performScrollTo().performClick()
+                ui.onNodeWithText("Refill Café tea").assertIsOn().performClick()
+                name.performTextReplacement("Milk")
+                ui.onNodeWithText("Refill Milk").assertIsOn().performClick()
+                ui.onNodeWithText("Suggested for milk").assertExists()
+                name.performTextReplacement(tea.name)
+                ui.onNodeWithText("Refill Café tea").assertIsOff().performClick()
+                ui.onNodeWithText("Where the item you’re refilling is kept").assertExists()
+                ui.onNodeWithText("Freezer").assertIsSelected()
+                ui.onNodeWithText("Quantity").performTextReplacement("1/2")
+                ui.onNodeWithContentDescription("Decrease quantity").performClick().assertIsNotEnabled()
+                ui.onNodeWithText("Quantity").performTextReplacement("1/2")
+                ui.onNodeWithContentDescription("Increase quantity").performClick()
+                ui.onNodeWithText("1.5").assertExists()
+                capture("refill")
+                save()
+                val filled = tea.copy(quantity = "1.5".toBigDecimal())
+                assertEquals(filled, kitchen.state.value.items.single { it.id == tea.id })
+                exchange(writes = 1)
+                open()
+                ui.onNodeWithText("Notes").performScrollTo().performTextReplacement("By the window")
+                val other = filled.copy(quantity = 4.toBigDecimal(), unit = "box", place = Place.Fridge)
+                exchange(other)
+                save()
+                val merged = other.copy(note = "By the window")
+                assertEquals(merged, kitchen.state.value.items.single { it.id == tea.id })
+                exchange(writes = 1)
+                open()
+                ui.onNodeWithText("Brand (optional)").performScrollTo().performTextReplacement("Hills")
+                ui.onNodeWithContentDescription("Increase quantity").performScrollTo().performClick()
+                val owner = merged.copy(quantity = 6.toBigDecimal(), unit = "bag", note = "Opened")
+                exchange(owner)
+                save()
+                ui.onNodeWithText("Review changes").assertIsDisplayed()
+                ui.onNodeWithText("Amount\nHousehold · 6 bag\nYours · 5 box").assertExists()
+                capture("review", true)
+                exchange(owner.copy(quantity = 7.toBigDecimal()))
+                ui.onNodeWithText("Use my changes").performClick()
+                ready()
+                ui.onNodeWithText("Amount\nHousehold · 7 bag\nYours · 5 box").assertExists()
+                ui.onNodeWithText("Use household changes").performClick()
+                ready()
+                ui.onNodeWithText("Review changes").assertDoesNotExist()
+                exchange(writes = 1)
+                exchange()
+                assertEquals(listOf(setOf("quantity"), setOf("notes"), setOf("brand")), uploads)
+                assertEquals(owner.copy(quantity = 7.toBigDecimal(), brand = "Hills"), CloudRecords.toFood(remote))
+            } finally {
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+            KitchenStore(app, source).use { db ->
+                val saved = db.items()
+                assertEquals(2, saved.size)
+                assertEquals(milk, saved.single { it.id == milk.id })
+                assertEquals(tea.copy(quantity = 7.toBigDecimal(), unit = "bag", place = Place.Fridge,
+                    brand = "Hills", note = "Opened"), saved.single { it.id == tea.id })
+                assertTrue(db.outcomes().isEmpty())
+            }
+        }
+    }
+
     @Test fun glanceStripAndPanelStayInSyncAcrossAStockEditAndResize() {
         val host = ui.activity
         val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")

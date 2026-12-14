@@ -1179,6 +1179,35 @@ guest authorization were simulated. This test verified Apple storage
 through the Mac owner in a private test zone. It did not exercise the
 hosted site, a live guest, a web-only Apple Account or production.
 
+### Live development check for concurrent pantry edits
+
+On December 13, 2026, a separate run of the [Pixel pantry editor
+test](../android/README.md#isolated-pantry-check) used a temporary USB
+connection to a signed Mac owner adapter. The adapter checked its
+development entitlement, the private test zone, owner-only access, the
+marker and a new random record ID. It wrote one empty tea batch to Apple.
+A second empty item for the name picker stayed local.
+
+The Pixel refilled the batch to 1.5 units. While the editor was open,
+the iOS SwiftData models and CloudRecordMapping on the Mac changed the
+batch to four boxes in the fridge. The Pixel saved its note and kept
+the other changes. During a second edit the owner changed the amount
+to six bags, then seven bags while Android was showing the comparison.
+Android rejected the stale decision, showed the updated amount and
+retained the cook’s new brand after choosing the household amount.
+
+The Mac applied three versioned updates from the Pixel, one each for
+quantity, notes and brand. The adapter fetched each result from Apple.
+The final SwiftData read confirmed seven bags in the fridge, the owner’s
+note, the new brand, the original package bytes and the same identifier.
+A subsequent Android sync sent no update. After removing the test record,
+the adapter verified its absence by ID and by a second zone scan.
+
+This exercised the installed Android editor, SQLite and sync engine,
+with a temporary test gateway in the instrumentation package. The Mac
+authenticated all Apple requests. The test did not exercise Chrome,
+guest authorization, delivery of background changes or a physical iPhone.
+
 The iOS reference points are [invitation links](../ios/SousChef/Cloud/HouseholdInvites.swift),
 [zone sharing](../ios/SousChef/Cloud/HouseholdSharing.swift) and
 [record fields](../ios/SousChef/Cloud/CloudRecordMapping.swift). Apple's

@@ -67,6 +67,49 @@ class BarcodeScannerFlowTest {
         assertEquals(ScannedProduct(code), result)
     }
 
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun largeTextEditorKeepsSuggestionsAndBothQuantityActionsReachable() {
+        val stock = saved.copy(name = "Café beans for the espresso machine", unit = "each")
+        var result: Food? = null
+        ui.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                MaterialTheme {
+                    FoodEditor(null, false, Place.Freezer, KitchenState(items = listOf(stock)),
+                        LocalDate.now(), false, {}, { item, _, _ -> result = item }, {}, {})
+                }
+            }
+        }
+        fun fits(label: String) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            ui.onNodeWithText(label, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertEquals(2f, layout.layoutInput.density.fontScale)
+            assertFalse(layout.didOverflowHeight)
+            for (index in 0 until layout.lineCount) {
+                assertFalse(layout.isLineEllipsized(index))
+                assertTrue(layout.getLineRight(index) - layout.getLineLeft(index) <= layout.size.width + 1)
+            }
+        }
+        ui.onNodeWithText("Food name").performTextReplacement("cafe")
+        fits(stock.name)
+        tap(stock.name)
+        fits("Refill " + stock.name)
+        fits("Matches your Freezer filter")
+        ui.onNodeWithText("Refill " + stock.name).performScrollTo().performClick()
+        fits("This refill stays in Fridge unless you pick another location.")
+        ui.onNodeWithText("Quantity").performScrollTo().performTextReplacement("2.5")
+        ui.onNodeWithContentDescription("Decrease quantity").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNodeWithText("1.5").assertExists()
+        ui.onNodeWithContentDescription("Increase quantity").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNodeWithText("Save").performClick()
+        val saved = requireNotNull(result)
+        assertEquals(stock.id, saved.id)
+        assertEquals(3.5, saved.quantity.toDouble(), 0.0)
+        assertEquals(stock.place, saved.place)
+    }
+
     @Test fun offlineCameraResultRestoresStockedDefaultsAndRequiresSave() {
         ProductSettings(ui.activity).enabled = false
         var result: Food? = null

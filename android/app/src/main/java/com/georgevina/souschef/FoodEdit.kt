@@ -13,7 +13,7 @@ internal data class GroceryAmount(val quantity: BigDecimal?, val unit: String) {
         .joinToString(" ").ifBlank { "Unspecified" }
 }
 
-internal data class GroceryDecision(val version: String, val keepMine: Boolean)
+internal data class FoodDecision(val version: String, val keepMine: Boolean)
 
 internal data class GroceryFields(
     val name: String, val amount: GroceryAmount, val place: Place, val expires: LocalDate?,
@@ -41,15 +41,68 @@ internal data class GroceryFields(
     }
 }
 
+// Keep an editor snapshot separate from strict version checks for quick
+// actions, refills and deletes. A different identity, label, photo, shared
+// nutrition or stock status still needs a reload before editing.
+internal data class PantryFields(
+    val fields: GroceryFields, val brand: String, val protectedVersion: String,
+) {
+    constructor(scope: String, row: Food) : this(GroceryFields(row), row.brand, row.copy(
+        quantity = if (row.out) BigDecimal.ZERO else BigDecimal.ONE,
+        unit = "", place = Place.Pantry, expires = null, note = "", brand = "", category = ""
+    ).foodVersion(scope))
+
+    private data class Stock(val amount: GroceryAmount, val expires: LocalDate?) {
+        override fun toString() = "$amount · " + (expires?.toString() ?: "No date")
+    }
+
+    fun merge(latest: Food, draft: Food, review: FieldReview): Food {
+        val now = GroceryFields(latest)
+        val mine = GroceryFields(draft)
+        // A run-out decision refers to the amount and date that the cook
+        // saw. Never silently attach it to a newer expiry or refill.
+        val stock = if (draft.out != latest.out) {
+            fun GroceryFields.stock() = Stock(amount, expires)
+            review.choose("Amount and use-by date", fields.stock(), now.stock(), mine.stock())
+        } else Stock(
+            review.choose("Amount", fields.amount, now.amount, mine.amount),
+            review.choose("Use by", fields.expires, now.expires, mine.expires)
+        )
+        return draft.copy(
+            quantity = if (stock.amount == now.amount) latest.quantity else draft.quantity,
+            unit = stock.amount.unit, expires = stock.expires,
+            brand = review.choose("Brand", brand, latest.brand, draft.brand),
+            place = review.choose("Store in", fields.place, now.place, mine.place),
+            note = review.choose("Notes", fields.note, now.note, mine.note),
+            category = review.choose("Category", fields.category, now.category, mine.category),
+        )
+    }
+}
+
 internal data class FoodReview(
     val scope: String, val id: String, val version: String, val grocery: GroceryFields?,
+    val pantry: PantryFields? = null,
 ) {
     constructor(scope: String, row: Food) : this(scope, row.id, row.foodVersion(scope),
         if (row.shopping) GroceryFields(row) else null)
+
+    companion object {
+        fun editor(scope: String, row: Food): FoodReview {
+            val review = FoodReview(scope, row)
+            return if (row.shopping) review else review.copy(pantry = PantryFields(scope, row))
+        }
+    }
+
+    fun canMerge(latest: FoodReview) = scope == latest.scope && id == latest.id &&
+        if (grocery != null) latest.grocery != null
+        else pantry != null && pantry.protectedVersion == latest.pantry?.protectedVersion
+
+    fun merge(latest: Food, draft: Food, fields: FieldReview): Food =
+        grocery?.merge(latest, draft, fields) ?: requireNotNull(pantry).merge(latest, draft, fields)
 }
 
 internal fun KitchenStore.saveReviewedFood(
-    scope: String, review: FoodReview?, draft: Food, wasted: Boolean? = null, decision: GroceryDecision? = null,
+    scope: String, review: FoodReview?, draft: Food, wasted: Boolean? = null, decision: FoodDecision? = null,
 ) = writableDatabase.transaction {
     if (scope != scopeId) throw FoodChanged()
     val latest = items().firstOrNull { it.id == draft.id }
@@ -57,10 +110,11 @@ internal fun KitchenStore.saveReviewedFood(
         review == null && latest == null -> draft
         review == null || latest == null || review.id != draft.id || review.scope != scope ||
             latest.shopping != draft.shopping || latest.shopping != (review.grocery != null) -> throw FoodChanged()
-        review.grocery != null -> {
-            if (decision != null && decision.version != latest.foodVersion(scope)) throw FoodChanged()
+        review.grocery != null || review.pantry != null -> {
+            val current = FoodReview.editor(scope, latest)
+            if (!review.canMerge(current) || decision != null && decision.version != current.version) throw FoodChanged()
             val fields = FieldReview(decision?.keepMine ?: true)
-            val combined = review.grocery.merge(latest, draft, fields)
+            val combined = review.merge(latest, draft, fields)
             if (fields.conflicts.isNotEmpty() && decision == null) throw FoodChanged()
             combined
         }

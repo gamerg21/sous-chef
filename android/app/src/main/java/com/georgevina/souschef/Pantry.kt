@@ -59,6 +59,17 @@ internal fun kitchenNameOrder() = android.icu.text.Collator.getInstance().apply 
     if (this is android.icu.text.RuleBasedCollator) setNumericCollation(true)
 }
 
+internal fun pantryNames(items: List<Food>, input: String): List<String> {
+    val key = normalizeName(input)
+    if (key.length < 2) return emptyList()
+    val term = foldDiacritics(key)
+    return items.asSequence().filterNot { it.shopping }.map { it.name }.distinct()
+        .filter { name ->
+            val candidate = normalizeName(name)
+            candidate != key && foldDiacritics(candidate).contains(term)
+        }.sorted().take(4).toList()
+}
+
 internal fun pantryRows(items: List<Food>, query: String, place: Place?, soon: Boolean,
                         sort: PantrySort, today: LocalDate, days: Int): List<Food> {
     val search = foldDiacritics(query.trim())

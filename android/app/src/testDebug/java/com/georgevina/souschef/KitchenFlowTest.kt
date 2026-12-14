@@ -81,6 +81,58 @@ class KitchenFlowTest {
         assertEquals(other.copy(note = "Loose leaf"), kitchen.state.value.items.single())
     }
 
+    @Test fun refillChoiceSurvivesAnotherMatchAndRecreation() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val tea = Food(name = "Café blend", quantity = 0.toBigDecimal(), place = Place.Freezer)
+        val milk = Food(name = "Milk", quantity = 0.toBigDecimal(), place = Place.Fridge)
+        for (row in listOf(tea, milk)) {
+            ui.runOnIdle { kitchen.save(row) }
+            ui.waitUntil(10_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+        }
+        ui.onNodeWithContentDescription("Add food").performClick()
+        await("New food")
+        ui.onNodeWithText("Food name").performTextReplacement("cafe")
+        tap(tea.name)
+        ui.onNodeWithText("Refill Café blend").assertIsOn().performClick()
+        ui.onNodeWithText("Food name").performTextReplacement("Milk")
+        ui.onNodeWithText("Refill Milk").assertIsOn().performClick()
+        ui.activityRule.scenario.recreate()
+        await("Refill Milk")
+        ui.onNodeWithText("Refill Milk").assertIsOff()
+        ui.onNodeWithText("Food name").performTextReplacement(tea.name)
+        ui.onNodeWithText("Refill Café blend").assertIsOff()
+        tap("Save")
+        ui.waitUntil(10_000) { ui.waitForIdle(); kitchen.state.value.items.size == 3 }
+        assertTrue(kitchen.state.value.items.containsAll(listOf(tea, milk)))
+    }
+
+    @Test fun pantryDraftSurvivesRecreationAndCannotCommitAnObsoleteDecision() {
+        await("What’s in your kitchen?")
+        val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
+        val food = Food(name = "Almonds", unit = "bag")
+        ui.runOnIdle { kitchen.save(food) }
+        tap(food.name)
+        await("Edit item")
+        ui.onNodeWithText("Notes").performScrollTo().performTextReplacement("For muffins")
+        ui.onNodeWithContentDescription("Increase quantity").performScrollTo().performClick()
+        val other = food.copy(brand = "Hill", quantity = 3.toBigDecimal(), unit = "box")
+        ui.runOnIdle { kitchen.save(other) }
+        await("Reload item")
+        ui.activityRule.scenario.recreate()
+        await("For muffins")
+        tap("Save")
+        await("Review changes")
+        ui.onNodeWithText("Amount\nHousehold · 3 box\nYours · 2 bag").assertExists()
+        val later = other.copy(quantity = 5.toBigDecimal())
+        KitchenStore(ui.activity.application).use { it.save(later) }
+        tap("Use my changes")
+        await("Amount\nHousehold · 5 box\nYours · 2 bag")
+        tap("Use household changes")
+        await(food.name)
+        assertEquals(later.copy(note = "For muffins"), kitchen.state.value.items.single())
+    }
+
     @Test fun groceryDraftCannotRecreateAStockedItemOrOverwriteAChangedBatch() {
         await("What’s in your kitchen?")
         val kitchen = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Kitchen::class.java] }
@@ -100,7 +152,7 @@ class KitchenFlowTest {
         tap(stocked.name)
         await("Edit item")
         ui.onNodeWithText("Notes").performScrollTo().performTextReplacement("My draft")
-        val newer = stocked.copy(note = "Newer", quantity = 4.toBigDecimal())
+        val newer = stocked.copy(note = "Newer", quantity = 4.toBigDecimal(), barcode = "96385074")
         KitchenStore(ui.activity.application).use { it.save(newer) }
         tap("Save")
         await("Reload item")

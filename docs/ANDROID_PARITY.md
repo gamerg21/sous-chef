@@ -10,7 +10,7 @@ requires a provisioned site and live verification.
 | iOS reference | Android implementation | Remaining work |
 | --- | --- | --- |
 | App, Onboarding, Settings | Five tabs and tablet rail, shopping badge, three-page welcome, What’s new on upgrades with Settings replay, Sync and Storage with pending changes, kitchen switching and recipe backups, settings for Household, companion server, Notifications, Community, Intelligence and Lookups with model controls, Shortcuts, Undo and About, light and dark colors | Physical TalkBack, full visual comparison and large text in remaining dialogs |
-| Pantry | Add, edit, partial and full swipes, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, natural name sorting, location counts, accent-insensitive search with location filters, Use soon preview, relative expiry labels and adaptive two-column sections, quick quantity changes, out-of-stock refills, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode and package camera capture, physical folding display review |
+| Pantry | Add, edit, partial and full swipes, long press, delete and undo, name and category placement rules, on-device storage suggestions, photos, notes, brand, live and still-photo barcode scanning, offline label scanning and reviewed extraction, package counts, nutrition, natural name sorting, location counts, accent-insensitive search with location filters, Use soon preview, relative expiry labels and adaptive two-column sections, quick quantity changes, name suggestions, per-batch refill switches, quantity buttons, storage explanations, concurrent edit review, monthly outcomes and interactive location, freshness, category and expiry panels | Physical barcode and package camera capture, physical folding display review |
 | Recipes | Adaptive grid, grouped add menu, accent-insensitive search with position recovery, favorites, long press, delete and undo with linked meals, ready and tag filters, inline step editing, searchable ingredient links, draft recovery after conflicting edits, drag and button reordering, individual tags, draft discard review, scaling, stated and pantry-estimated nutrition, notes, photos, text sharing, review for pasted text, JSON and URLs, incoming text and link shares with offline lookup of saved pages, multi-page English scans, on-device text extraction, reviewed on-device and companion recipe ideas, popular, recent, quick, almost-ready, expiry and tag filters, wide library, expandable recipe details, pantry coverage and per-ingredient shortages, pinned cooking action, source links and on-device recipe chat | Physical cookbook camera capture, live companion provider output and physical folding display review |
 | Cook | Today’s planned meal with scaled cooking and a refreshed review after household edits, ranked suggestions with Cook and Add to list swipes, on-device and server recipe drafts, use it up with adjustable expiry window, ingredient checklist, swipe and button navigation, wide and folding layouts, screen stays awake, on-device recipe chat, resume bar, paused cooking across household edits, inline timers that follow step edits, expanded countdowns, foreground alerts across screens, Stop and Open actions, grouped pantry review, offline and shared server cooking with receipt recovery | Physical fold, audible alerts and physical-device exact alarm timing, real shared household changes during cooking |
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, accent-insensitive recipe search, drag to add and move, serving steppers, notes, snacks, review of concurrent changes, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries with separate addition and top-up counts, `souschef://plan` | Physical folding display review and live household sync |
@@ -949,6 +949,16 @@ requires a provisioned site and live verification.
   in the freezer refilled a single pantry entry. The test item was removed.
   Tests cover ambiguous and incompatible refills, failed outcome writes,
   review cancellation, activity recreation and stale checked sets.
+- The [iOS pantry editor](../ios/SousChef/Features/Pantry/PantryItemEditor.swift)
+  offers up to four matching names after two characters, remembers refill
+  decisions by batch and steps the amount by one. Android offers the same
+  controls with wrapping suggestion chips and accessible quantity buttons.
+  [LocationChoice](../ios/SousChef/Domain/LocationChoice.swift) sets the
+  order for manual picks, filters, labels, previous stock, product storage,
+  refills, local rules and device suggestions. Android explains the source
+  and flags when topping up an existing batch keeps it in a different place.
+  Compose tests check the controls at 320 dp with double text size, refill
+  choices across recreation and storage overrides.
 - The [Android Pantry](../android/app/src/main/java/com/georgevina/souschef/PantryList.kt)
   follows the [iOS list](../ios/SousChef/Features/Pantry/PantryView.swift)
   with an expiry-ordered preview above the storage sections. Separate
@@ -1065,8 +1075,8 @@ requires a provisioned site and live verification.
   [SQLite write](../android/app/src/main/java/com/georgevina/souschef/FoodEdit.kt)
   compares the original, draft and latest item. Quantity and unit stay
   together. Checkmarks, recipe links and other hidden fields come from the
-  latest row. Both conflict choices require the reviewed version. Changed
-  pantry batches require a reload. Removed items have a close action.
+  latest row. Both conflict choices require the reviewed version.
+  Removed items have a close action.
   The comparison and choices scroll together. A 320 dp activity test
   reaches both conflicts and all three choices at double text size.
 - On the Pixel, the [editor test](../android/app/src/androidTest/java/com/georgevina/souschef/GroceryEditDeviceTest.kt)
@@ -1077,6 +1087,24 @@ requires a provisioned site and live verification.
   A second SQLite connection simulated incoming data.
   This covers changes already on the phone. Live edits from an iOS
   household and changes still in transit require separate sync testing.
+- [Pantry editor review](../android/app/src/main/java/com/georgevina/souschef/ReviewedFoodEditor.kt)
+  also compares the original, draft and current values. Independent edits
+  to amount, location, expiry, brand, category and notes merge. A change
+  between in stock and out groups the draft amount, unit and date so a
+  waste decision cannot apply to another expiry. Household changes to
+  identity, name, stock status, barcode, package facts, shared nutrition
+  or photo require an explicit reload. Quick adjustments and refills
+  targeting another row still require the original version.
+- The [Pixel test](../android/app/src/androidTest/java/com/georgevina/souschef/PantryDeviceTest.kt)
+  refilled a single batch, merged an independent note with a new quantity,
+  unit and location, then received a second quantity change during review.
+  Android rejected the stale choice and saved the new household amount
+  alongside the draft brand. The SQLite sync engine sent only quantity,
+  notes and brand in three tagged writes. Reopening and syncing produced no
+  further writes. The standard test simulates the household. A separate
+  [live development check](ANDROID_CLOUDKIT_PROBE.md#live-development-check-for-concurrent-pantry-edits)
+  used the Mac owner and iOS data model to apply and verify the edits
+  through Apple. Android guest sign-in and live iPhone edits remain open.
 - [Purchase review](../android/app/src/main/java/com/georgevina/souschef/PurchaseReview.kt)
   follows [StockPurchasesView](../ios/SousChef/Features/Shopping/ShoppingView.swift).
   Android uses labeled amount and unit fields, storage chips and the system

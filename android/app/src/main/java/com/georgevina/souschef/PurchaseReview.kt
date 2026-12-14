@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -140,7 +141,7 @@ private fun PurchaseCard(food: Food, row: Purchase, update: (Purchase) -> Unit) 
 @Composable
 internal fun AmountAndUnit(
     amount: String, invalid: Boolean, unit: String, name: String,
-    purchase: Boolean = false, allowNone: Boolean = false,
+    purchase: Boolean = false, allowNone: Boolean = false, stepper: Boolean = false,
     onAmount: (String) -> Unit, onUnit: (String) -> Unit
 ) {
     @Composable fun quantityField(modifier: Modifier) {
@@ -149,8 +150,19 @@ internal fun AmountAndUnit(
             label = { Text(if (purchase) "Amount" else "Quantity") }, isError = invalid, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
     }
-    if (largeText()) {
-        quantityField(Modifier.fillMaxWidth())
+    if (stepper || largeText()) {
+        if (stepper) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            quantityField(Modifier.weight(1f))
+            val value = if (amount.isBlank()) BigDecimal.ZERO else Units.parse(amount)
+            @Composable fun step(label: String, symbol: String, next: BigDecimal?) {
+                val text = next?.stripTrailingZeros()?.toPlainString()
+                IconButton({ text?.let(onAmount) }, enabled = text != null && text.length <= 20) {
+                    Text(symbol, Modifier.semantics { contentDescription = label }, style = MaterialTheme.typography.titleLarge)
+                }
+            }
+            step("Decrease quantity", "−", value?.takeIf { it.signum() > 0 }?.let { (it - BigDecimal.ONE).max(BigDecimal.ZERO) })
+            step("Increase quantity", "+", value?.plus(BigDecimal.ONE))
+        } else quantityField(Modifier.fillMaxWidth())
         FoodUnit(unit, Modifier.fillMaxWidth(), name, allowNone, update = onUnit)
     } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         quantityField(Modifier.weight(1f))

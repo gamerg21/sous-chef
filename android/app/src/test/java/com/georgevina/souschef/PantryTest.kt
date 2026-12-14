@@ -103,6 +103,19 @@ class PantryTest {
         }
     }
 
+    @Test fun pantrySuggestionsUseOnlyDistinctNamesAndExposePlacementReasons() {
+        val names = listOf("Café", "Café", "Café dark", "Café light", "Café milk", "Café beans")
+            .map { empty.copy(name = it) } + milk.copy(name = "Cafe A", shopping = true)
+        assertEquals(emptyList<String>(), pantryNames(names, "C"))
+        assertEquals(listOf("Café", "Café beans", "Café dark", "Café light"), pantryNames(names, "cafe"))
+        assertEquals(listOf("Café beans", "Café dark", "Café light", "Café milk"), pantryNames(names, " CAFÉ "))
+        val rules = Placement(app.assets)
+        assertEquals(Placement.Suggestion(Place.Fridge, "milk"), rules.suggestion("Whole milk"))
+        assertEquals(Placement.Suggestion(Place.Freezer, "ice"), rules.suggestion("Ice"))
+        assertEquals(Placement.Suggestion(Place.Fridge, "Dairy"), rules.suggestion("XYZ", " Dairy "))
+        assertNull(rules.suggestion("XYZ"))
+    }
+
     @Test fun refillConfidenceProtectsDifferentFoodsAndUnits() {
         fun pick(name: String, vararg items: Food, unit: String = "l", code: String = "") =
             RefillMatch.best(items.toList(), name, "", code, unit)

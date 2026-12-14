@@ -180,6 +180,19 @@ Uninstalling deletes the local kitchen.
   menu to change the quantity or copy it to Shopping. Empty items remain
   available to refill. When dated food runs out, the monthly tally counts
   it as used or asks what happened if it was past its date.
+- Type at least two characters in a new food name to see up to four
+  matching names from this kitchen. The editor remembers **Refill** for
+  each batch while you edit. Use **−** and **+** to step by one, including
+  from a fraction. Check the caption below **Store in** to see why that
+  location was suggested. Picking a location overrides the suggestion.
+  When topping up a batch that’s still in stock, only a manual location
+  change moves it.
+- If the household changes an open batch, **Save** keeps independent edits
+  and asks you to choose between overlapping changes. An amount stays with
+  its unit. When marking a batch out or refilling an empty one, review the
+  amount and date together. A changed name, stock status, barcode, package
+  details, nutrition or photo requires **Reload item**. Confirm before
+  discarding the draft. A removed batch stays removed.
 - In an empty pantry, tap **Add an item** or **Scan a barcode**. With a
   left-to-right layout, swipe a row partway right to choose **Use** or
   **Add**. Swipe partway left for **To list** and **Delete**. Directions
@@ -488,8 +501,8 @@ Uninstalling deletes the local kitchen.
   changes to other fields. If you both changed the same detail, compare
   the values and choose **Use my changes** or **Use household changes**
   for the conflicting fields. **Keep editing** returns to the draft.
-  A removed or stocked item stays off the list. If a pantry batch changed,
-  **Reload item** asks before discarding your draft.
+  A removed or stocked item stays off the list. **Reload item** asks
+  before discarding your draft.
 - **At a glance** shows trip progress, aisle filters, missing purchases
   for this week and recipes the list helps you cook. Open it from the
   Shopping menu on a phone. Wide screens show it alongside the list.
@@ -1273,6 +1286,15 @@ of two milk batches from **See all**. It checks the monthly totals,
 the change from three days to one day, double text size, the phone
 sheet and a simulated 820 dp layout. It reopens the disposable database
 and checks every batch, recipe and outcome.
+
+A fourth test starts from two empty batches, restores a name from
+an accent-insensitive match, changes both refill switches and steps from
+half to one and a half. A second SQLite connection runs the normal sync
+engine against simulated owner edits. The editor merges a note, catches
+a second amount change during review and saves the household amount
+alongside a new brand. Only the quantity, note and brand should upload,
+each in a separate update. Pass `-e captureEditor true` to keep
+`editor-refill.png` and `editor-review.png` in the debug app’s cache.
 
 Pass `-e capturePantry true` before the runner to keep synthetic screenshots
 in the debug app’s cache as `pantry-fixture-*.png`. The new captures are

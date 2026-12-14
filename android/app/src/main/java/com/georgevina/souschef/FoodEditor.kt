@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,6 +42,7 @@ internal fun FoodEditor(
     var suggestedAmount by rememberSaveable { mutableStateOf(false) }
     var suggestedNutrition by rememberSaveable { mutableStateOf(false) }
     var preferredPlace by rememberSaveable { mutableStateOf<Place?>(null) }
+    var preferredReason by rememberSaveable { mutableStateOf<String?>(null) }
     val changedProduct = original?.foodFactsJSON != null &&
         !ProductLookup.sameCode(original.barcode, barcode)
     val productText = lookupData ?: original?.foodFactsJSON?.takeUnless { changedProduct }
@@ -61,25 +64,35 @@ internal fun FoodEditor(
     var amount by rememberSaveable { mutableStateOf(if (original?.unspecified == true) "" else original?.quantity?.toPlainString() ?: "1") }
     var unit by rememberSaveable { mutableStateOf(original?.unit ?: "each") }
     var note by rememberSaveable { mutableStateOf(original?.note.orEmpty()) }
-    var chosen by rememberSaveable { mutableStateOf(original?.place ?: initialPlace) }
+    var chosen by rememberSaveable { mutableStateOf(original?.place) }
     var expiry by rememberSaveable { mutableStateOf(original?.takeUnless { it.out }?.expires?.toEpochDay()) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     val refill = remember(state.items, name, brand, barcode, unit) {
         if (!shopping && original == null) RefillMatch.best(state.items, name, brand, barcode, unit) else null
     }
-    var refillChoice by rememberSaveable { mutableStateOf<String?>(null) }
-    val refilling = refill != null && when (refillChoice) {
-        refill.target.id -> true
-        "-" + refill.target.id -> false
-        else -> refill.defaultOn
-    }
+    var refillChoices by rememberSaveable { mutableStateOf(mapOf<String, Boolean>()) }
+    val refilling = refill != null && (refillChoices[refill.target.id] ?: refill.defaultOn)
     val target = refill?.target?.takeIf { refilling }
     val category = aisle ?: if (shopping) remember(name) { Aisles.guess(name).orEmpty() } else ""
-    val knownPlace = chosen ?: preferredPlace ?: target?.place ?:
-        remember(name, category, state.placement) { state.placement?.suggest(name, category) }
+    val automatic = chosen ?: initialPlace ?: preferredPlace ?: target?.place
+    val rule = if (automatic == null) remember(name, category, state.placement) {
+        state.placement?.suggestion(name, category)
+    } else null
+    val knownPlace = automatic ?: rule?.place
     val suggested = suggestedStorage(name, !shopping && original == null && knownPlace == null &&
         !scanner && !scanLabel && !productLoading && state.placement != null)
     val place = knownPlace ?: suggested ?: Place.Pantry
+    val reason = when {
+        shopping || original != null || chosen != null -> null
+        target != null && !target.out && target.place != automatic ->
+            "This refill stays in ${target.place.name} unless you pick another location."
+        initialPlace != null -> "Matches your ${initialPlace.name} filter"
+        preferredPlace != null -> preferredReason
+        target != null -> "Where the item you’re refilling is kept"
+        rule != null -> "Suggested for ${rule.basis}"
+        suggested != null -> "Suggested by Gemini Nano"
+        else -> null
+    }
     val unspecified = shopping && amount.isBlank()
     val quantity = if (unspecified) java.math.BigDecimal.ONE else if (shopping) amountFrom(amount) else Units.parse(amount)
     val date = expiry?.let(LocalDate::ofEpochDay)
@@ -91,11 +104,14 @@ internal fun FoodEditor(
             original?.nutritionJSON == null && nutrition == scannedFacts) {
             nutrients = emptyMap<Nutrient, Double>().inputs()
         }
+        if (different) {
+            preferredPlace = null
+            preferredReason = null
+        }
         if (different && hasSuggestions) {
             hasSuggestions = false
             previewCode = null
             lookupData = null
-            preferredPlace = null
             if (suggestedName) name = ""
             if (suggestedBrand) brand = ""
             if (suggestedAisle) aisle = null
@@ -132,6 +148,8 @@ internal fun FoodEditor(
         preferredPlace = stocked?.place ?: label?.let {
             ProductParser.storage(it.labelText("storageText"), it.tags("categoriesTags"))
         }
+        preferredReason = if (stocked != null) "Where you kept it last time"
+            else "From the product’s storage details"
         if (!editedAmount && original == null && unit == "each" && Units.parse(amount)?.toDouble() == 1.0) {
             suggestedAmount = true
             val choices = label?.packageChoices().orEmpty()
@@ -190,7 +208,33 @@ internal fun FoodEditor(
                 OutlinedTextField(name, { suggestedName = false; name = it.take(120) }, Modifier.fillMaxWidth(),
                     label = { Text("Food name") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
-                AmountAndUnit(amount, quantity == null, unit, name, allowNone = shopping,
+                if (!shopping) {
+                    OutlinedTextField(brand, { suggestedBrand = false; brand = it.take(120) }, Modifier.fillMaxWidth(),
+                        label = { Text("Brand (optional)") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words))
+                }
+                if (!shopping && original == null) {
+                    val names = remember(name, state.items) { pantryNames(state.items, name) }
+                    if (names.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        names.forEach { suggestion ->
+                            AssistChip(onClick = { suggestedName = false; name = suggestion },
+                                label = { Text(suggestion) })
+                        }
+                    }
+                }
+                if (refill != null) {
+                    Row(Modifier.fillMaxWidth().toggleable(refilling, role = Role.Switch) {
+                        refillChoices = refillChoices + (refill.target.id to it)
+                    }.heightIn(min = 48.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Switch(refilling, onCheckedChange = null)
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text("Refill " + refill.target.name)
+                            Text((if (refill.target.out) "Out" else refill.target.amount) + " · " + refill.target.place.name,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                AmountAndUnit(amount, quantity == null, unit, name, allowNone = shopping, stepper = !shopping,
                     onAmount = { editedAmount = true; suggestedAmount = false; amount = it },
                     onUnit = { editedAmount = true; suggestedAmount = false; unit = it })
                 if (quantity == null) Text(if (shopping) "Use a number greater than zero." else "Enter zero or a positive amount.", color = MaterialTheme.colorScheme.error)
@@ -200,26 +244,12 @@ internal fun FoodEditor(
                     amount = value
                     unit = label
                 }
-                if (refill != null) {
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Switch(refilling, { refillChoice = if (it) refill.target.id else "-" + refill.target.id })
-                        Column(Modifier.padding(start = 12.dp)) {
-                            Text("Refill " + refill.target.name)
-                            Text((if (refill.target.out) "Out" else refill.target.amount) + " · " + refill.target.place.name,
-                                style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
                 Text(if (shopping) "Put away in" else "Store in", style = MaterialTheme.typography.labelLarge)
                 PlacePicker(place) { chosen = it }
-                if (suggested != null) Text("Suggested by Gemini Nano", style = MaterialTheme.typography.labelMedium,
+                if (reason != null) Text(reason, style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary)
                 ExpiryPicker(date) { expiry = it?.toEpochDay() }
                 OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Notes") })
-                if (!shopping) {
-                    OutlinedTextField(brand, { suggestedBrand = false; brand = it.take(120) }, Modifier.fillMaxWidth(),
-                        label = { Text("Brand (optional)") }, singleLine = true)
-                }
                 CategoryPicker(category) { suggestedAisle = false; aisle = it }
                 if (!shopping) {
                     PhotoEditor(photo, loading || busy || productLoading, { loading = it }) { photo = it }
@@ -282,7 +312,10 @@ internal fun FoodEditor(
                 if (note.isBlank()) note = text.take(1000)
                 if (brand.isBlank()) brand = reading.brand
                 if (aisle.isNullOrBlank()) aisle = reading.category
-                if (chosen == null && preferredPlace == null) preferredPlace = reading.place
+                if (reading.place != null) {
+                    preferredPlace = reading.place
+                    preferredReason = "From the storage instructions on the label"
+                }
                 if (!editedAmount && original == null && amount == "1" && unit == "each" && reading.amount != null) {
                     amount = reading.amount.amount.inputText()
                     unit = reading.amount.unit
