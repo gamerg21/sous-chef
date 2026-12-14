@@ -24,6 +24,15 @@ test("a shopping merge guards an unchanged keeper and rereads a concurrent check
 for (const variant of [
   "invite",
   "invite-open",
+  "invite-lost",
+  "invite-lost-network",
+  "invite-lost-retry",
+  "invite-lost-offline",
+  "invite-lost-account",
+  "invite-lost-cancel",
+  "invite-lost-renamed",
+  "invite-lost-other",
+  "invite-lost-paste",
   "invite-cancel",
   "invite-changed",
   "invite-renamed",
@@ -95,9 +104,11 @@ async function transfer(
   removal = null,
 ) {
   const pixel = typeof variant === "object" ? variant : null;
-  if (pixel) variant = pixel.first ? "invite" : "development";
+  if (pixel) variant = pixel.lostAcceptance ? "invite-lost" : pixel.first ? "invite" : "development";
+  const lost = variant.startsWith("invite-lost");
   const hosted = variant !== "usb";
-  const nativeInvite = variant.startsWith("invite");
+  const pasted = variant === "invite-lost-paste";
+  const nativeInvite = variant.startsWith("invite") && !pasted;
   const production = variant === "production" || variant === "invite-open";
   const environment = production ? "production" : "development";
   const origin = !hosted
@@ -506,6 +517,7 @@ async function transfer(
           });
         if (
           pixel?.switched() ||
+          (variant === "invite-lost-account" && calls.some((c) => c.path === "shared/zones/lookup")) ||
           (variant === "page-switch" && calls.some((c) => c.path === "shared/changes/zone")) ||
           (variant === "receipt-switch" && calls.some((c) => c.path === "shared/records/modify"))
         )
@@ -529,6 +541,8 @@ async function transfer(
           json: { userRecordName: ownerAction ? "test-owner" : "test-guest" },
         });
       case "public/records/resolve":
+        if (variant === "invite-lost-offline" && calls.filter((c) => c.path === path).length === 3)
+          return route.abort("connectionreset");
         if (
           variant === "invite-own" ||
           (variant === "invite-changed" && calls.filter((c) => c.path === path).length > 1)
@@ -548,7 +562,9 @@ async function transfer(
             },
           });
         if (nativeInvite && variant !== "invite-open") {
-          const renamed = variant === "invite-renamed" && calls.filter((c) => c.path === path).length > 1;
+          const renamed =
+            (variant === "invite-renamed" && calls.filter((c) => c.path === path).length > 1) ||
+            (variant === "invite-lost-renamed" && calls.some((c) => c.path === "public/records/accept"));
           const fields = {
             "cloudkit.title": {
               type: "STRING",
@@ -562,6 +578,8 @@ async function transfer(
         }
         return route.fulfill({ headers, json: { results: [share] } });
       case "public/records/accept":
+        if (variant === "invite-lost-network") return route.abort("connectionreset");
+        if (lost) return route.fulfill({ headers, json: { results: [] } });
         return route.fulfill({ headers, json: { results: [share] } });
       case "private/zones/lookup": {
         const current = { zoneID: privateZone };
@@ -692,6 +710,14 @@ async function transfer(
         });
       }
       case "shared/zones/lookup":
+        if (lost || variant === "invite-open") {
+          assert.deepEqual(body.zones, [zoneID]);
+          const zone = { zoneID };
+          if (variant === "invite-lost-other") zone.zoneID = { ...zoneID, ownerRecordName: "other-owner" };
+          if (variant === "invite-lost-retry" && calls.filter((c) => c.path === path).length === 1)
+            zone.serverErrorCode = "ZONE_NOT_FOUND";
+          return route.fulfill({ headers, json: { zones: [zone] } });
+        }
         if (!exit || leaving) throw new Error("Unexpected guest lookup");
         assert.deepEqual(body.zones, [zoneID]);
         if (exit === "access-active") return route.fulfill({ headers, json: { zones: [{ zoneID }] } });
@@ -834,6 +860,7 @@ async function transfer(
       await pixel.run(page, origin);
       assert.deepEqual(errors, []);
       assert.equal(calls.filter((c) => c.path === "public/records/accept").length, pixel.first ? 1 : 0);
+      assert.equal(calls.filter((c) => c.path === "shared/zones/lookup").length, pixel.lostAcceptance ? 1 : 0);
       await browser.close();
       return;
     }
@@ -1274,7 +1301,7 @@ async function transfer(
         assert.equal(await page.isVisible("#sync"), false);
         assert.equal(await page.isVisible("#link"), false);
         assert.equal(await page.isChecked("#fresh"), true);
-        if (variant === "invite") await page.check("#bring");
+        if (variant === "invite" || lost) await page.check("#bring");
         assert.equal(await page.inputValue("#link"), "");
         assert.equal(
           await page.textContent("#kitchen"),
@@ -1298,6 +1325,40 @@ async function transfer(
         await page.click(
           variant === "invite-cancel" ? "#cancel" : variant === "invite-open" ? "#open" : "#join",
         );
+        if (lost) {
+          await page.waitForSelector("#recover");
+          assert.equal(await page.isVisible("#join"), false);
+          assert.equal(await page.isVisible("#open"), false);
+          assert.equal(await page.isChecked("#bring"), true);
+          assert.equal(await page.isDisabled("#bring"), true);
+          assert.equal(await page.isVisible("#choices"), false);
+          assert.match(await page.textContent("#choice"), /review what to copy/);
+          assert.ok(
+            await page.evaluate(() =>
+              ["#recover", "#cancel"].every((id) => document.querySelector(id).getBoundingClientRect().bottom <= innerHeight),
+            ),
+          );
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+          assert.doesNotMatch(await page.content(), /native_test_link/);
+          assert.equal(await page.evaluate(() => window.received.length), 1);
+          assert.equal(calls.filter((c) => c.path === "public/records/accept").length, 1);
+          assert.equal(calls.some((c) => c.path.startsWith("shared/")), false);
+          if (variant === "invite-lost-cancel") await page.click("#cancel");
+          else {
+            // A second attempt to activate the original button must be inert.
+            await page.evaluate(() => document.getElementById("join").click());
+            await page.click("#recover");
+            if (["invite-lost-retry", "invite-lost-other", "invite-lost-offline"].includes(variant)) {
+              await page.getByText(/Couldn’t verify access/).waitFor();
+              assert.equal(await page.evaluate(() => window.received.length), 1);
+              assert.equal(
+                calls.filter((c) => c.path.startsWith("shared/")).length,
+                variant === "invite-lost-offline" ? 0 : 1,
+              );
+              await page.click(variant === "invite-lost-other" ? "#cancel" : "#recover");
+            }
+          }
+        }
       }
       await page.waitForFunction(() => window.received.length >= 2);
       const [request, answer] = await page.evaluate(() => window.received);
@@ -1308,7 +1369,20 @@ async function transfer(
         zone: zoneID.zoneName,
         account: "test-guest",
       });
-      if (variant !== "invite" && variant !== "invite-open") {
+      const refused = ["invite-lost-cancel", "invite-lost-account", "invite-lost-renamed", "invite-lost-other"];
+      if (refused.includes(variant)) {
+        await checkReturn();
+        assert.equal(
+          answer.error,
+          variant === "invite-lost-account" ? "ACCOUNT_CHANGED" :
+            variant === "invite-lost-renamed" ? "INVALID_INVITATION" : "JOIN_UNCONFIRMED",
+        );
+        assert.equal(calls.filter((c) => c.path === "public/records/accept").length, 1);
+        assert.equal(calls.some((c) => c.path.startsWith("shared/") && c.path !== "shared/zones/lookup"), false);
+        assert.deepEqual(errors, []);
+        return;
+      }
+      if (!lost && variant !== "invite" && variant !== "invite-open") {
         await checkReturn();
         assert.equal(
           answer.error,
@@ -1329,6 +1403,15 @@ async function transfer(
       await page.fill(hosted ? "#link" : "#invite", "https://souschefkitchen.app/join#test_fixture");
       await page.click(hosted ? "#verify" : "#inspect");
       await page.click("#join");
+      if (pasted) {
+        await page.waitForSelector("#recover");
+        assert.equal(await page.isVisible("#paste"), false);
+        assert.equal(await page.isVisible("#sync"), false);
+        assert.equal(await page.inputValue("#link"), "");
+        assert.match(await page.textContent("#choice"), /local items will stay separate/);
+        assert.equal(await page.evaluate(() => window.received.length), 0);
+        await page.click("#recover");
+      }
     }
     if (interruptedAt) {
       await page
@@ -1361,9 +1444,17 @@ async function transfer(
     assert.deepEqual(errors, []);
     if (nativeInvite) {
       messages.shift();
-      assert.equal(messages[0].reviewLocal, variant === "invite");
+      assert.equal(messages[0].reviewLocal, variant === "invite" || lost);
       assert.doesNotMatch(JSON.stringify(messages), /native_test_link/);
-      assert.equal(calls.filter((c) => c.path === "public/records/resolve").length, 2);
+      const checks = variant === "invite-lost-retry" ? 2 : lost || variant === "invite-open" ? 1 : 0;
+      assert.equal(calls.filter((c) => c.path === "shared/zones/lookup").length, checks);
+      const resolutions = variant === "invite-lost-offline" ? 4 : lost ? 2 + checks : 2;
+      assert.equal(calls.filter((c) => c.path === "public/records/resolve").length, resolutions);
+    }
+    if (pasted) {
+      assert.equal(messages[0].reviewLocal, false);
+      assert.equal(calls.filter((c) => c.path === "shared/zones/lookup").length, 1);
+      assert.doesNotMatch(JSON.stringify(messages), /test_fixture/);
     }
     assert.equal(messages[0].environment, environment);
     assert.equal(messages[0].zone, zoneID.zoneName);

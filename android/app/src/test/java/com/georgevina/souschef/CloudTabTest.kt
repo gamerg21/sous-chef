@@ -80,10 +80,34 @@ class CloudTabTest {
             val messages = TabMessages { throw CloudFailure("TIMEOUT") }
             val channel = TabExchange(dev, null, messages, invitation = invite)
             messages.accept(frame(0, request))
-            expect("TIMEOUT") { channel.open() }
+            expect(if (request.has("invitation")) "JOIN_UNCONFIRMED" else "TIMEOUT") { channel.open() }
             assertNull(channel.unsentInvitation)
             channel.close()
         }
+    }
+
+    @Test fun interruptedJoinAfterSendingCodeNeverSuggestsAnotherAcceptance() {
+        val invite = requireNotNull(KitchenInvitation.parse("https://souschefkitchen.app/join#caseSensitive_12"))
+        val request = JSONObject().put("sequence", 0).put("account", "me").put("invitation", true)
+            .put("environment", dev.environment).put("zone", dev.zone)
+        lateinit var messages: TabMessages
+        var sent = 0
+        messages = TabMessages {
+            sent++
+            messages.fail("CHANNEL_CLOSED")
+        }
+        messages.accept(frame(0, request))
+        val channel = TabExchange(dev, null, messages, invitation = invite)
+        expect("JOIN_UNCONFIRMED") { channel.open() }
+        assertNull(channel.unsentInvitation)
+        channel.close()
+        assertEquals(1, sent)
+        val notice = syncMessage(CloudFailure("JOIN_UNCONFIRMED"))
+        assertTrue(notice.contains("I already joined"))
+        assertFalse(notice.contains(invite.code))
+        val pasted = TabMessages {}
+        pasted.accept(frame(0, JSONObject().put("sequence", 0).put("error", "JOIN_UNCONFIRMED")))
+        expect("JOIN_UNCONFIRMED") { TabExchange(dev, null, pasted).open() }
     }
 
     @Test fun invitationIsReleasedOnlyAfterSignInAndBindsTheGuestAccount() {
@@ -98,6 +122,8 @@ class CloudTabTest {
             Triple(request, hello(shared = false), "INVALID_INVITATION"),
             Triple(request, hello(resume = true), "INVALID_INVITATION"),
             Triple(request, JSONObject().put("sequence", 0).put("error", "CANCELLED"), "CANCELLED"),
+            Triple(request, JSONObject().put("sequence", 0).put("error", "TIMEOUT"), "JOIN_UNCONFIRMED"),
+            Triple(request, JSONObject().put("sequence", 0).put("error", "JOIN_UNCONFIRMED"), "JOIN_UNCONFIRMED"),
             Triple(request, hello(), null)
         )) {
             val sent = mutableListOf<String>()

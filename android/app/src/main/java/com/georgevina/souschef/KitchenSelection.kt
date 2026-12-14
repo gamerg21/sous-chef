@@ -155,6 +155,7 @@ internal interface HouseholdConnection : AutoCloseable {
 internal fun syncMessage(error: Throwable): String = when ((error as? CloudFailure)?.code) {
     "ACCOUNT_CHANGED", "WRONG_HOUSEHOLD" -> "The Apple Account or household changed. Reconnect with the original account to verify your updates."
     "INVALID_INVITATION" -> "Couldn’t verify this invitation. Check the Apple Account or ask for a new link."
+    "JOIN_UNCONFIRMED" -> "Couldn’t confirm whether you joined. Reopen the invitation with the same Apple Account and choose “I already joined” to check access."
     "OWN_HOUSEHOLD" -> "This is your own kitchen. Send the invitation to someone else."
     "CHECKOUT_CONFLICT" -> CHECKOUT_NOTICE
     "CHECKOUT_EDITED" -> "A grocery changed on another device. Review purchases in Sync and Storage before syncing again."

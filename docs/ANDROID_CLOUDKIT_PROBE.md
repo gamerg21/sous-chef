@@ -111,6 +111,21 @@ text when available. A generic title covers missing names. Owner links
 are refused. The browser checks the owner, title and signed-in account
 again before acceptance. **I already joined** skips acceptance.
 
+After an interrupted or incomplete acceptance reply, the browser
+keeps the reviewed choice in memory. It hides the acceptance button
+and offers **Check access and sync**. This works for both native
+invitations and links pasted into the page. The check and **I already
+joined** both resolve the invitation again, compare the owner and title,
+and ask the shared database for that exact zone. The browser checks
+the account before and after the lookup. A missing, deleted, mismatched
+or unconfirmed zone cannot start a sync. Each subsequent check requires
+a tap. None of these checks calls `acceptShares`.
+
+If the phone loses contact after sending the invitation but before
+receiving the shared kitchen details, Android keeps its local selection
+and explains how to reopen the link to check membership. No invitation
+code goes into the recovery message or the local database.
+
 **Start fresh with theirs** is selected by default. **Bring my kitchen
 along** requests a review of local items after opening the shared kitchen.
 Neither option copies anything automatically. A previous membership stays
@@ -1013,7 +1028,12 @@ attached to the browser host, run this from the repository root in Bash.
 )
 ```
 
-Check both the Android result and all 30 browser phases.
+Check both the Android result and all 30 browser phases. Repeat with
+`export CLOUDKIT_PIXEL_LOST_ACCEPT=1` before the subshell to simulate
+an empty acceptance receipt in the first phase. The page then checks
+access before continuing. The harness requires exactly one acceptance
+request and one lookup of the reviewed zone in that phase. Unset
+`CLOUDKIT_PIXEL_LOST_ACCEPT` to restore the normal join.
 
 1. **Join** reads two pages. Offline, the Pixel uses 100 g of 500 g of
    rice, checks off oats and saves a recipe with a generated JPEG.

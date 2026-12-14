@@ -11,6 +11,7 @@ const status = (text) => {
 let channel, container, invitation, account;
 let working = false,
   transferring = false,
+  acceptanceRequested = false,
   done = false;
 
 function clearInvitation() {
@@ -22,6 +23,16 @@ function clearInvitation() {
 
 async function stop(text, reason) {
   if (done) return;
+  if (
+    reason &&
+    acceptanceRequested &&
+    !transferring &&
+    !["ACCOUNT_CHANGED", "INVALID_INVITATION", "AUTHENTICATION_REQUIRED"].includes(reason)
+  ) {
+    reason = "JOIN_UNCONFIRMED";
+    text =
+      "Couldn’t confirm whether you joined. Reopen the invitation and choose “I already joined” to check access.";
+  }
   done = true;
   clearTimeout(timeout);
   clearInvitation();
@@ -134,6 +145,7 @@ window.addEventListener("pagehide", () => {
 });
 el("cancel").onclick = () => stop("Connection cancelled. Return to Sous Chef.", "CANCELLED");
 el("link").oninput = () => {
+  if (invitation?.reviewLocal !== undefined) return;
   invitation = undefined;
   el("kitchen").textContent = "Joining a household?";
   el("verified").hidden = true;
@@ -148,7 +160,22 @@ function action(id, handler) {
       await handler();
     } catch (error) {
       if (done) return;
-      if (id === "verify" && error?.message !== "ACCOUNT_CHANGED") {
+      if (
+        id === "recover" &&
+        invitation &&
+        !transferring &&
+        ![
+          "ACCOUNT_CHANGED",
+          "OWN_HOUSEHOLD",
+          "INVITATION_CHANGED",
+          "INVALID_INVITE",
+          "NOT_DEVELOPMENT_KITCHEN",
+        ].includes(error?.message)
+      ) {
+        // A connectivity failure during the read-only check should leave
+        // the user able to check again, never able to accept twice.
+        offerCheck();
+      } else if (id === "verify" && error?.message !== "ACCOUNT_CHANGED") {
         clearInvitation();
         status("Couldn’t verify this invitation. Check the account, link and kitchen, then try again.");
       } else {
@@ -424,6 +451,7 @@ async function transfer(target, reviewLocal) {
 }
 
 action("sync", () => {
+  if (invitation?.reviewLocal !== undefined) return;
   if (!["connect", "guest", "owner", "personal", "create", "restore"].includes(channel.mode))
     throw new Error("INVALID_SESSION");
   return transfer(channel.mode === "guest" ? "resume" : null);
@@ -446,6 +474,7 @@ async function inspect(code) {
 
 action("verify", async () => {
   if (channel.mode !== "connect") throw new Error("INVALID_INVITATION");
+  if (invitation?.reviewLocal !== undefined) return;
   const code = inviteCode(el("link").value);
   clearInvitation();
   status("Checking the invitation with Apple…");
@@ -463,11 +492,49 @@ async function review(code) {
   status("Invitation verified. Only accept a link from someone you know.");
 }
 
+// A lost acceptance reply does not tell us whether the user is a member.
+// Look up only the reviewed owner's zone. A failed check must never
+// trigger acceptance, a scan of other kitchens, or a change to local data.
+async function hasAccess(zone) {
+  const result = await container.sharedCloudDatabase.fetchRecordZones([zone]);
+  const found = result.zones?.[0];
+  return (
+    !result.hasErrors &&
+    !result.errors?.length &&
+    !result.serverErrorCode &&
+    !result.ckErrorCode &&
+    Array.isArray(result.zones) &&
+    result.zones.length === 1 &&
+    !found?.serverErrorCode &&
+    !found?.ckErrorCode &&
+    !found?.deleted &&
+    found?.zoneID?.zoneName === zone.zoneName &&
+    found.zoneID.ownerRecordName === zone.ownerRecordName
+  );
+}
+
+function offerCheck(
+  message = "Couldn’t verify access. Check again in a moment or ask the owner to confirm your membership.",
+) {
+  if (done) return;
+  status(message);
+  el("title").textContent = "Check access";
+  el("join").hidden = el("open").hidden = el("choices").hidden = true;
+  el("choice").textContent = invitation.reviewLocal
+    ? "You can review what to copy from this phone after syncing."
+    : "Your local items will stay separate.";
+  el("choice").hidden = el("recover").hidden = false;
+  window.scrollTo(0, 0);
+}
+
 async function join(accept) {
   if (!invitation || !["connect", "invite"].includes(channel.mode)) throw new Error("INVALID_INVITATION");
   const saved = invitation;
-  const reviewLocal = el("bring").checked;
+  if (accept && saved.reviewLocal !== undefined) return;
+  if (!accept) status("Checking household access…");
+  saved.reviewLocal ??= el("bring").checked;
   el("bring").disabled = el("fresh").disabled = true;
+  el("paste").hidden = el("sync").hidden = true;
   const fresh = await inspect(saved.code);
   if (
     saved !== invitation ||
@@ -475,20 +542,39 @@ async function join(accept) {
     saved.title !== fresh.title
   )
     throw new Error("INVITATION_CHANGED");
+  await verifyAccount();
+  if (saved !== invitation) throw new Error("INVITATION_CHANGED");
   if (accept) {
+    acceptanceRequested = true;
+    status("Joining the household…");
+    try {
+      const result = await container.acceptShares([saved.code]);
+      if (
+        result.hasErrors ||
+        result.errors?.length ||
+        result.serverErrorCode ||
+        result.ckErrorCode ||
+        result.results?.length !== 1 ||
+        !result.results[0] ||
+        result.results[0].serverErrorCode ||
+        result.results[0].ckErrorCode
+      )
+        throw new Error("ACCEPT_FAILED");
+    } catch {
+      return offerCheck(
+        "Apple didn’t confirm whether you joined. Checking access won’t accept the invitation again.",
+      );
+    }
+  } else {
+    const accessible = await hasAccess(fresh.zone).catch(() => false);
     await verifyAccount();
     if (saved !== invitation) throw new Error("INVITATION_CHANGED");
-    const result = await container.acceptShares([saved.code]);
-    if (
-      result.hasErrors ||
-      result.errors?.length ||
-      result.serverErrorCode ||
-      result.results?.length !== 1 ||
-      result.results[0]?.serverErrorCode
-    )
-      throw new Error("ACCEPT_FAILED");
+    if (!accessible) return offerCheck();
   }
-  return transfer(fresh.zone, reviewLocal);
+  if (done) return;
+  el("title").textContent = "Join kitchen";
+  return transfer(fresh.zone, saved.reviewLocal);
 }
 action("join", () => join(true));
 action("open", () => join(false));
+action("recover", () => join(false));

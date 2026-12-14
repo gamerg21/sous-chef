@@ -58,7 +58,8 @@
               Everyone in the kitchen can see and edit its pantry, recipes, shopping list and meal plan. Any
               edits you made offline to this shared kitchen will sync.
             </p>
-            <fieldset>
+            <p id="choice" hidden></p>
+            <fieldset id="choices">
               <legend>Your kitchen on this phone</legend>
               <label
                 ><input id="fresh" type="radio" name="copy" checked /> Start fresh with theirs
@@ -71,6 +72,7 @@
             </fieldset>
             <button id="join">Accept and sync</button>
             <button id="open" class="secondary">I already joined</button>
+            <button id="recover" hidden>Check access and sync</button>
           </div>
         </section>
       </section>

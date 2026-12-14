@@ -20,6 +20,58 @@ import org.junit.runner.RunWith
 class InvitationDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun lostGuestHandshakeKeepsLocalFoodAndShowsHowToCheckMembership() {
+        val host = ui.activity
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val apple = Food(name = "Local apple")
+        val invite = requireNotNull(KitchenInvitation.parse("https://souschefkitchen.app/join#Fixture_Apple"))
+        FixtureApplication(host.application, key).use { app ->
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            val models = ViewModelStore()
+            val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
+            var visible by mutableStateOf(true)
+            val sent = mutableListOf<String>()
+            lateinit var phone: TabMessages
+            val browser = TabMessages { phone.accept(it) }
+            phone = TabMessages {
+                browser.accept(it)
+                sent.add(browser.receive(2).getString("invitation"))
+                phone.fail("CHANNEL_CLOSED")
+            }
+            browser.send(org.json.JSONObject().put("sequence", 0).put("account", key.account)
+                .put("zone", TEST_ZONE).put("environment", "development").put("invitation", true))
+            fun ready() = ui.waitUntil(12_000) { ui.waitForIdle(); !kitchen.state.value.busy }
+            try {
+                ready()
+                ui.runOnIdle { kitchen.useLocal() }
+                ready()
+                ui.runOnIdle { kitchen.save(apple) }
+                ready()
+                ui.setContent {
+                    CompositionLocalProvider(LocalContext provides context, LocalInvitationConnection provides { _, offered ->
+                        TabExchange(CloudSite.Development, null, phone, invitation = offered)
+                    }) { if (visible) SousChef(kitchen) }
+                }
+                ui.runOnIdle { kitchen.invitation.value = invite }
+                ui.onNodeWithText("Review in Chrome").performClick()
+                ready()
+                ui.onNodeWithText("I already joined", substring = true).performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("Household invitation").assertDoesNotExist()
+                ui.onNodeWithText(invite.code, substring = true).assertDoesNotExist()
+                assertNull(kitchen.invitation.value)
+                assertEquals(listOf(invite.code), sent)
+                assertEquals("local", kitchen.state.value.selected)
+                assertEquals(apple.id, kitchen.state.value.items.single().id)
+                KitchenStore(app).use { assertEquals(apple.id, it.items().single().id) }
+            } finally {
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+        }
+    }
+
     @Test fun offlineInvitationWaitsForRecipeThenRequiresExplicitRetryBeforeJoining() {
         val host = ui.activity
         val args = InstrumentationRegistry.getArguments()

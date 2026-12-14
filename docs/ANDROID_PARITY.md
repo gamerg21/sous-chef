@@ -16,7 +16,7 @@ requires a provisioned site and live verification.
 | Plan | Agenda and weekly grid, side-by-side and stacked Cook layouts, accent-insensitive recipe search, drag to add and move, serving steppers, notes, snacks, review of concurrent changes, multiple meals per slot, status, swipe and long press, delete and undo, weekly groceries with separate addition and top-up counts, `souschef://plan` | Physical folding display review and live household sync |
 | Shopping | Partial and full swipes to delete, quick entry, reviewed multi-item lists, aisle guesses, grouping and reviewed on-device recategorization, check off, edit with conflict review, share open rows, notes, optional amounts, category editor, multi-select, removal review across household edits, clear and undo, weekly shortages, trip progress ring, recipe unlocks, shopping insights, grouped units, expiry shortcuts, review of competing offline purchases and updated iCloud and server requests | Live iOS and Android checkouts and physical folding layout checks |
 | Community | Branded recipe links, guest browsing, adaptive cards, search, tags, sorting, From your pantry ranking and missing ingredients, pagination, email and Apple sign-in, public cook statistics and actions, guest prompts, immediate likes and follows, Following, ratings, paginated tips, public and unlisted publishing, updates, unpublishing, shared recipe list, local matching and saving, save counts, saved-copy revision checks and confirmation, recipe and tip reports, block confirmation, hiding, local content filtering, moderator client methods, custom HTTPS service, companion browsing, linked profiles, social actions, server filters, offline saves, shared revision review and publishing through the linked account, v1 browsing and saving | Site association for direct taps, TalkBack review, Apple Services ID setup and real Chrome return, live login and recovery, production report delivery, publishing through older servers and live cross-device publishing |
-| Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with a header shortcut, pull-down review, per-kitchen confirmation times, isolated offline caches and batched uploads, field and recipe line merges, recipe, amount and unit review, and one automatic conflict retry, photo transfer, invitation links, join choices, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
+| Cloud and household | [Development browser experiment](ANDROID_CLOUDKIT_PROBE.md) with Mac owner and Pixel guest, manual native test sync with a header shortcut, pull-down review, per-kitchen confirmation times, isolated offline caches and batched uploads, field and recipe line merges, recipe, amount and unit review, and one automatic conflict retry, photo transfer, invitation links, join choices, recovery after an interrupted acceptance, member list, owner setup, controls, removal and reviewed restoration of offline copies, reviewed local and personal iCloud copies, member leave confirmation, optional return to personal iCloud and a gated Chrome Custom Tab connection | Hosted verification, live guest sign-in, participant visibility and leave, production authentication, background delivery, live owner setup, share changes, migration, live owner removal and recovery, and legacy mirroring data |
 | Companion server | [HTTPS and confirmed local HTTP](../android/README.md#companion-server), server account creation, protected session, same-kitchen sign-in after expiry, scoped household selection, manual and automatic foreground sync, separate opt-in HTTPS background sync, pull-to-refresh, offline edits, field merge, recipe, amount and unit review, purchase review, photo transfer, multi-batch uploads, linked meals, recent outcomes, deletion checks, shared cooking, reviewed local imports and interrupted sync recovery | Overnight delivery, reboot recovery, home Wi-Fi connections and public certificate chains. Public HTTP stays blocked. |
 | Kitchen intents | [Kitchen assistant](../android/README.md#kitchen-assistant) with typed and device speech input, reviewed grocery actions, filtered inventory, expiry window, shopping list, offline English readout, recipe lookup, pantry suggestions and drafts from the device or server. Recipe detail handles cooking and shortages. | Live App Actions invocation, speech recognition, audio verification and iOS background writes |
 | Platform integrations | Android share sheet for recipe text, native date picker, CameraX preview, camera intent, single and multiple image pickers, Android timer alarms, countdown notifications, daily expiry reminders with recipe and pantry actions, three home widgets, four long-press shortcuts, 17 pinnable actions, local search and kitchen links | Physical camera and exact alarm checks, physical launcher placement, lock screen delivery, silent mode behavior and background household refresh |
@@ -71,9 +71,12 @@ requires a provisioned site and live verification.
   keeps the invitation open after a join error. The
   [Android review](../android/app/src/main/java/com/georgevina/souschef/KitchenInvitation.kt)
   offers a manual retry for connection failures before the first Chrome
-  reply. Once the page responds, reopen the original link to check
-  membership because acceptance may have succeeded. Cancellation and
-  process death discard the code. [Transport tests](../android/app/src/test/java/com/georgevina/souschef/CloudTabTest.kt)
+  reply. If Apple’s acceptance reply is missing, the
+  [Chrome page](../scripts/cloudkit-bridge/app.mjs) retains the choice
+  about local items and offers **Check access and sync**. It checks
+  membership without repeating acceptance. If the tab closes, reopen
+  the original link and choose **I already joined**. Cancellation and
+  process death discard the code on Android. [Transport tests](../android/app/src/test/java/com/georgevina/souschef/CloudTabTest.kt)
   cover remote errors and interrupted sends. Compose tests cover rotation,
   cancellation and deferral during publication. The
   [isolated Pixel flow](../android/app/src/androidTest/java/com/georgevina/souschef/InvitationDeviceTest.kt)
@@ -83,7 +86,16 @@ requires a provisioned site and live verification.
   Pixel used Chrome’s verification service against the unresolved
   development host. The same retry dialog appeared before any code
   transfer. The successful retry used the simulated gateway in both runs.
-  Neither run changed Apple membership.
+  Neither run changed Apple membership. A further Pixel test interrupted
+  the handoff after the code left the phone. The app sent the code once,
+  stayed local and showed instructions for checking membership.
+- [Browser tests](../scripts/cloudkit-probe/native.browser.test.mjs)
+  using Apple’s SDK and simulated responses checked native and pasted
+  invitations, a lost reply, a second interruption, a renamed kitchen,
+  an account switch, an incorrect zone owner and cancellation. At 320 px
+  both the access check and Cancel were visible. The paired Pixel run
+  simulated an empty acceptance reply and verified exactly one acceptance
+  request and one shared zone lookup before syncing.
 - The [paired Pixel and browser test](ANDROID_CLOUDKIT_PROBE.md#paired-pixel-and-browser-check)
   verified a development invitation, two-page reads, offline edits, a
   missing write receipt, concurrent owner changes and a clean restore

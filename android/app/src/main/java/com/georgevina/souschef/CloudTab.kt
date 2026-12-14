@@ -174,17 +174,26 @@ internal class TabExchange(
         cloudCheck(!connected && personalRead == null, "INVALID_SESSION")
         // The page requests the code over the verified port only after
         // sign-in. The launch message contains no invitation or account.
-        val invitedAccount = if (inviting) {
+        val (invitedAccount, hello) = if (inviting) {
             val invite = unsentInvitation ?: throw CloudFailure("CANCELLED")
             val request = response(300)
             cloudCheck(request.opt("invitation") == true && request.optString("environment") == environment &&
                 request.optString("zone") == site.zone && request.length() == 5, "INVALID_INVITATION")
             val account = request.opt("account") as? String
             cloudCheck(!account.isNullOrBlank() && account != "_defaultOwner", "MISSING_IDENTITY")
-            messages.send(JSONObject().put("invitation", invite.code))
-            account
-        } else null
-        val hello = response(300)
+            // Once posting begins, Apple may accept the share even if the
+            // phone never receives the guest handshake. Do not replay it.
+            try {
+                messages.send(JSONObject().put("invitation", invite.code))
+                account to response(300)
+            } catch (failure: CloudFailure) {
+                when (failure.code) {
+                    "TIMEOUT", "CHANNEL_CLOSED", "INVALID_FRAME", "REQUEST_FAILED" ->
+                        throw CloudFailure("JOIN_UNCONFIRMED")
+                    else -> throw failure
+                }
+            }
+        } else null to response(300)
         cloudCheck(hello.getString("environment") == environment && hello.getString("zone") == site.zone,
             "WRONG_HOUSEHOLD")
         cloudCheck(hello.optBoolean("leaving") == leaving && hello.optBoolean("managing") == managing &&

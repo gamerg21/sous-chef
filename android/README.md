@@ -1605,7 +1605,10 @@ A synthetic invitation waits for the recipe editor to close. The first
 connection simulates a site verification failure. Tapping **Try again**
 opens a simulated shared kitchen and leaves the local food separate.
 Add `-e captureInvite true` before the runner to save the dialog in
-`cache/invite-retry-fixture.png`. The default check runs offline.
+`cache/invite-retry-fixture.png`. A second test drops the simulated
+connection just after sending the code. It checks for a single send,
+instructions for checking existing membership, and the original food in
+the local database. Both checks run offline by default.
 
 Only while the development host has no DNS record, add
 `-e verifyMissingInviteSite true` to test the first connection with
@@ -1861,9 +1864,14 @@ disconnected before joining.
 Choose **Review in Chrome** and sign in with the invited Apple Account.
 If Chrome can’t connect before the first reply, check your connection
 and tap **Try again**. The invitation stays in memory through rotation.
-Cancelling or closing the app process clears it. After Chrome requests
-the code, reopen the original link if interrupted. Choose **I already
-joined** if the invitation was accepted.
+Cancelling or closing the app process clears it.
+
+If Apple doesn’t confirm whether you joined, tap **Check access and sync**
+in Chrome. The check won’t accept the invitation a second time. It keeps
+your choice about reviewing local items and syncs only after verifying
+access. If you lose the tab, reopen the original link with the same
+Apple Account and choose **I already joined**. If access still can’t
+be verified, ask the owner to check your membership.
 
 Check the kitchen name if available. **Start fresh with theirs** keeps
 your local items separate. **Bring my kitchen along** offers a review

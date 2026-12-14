@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { marker } from "./probe.mjs";
 
-async function relay(page, origin, socket, first, interrupted, review) {
+async function relay(page, origin, socket, first, interrupted, review, lostAcceptance) {
   const lines = createInterface({ input: socket, crlfDelay: Infinity })[Symbol.asyncIterator]();
   const start = (await lines.next()).value;
   assert.deepEqual(JSON.parse(start), {
@@ -37,6 +37,11 @@ async function relay(page, origin, socket, first, interrupted, review) {
     await page.click("#connect");
     await page.click("#apple-sign-in-button .apple-auth-button");
     await page.click(first ? "#join" : "#sync");
+    if (lostAcceptance) {
+      await page.waitForSelector("#recover");
+      assert.equal(await page.isVisible("#join"), false);
+      await page.click("#recover");
+    }
   }
   await Promise.all([pump(), signIn()]);
   const expected = review ? "Sync paused. Review " + review : interrupted ? "Sync didn’t finish" : "Kitchen synced";
@@ -209,10 +214,12 @@ export async function pixelSessions(port, transfer) {
         downloads = 0,
         uploads = 0;
       try {
+        const lostAcceptance = phase === "join" && process.env.CLOUDKIT_PIXEL_LOST_ACCEPT === "1";
         await transfer({
           first: phase === "join",
+          lostAcceptance,
           run: (page, origin) =>
-            relay(page, origin, socket, phase === "join", interrupted || changed, review),
+            relay(page, origin, socket, phase === "join", interrupted || changed, review, lostAcceptance),
           switched: () =>
             (phase === "page-switch" && pages > 0) ||
             ((stockOnly || recipeWrite) && changed && writes > 0) ||
