@@ -36,7 +36,9 @@ struct ResetKitchenForTestsIntent: AppIntent {
             kitchen.save(draft)
         }
         kitchen.changed()
-        await KitchenIndex.refresh(kitchen)
+        // Not awaited: Spotlight can stall past the intent's timeout, so the
+        // Spotlight tests wait for the index themselves.
+        KitchenIndex.refreshInBackground(kitchen)
         return .result()
     }
 }

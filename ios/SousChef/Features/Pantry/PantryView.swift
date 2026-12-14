@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftData
 import SwiftUI
 
@@ -144,6 +145,8 @@ struct PantryView: View {
             }
         }
         .listStyle(.insetGrouped)
+        // Tells Siri which food is on screen, so it can answer questions about it.
+        .appEntityRows(PantryItemEntity.self, ids: items.entityIDs(\.uuid))
     }
 
     // MARK: Sections
@@ -295,6 +298,8 @@ struct PantryView: View {
             .padding(.bottom, 24)
         }
         .background(Color(.systemGroupedBackground))
+        // Tells Siri which food is on screen, so it can answer questions about it.
+        .appEntityRows(PantryItemEntity.self, ids: items.entityIDs(\.uuid))
     }
 
     /// Like an inset list's corners.

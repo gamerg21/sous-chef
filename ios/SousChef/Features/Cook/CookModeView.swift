@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftData
 import SwiftUI
 
@@ -111,6 +112,16 @@ struct CookModeView: View {
         // and their alerts.
         .onChange(of: progress) { _, progress in
             sessions.update(progress, for: session.id)
+        }
+        // "Next step" from Siri while cook mode is open.
+        .onChange(of: sessions.outsideEdits) {
+            guard let current = sessions.session, current.id == session.id else { return }
+            withAnimation(.snappy) { page = min(max(current.progress.page, firstPage), pageCount - 1) }
+        }
+        // Lets Siri resolve "this recipe" to the one being cooked.
+        .userActivity(RecipeEntity.activityType) { activity in
+            activity.title = recipe.title
+            activity.appEntityIdentifier = EntityIdentifier(for: RecipeEntity.self, identifier: recipe.uuid)
         }
         // Rechecked once the first timer's permission prompts are answered,
         // and after a visit to the Settings app.

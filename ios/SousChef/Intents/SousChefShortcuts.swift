@@ -1,8 +1,9 @@
 import AppIntents
 
 /// Spoken phrases that work with Siri as soon as the app is installed.
-/// Apple allows ten; the rest of the intents, including Start Cooking and
-/// Save Recipe from Text, appear in Shortcuts.
+/// Apple allows ten; the rest of the intents, including Start Cooking, Open
+/// Recipe and Save Recipe from Text, appear in Shortcuts. Schema intents
+/// (opening and searching recipes) reach Apple Intelligence without phrases.
 nonisolated struct SousChefShortcuts: AppShortcutsProvider {
     static let shortcutTileColor: ShortcutTileColor = .orange
 
@@ -63,9 +64,15 @@ nonisolated struct SousChefShortcuts: AppShortcutsProvider {
             "Import a recipe into \(.applicationName)",
         ], shortTitle: "Save Recipe", systemImageName: "square.and.arrow.down")
 
-        AppShortcut(intent: OpenRecipeIntent(), phrases: [
-            "Open \(\.$target) in \(.applicationName)",
-            "Show the \(\.$target) recipe in \(.applicationName)",
-        ], shortTitle: "Open Recipe", systemImageName: "book.pages")
+        // Hands-free while cooking. This took Open Recipe's slot: on iOS 27,
+        // Apple Intelligence opens recipes through `OpenRecipeAssistantIntent`'s
+        // `.system.open` schema without a fixed phrase, and Open Recipe stays
+        // in Shortcuts.
+        AppShortcut(intent: CookStepIntent(), phrases: [
+            "Next step in \(.applicationName)",
+            "What's the next step in \(.applicationName)",
+            "\(\.$action) step in \(.applicationName)",
+            "Read the \(\.$action) step in \(.applicationName)",
+        ], shortTitle: "Read Cooking Step", systemImageName: "list.number")
     }
 }

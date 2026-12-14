@@ -12,6 +12,8 @@ nonisolated struct ExpiryReminderSchedule: Equatable, Sendable {
         var fireDate: Date
         var title: String
         var body: String
+        /// The pantry items it mentions, so the system can tell what it's about.
+        var itemIDs: [UUID] = []
     }
 
     static let identifierPrefix = "expiry-reminder-"
@@ -40,10 +42,11 @@ nonisolated struct ExpiryReminderSchedule: Equatable, Sendable {
             guard let day = calendar.date(byAdding: .day, value: offset, to: today),
                   let fire = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day),
                   fire > now,
-                  let content = Self.content(for: ExpiringFood.reminderItems(in: stock, within: window, now: fire, calendar: calendar)) else { return nil }
+                  case let items = ExpiringFood.reminderItems(in: stock, within: window, now: fire, calendar: calendar),
+                  let content = Self.content(for: items) else { return nil }
             let stamp = calendar.dateComponents([.year, .month, .day], from: day)
             let id = Self.identifierPrefix + String(format: "%04d-%02d-%02d", stamp.year ?? 0, stamp.month ?? 0, stamp.day ?? 0)
-            return Reminder(id: id, fireDate: fire, title: content.title, body: content.body)
+            return Reminder(id: id, fireDate: fire, title: content.title, body: content.body, itemIDs: items.map(\.id))
         }
     }
 }

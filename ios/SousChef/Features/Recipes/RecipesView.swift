@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftData
 import SwiftUI
 
@@ -134,6 +135,14 @@ struct RecipesView: View {
             navigator.recipeToOpen = nil
             if let recipe = recipes.first(where: { $0.uuid == id }) { path = NavigationPath([recipe]) }
         }
+        // "Find my curry recipes": back to the library, searching for them.
+        .task(id: navigator.recipeSearch) {
+            guard let term = navigator.recipeSearch else { return }
+            navigator.recipeSearch = nil
+            path = NavigationPath()
+            filter = .all
+            search = term
+        }
         // Recipes shared from other apps, one at a time, once nothing
         // else is being added.
         .task(id: navigator.sharedRecipes.first) { importNextShared() }
@@ -159,6 +168,8 @@ struct RecipesView: View {
                                 .contextMenu { contextMenu(for: recipe) }
                             }
                         }
+                        // Tells Siri which recipes are on screen: "cook the second one".
+                        .appEntityRows(RecipeEntity.self, ids: shown.entityIDs(\.uuid))
                         if shown.isEmpty {
                             ContentUnavailableView.search(text: search)
                         }

@@ -1,3 +1,4 @@
+import AppIntents
 import AppIntentsTesting
 import UniformTypeIdentifiers
 import XCTest
@@ -15,6 +16,19 @@ final class SiriIntentsTests: XCTestCase {
         app.launch()
         definitions = IntentDefinitions(bundleIdentifier: "com.georgevina.souschef")
         _ = try await definitions.intents["ResetKitchenForTestsIntent"].makeIntent().run()
+    }
+
+    /// Reads `value` until `done` accepts it or time runs out, since the UI
+    /// and Spotlight catch up a moment after an intent returns.
+    private func eventually<Value>(timeout: TimeInterval = 5, _ value: () async throws -> Value,
+                                   until done: (Value) -> Bool) async throws -> Value {
+        let deadline = Date.now.addingTimeInterval(timeout)
+        var latest = try await value()
+        while !done(latest), Date.now < deadline {
+            try await Task.sleep(for: .milliseconds(250))
+            latest = try await value()
+        }
+        return latest
     }
 
     private func names(_ result: ResolvedIntentResult) throws -> [String] {
@@ -75,7 +89,9 @@ final class SiriIntentsTests: XCTestCase {
     }
 
     func testRecipesAreInSpotlight() async throws {
-        let indexed = try await definitions.entities["RecipeEntity"].spotlightQuery("Spinach")
+        let indexed = try await eventually(timeout: 15) {
+            try await self.definitions.entities["RecipeEntity"].spotlightQuery("Spinach")
+        } until: { !$0.isEmpty }
         XCTAssertTrue(try indexed.contains { try $0.title == "Spinach Pasta" })
     }
 
@@ -129,5 +145,55 @@ final class SiriIntentsTests: XCTestCase {
         XCTAssertFalse(title.isEmpty)
         let found = try await definitions.entities["RecipeEntity"].entities(matching: title)
         XCTAssertEqual(found.count, 1)
+    }
+
+    // MARK: Siri AI (iOS 27)
+
+    func testNextStepTurnsCookModesPageAndNeedsSomethingCooking() async throws {
+        let step = definitions.intents["CookStepIntent"]
+        let next = definitions.enums["CookStepAction"].makeCase("next")
+        do {
+            _ = try await step.makeIntent(action: next).run()
+            XCTFail("Nothing is cooking, so there's no step to read")
+        } catch {
+            // expected: notCooking
+        }
+
+        let found = try await definitions.entities["RecipeEntity"].entities(matching: "Spinach Pasta")
+        let spinach = try XCTUnwrap(found.first)
+        _ = try await definitions.intents["StartCookingIntent"].makeIntent(recipe: spinach).run()
+        XCTAssertTrue(app.buttons["nextStep"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Step 1 of 1"].exists)
+
+        _ = try await step.makeIntent(action: next).run()
+        XCTAssertTrue(app.staticTexts["Step 1 of 1"].waitForExistence(timeout: 5))
+
+        // "This recipe" while cooking is the one being cooked.
+        let onScreen = try await definitions.entities["RecipeEntity"].viewAnnotations()
+        XCTAssertTrue(try onScreen.contains { try $0.entity.title as String == "Spinach Pasta" })
+    }
+
+    func testSearchingInAppShowsOnlyMatchingRecipes() async throws {
+        _ = try await definitions.intents["SearchRecipesIntent"].makeIntent(criteria: StringSearchCriteria(term: "pesto")).run()
+        XCTAssertTrue(app.navigationBars["Recipes"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Pesto Pasta"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Spinach Pasta"].waitForNonExistence(timeout: 5))
+        // Rows in lists and grids are annotated with `appEntityRows`, but on
+        // the iOS 27.2 simulator `viewAnnotations()` reports only activity
+        // annotations (recipe page, cook mode), so they aren't asserted here.
+    }
+
+    func testPantryAndShoppingListAreInSpotlight() async throws {
+        let pantry = try await eventually(timeout: 15) {
+            try await self.definitions.entities["PantryItemEntity"].spotlightQuery("Spinach")
+        } until: { !$0.isEmpty }
+        XCTAssertTrue(try pantry.contains { try $0.name == "Spinach" })
+
+        // Adding to the list reindexes it shortly after, without leaving the app.
+        _ = try await definitions.intents["AddToShoppingListIntent"].makeIntent(items: "saffron").run()
+        let listed = try await eventually(timeout: 15) {
+            try await self.definitions.entities["ShoppingItemEntity"].spotlightQuery("saffron")
+        } until: { !$0.isEmpty }
+        XCTAssertEqual(try listed.map { try $0.name as String }, ["saffron"])
     }
 }

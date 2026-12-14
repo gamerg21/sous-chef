@@ -113,6 +113,8 @@ final class Kitchen {
         server.scheduleSync()
         ExpiryReminders.shared.reschedule(self)
         if !inMemory { WidgetSnapshotWriter.scheduleRefresh(self) }
+        // Only the app's own kitchen, not test kitchens, speaks for it in Spotlight.
+        if self === Kitchen.shared { KitchenIndex.scheduleRefresh(self) }
     }
 
     func fetch<T: PersistentModel>(_ type: T.Type) -> [T] {

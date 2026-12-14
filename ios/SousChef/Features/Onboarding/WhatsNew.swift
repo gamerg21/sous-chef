@@ -17,6 +17,16 @@ enum WhatsNew {
     /// The features each release introduces, keyed by "major.minor". A release
     /// without an entry shows nothing.
     static let releases: [String: [Feature]] = [
+        "1.4": [
+            Feature(systemImage: "waveform", color: .brand, title: "Cook hands-free",
+                    detail: "While cooking, say \"Next step in Sous Chef\" to hear the step and how long your timers have left."),
+            Feature(systemImage: "viewfinder", color: .purple, title: "Siri sees what you see",
+                    detail: "Siri knows which recipe you're looking at or cooking, so you can just say \"this\"."),
+            Feature(systemImage: "magnifyingglass", color: .blue, title: "Search by voice",
+                    detail: "On iOS 27, ask Siri to search Sous Chef and your matching recipes open."),
+            Feature(systemImage: "sparkle.magnifyingglass", color: .orange, title: "Your kitchen in Spotlight",
+                    detail: "Find the food you have and your shopping list from Spotlight, not just recipes."),
+        ],
         "1.3": [
             Feature(systemImage: "person.2.fill", color: .brand, title: "A livelier Community",
                     detail: "Browse what's new, trending and most liked, filter by tag, and see every recipe's photo, rating and likes."),

@@ -24,6 +24,12 @@ struct WhatsNewTests {
         #expect(WhatsNew.features(version: "1.3.1", seen: "1.3", onboarded: true) == nil)
     }
 
+    @Test func siriReleaseHasAnEntry() throws {
+        let features = try #require(WhatsNew.features(version: "1.4.0", seen: "1.3", onboarded: true))
+        #expect(features.count >= 3)
+        #expect(Set(features.map(\.title)).count == features.count)
+    }
+
     @Test func releaseIsMajorAndMinor() {
         #expect(WhatsNew.release(of: "1.1.0") == "1.1")
         #expect(WhatsNew.release(of: "2.0") == "2.0")

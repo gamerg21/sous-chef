@@ -124,6 +124,8 @@ final class AppNavigator {
     var recipeToOpen: UUID?
     /// A recipe to open straight into Cook mode, taken by its `RecipeDetailView`.
     var recipeToCook: UUID?
+    /// Words to search the recipe library for, taken by `RecipesView`.
+    var recipeSearch: String?
 
     /// A community recipe to show on the Community tab, from a share link; `CommunityView` takes it.
     var communityRecipeToOpen: String?
@@ -152,6 +154,12 @@ final class AppNavigator {
         tab = .recipes
         recipeToCook = cooking ? id : nil
         recipeToOpen = id
+    }
+
+    /// Shows the recipe library filtered by a search.
+    func search(recipes term: String) {
+        tab = .recipes
+        recipeSearch = term
     }
 
     /// Opens a community recipe's share link (`https://souschefkitchen.app/r/<id>`)
