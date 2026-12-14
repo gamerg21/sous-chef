@@ -16,6 +16,9 @@ import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -24,6 +27,131 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ShoppingTripDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun quickEntrySurvivesNavigationWriteFailureAndConcurrentShopping() {
+        val host = ui.activity
+        val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val models = ViewModelStore()
+        val request = "2 (14 oz) cans of **black beans** (low sodium)"
+        val owner = Food(name = "Black beans", shopping = true, unit = "cans", createdAt = 1000,
+            quantity = 1.toBigDecimal(), note = "For soup", category = "Other")
+        val cart = owner.copy(id = newId(), checked = true)
+        val otherUnit = owner.copy(id = newId(), unit = "g", quantity = 400.toBigDecimal())
+        val remote = listOf(owner, cart, otherUnit).associate {
+            it.id to CloudRecords.food(it).copy(tag = newId())
+        }.toMutableMap()
+        val gateway = object : CloudGateway {
+            override val key = source
+            override fun snapshot() = remote.toMap()
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                val change = operations.single()
+                assertEquals("update", change.kind)
+                assertEquals(owner.id, change.record.id)
+                assertEquals(remote.getValue(owner.id).tag, change.record.tag)
+                assertEquals(setOf("quantity"), change.keys)
+                remote[owner.id] = change.record.copy(tag = newId())
+                return snapshot()
+            }
+        }
+        FixtureApplication(host.application, source).use { app ->
+            // Hold the background reload after SQLite commits, before the
+            // result can reach the previous composition.
+            val gate = AtomicReference<CountDownLatch?>()
+            val effects = KitchenEffects({}, {}, { gate.get()?.await(20, TimeUnit.SECONDS) }, {})
+            val kitchen = ui.runOnIdle { app.open(models, effects).also { it.setup.complete() } }
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            var visible by mutableStateOf(true)
+            fun ready() = ui.waitUntil(10_000) {
+                ui.waitForIdle()
+                val s = kitchen.state.value
+                !s.busy && !s.error && s.placement != null && s.selected == source.database
+            }
+            fun release() = gate.getAndSet(null)?.countDown()
+            val field = ui.onNodeWithTag("shoppingQuickEntry")
+            try {
+                ui.setContent {
+                    CompositionLocalProvider(LocalContext provides context) { if (visible) SousChef(kitchen) }
+                }
+                ready()
+                ui.onNodeWithText("Shopping").performClick()
+                field.performClick().performTextReplacement(request)
+                gate.set(CountDownLatch(1))
+                field.performImeAction()
+                field.assertIsFocused().assertTextContains("")
+                assertTrue(kitchen.state.value.busy)
+                ui.onNodeWithText("Pantry").performClick()
+                field.assertDoesNotExist()
+                release()
+                ready()
+                val added = kitchen.state.value.items.single()
+                assertEquals("black beans", added.name)
+                assertEquals("14 oz; low sodium", added.note)
+                assertEquals("2 cans", added.shoppingAmount)
+                // The saved row disappears into the older owner's request
+                // before the tab returns. The receipt still clears its draft.
+                KitchenStore(app, source).use { db ->
+                    val sync = CloudSync(db, Placement(app.assets))
+                    assertEquals(1, sync.pending())
+                    assertEquals(1, sync.sync(gateway))
+                    assertEquals(0, sync.pending())
+                    assertEquals(0, sync.sync(gateway))
+                    val items = db.items()
+                    assertEquals(setOf(owner.id, cart.id, otherUnit.id), items.map { it.id }.toSet())
+                    assertEquals("2 cans", items.single { it.id == owner.id }.shoppingAmount)
+                    assertEquals(owner.note, items.single { it.id == owner.id }.note)
+                    assertTrue(items.single { it.id == cart.id }.checked)
+                    assertEquals("400 g", items.single { it.id == otherUnit.id }.shoppingAmount)
+                }
+                ui.runOnIdle { kitchen.reload() }
+                ready()
+                ui.onNodeWithText("Shopping").performClick()
+                field.assertTextContains("")
+                ui.onNodeWithText("Add").assertDoesNotExist()
+
+                fun sql(command: String) = KitchenStore(app, source).use { it.writableDatabase.execSQL(command) }
+                sql("CREATE TRIGGER fail_add BEFORE INSERT ON food BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+                val next = "For garnish: 2 tbsp parsley, finely chopped"
+                field.performTextReplacement(next)
+                ui.onNodeWithText("Add").performClick()
+                ui.waitUntil(10_000) { kitchen.state.value.error }
+                sql("DROP TRIGGER fail_add")
+                ui.onNodeWithText("Reload kitchen").performClick()
+                ready()
+                field.assertTextContains(next)
+                gate.set(CountDownLatch(1))
+                ui.onNodeWithText("Add").performClick()
+                field.assertIsFocused().assertTextContains("")
+                field.performTextReplacement(next)
+                assertTrue(kitchen.state.value.busy)
+                release()
+                ready()
+                field.assertTextContains(next)
+                field.performTextClearance()
+                field.performImeAction()
+                field.assertIsNotFocused()
+                ui.waitForIdle()
+                if (InstrumentationRegistry.getArguments().getString("captureQuick") == "true") {
+                    val image = ui.onRoot().captureToImage().asAndroidBitmap()
+                    File(host.cacheDir, "quick-fixture.png").outputStream().use {
+                        check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                }
+            } finally {
+                release()
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+            KitchenStore(app, source).use { db ->
+                assertEquals(4, db.items().size)
+                val parsley = db.items().single { it.name == "parsley" }
+                assertEquals("2 tbsp", parsley.shoppingAmount)
+                assertEquals("for garnish; finely chopped", parsley.note)
+                assertEquals(1, CloudSync(db, Placement(app.assets)).pending())
+            }
+        }
+    }
 
     @Test fun aisleFilteringAndWeekShoppingUpdateAllCardsAndRestoreFromDisk() {
         val host = ui.activity

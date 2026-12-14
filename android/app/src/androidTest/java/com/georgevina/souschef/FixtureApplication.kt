@@ -43,10 +43,10 @@ internal class FixtureApplication(base: Application, val source: HouseholdKey) :
         return super.getSharedPreferences(isolated, mode)
     }
 
-    fun open(models: ViewModelStore): Kitchen {
+    fun open(models: ViewModelStore, effects: KitchenEffects = KitchenEffects({}, {}, {}, {})): Kitchen {
         val app = this
         val factory = viewModelFactory {
-            initializer { Kitchen(app, CompanionServer(app), KitchenEffects({}, {}, {}, {}), source) }
+            initializer { Kitchen(app, CompanionServer(app), effects, source) }
         }
         return ViewModelProvider(models, factory)[Kitchen::class.java]
     }

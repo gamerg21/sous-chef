@@ -41,13 +41,8 @@ internal object RecipeText {
     private val minute = Regex("""(?i)(\d{1,5})\s*(?:m|min|mins|minutes?)\b""")
     private val bullet = Regex("""^\s*(?:[-•*·▢☐□✓✔◻]|\[\s?])\s*""")
     private val hint = Regex("""(?i)\b(to taste|as needed|for (serving|garnish|frying|dusting|greasing)|optional)\b""")
-    private val servingNote = Regex("""(?i)(for serving|for garnish|to serve|to garnish|garnish)\s*:\s*(.+)""")
 
-    fun parseIngredient(line: String): Ingredient {
-        val match = servingNote.matchEntire(line)?.groupValues ?: return IngredientParser.parse(line)
-        val item = IngredientParser.parse(match[2])
-        return item.copy(note = listOf(match[1].lowercase(), item.note).filter(String::isNotEmpty).joinToString("; "))
-    }
+    fun parseIngredient(line: String) = IngredientParser.parse(line)
 
     fun instructions(text: String) = text.lines().flatMap { line ->
         line.split(inline).map { it.trim().replaceFirst(number, "").trim() }

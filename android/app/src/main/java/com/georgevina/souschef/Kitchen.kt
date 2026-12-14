@@ -445,6 +445,18 @@ class Kitchen internal constructor(
         if (rules == null || mutable.value.busy) return failed()
         change(done, onFailure = failed) { applyAction(review, rules) }
     }
+    // A successful open request can already have been merged into an older
+    // household row when Shopping returns. Keep its receipt across tab changes.
+    internal var lastQuickAdd: String? = null
+        private set
+
+    internal fun quickAdd(scope: String, row: Food): Boolean {
+        val current = mutable.value
+        if (current.busy || current.error || current.selected != scope || store.scopeId != scope) return false
+        save(row) { lastQuickAdd = row.id }
+        return true
+    }
+
     fun save(item: Food, wasted: Boolean? = null, done: () -> Unit = {}) = change(done) {
         saveEdit(item, wasted)
     }

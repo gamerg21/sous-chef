@@ -1208,6 +1208,40 @@ with a temporary test gateway in the instrumentation package. The Mac
 authenticated all Apple requests. The test did not exercise Chrome,
 guest authorization, delivery of background changes or a physical iPhone.
 
+### Live development check for shopping and checkout
+
+On December 13, 2026, a [Pixel checkout test](../android/app/src/androidTest/java/com/georgevina/souschef/PurchaseDeviceTest.kt)
+used a temporary USB connection to the signed Mac owner adapter. The
+regular [device test](../android/README.md#isolated-checkout-check)
+uses an in-memory gateway. Only the temporary instrumentation build
+sent the operations to the Mac. The adapter required the development
+entitlement, the private test zone, its marker and owner-only access.
+
+1. The Mac used the iOS SwiftData model and record mapper to create a
+   request for one can of black beans with the note “For soup.” The
+   Pixel separately added two cans before receiving that request.
+2. Android kept the owner’s ID, updated only the requested quantity
+   and then sent the checkmark. The adapter verified the change tags,
+   wrote each change to Apple and fetched the result by ID. SwiftData
+   read two cans and the original note before and after checkoff.
+3. **Add to pantry** queued a new batch and removal of the shopping
+   record together. The Mac committed both in one atomic operation,
+   checked that the request was gone and read back the batch. The
+   test withheld the successful response from the Android sync engine.
+4. Reopening SQLite and fetching again cleared the pending receipt
+   with no second write. SwiftData verified the new pantry ID, two
+   cans, location and note. The adapter removed the new batch and
+   verified that neither test ID remained. The USB mapping was removed
+   and the normal test APK was reinstalled and checked by hash.
+
+The first adapter run skipped the normal `CloudRecords.canonical`
+conversion and exposed a server timestamp to the receipt comparison.
+Android rejected that response. After cleanup the full run passed with
+the same conversion used by the app’s gateway. The app’s receipt
+checks were unchanged. Apple authentication ran on the Mac. Concurrent
+purchases on a physical iPhone and Pixel, Chrome sign-in and guest
+access through that path still need verification.
+
 The iOS reference points are [invitation links](../ios/SousChef/Cloud/HouseholdInvites.swift),
 [zone sharing](../ios/SousChef/Cloud/HouseholdSharing.swift) and
 [record fields](../ios/SousChef/Cloud/CloudRecordMapping.swift). Apple's

@@ -26,7 +26,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -77,7 +80,20 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
     var removal by remember(state.selected) { mutableStateOf<RemovalReview?>(null) }
     var insights by rememberSaveable { mutableStateOf(false) }
     var aisle by rememberSaveable { mutableStateOf<String?>(null) }
+    val entryFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     var draft by rememberSaveable { mutableStateOf("") }
+    var pending by rememberSaveable { mutableStateOf<String?>(null) }
+    // Keep the submitted text available for retry. A new keystroke owns a
+    // fresh draft, even if it happens to spell the exact same request.
+    val entry = if (pending == null) draft else ""
+    LaunchedEffect(pending, ready, list) {
+        val id = pending ?: return@LaunchedEffect
+        val current = kitchen.state.value
+        if (!ready || current.busy || current.error || current.selected != state.selected) return@LaunchedEffect
+        if (kitchen.lastQuickAdd == id || current.items.any { it.id == id }) draft = ""
+        pending = null
+    }
     val selectedIds = remember(selection) { selection.toSet() }
     val selected = list.all.filter { it.id in selectedIds }
     fun reviewRemoval(mode: Removal) {
@@ -89,9 +105,12 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
         selection = if (row.id in selectedIds) selection - row.id else selection + row.id
     }
     fun add() {
-        if (draft.isNotBlank() && ready && state.placement != null) {
-            val submitted = draft
-            kitchen.save(shoppingEntry(submitted, state.placement)) { if (draft == submitted) draft = "" }
+        if (pending != null || draft.isBlank() || !ready || state.placement == null) return
+        val row = shoppingEntry(draft, state.placement)
+        if (kitchen.quickAdd(state.selected, row)) {
+            pending = row.id
+            entryFocus.requestFocus()
+            keyboard?.show()
         }
     }
     LaunchedEffect(list) {
@@ -270,17 +289,18 @@ internal fun ShoppingScreen(state: KitchenState, kitchen: Kitchen, today: LocalD
                     Text("Delete (${selected.size})")
                 }
             } else {
-                OutlinedTextField(draft, { draft = it }, Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                OutlinedTextField(entry, { pending = null; draft = it },
+                    Modifier.testTag("shoppingQuickEntry").focusRequester(entryFocus).fillMaxWidth().padding(vertical = 8.dp),
                     singleLine = true, shape = CircleShape,
                     leadingIcon = { Icon(Icons.Default.Add, null, tint = colors.primary) },
                     placeholder = { Text(if (largeText()) "Add an item" else "Add an item, e.g. 2 lb chicken",
                         maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { if (draft.isBlank()) focus.clearFocus() else add() }),
+                    keyboardActions = KeyboardActions(onDone = { if (entry.isBlank()) focus.clearFocus() else add() }),
                     colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = colors.surface,
                         unfocusedBorderColor = colors.outlineVariant),
-                    trailingIcon = if (draft.isEmpty()) null else {
-                        { TextButton({ add() }, enabled = ready && draft.isNotBlank()) { Text("Add") } }
+                    trailingIcon = if (entry.isEmpty()) null else {
+                        { TextButton({ add() }, enabled = ready && entry.isNotBlank()) { Text("Add") } }
                     })
             }
         }

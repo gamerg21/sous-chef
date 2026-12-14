@@ -22,6 +22,111 @@ import org.junit.runner.RunWith
 class PurchaseDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun quickRequestMergesBeforeCheckoutAndRecoversWithoutDoubleStocking() {
+        val host = ui.activity
+        val source = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val models = ViewModelStore()
+        val owner = Food(name = "Black beans", quantity = 1.toBigDecimal(), unit = "cans", shopping = true,
+            category = "Other", note = "For soup", createdAt = 1750000000000L)
+        var remote = CloudRecords.food(owner).copy(tag = newId())
+        var commits = 0
+        val gateway = object : CloudGateway {
+            override val key = source
+            override fun snapshot() = mapOf(remote.id to remote)
+            override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
+                val original = operations.single { it.record.id == owner.id }
+                assertEquals(remote.tag, original.record.tag)
+                when (++commits) {
+                    1 -> {
+                        assertEquals("update", original.kind)
+                        assertEquals(setOf("quantity"), original.keys)
+                        assertEquals(2.0, original.record.number("quantity")?.toDouble())
+                    }
+                    2 -> {
+                        assertEquals("update", original.kind)
+                        assertEquals(setOf("checked"), original.keys)
+                        assertEquals(1L, original.record.number("checked")?.toLong())
+                    }
+                    3 -> {
+                        assertEquals("delete", original.kind)
+                        assertEquals(2, operations.size)
+                        assertEquals(CloudType.PantryItem, operations.single { it.kind == "create" }.record.type)
+                    }
+                    else -> fail("Unexpected repeat checkout")
+                }
+                remote = operations.single { it.kind != "delete" }.record.copy(tag = newId())
+                if (commits == 3) throw IOException("Lost checkout receipt")
+                return snapshot()
+            }
+        }
+        FixtureApplication(host.application, source).use { app ->
+            val placement = Placement(app.assets)
+            val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            var visible by mutableStateOf(true)
+            fun ready() = ui.waitUntil(10_000) {
+                ui.waitForIdle()
+                val current = kitchen.state.value
+                !current.busy && !current.error && current.selected == source.database && current.placement != null
+            }
+            fun exchange() {
+                KitchenStore(app, source).use { db ->
+                    val sync = CloudSync(db, placement)
+                    assertEquals(1, sync.sync(gateway))
+                    assertEquals(0, sync.pending())
+                }
+                ui.runOnIdle { kitchen.reload() }
+                ready()
+            }
+            try {
+                ui.setContent {
+                    CompositionLocalProvider(LocalContext provides context) { if (visible) SousChef(kitchen) }
+                }
+                ready()
+                ui.onNodeWithText("Shopping").performClick()
+                val entry = ui.onNodeWithTag("shoppingQuickEntry")
+                entry.performTextReplacement("2 (14 oz) cans of **black beans**")
+                entry.performImeAction()
+                ready()
+                entry.performImeAction()
+                assertNotEquals(owner.id, kitchen.state.value.items.single().id)
+                exchange()
+                assertEquals(owner.id, kitchen.state.value.items.single().id)
+                ui.onNodeWithContentDescription("Bought Black beans").assertIsOff().performClick()
+                ready()
+                exchange()
+                ui.onNodeWithText("Put away (1)").performClick()
+                ui.onNodeWithContentDescription("Amount of Black beans").assertTextContains("2")
+                ui.onNodeWithText("Add to pantry").performClick()
+                ready()
+                assertEquals(2, kitchen.state.value.pending)
+            } finally {
+                ui.runOnIdle { visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+            KitchenStore(app, source).use { db ->
+                val sync = CloudSync(db, placement)
+                assertEquals("Lost checkout receipt", assertThrows(IOException::class.java) { sync.sync(gateway) }.message)
+                assertTrue(sync.awaitingReceipt())
+            }
+            KitchenStore(app, source).use { db ->
+                val sync = CloudSync(db, placement)
+                assertEquals(0, sync.sync(gateway))
+                assertFalse(sync.awaitingReceipt())
+                assertEquals(0, sync.pending())
+                assertEquals(3, commits)
+                val stock = db.items().single()
+                assertFalse(stock.shopping)
+                assertEquals(remote.id, stock.id)
+                assertEquals("2 cans", stock.amount)
+                assertEquals(owner.note, stock.note)
+                assertEquals(owner.name, stock.name)
+            }
+        }
+    }
+
     @Test fun reviewSurvivesReopenAndOnlyDiscardsTheSecondPurchaseAfterConfirmation() {
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         val host = ui.activity

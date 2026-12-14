@@ -51,7 +51,7 @@ internal object Units {
         title to catalog.filter { it.kind == kind }
     }
 
-    private fun key(value: String) = value.trim().lowercase()
+    private fun key(value: String) = normalizeName(value)
     private val byName = buildMap { catalog.forEach { unit -> unit.labels.forEach { put(key(it), unit) } } }
     fun find(label: String) = byName[key(label)]
     fun convert(amount: Double, from: String, to: String): Double? {
@@ -110,15 +110,33 @@ internal object IngredientParser {
     private val measured = Regex("""^($number)\s+(.+)$""")
     private val measuredWords = Regex("""(?i)^(?:(?:a|an|one|two|three|half)\s+(?:$unitPattern|large|medium|small|few|couple)|pinch|dash|handful|sprig)\b""")
     fun startsWithMeasure(line: String) = measuredWords.containsMatchIn(line)
-    private val unitPrefix = Regex("""^($unitPattern)\.?(?:\s+of)?\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val unitPrefix = Regex("""^($unitPattern)\.?(?:\s+of)?(?:\s+|$)(.*)$""", RegexOption.IGNORE_CASE)
     private val attached = Regex("""^(\d+(?:[.,]\d+)?)($unitPattern)\b\.?\s*""", RegexOption.IGNORE_CASE)
     private val prep = Regex("""\b(diced|chopped|minced|sliced|softened|melted|divided|to taste|peeled|room temperature|optional|drained|rinsed|beaten|grated|shredded|crushed|cut|halved|quartered|thinly|finely|roughly|coarsely|packed|sifted|cubed|cooked|uncooked|trimmed|skin[- ]on|skinless|bone[- ]in|boneless|seeded|cored|julienned|torn|zested|juiced|toasted|warmed|cold|chilled|thawed|at room|plus more|or more|for serving|for garnish|to serve|serving|about|such as|like)\b""", RegexOption.IGNORE_CASE)
     private val size = Regex("""^(extra[-\s]large|large|medium|small|jumbo)\s+(.+)$""", RegexOption.IGNORE_CASE)
-    private val paren = Regex("""^\(([^)]+)\)\s*(.+)$""")
-    private val suffix = Regex("""^(.+?)\s*\(([^()]+)\)$""")
+    private val paren = Regex("""^\(([^)]*)\)\s*(.*)$""")
+    private val suffix = Regex("""^(.+?)\s*\(([^()]*)\)$""")
+
+    private val bullet = Regex("""^\s*(?:[-•*·▢☐□✓✔◻]|\[\s?])\s*""")
+    private val whitespace = Regex("""[\s\p{Z}]+""")
+    private val serving = Regex("""(?i)^(for serving|for garnish|to serve|to garnish|garnish)\s*:\s*(.+)$""")
+    private val ofPrefix = Regex("""(?i)^of\s+""")
+
+    private fun clean(line: String) = line.replace(whitespace, " ").replaceFirst(bullet, "").trim()
+    private fun List<String>.note() = map(String::trim).filter(String::isNotEmpty).joinToString("; ")
 
     fun parse(line: String): Ingredient {
-        val original = line.replace(Regex("""^\s*(?:[-•*·▢☐□✓✔◻]|\[\s?])\s*"""), "").trim()
+        var original = clean(line)
+        val prefixes = mutableListOf<String>()
+        repeat(8) {
+            val match = serving.matchEntire(original)?.groupValues ?: return parseAmount(original, prefixes)
+            prefixes.add(match[1].lowercase())
+            original = clean(match[2])
+        }
+        return parseAmount(original, prefixes)
+    }
+
+    private fun parseAmount(original: String, prefixes: List<String>): Ingredient {
         val text = Units.expand(original)
             .replace(Regex("""(?i)^(a|an|one)\s+(?=[a-z])"""), "1 ")
             .replace(Regex("""(?i)^half\s+(?:an?\s+)?"""), "1/2 ")
@@ -130,8 +148,10 @@ internal object IngredientParser {
         val single = measured.matchEntire(text)?.groupValues
         val quantity = if (ranged != null) null else single?.get(1)?.let(Units::parse)
             ?.toDouble()?.takeIf { it.isFinite() && it > 0 }
+        if (quantity == null && ranged == null) return unmeasured(original, prefixes)
+
         val notes = mutableListOf<String>()
-        var name = ranged?.get(3) ?: if (quantity == null) original else requireNotNull(single)[2]
+        var name = ranged?.get(3) ?: requireNotNull(single)[2]
         fun leadingNotes() {
             repeat(4) {
                 val parts = paren.matchEntire(name)?.groupValues ?: return
@@ -139,33 +159,50 @@ internal object IngredientParser {
                 name = parts[2]
             }
         }
+        leadingNotes()
         var unit = ""
-        if (quantity != null || ranged != null) {
+        unitPrefix.matchEntire(name)?.groupValues?.let {
+            unit = it[1].lowercase().trim('.')
+            name = it[2]
             leadingNotes()
-            unitPrefix.matchEntire(name)?.groupValues?.let {
-                unit = it[1].lowercase().trim('.')
-                name = it[2]
-            }
-            leadingNotes()
-            name = name.removePrefix("of ").trim()
-            if (ranged != null) {
-                notes.add(0, "${ranged[1]}–${ranged[2]} $unit".trim())
-                unit = ""
-            } else if (unit.isEmpty()) unit = "each"
         }
+        if (name.isBlank()) return Ingredient(original, note = prefixes.note())
+        val raw = name
+        name = name.replaceFirst(ofPrefix, "").replace('*', ' ').replace(whitespace, " ").trim()
         suffix.matchEntire(name)?.groupValues?.let {
             name = it[1]
             notes.add(it[2])
         }
-        if (',' in name && prep.containsMatchIn(name.substringAfter(','))) {
-            notes.add(name.substringAfter(',').trim())
-            name = name.substringBefore(',').trim()
-        }
-        if (quantity != null || ranged != null) size.matchEntire(name)?.groupValues?.let {
+        name = splitPreparation(name, notes)
+        size.matchEntire(name)?.groupValues?.let {
             notes.add(0, it[1].lowercase())
             name = it[2]
         }
-        if (name.isBlank()) return Ingredient(original)
-        return Ingredient(name, quantity, unit, notes.joinToString("; "))
+        if (ranged != null) {
+            notes.add(0, "${ranged[1]}–${ranged[2]} $unit".trim())
+            unit = ""
+        } else if (unit.isEmpty()) unit = "each"
+        return Ingredient(name.ifBlank { raw }, quantity, unit, (prefixes + notes).note())
+    }
+
+    private fun splitPreparation(name: String, notes: MutableList<String>): String {
+        if (name.indexOf(',') <= 0 || !prep.containsMatchIn(name.substringAfter(','))) return name
+        notes.add(name.substringAfter(','))
+        return name.substringBefore(',').trim()
+    }
+
+    private fun unmeasured(original: String, prefixes: List<String>): Ingredient {
+        // Embedded numbers can identify the product. Keep the whole label in that case.
+        if (original.any(Char::isDigit)) return Ingredient(original, note = prefixes.note())
+        var name = original
+        val trailing = mutableListOf<String>()
+        for (i in 0 until 8) {
+            val match = suffix.matchEntire(name)?.groupValues ?: break
+            name = match[1]
+            trailing.add(match[2])
+        }
+        val notes = prefixes.toMutableList()
+        name = splitPreparation(name, notes)
+        return Ingredient(name, note = (notes + trailing.asReversed()).note())
     }
 }

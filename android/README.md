@@ -485,8 +485,12 @@ Uninstalling deletes the local kitchen.
   Snack) and tap a recipe to add it. Favorites appear first. A **+1** badge
   means two meals share the slot. Tap it to manage both. Hold a single
   meal for actions or use **List → Edit meal** on phones.
-- In Shopping, enter a line such as **2 cups milk** and tap **Add**, or
-  tap **+** for the full editor. Open items are grouped by aisle and
+- In Shopping, enter a line such as **2 cups milk** and tap **Add** or
+  press **Done**. The keyboard stays open for the next item. Press
+  **Done** on a blank line to dismiss it. Try **2 (14 oz) cans of beans**
+  to save the size as a note. An incomplete request such as **2 cans**
+  stays as typed. Tap **+** for the full editor.
+  Open items are grouped by aisle and
   checked items move to the cart. Counts show as **3** instead of
   **3 each** and common fractions use symbols such as **1½**. The editor
   keeps the original quantity and unit. **Shopping actions** lets you
@@ -1612,14 +1616,20 @@ adb shell am instrument -w -e class com.georgevina.souschef.ShoppingTripDeviceTe
   com.georgevina.souschef.debug.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-Both tests use disposable offline kitchens. The first filters by aisle,
+All three tests use disposable offline kitchens. The quick entry test
+leaves Shopping during a save, syncs with a simulated older request and
+checks that the submitted text stays cleared. It forces a storage error,
+retries and types the same text again before the save finishes. Add
+`-e captureQuick true` to save `cache/quick-fixture.png`.
+
+The planning test filters by aisle,
 switches to a simulated 820 dp layout and back, adds missing groceries
 for a planned meal and checks the trip and recipe totals. It measures
 the layout at double text size and reopens SQLite to verify the grocery
 edits and pending changes. Its capture names are `trip`, `aisle`,
 `unlocked`, `trip-large` and `week-large`.
 
-The second test uses seven sample groceries.
+The removal test uses seven sample groceries.
 It cancels a drag, dismisses **Delete** with Back, deletes and restores
 one row and checks that a swipe during selection leaves the row alone.
 It simulates a second shopper adding an item and editing a checked item
@@ -1711,7 +1721,10 @@ adb shell am instrument -w -e class com.georgevina.souschef.GroceryEditDeviceTes
 ```
 
 These tests use disposable SQLite kitchens and an in-memory CloudKit
-gateway. They cover both choices for conflicting grocery notes,
+gateway. One test merges a quick request into the older household
+request, checks it off and puts it away. After a simulated lost reply,
+the next sync recovers one batch with the owner's note. The other
+tests cover both choices for conflicting grocery notes,
 keeping independent edits, changing a checked quantity through a second connection,
 stocking two items offline, a lost upload response and reopening a competing
 checkout. A second review reopens two edited household requests,

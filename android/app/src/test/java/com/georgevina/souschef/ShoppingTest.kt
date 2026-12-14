@@ -32,6 +32,48 @@ class ShoppingTest {
         assertEquals("Frozen", Aisles.guess("Frozen canned peas"))
     }
 
+    @Test fun quickEntryMatchesSwiftIngredientParserAndPreservesUnmeasuredRequests() {
+        val rules = Placement(app.assets)
+        // Input, name, quantity, unit and note from Domain/RecipeParsing.swift.
+        val examples = """
+            2 cups flour, sifted|flour|2.0|cups|sifted
+            1 1/2 tsp salt|salt|1.5|tsp|
+            ½ cup milk|milk|0.5|cup|
+            200g spaghetti|spaghetti|200.0|g|
+            3 large eggs|eggs|3.0|each|large
+            1 (14 oz) can tomatoes|tomatoes|1.0|can|14 oz
+            2-3 cloves garlic|garlic|||2–3 cloves
+            Salt and pepper, to taste|Salt and pepper|||to taste
+            For garnish: 2 tbsp parsley, finely chopped (optional)|parsley|2.0|tbsp|for garnish; optional; finely chopped
+            2 (14 oz) cans of **black beans** (low sodium)|black beans|2.0|cans|14 oz; low sodium
+            To serve: 3 (small) bags (12 oz) OF **large apples**, peeled (organic)|apples|3.0|bags|to serve; large; small; 12 oz; organic; peeled
+            2 cans|2 cans|||
+            2 (14 oz) cans (drained)|2 (14 oz) cans (drained)|||
+            For serving: Salt and pepper, to taste (optional)|Salt and pepper|||for serving; to taste; optional
+            2–3 tbsp large chili flakes (optional)|chili flakes|||2–3 tbsp; large; optional
+            Formula 2 (unsweetened)|Formula 2 (unsweetened)|||
+            Vitamin B12, chopped|Vitamin B12, chopped|||
+            1½ fl.   oz.   lime juice|lime juice|1.5|fl. oz|
+            2 cups of|2 cups of|||
+            [ ]   2    large   red   onions|red onions|2.0|each|large
+            2 cans of (15 oz) beans, drained|beans|2.0|cans|15 oz; drained
+            1 box () pasta*|pasta|1.0|box|
+            1 (small) (fresh) (local) (organic) (raw) (premium) pears|(raw) (premium) pears|1.0|each|small; fresh; local; organic
+        """.trimIndent()
+        for (line in examples.lines()) {
+            val (input, name, amount, unit, note) = line.split('|')
+            val ingredient = IngredientParser.parse(input)
+            assertEquals(input, listOf(name, amount, unit, note),
+                listOf(ingredient.name, ingredient.quantity?.toString().orEmpty(), ingredient.unit, ingredient.note))
+            val row = shoppingEntry(input, rules)
+            assertEquals(input, amount.isEmpty(), row.unspecified)
+            assertEquals(input, if (row.unspecified) input else name, row.name)
+            assertEquals(input, if (row.unspecified) "" else note, row.note)
+            assertEquals(input, unit, row.unit)
+            assertEquals(input, amount.toDoubleOrNull() ?: 1.0, row.quantity.toDouble(), 0.0)
+        }
+    }
+
     @Test fun quickAddAndShareOnlyOpenGroceriesInCreationOrder() {
         val rules = Placement(app.assets)
         val milk = shoppingEntry(" 2 L milk ", rules).copy(createdAt = 1)
