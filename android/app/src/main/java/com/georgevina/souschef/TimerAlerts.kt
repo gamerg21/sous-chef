@@ -51,12 +51,25 @@ internal object TimerAlerts {
 
     private const val WINDOW = 600_000L
     private const val REPEAT = "repeat-sound"
+    private const val CLOCK = "lock-screen-clock"
     private const val ARMED = "armed"
     private const val KITCHEN = "kitchen"
     private const val MUTED = "muted"
 
     private fun preferences(context: Context) =
         context.getSharedPreferences("cook-notices", Context.MODE_PRIVATE)
+
+    fun lockScreenClock(context: Context) = preferences(context).getBoolean(CLOCK, false)
+
+    @Synchronized
+    fun showLockScreenClock(context: Context, enabled: Boolean) {
+        preferences(context).edit { putBoolean(CLOCK, enabled) }
+        // Withdraw the old public clock before the asynchronous refresh.
+        // Keep the finished alerts and scheduled deadlines intact.
+        if (!enabled) runCatching {
+            context.getSystemService(NotificationManager::class.java)?.cancel(COUNTDOWN_ID)
+        }
+    }
 
     fun repeating(context: Context) = preferences(context).getBoolean(REPEAT, false)
 
@@ -99,6 +112,18 @@ internal object TimerAlerts {
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(resume(context, target)).setWhen(timer.ends).setContentText(recipe)
 
+    // Build the redacted version from a deadline alone. Never clone the
+    // private countdown with its recipe, custom labels, views or actions.
+    private fun publicClock(context: Context, deadline: Long, now: Long): Notification =
+        Notification.Builder(context, RUNNING)
+            .setSmallIcon(R.drawable.timer)
+            .setContentTitle(context.getString(R.string.timer_running))
+            .setContentText(timerFinishTime(context, deadline))
+            .setWhen(deadline).setShowWhen(true)
+            .setUsesChronometer(true).setChronometerCountDown(true)
+            .setLocalOnly(true).setOngoing(true).setOnlyAlertOnce(true)
+            .setTimeoutAfter(deadline - now).build()
+
     internal fun countdownNotice(context: Context, recipe: String, timers: List<CookTimer>,
                                  target: TimerTarget, now: Long, elapsed: Long): Notification {
         val next = timers.first()
@@ -108,6 +133,7 @@ internal object TimerAlerts {
         // Give each view a single live clock. A system header chronometer
         // alongside a custom clock can disagree after a wall-clock change.
         return notice(context, RUNNING, next, recipe, target)
+            .apply { if (lockScreenClock(context)) setPublicVersion(publicClock(context, next.ends, now)) }
             .setContentTitle(title).setShowWhen(false)
             .setStyle(Notification.DecoratedCustomViewStyle())
             .setCustomContentView(timerBoard(context, recipe, timers, now, elapsed, title))
@@ -122,6 +148,7 @@ internal object TimerAlerts {
         val icon = Icon.createWithResource(context, R.drawable.timer)
         return notice(context, DONE, timer, recipe, target)
             .setContentTitle("${timer.label} done").setCategory(Notification.CATEGORY_ALARM)
+            .setSubText(timerFinishTime(context, timer.ends)).setShowWhen(false)
             .addAction(Notification.Action.Builder(icon, context.getString(R.string.timer_stop), stop(context, target)).build())
             .addAction(Notification.Action.Builder(icon, context.getString(R.string.timer_open), resume(context, target)).build())
             .setAutoCancel(true).setTimeoutAfter(if (repeat) 300_000L else 3_600_000L).build().apply {

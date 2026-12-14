@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android Settings can opt into a lock screen countdown when the system hides private notification details. The public version is built from the next deadline and omits kitchen, recipe and timer names, identifiers and actions. The switch defaults off. Private finished alerts include the original finish time. Added notification template, rotation, kitchen switching, double text size and Pixel checks, including two silent background deliveries after process exit. No new permission or storage migration.
+
 - Android household invitations can recover when Apple’s acceptance reply is lost. The Chrome page keeps the local copy choice and rechecks the invitation, account and exact shared zone before syncing. The app explains how to check membership if the browser connection closes after sending the code. Added interrupted handoff, mobile browser and paired Pixel tests with simulated Apple responses. No storage or CloudKit schema changes.
 
 - Android keeps a household invitation available for manual retry if Chrome cannot connect before the first reply. A reply or cancellation clears the retry option before any possible code transfer. The dialog also waits for an open Community publication. Added transport, rotation, cancellation and isolated Pixel checks for draft protection and separate local and shared food. No storage or CloudKit schema changes.

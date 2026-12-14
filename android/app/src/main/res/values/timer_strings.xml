@@ -1,4 +1,5 @@
 <resources>
+    <string name="timer_running">Cooking timer</string>
     <string name="timer_done">Done</string>
     <string name="timer_when">Done at %1$s</string>
     <plurals name="timer_more">

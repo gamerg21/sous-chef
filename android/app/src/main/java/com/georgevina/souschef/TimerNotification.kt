@@ -6,6 +6,9 @@ import android.view.View
 import android.widget.RemoteViews
 import java.util.Date
 
+internal fun timerFinishTime(context: Context, deadline: Long): String =
+    context.getString(R.string.timer_when, DateFormat.getTimeFormat(context).format(Date(deadline)))
+
 // Android drives these clocks in the notification host. Translate each
 // persisted wall-clock deadline to elapsed time again on every refresh.
 internal fun timerBoard(context: Context, recipe: String, ordered: List<CookTimer>, now: Long,
@@ -24,7 +27,6 @@ internal fun timerBoard(context: Context, recipe: String, ordered: List<CookTime
         start(R.id.countdown_clock, next)
     }
 
-    val time = DateFormat.getTimeFormat(context).format(Date(next.ends))
     // Reserve the final line for the overflow count, including finished
     // timers. At large type, leave space for the primary clock and title.
     val lines = if (context.resources.configuration.fontScale > 1.35f) 1 else 2
@@ -34,7 +36,7 @@ internal fun timerBoard(context: Context, recipe: String, ordered: List<CookTime
     return RemoteViews(context.packageName, R.layout.cook_countdown).apply {
         setTextViewText(R.id.countdown_recipe, recipe.take(160))
         setTextViewText(R.id.countdown_name, next.label.take(120))
-        setTextViewText(R.id.countdown_when, context.getString(R.string.timer_when, time))
+        setTextViewText(R.id.countdown_when, timerFinishTime(context, next.ends))
         start(R.id.countdown_clock, next)
         // The system can reapply this view over an earlier kitchen.
         removeAllViews(R.id.countdown_others)

@@ -220,6 +220,17 @@ private fun Notifications(settings: PantrySettings, kitchen: Kitchen) {
             }
         }
         SectionTitle("Cooking timers")
+        var clock by remember(context) { mutableStateOf(TimerAlerts.lockScreenClock(context)) }
+        Row(Modifier.fillMaxWidth().toggleable(clock, role = Role.Switch) {
+            TimerAlerts.showLockScreenClock(context, it)
+            clock = it
+            kitchen.refreshTimers()
+        }, verticalAlignment = Alignment.CenterVertically) {
+            Text("Lock screen countdown", Modifier.weight(1f))
+            Switch(clock, null)
+        }
+        Text("When Android hides notification details, show the next countdown and finish time without names. " +
+            "Your phone’s lock screen settings still apply.")
         var repeat by remember { mutableStateOf(TimerAlerts.repeating(context)) }
         Row(Modifier.fillMaxWidth().toggleable(repeat, role = Role.Switch) {
             TimerAlerts.repeatSound(context, it)

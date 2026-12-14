@@ -50,6 +50,13 @@ Uninstalling deletes the local kitchen.
   open its Android settings. You can keep a running countdown visible
   with finished alerts off, or turn off countdowns and keep alerts.
   Android controls the sound and lock screen visibility.
+- **Settings → Notifications → Lock screen countdown** is off by default.
+  Turn it on to let Android show the next cooking timer’s remaining time
+  and finish time when it hides private notification details. Anyone who
+  can see that preview can see the timing. The preview omits recipe and
+  timer names. It doesn’t change Android’s notification settings. If your
+  phone shows full notifications, it can still show names. If it hides
+  all notifications, the clock can stay hidden too.
 - If **Exact alarms** is off, tap that row to review access. Timers still
   count down in the app. Android may deliver background alerts late.
 - In **Settings → Notifications**, choose the reminder time and how many
@@ -422,7 +429,8 @@ Uninstalling deletes the local kitchen.
 - Expand the cooking notification to see the recipe, the next timer and
   its finish time. Other running timers appear first, then finished ones
   marked **Done**. Tap the notification to return to Cook. On a finished
-  alert, **Open** returns to the recipe. **Stop** silences that alert and
+  alert, look for the original finish time even if Android delivered the
+  alert late. **Open** returns to the recipe. **Stop** silences that alert and
   keeps its timer in Cook. Other timers continue.
 - **Settings → Notifications → Repeat timer sound** is off by default.
   Turn it on to request a repeating alert for up to five minutes. Android
@@ -1336,6 +1344,27 @@ may also post a group summary.
    that Beans remains and both deadlines are still saved. It then invokes
    **Open**. Confirm Cook resumes Lemon rice with both timers done.
 3. Remove the fresh package with `pixel uninstall "$pkg"`.
+
+To check the optional lock screen countdown, use a separate fresh
+installation with notifications allowed and the same silent channels.
+Run these four steps before the two 25-second timers finish.
+
+```sh
+checkReminder clockStart
+checkReminder clockHide
+checkReminder clockShow
+checkReminder clockCheck
+```
+
+Expect `timers` with a timestamp, `clockHide requested`, `clockShow
+requested` and `clockCheck verified` with the exact alarm access state.
+Each launch reads the previous notification from Android before changing
+it. The private countdown keeps the same deadline when the preview is
+removed and restored. At the launcher, stop the package process as above
+and wait for both alerts. `checkReminder timerTiming` compares their
+posting times against the saved deadlines. Repeat **Stop** and **Open**
+and remove the temporary package. This checks the data Android received.
+It does not change the lock or verify what a locked phone displays.
 
 To compare foreground and background delivery, start with a fresh offline
 installation and grant notifications as above.

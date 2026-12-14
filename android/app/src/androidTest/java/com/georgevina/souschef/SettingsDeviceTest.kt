@@ -97,6 +97,10 @@ class SettingsDeviceTest {
                 scroll("7 days").performClick()
                 ui.onNodeWithText("7 days").assertIsSelected()
                 capture("days")
+                scroll("Lock screen countdown").assertIsOff().performClick()
+                scroll("Repeat timer sound").assertIsOff()
+                scroll("Lock screen countdown").assertIsOn()
+                capture("clock")
                 back()
                 scroll("Intelligence and Lookups").performClick()
                 title("Intelligence and Lookups")
@@ -118,6 +122,7 @@ class SettingsDeviceTest {
                 back()
                 scroll("Notifications").performClick()
                 scroll("7 days").assertIsSelected()
+                scroll("Lock screen countdown").assertIsOn()
                 back()
                 back()
                 ui.runOnIdle { assertFalse(visible) }
@@ -125,6 +130,7 @@ class SettingsDeviceTest {
                 ui.runOnIdle { visible = false }
                 ui.runOnIdle { models.clear() }
             }
+            assertTrue(TimerAlerts.lockScreenClock(app))
             assertEquals(7, PantrySettings(app).days)
             assertFalse(PantrySettings(app).remind)
             assertEquals(source, KitchenSelection(app).current())

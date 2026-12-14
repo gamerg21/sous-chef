@@ -391,6 +391,51 @@ class TimerTest {
         assertEquals(0, others.childCount)
     }
 
+    @Test fun lockScreenClockIsOptInAndChangesWithTheActiveKitchenAndDeadline() {
+        val manager = allow()
+        val second = CookTimer("Private broth", 180, now, 0)
+        val session = CookSession(recipe.id, 1.0, showing = false).add(second).add(timer)
+        KitchenStore(app).use { db -> db.saveRecipe(recipe); db.updateSession(session) }
+        fun countdown() = manager.activeNotifications.single { it.id == 201 }.notification
+        fun verify(at: Long, deadline: Long) {
+            TimerAlerts.refresh(app, at)
+            val full = countdown()
+            assertEquals(Notification.VISIBILITY_PRIVATE, full.visibility)
+            assertEquals(recipe.title, full.extras.getString(Notification.EXTRA_TEXT))
+            val clock = requireNotNull(full.publicVersion)
+            assertEquals(TimerAlerts.RUNNING, clock.channelId)
+            assertEquals(deadline, clock.`when`)
+            assertEquals(deadline - at, clock.timeoutAfter)
+            assertTrue(clock.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+            assertTrue(clock.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+            assertEquals("Cooking timer", clock.extras.getString(Notification.EXTRA_TITLE))
+            assertTrue(clock.extras.getString(Notification.EXTRA_TEXT)!!.startsWith("Done at "))
+            assertNull(clock.contentIntent)
+            assertNull(clock.deleteIntent)
+            assertTrue(clock.actions.isNullOrEmpty())
+            assertNull(clock.publicVersion)
+        }
+        assertFalse(TimerAlerts.lockScreenClock(app))
+        TimerAlerts.refresh(app, now)
+        assertNull(countdown().publicVersion)
+        TimerAlerts.showLockScreenClock(app, true)
+        verify(now, timer.ends)
+        verify(timer.ends + 15_000, second.ends)
+        val finished = manager.activeNotifications.single { it.id == 202 }.notification
+        assertNull(finished.publicVersion)
+        assertEquals(timerFinishTime(app, timer.ends), finished.extras.getString(Notification.EXTRA_SUB_TEXT))
+        KitchenSelection(app).select(HouseholdKey("guest", "owner", TEST_ZONE, true, "development"))
+        assertTrue(manager.activeNotifications.isEmpty())
+        KitchenSelection(app).select(null)
+        verify(timer.ends + 20_000, second.ends)
+        TimerAlerts.showLockScreenClock(app, false)
+        assertFalse(manager.activeNotifications.any { it.id == 201 })
+        TimerAlerts.refresh(app, timer.ends + 25_000)
+        assertNull(countdown().publicVersion)
+        assertFalse(TimerAlerts.repeating(app))
+        KitchenStore(app).use { assertEquals(session, it.cookSession(timer.ends)) }
+    }
+
     @Test fun stopSilencesOnlyMatchingDeadlineAndDoesNotReplayAfterSwitchOrPermissionChange() {
         val manager = allow()
         val other = CookTimer("Other", 120, now)

@@ -36,6 +36,24 @@ class ReminderCheck : Activity() {
                     "widgetSeed", "widgetLocal", "widgetBack" -> widgetKitchen(step)
                     "pinShopping", "pinExpiry", "pinTonight" -> pin(step.removePrefix("pin"))
                     "timers" -> timers()
+                    "clockStart" -> {
+                        check(!TimerAlerts.lockScreenClock(this))
+                        TimerAlerts.showLockScreenClock(this, true)
+                        timers()
+                    }
+                    // NotificationManager replaces a posted card asynchronously.
+                    // Inspect each result on the next launch, before any refresh.
+                    "clockHide", "clockShow" -> {
+                        val enabled = step == "clockShow"
+                        inspectClock(!enabled)
+                        TimerAlerts.showLockScreenClock(this, enabled)
+                        TimerAlerts.refresh(this)
+                        report.writeText("$step requested")
+                    }
+                    "clockCheck" -> {
+                        inspectClock(true)
+                        report.writeText("clockCheck verified exact=${TimerAlerts.exact(this)}")
+                    }
                     "timersAcrossScreens" -> {
                         timers(acrossScreens = true)
                         startActivity(android.content.Intent(this, MainActivity::class.java))
@@ -173,6 +191,26 @@ class ReminderCheck : Activity() {
         })
     }
 
+    private fun inspectClock(enabled: Boolean) {
+        check(TimerAlerts.lockScreenClock(this) == enabled)
+        val key = requireNotNull(KitchenSelection(this).current())
+        val session = KitchenStore(this, key).use { requireNotNull(it.cookSession()) }
+        check(!session.showing && session.timers.size == 2)
+        val deadline = session.timers.first().ends
+        val full = manager.activeNotifications.single().notification
+        check(full.channelId == TimerAlerts.RUNNING && full.visibility == Notification.VISIBILITY_PRIVATE)
+        check(full.`when` == deadline && full.extras.getString(Notification.EXTRA_TEXT) == "Lemon rice")
+        if (!enabled) {
+            check(full.publicVersion == null)
+            return
+        }
+        val preview = requireNotNull(full.publicVersion)
+        check(preview.`when` == deadline && preview.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+        check(preview.extras.getString(Notification.EXTRA_TITLE) == "Cooking timer")
+        check(preview.extras.getString(Notification.EXTRA_TEXT) == timerFinishTime(this, deadline))
+        check(preview.contentIntent == null && preview.actions.isNullOrEmpty())
+    }
+
     // Inspect just this disposable package's notices, without refreshing them.
     private fun timerTiming() {
         val active = manager.activeNotifications.filter { it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
@@ -226,6 +264,8 @@ class ReminderCheck : Activity() {
         for (alert in alerts) {
             check(alert.channelId == TimerAlerts.DONE && alert.visibility == Notification.VISIBILITY_PRIVATE)
             check(alert.extras.getString(Notification.EXTRA_TEXT) == "Lemon rice")
+            check(alert.publicVersion == null)
+            check(alert.extras.getString(Notification.EXTRA_SUB_TEXT) == timerFinishTime(this, alert.`when`))
             check(alert.flags and Notification.FLAG_INSISTENT == 0)
             check(alert.actions.map { it.title.toString() } == listOf("Stop", "Open"))
         }

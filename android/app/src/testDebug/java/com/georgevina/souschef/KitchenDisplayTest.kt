@@ -217,7 +217,7 @@ class KitchenDisplayTest {
         ui.onNodeWithText("Notifications").performScrollTo().performClick()
         singleLine(ui.onNodeWithText("Notifications"))
         for (label in listOf("App notifications", "Finished timers", "Live countdowns", "Expiry notifications",
-                "Exact alarms", "Daily expiry reminder", "Repeat timer sound", "Android notification settings")) {
+                "Exact alarms", "Daily expiry reminder", "Lock screen countdown", "Repeat timer sound", "Android notification settings")) {
             ui.onNodeWithText(label).performScrollTo().assertIsDisplayed()
         }
         ui.onNodeWithContentDescription("Back").performClick()

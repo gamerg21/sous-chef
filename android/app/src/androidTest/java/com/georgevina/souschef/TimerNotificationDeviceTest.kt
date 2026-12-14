@@ -64,6 +64,71 @@ class TimerNotificationDeviceTest {
         assertEquals(access, app.alertAccess())
     }
 
+    @Test fun publicCountdownRendersOnlyTheSystemClockAndDeadline() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val host = instrumentation.targetContext.applicationContext as android.app.Application
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        FixtureApplication(host, key).use { app ->
+            val now = System.currentTimeMillis()
+            val privateName = "Private lemon custard"
+            val title = "Birthday menu"
+            val timer = CookTimer(privateName, 184, now)
+            val target = TimerTarget.forTimer(key.database, newId(), timer)
+            fun notice() = transported(TimerAlerts.countdownNotice(app, title,
+                listOf(timer, CookTimer("Secret broth", 960, now)), target, now, SystemClock.elapsedRealtime()))
+            assertNull(notice().publicVersion)
+            TimerAlerts.showLockScreenClock(app, true)
+            val full = notice()
+            assertEquals(Notification.VISIBILITY_PRIVATE, full.visibility)
+            assertEquals(title, full.extras.getString(Notification.EXTRA_TEXT))
+            val clock = requireNotNull(full.publicVersion)
+            assertEquals("Cooking timer", clock.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals(timerFinishTime(host, timer.ends), clock.extras.getString(Notification.EXTRA_TEXT))
+            assertEquals(timer.ends, clock.`when`)
+            assertNull(clock.contentIntent)
+            assertNull(clock.deleteIntent)
+            assertNull(clock.fullScreenIntent)
+            assertTrue(clock.actions.isNullOrEmpty())
+            for (field in clock.extras.keySet()) {
+                val value = clock.extras.get(field).toString()
+                for (secret in listOf(title, privateName, "Secret broth", timer.id, key.account, key.database))
+                    assertFalse(value.contains(secret))
+            }
+            instrumentation.runOnMainSync {
+                val view = Notification.Builder.recoverBuilder(host, clock).createContentView().apply(host, FrameLayout(host))
+                val density = host.resources.displayMetrics.density
+                fun px(dp: Int) = (dp * density).roundToInt()
+                view.measure(View.MeasureSpec.makeMeasureSpec(px(330), View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(px(110), View.MeasureSpec.AT_MOST))
+                view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+                val texts = mutableListOf<TextView>()
+                fun visit(node: View) {
+                    if (node.visibility != View.VISIBLE) return
+                    if (node is TextView) texts.add(node)
+                    if (node is android.view.ViewGroup) repeat(node.childCount) { visit(node.getChildAt(it)) }
+                }
+                visit(view)
+                val live = texts.filterIsInstance<Chronometer>().single()
+                assertTrue(live.isCountDown && live.width > 0 && live.height > 0)
+                val end = System.currentTimeMillis() + live.base - SystemClock.elapsedRealtime()
+                assertTrue(kotlin.math.abs(end - timer.ends) < 1000L)
+                assertTrue(texts.any { it.text.toString() == "Cooking timer" })
+                assertTrue(texts.none { it.text.contains(title) || it.text.contains(privateName) })
+                if (InstrumentationRegistry.getArguments().getString("preview") == "true") {
+                    val image = createBitmap(view.width, view.height)
+                    val dark = host.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+                        Configuration.UI_MODE_NIGHT_YES
+                    val canvas = Canvas(image)
+                    canvas.drawColor(if (dark) 0xff242625.toInt() else 0xfff6f7f4.toInt())
+                    view.draw(canvas)
+                    File(host.cacheDir, "timer-public-test.png").outputStream().use {
+                        check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                }
+            }
+        }
+    }
+
     // Build and inflate the real platform notification from an isolated cache.
     // Never post it, change notification settings or switch the active kitchen.
     @Test fun restoredTimersMoveBetweenLiveCountdownAndDoneAcrossDeadlines() {
@@ -91,6 +156,8 @@ class TimerNotificationDeviceTest {
             assertEquals(finish.contentIntent, finish.actions.last().actionIntent)
             assertNotEquals(finish.contentIntent, finish.actions.first().actionIntent)
             assertEquals(Notification.VISIBILITY_PRIVATE, finish.visibility)
+            assertEquals(timerFinishTime(app, rice.ends), finish.extras.getString(Notification.EXTRA_SUB_TEXT))
+            assertNull(finish.publicVersion)
             val density = app.resources.displayMetrics.density
             fun px(dp: Int) = (dp * density).roundToInt()
             val sheet = if (preview) createBitmap(px(380), px(775)) else null

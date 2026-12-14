@@ -1151,6 +1151,28 @@ requires a provisioned site and live verification.
   deadline. Expanding shows the finish time and up to two more rows, with
   an overflow count when needed. Running timers appear soonest first,
   followed by completed timers newest first. Large type uses one extra row.
+- For phones that hide sensitive content, the optional **Lock screen
+  countdown** supplies a separate [public version](https://developer.android.com/develop/ui/views/notifications/build-notification)
+  containing only a generic title, system countdown and finish time. It
+  defaults off. The private notification retains its timer list and
+  return action. Finished alerts show the saved deadline, even after
+  delayed delivery. Android still controls which version appears.
+  The [Pixel tests](../android/app/src/androidTest/java/com/georgevina/souschef/TimerNotificationDeviceTest.kt)
+  inspected the serialized notification and inflated the Android template
+  at 330 dp. The redacted version contained no recipe, timer label,
+  household identifier or action. The Settings switch remained available
+  at double text size. Secure lock screen visibility still needs a
+  separate check.
+- In two runs of the [offline package](../android/README.md#isolated-reminder-check),
+  the Pixel posted a countdown, removed its public version and added it
+  back with both deadlines unchanged. Each check read the previous
+  notification from Android after the app returned to the launcher.
+  With exact access off and the process stopped, the two silent alerts
+  arrived 17.74 to 17.78 seconds late. Each carried the original finish
+  time and no public version. **Stop** cleared Rice and left Beans
+  available. A screenshot after **Open** confirmed Lemon rice at step
+  one with both timers marked **Done**. The test package was removed.
+  These observations do not predict delivery time on other devices.
 - [iOS alert permissions](../ios/SousChef/Features/Settings/AlertPermissionsSection.swift)
   correspond to [Android notification settings](../android/app/src/main/java/com/georgevina/souschef/AlertSettings.kt).
   Android checks app access, the finished timer sound, countdowns, expiry
