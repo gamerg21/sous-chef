@@ -20,6 +20,17 @@ feedback ask at the end, so don't write either. Bold and code formatting are
 dropped, and the whole note must stay under 4,000 characters. App Store
 "What's New" copy comes from [RELEASE_NOTES.md](RELEASE_NOTES.md) instead.
 
+## 1.4.0 (41)
+
+### What to Test
+
+What to test (please focus here)
+- Hands-free cooking: start cooking any recipe, then say "Next step in Sous Chef". Siri reads the step and any running timers, and cook mode turns the page. Try "Previous step in Sous Chef" and "Repeat step in Sous Chef", and with cook mode closed (the resume bar showing).
+- Search (iOS 27): ask Siri to search Sous Chef for a recipe, e.g. "Search Sous Chef for pasta". Recipes opens showing only the matches.
+- On screen: with a recipe open or cooking, ask Siri about "this recipe" or to shop for it.
+- Spotlight: search for something in your pantry or on your list from the Home Screen. Edit it in the app and search again a few seconds later.
+- Opening recipes: "Open Pesto Pasta in Sous Chef" made way for the cooking phrase. On iOS 27, asking Siri to open a recipe should still work; tell us if it doesn't.
+
 ## 1.3.2 (40)
 
 ### What to Test

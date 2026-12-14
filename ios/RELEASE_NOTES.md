@@ -14,6 +14,20 @@ highlights the release, printed as-is in place of the list of titles. Include
 recognizable bug fixes, but never architecture, frameworks, vendors or other
 implementation detail; that belongs in [CHANGELOG.md](../CHANGELOG.md).
 
+## 1.4.0
+
+### App Store
+Cook hands-free with Siri. With flour on your hands, say "Next step in Sous Chef" to hear the next step and how long your timers have left, while cook mode turns the page for you. Siri also knows which recipe you're looking at, and on iOS 27 it can open or search your recipes without a set phrase.
+
+### New
+- **Hands-free cooking**: While cooking, say "Next step in Sous Chef", or ask for the previous step or to repeat it. Siri reads the step and how long each timer has left, and cook mode follows along.
+- **Search recipes by voice**: On iOS 27, ask Siri to search Sous Chef for a recipe and the Recipes tab opens with the matches.
+
+### Improved
+- **Siri sees what you see**: Siri knows which recipe you're looking at or cooking.
+- **Spotlight**: The food you have and your shopping list now show up in Spotlight alongside your recipes, and stay up to date as you edit.
+- **Siri suggestions**: Starting a recipe or adding to your list in the app helps Siri suggest it next time.
+
 ## 1.3.2
 
 ### App Store
