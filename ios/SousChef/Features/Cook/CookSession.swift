@@ -166,6 +166,26 @@ final class CookSessionStore {
         if timersChanged { alert() }
     }
 
+    /// Counts changes made from outside cook mode, such as Siri turning the
+    /// page, so cook mode on screen takes them up instead of overwriting them.
+    private(set) var outsideEdits = 0
+
+    /// Moves the cook's place from outside cook mode, clamped to the recipe's
+    /// pages. Returns the session as changed, or nil when nothing's cooking.
+    @discardableResult
+    func turn(to page: Int) -> CookSession? {
+        guard var current = session else { return nil }
+        let page = min(max(page, 0), current.stepCount + 1)
+        if current.progress.page != page {
+            current.progress.page = page
+            current.touchedAt = now()
+            session = current
+            outsideEdits += 1
+            save()
+        }
+        return current
+    }
+
     /// The pantry was updated: the cooking is done, though cook mode and its
     /// timers stay until it's closed.
     func markCooked(_ id: UUID) {

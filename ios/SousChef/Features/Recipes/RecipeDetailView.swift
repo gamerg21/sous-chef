@@ -188,6 +188,8 @@ struct RecipeDetailView: View {
     private var startCooking: some View {
         Button {
             CookSessionStore.shared.start(recipe, scale: scale)
+            // In-app actions aren't donated for us; this teaches Siri what gets cooked.
+            _ = StartCookingIntent(recipe: RecipeEntity(recipe)).donate()
         } label: {
             Label(CookSessionStore.shared.session?.recipeID == recipe.uuid ? "Resume cooking" : "Start cooking", systemImage: "flame.fill")
                 .font(.headline)
@@ -265,6 +267,7 @@ struct RecipeDetailView: View {
                 if !plan.missingIngredients.isEmpty {
                     Button {
                         let added = kitchen.addShortages(for: recipe, missing: plan.missingIngredients)
+                        _ = AddRecipeShortagesIntent(recipe: RecipeEntity(recipe)).donate()
                         show(added == 0 ? "Already on your list" : "Added \(added) to your shopping list")
                     } label: {
                         Label("Add missing to shopping list", systemImage: "cart.badge.plus")

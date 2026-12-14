@@ -12,6 +12,7 @@ nonisolated enum KitchenIntentError: Error, CustomLocalizedStringResourceConvert
     case aiUnavailable(String)
     case importFailed(String)
     case noRecipeInText
+    case notCooking
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
@@ -19,6 +20,7 @@ nonisolated enum KitchenIntentError: Error, CustomLocalizedStringResourceConvert
         case .aiUnavailable(let reason): "Sous Chef can't create recipes right now. \(reason)"
         case .importFailed(let reason): "\(reason)"
         case .noRecipeInText: "Sous Chef couldn't find any ingredients in that. Include the ingredient list and the steps."
+        case .notCooking: "You aren't cooking anything right now. Open a recipe in Sous Chef and start cooking first."
         }
     }
 }
@@ -235,14 +237,14 @@ private func saveRecipe(at link: URL) async throws -> (entity: RecipeEntity, dia
     }
 }
 
-/// Saves straight away, since the cook asked to save it, and refreshes the
-/// index so Siri can find the new recipe by name right after.
+/// Saves straight away, since the cook asked to save it, and starts
+/// refreshing the index so Siri can find the new recipe by name soon after.
 @MainActor
 private func saveImported(_ draft: RecipeDraft) async throws -> (entity: RecipeEntity, dialog: String) {
     guard let draft = Kitchen.readyToSave(draft) else { throw KitchenIntentError.noRecipeInText }
     let kitchen = Kitchen.shared
     let saved = kitchen.save(draft)
-    await KitchenIndex.refresh(kitchen)
+    KitchenIndex.refreshInBackground(kitchen)
     let ingredients = saved.ingredients.count == 1 ? "1 ingredient" : "\(saved.ingredients.count) ingredients"
     let check = draft.warnings.isEmpty ? "" : " Sous Chef had to guess at parts of it, so check it before cooking."
     return (RecipeEntity(saved), "Saved \(saved.title) to your recipes with \(ingredients).\(check)")
@@ -298,6 +300,13 @@ struct StartCookingIntent: AppIntent {
         Summary("Start cooking \(\.$recipe)")
     }
 
+    init() {}
+
+    /// For donating cooking started in the app, so Siri learns what gets cooked.
+    init(recipe: RecipeEntity) {
+        self.recipe = recipe
+    }
+
     @MainActor
     func perform() async throws -> some IntentResult {
         AppNavigator.shared.open(recipe: try SousChef.recipe(recipe).uuid, cooking: true)
@@ -315,6 +324,12 @@ struct AddRecipeShortagesIntent: AppIntent {
 
     static var parameterSummary: some ParameterSummary {
         Summary("Add what \(\.$recipe) needs to the shopping list")
+    }
+
+    init() {}
+
+    init(recipe: RecipeEntity) {
+        self.recipe = recipe
     }
 
     @MainActor
@@ -346,6 +361,12 @@ struct AddToShoppingListIntent: AppIntent {
 
     static var parameterSummary: some ParameterSummary {
         Summary("Add \(\.$items) to the shopping list")
+    }
+
+    init() {}
+
+    init(items: String) {
+        self.items = items
     }
 
     @MainActor

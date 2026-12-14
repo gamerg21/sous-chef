@@ -1,3 +1,4 @@
+import AppIntents
 import Foundation
 import Observation
 import UserNotifications
@@ -90,6 +91,10 @@ final class ExpiryReminders {
             content.sound = .default
             content.categoryIdentifier = Self.category
             content.threadIdentifier = Self.category
+            if #available(iOS 27.0, *) {
+                // Tells Siri which pantry items the reminder is about.
+                content.appEntityIdentifiers = reminder.itemIDs.map { EntityIdentifier(for: PantryItemEntity.self, identifier: $0) }
+            }
             let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: reminder.fireDate)
             let request = UNNotificationRequest(identifier: reminder.id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false))
             try? await center.add(request)

@@ -231,9 +231,9 @@ in Siri, Shortcuts, Spotlight and the Action button. Everything runs on the
 device against the local store; no API key is involved.
 
 Apple's app schema domains don't include food, recipes or grocery lists, so
-these are custom intents. Siri reaches them through the App Shortcut phrases in
-`SousChefShortcuts.swift` (Apple allows ten), which work as soon as the app is
-installed:
+most of these are custom intents. Siri reaches them through the App Shortcut
+phrases in `SousChefShortcuts.swift` (Apple allows ten), which work as soon as
+the app is installed:
 
 | Say | Intent |
 | --- | --- |
@@ -246,18 +246,41 @@ installed:
 | "Give me a new recipe idea in Sous Chef" | Apple Intelligence drafts a pantry-first recipe and saves it if you say yes |
 | "Shop for Pesto Pasta in Sous Chef" | Adds the recipe's missing ingredients to the list |
 | "Save this recipe to Sous Chef" | Imports a recipe link, such as one Siri found or the page open in Safari, and saves it; a link already saved isn't duplicated |
-| "Open Pesto Pasta in Sous Chef" | Opens the recipe |
+| "Next step in Sous Chef" | Hands-free cooking: turns cook mode's page (also "previous" and "repeat") and reads the step, then how long each running timer has left |
 
-"Check off" an item, Start Cooking, and Save Recipe from Text (copied or
-dictated recipe text; text that's only a link imports the page) are available in
-Shortcuts. The save actions take a link or text parameter, which is what lets
-Siri pass along a recipe it found or content from the screen; whether it chains
-those steps is up to Siri. On iOS 27, recipes also adopt
-the `.system.open` schema, so Apple Intelligence can open them without an
-exact phrase. Recipes are indexed in Spotlight (Siri searches that index to
-find them), share as plain text, and the recipe screen tells Siri which recipe
-"this recipe" means. The answers themselves live in
-`Domain/KitchenAssistant.swift` and are unit tested.
+"Check off" an item, Open Recipe, Start Cooking, and Save Recipe from Text
+(copied or dictated recipe text; text that's only a link imports the page) are
+available in Shortcuts. The save actions take a link or text parameter, which
+is what lets Siri pass along a recipe it found or content from the screen;
+whether it chains those steps is up to Siri.
+
+### Apple Intelligence on iOS 27
+
+Apple's clock (timers, alarms and stopwatches together) and reminders schemas
+don't fit a kitchen, so Sous Chef adopts only the generic `system` domain, which
+Apple Intelligence uses without a fixed phrase:
+
+- `.system.open`: `OpenRecipeAssistantIntent` opens a recipe. It replaced Open
+  Recipe's App Shortcut in 1.4.0, so on iOS 26 opening a recipe by voice needs
+  a shortcut.
+- `.system.searchInApp`: `SearchRecipesIntent` shows the recipe library filtered
+  by a search.
+
+Siri's personal context comes from Spotlight's semantic index. `KitchenIndex`
+keeps three indexes (recipes, food on hand, and the open shopping list), rebuilt
+a couple of seconds after any change to the shared kitchen and when the app
+changes scene phase. On iOS 27 the entity queries also adopt
+`IndexedEntityQuery`, so the system can ask for a rebuild.
+
+Onscreen awareness tells Siri what "this" means: the recipe page and cook mode
+annotate their `NSUserActivity`, and the recipe grid, pantry list and shopping
+list map their rows to entities with `appEntityRows`
+(`.appEntityIdentifier(forSelectionType:)`; the iOS 27.2 simulator's
+`viewAnnotations()` doesn't report those, so only the activity annotations are
+tested). Expiry reminders list their pantry items in
+`appEntityIdentifiers` (iOS 27). Starting to cook, adding a recipe's missing
+ingredients and adding to the list in the app donate the matching intents,
+since App Intents only donates the actions Siri and Shortcuts run.
 
 `SousChefUITests` runs every intent out of process through Apple's App Intents
 Testing framework (iOS 27 simulator), against a kitchen seeded by the

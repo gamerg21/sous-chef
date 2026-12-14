@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftData
 import SwiftUI
 
@@ -106,6 +107,8 @@ struct ShoppingView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            // Tells Siri which list items are on screen.
+            .appEntityRows(ShoppingItemEntity.self, ids: items.entityIDs(\.uuid))
             .environment(\.editMode, $editMode)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Shopping")
@@ -343,6 +346,8 @@ struct ShoppingView: View {
             return
         }
         kitchen.addShopping(newItem)
+        // Teaches Siri what goes on the list, for suggestions like "Add milk".
+        _ = AddToShoppingListIntent(items: newItem).donate()
         newItem = ""
         addFocused = true
     }
