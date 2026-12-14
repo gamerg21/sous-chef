@@ -596,7 +596,8 @@ and [record change tags](https://developer.apple.com/documentation/cloudkit/ckre
 When another row changed, a missing creation, an unchanged guard or
 matching content under a newer tag cannot establish rejection. If the
 result is still uncertain, keep the journal and pause the upload unless
-every operation qualifies for amount or recipe review.
+each change can be verified as part of a completed cook or qualifies
+for amount or recipe review.
 
 One upload can contain both kinds of update. Android validates the food
 and recipe groups inside the same SQLite transaction. Either group can
@@ -647,9 +648,20 @@ An empty list uses JSON null. Preserve independent changes and replace
 the journal with the review in one transaction. Remove the metadata at
 confirmation or when both lists match. It never goes to CloudKit.
 
-Missing recipes, creates, deletes, unsupported updates and recipe receipts
-that would push a cached row over 1,800,000 bytes keep the original journal
-and pause sync.
+After an interrupted cook, Android checks the local links recorded when
+the recipe used stock. An existing recipe or planned meal can leave the
+journal if only its completion time and update time were sent, the same
+completion is visible in the household, its identity is intact and the
+record tag advanced. It keeps the submitted version as the merge base
+for later independent edits. An exhausted lot must still be absent on
+both sides. A new recipe, meal, open grocery or used-up outcome must
+match the saved upload on both sides. These checks do not establish the
+amount remaining. A disputed measurement still requires review.
+
+The cook checks, measurement and recipe reviews and journal cleanup
+share one transaction. Missing recipes, unrelated creations, unverified
+deletions, unsupported updates and recipe receipts that would push a
+cached row over 1,800,000 bytes keep the original journal and pause sync.
 
 On a shopping update the app combines duplicate open rows using the same
 name, unit, oldest identity, largest quantity and first filled metadata
@@ -990,7 +1002,7 @@ attached to the browser host, run this from the repository root in Bash.
 )
 ```
 
-Check both the Android result and all 27 browser phases.
+Check both the Android result and all 30 browser phases.
 
 1. **Join** reads two pages. Offline, the Pixel uses 100 g of 500 g of
    rice, checks off oats and saves a recipe with a generated JPEG.
@@ -1054,6 +1066,14 @@ Check both the Android result and all 27 browser phases.
     confirms the local review metadata is absent.
 27. **Mixed readback** checks the rice, owner’s note, steps and photo
     without sending another change or downloading the same photo.
+28. **Cook switch** uses 50 g of the 210 g of rice. The browser verifies
+    the tagged stock and recipe updates in one atomic request. The
+    account changes after the service saves them.
+29. **Cook review** lowers the household stock to 130 g. The Pixel
+    reopens the kitchen, verifies the cooking time, compares the 160 g
+    upload with the new amount and keeps the household value.
+30. **Cook readback** confirms 130 g, the owner’s note, the original
+    cooking time, recipe steps and photo with no further write.
 
 In a separate local compatibility run, a temporary Mac harness compiled
 `Ingredient` and `RecipeStep` from the [iOS models](../ios/SousChef/Models/Models.swift).
@@ -1074,6 +1094,35 @@ in-memory store read 210 g, the owner’s note and a seven-minute rest.
 Both record IDs, both step IDs and the 50 g rice ingredient’s ID and
 pantry link survived. Pixel tests checked photo bytes separately. This
 exercise used no Apple Account or real household.
+
+For the interrupted cook, the Mac test program read the Pixel’s 160 g
+balance and cooking timestamp into the iOS SwiftData models. It deducted
+30 g and wrote the field through the iOS mapper into the simulated owner
+response. After the Pixel accepted the household amount, a fresh store
+read 130 g and the same cooking timestamp. The owner’s note, seven-minute
+rest, ingredient link and five IDs (stock, recipe, ingredient and two
+steps) survived. This checked model compatibility without live iCloud.
+
+### Live development check for an interrupted cook
+
+On December 13, 2026, a separate paired run used a temporary signed Mac
+adapter for the cooking records. The adapter verified a development
+entitlement, the `SousChefAndroidTest` zone, the test marker, owner-only
+access and two unused random IDs. It created a 210 g stock item and a
+recipe with the generated JPEG. It applied the Pixel’s 160 g balance and
+cooking timestamp atomically with change tags, fetched them from CloudKit
+and applied the SwiftData owner’s 30 g deduction. The adapter read the
+130 g result from Apple, deleted only those two records and verified
+their absence. A second zone scan also found neither ID.
+
+The browser fixture supplied those returned fields and record tags to
+the Pixel. It compared Apple’s asset bytes to the generated JPEG and
+used the test asset URL for delivery. Android kept 130 g without a second
+write. Swift checked the cooking time, note, steps and ingredient link
+on readback. The relay, browser sign-in, account switch, invitation and
+guest authorization were simulated. This test verified Apple storage
+through the Mac owner in a private test zone. It did not exercise the
+hosted site, a live guest, a web-only Apple Account or production.
 
 The iOS reference points are [invitation links](../ios/SousChef/Cloud/HouseholdInvites.swift),
 [zone sharing](../ios/SousChef/Cloud/HouseholdSharing.swift) and

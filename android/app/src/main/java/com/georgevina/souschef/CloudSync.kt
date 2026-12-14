@@ -431,22 +431,7 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         }
         if (landed) {
             finishGroceries(groceries, attempt)
-            for ((id, sent) in attempt) {
-                if (sent == null) {
-                    // A confirmed deletion can now be absent from every map
-                    // we iterate. Clear the durable baseline in this transaction.
-                    before.remove(id)
-                    database.delete("cloud_base", "id = ?", arrayOf(id))
-                } else {
-                    // A different checkout can pause this pull before the
-                    // normal merge persists the baselines. Remember exactly
-                    // what landed, leaving later remote edits to the merge.
-                    val observed = remote.getValue(id)
-                    val confirmed = sent.copy(tag = observed.tag)
-                    before[id] = confirmed
-                    saveBase(confirmed, observed)
-                }
-            }
+            for ((id, sent) in attempt) confirmRecovered(id, sent, before, remote)
         } else {
             // The journal covers exactly one atomic batch. An update or delete
             // still at its original version proves the whole batch missed.
@@ -459,13 +444,21 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
             }
             if (!missed && attempt.keys.any { before[it]?.tag != remote[it]?.tag }) {
                 cloudCheck(groceries.isEmpty(), "UNCONFIRMED_WRITE")
-                // One atomic request can include both kinds of edit. Stage both
-                // reviews in reconcile's transaction before retiring the journal.
-                // An unsupported operation in either group rolls back both.
-                val recipes = attempt.filterValues { it?.type == CloudType.Recipe }
-                val foods = attempt - recipes.keys
+                // A cook may already be visible while its stock has changed
+                // again. Only retire matching side effects. Never infer the
+                // quantity from the presence of a completed meal.
+                val settled = settledCookRows(attempt, before, remote)
+                val pending = attempt - settled
+                val recipes = pending.filterValues { it?.type == CloudType.Recipe }
+                val foods = pending - recipes.keys
                 val holdAmounts = foods.isNotEmpty() && reviewInterruptedAmounts(foods, before, remote)
                 val holdRecipes = recipes.isNotEmpty() && reviewInterruptedRecipes(recipes, before, remote)
+                // All checks and choices share one transaction. If a row is
+                // unsupported, leave the entire upload journal intact.
+                for (id in settled) {
+                    confirmRecovered(id, attempt[id], before, remote)
+                    if (attempt[id] == null) database.clearConsumption(id)
+                }
                 database.delete("cloud_attempt", null, null)
                 return when {
                     holdAmounts -> AmountConflict()
@@ -476,6 +469,89 @@ internal class CloudSync(private val store: KitchenStore, private val placement:
         }
         database.delete("cloud_attempt", null, null)
         return null
+    }
+
+    // A different checkout can pause the pull before normal reconciliation.
+    // Retire the durable baseline for a confirmed deletion. Otherwise keep
+    // exactly what landed and let the next merge apply later remote edits.
+    private fun confirmRecovered(
+        id: String, sent: CloudRecord?, before: MutableMap<String, CloudRecord>, remote: Map<String, CloudRecord>,
+    ) {
+        if (sent == null) {
+            before.remove(id)
+            database.delete("cloud_base", "id=?", arrayOf(id))
+        } else {
+            val observed = remote.getValue(id)
+            val confirmed = sent.copy(tag = observed.tag)
+            before[id] = confirmed
+            saveBase(confirmed, observed)
+        }
+    }
+
+    // A completed recipe or meal can have newer independent edits. Retain
+    // the submitted snapshot as the merge base, just as for a full receipt.
+    // The remaining fields will merge on the next pull after review.
+    private fun settledCookRows(
+        attempt: Map<String, CloudRecord?>, before: Map<String, CloudRecord>, remote: Map<String, CloudRecord>,
+    ): Set<String> {
+        val consumed = database.consumedLots()
+        if (attempt.keys.none { it in consumed }) return emptySet()
+        // applyPlan records the recipe first, then the lots, outcomes,
+        // optional meal and shortages in the same local transaction. An
+        // unrelated creation on this upload page is not a cooking receipt.
+        val groups = mutableMapOf<String, MutableList<String>>()
+        database.rawQuery("SELECT action,record FROM sync_groups WHERE action != 'legacy' AND action NOT LIKE '%:%' ORDER BY seq",
+            null).use { rows ->
+            while (rows.moveToNext()) groups.getOrPut(rows.getString(0)) { mutableListOf() }.add(rows.getString(1))
+        }
+        val linked = groups.values.filter { ids ->
+            val recipe = attempt[ids.first()]
+            recipe?.type == CloudType.Recipe && recipe.fields["lastCookedAt"] != null &&
+                ids.any { it in consumed && it in attempt }
+        }.flatten().toSet()
+        val settled = mutableSetOf<String>()
+        val current by lazy { local() }
+        for ((id, sent) in attempt) {
+            if (id !in linked) continue
+            val old = before[id]
+            val observed = remote[id]
+            if (sent == null) {
+                if (id in consumed && old?.type == CloudType.PantryItem && !old.tag.isNullOrBlank() &&
+                    observed == null && id !in current) settled.add(id)
+                continue
+            }
+            if (sent.id != id || observed == null || observed.id != id || observed.type != sent.type ||
+                observed.tag.isNullOrBlank()) continue
+            if (old == null) {
+                val createdByCook = when (sent.type) {
+                    CloudType.PantryOutcome -> sent.string("outcomeRaw") == "used"
+                    CloudType.ShoppingItem -> sent.fields["checked"] == 0L
+                    CloudType.Recipe -> sent.fields["lastCookedAt"] != null
+                    CloudType.PlannedMeal -> sent.fields["cookedAt"] != null
+                    CloudType.PantryItem -> false
+                }
+                if (createdByCook && sent.tag == null && current[id] == sent && observed.fields == sent.fields)
+                    settled.add(id)
+                continue
+            }
+            val (stamp, identity) = when (sent.type) {
+                CloudType.Recipe -> "lastCookedAt" to "title"
+                CloudType.PlannedMeal -> "cookedAt" to "recipeUUID"
+                else -> continue
+            }
+            val cooked = sent.fields[stamp] as? Long ?: continue
+            if (cooked <= 0 || old.tag.isNullOrBlank() || sent.tag != old.tag || old.tag == observed.tag ||
+                old.fields[stamp] == cooked || observed.fields[stamp] != cooked ||
+                sent.fields["updatedAt"] != cooked || sent.string(identity).isBlank()) continue
+            if ((old.fields.keys + sent.fields.keys).any {
+                    it != stamp && it != "updatedAt" && old.fields[it] != sent.fields[it]
+                }) continue
+            if (listOf(old, current[id], observed).all {
+                    it != null && it.id == id && it.type == sent.type && it.string(identity) == sent.string(identity) &&
+                        it.fields["createdAt"] == sent.fields["createdAt"]
+                }) settled.add(id)
+        }
+        return settled
     }
 
     // Only updates of existing lists can be turned into section choices.

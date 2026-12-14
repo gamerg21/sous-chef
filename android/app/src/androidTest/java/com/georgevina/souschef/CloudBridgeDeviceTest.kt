@@ -370,6 +370,48 @@ class CloudBridgeDeviceTest {
                     assertEquals(0, sync.pending())
                 }
             }
+
+            // A real offline cook updates the recipe and spends 50 g of
+            // rice. The owner takes another 30 g before we see a receipt.
+            KitchenStore(fixture, key).use { db ->
+                val plan = db.planner.plan(recipe.ingredients, db.items(), 1.0)
+                db.applyPlan(recipe, 1.0, plan, true, false, rules)
+                assertEquals("160 g", db.items().single { it.name == "Rice" }.amount)
+                recipe = db.recipes().single()
+                assertNotNull(recipe.lastCookedAt)
+            }
+            exchange(endpoint, interrupted = true) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals("ACCOUNT_CHANGED", assertThrows(CloudFailure::class.java) { sync.sync(api) }.code)
+                    assertTrue(sync.awaitingReceipt())
+                }
+            }
+            exchange(endpoint, review = HouseholdReview.Amount) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertThrows(AmountConflict::class.java) { sync.sync(api) }
+                    assertFalse(sync.awaitingReceipt())
+                }
+            }
+            KitchenStore(fixture, key).use { db ->
+                val review = db.amountReviews().single()
+                assertEquals("160 g", review.attempted)
+                assertEquals("160 g", review.mine.amount)
+                assertEquals("130 g", review.theirs.amount)
+                db.resolveAmount(review, keepMine = false)
+            }
+            exchange(endpoint) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals(0, sync.sync(api))
+                    assertEquals(0, sync.pending())
+                    assertEquals("130 g", db.items().single { it.name == "Rice" }.amount)
+                    assertEquals(recipe, db.recipes().single())
+                    assertArrayEquals(bytes, db.photos.read(requireNotNull(recipe.photo)))
+                    assertTrue(db.readableDatabase.consumedLots().isEmpty())
+                }
+            }
         }
     }
 }

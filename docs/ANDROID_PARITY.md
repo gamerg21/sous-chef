@@ -242,6 +242,21 @@ requires a provisioned site and live verification.
   simulated a change of Apple Account after the write. On reconnect,
   both device choices went in one guarded request. A second read sent no
   further edits. An unsupported change still holds the entire request.
+- [Cooking after an interrupted upload](../android/app/src/main/java/com/georgevina/souschef/CloudSync.kt)
+  uses the [iOS completion fields](../ios/SousChef/Cloud/CloudRecordMapping.swift).
+  The Pixel kept a planned meal marked cooked while reviewing 9 L of milk
+  submitted, 8 L on the phone and 7 L in the simulated household. Choosing
+  7 L and syncing again sent no additional changes. [Storage tests](../android/app/src/test/java/com/georgevina/souschef/CloudSyncTest.kt)
+  cover a depleted lot, an outcome, new offline groceries and recipes,
+  a later refill and rollback on a changed meal, missing row or unrelated
+  creation. The [paired browser check](ANDROID_CLOUDKIT_PROBE.md#paired-pixel-and-browser-check)
+  preserved 130 g of rice after consecutive deductions and a lost reply.
+  In a separate run the Mac used the iOS models to read the Pixel’s
+  160 g balance, supply the second deduction and verify 130 g with the
+  same cooking time. A [signed Mac adapter](ANDROID_CLOUDKIT_PROBE.md#live-development-check-for-an-interrupted-cook)
+  also verified this sequence in the private development zone, including
+  a JPEG byte comparison and removal of both temporary records. Hosted
+  Android sign-in and live guest delivery of this sequence remain unverified.
 - [Cooking progress](../android/app/src/main/java/com/georgevina/souschef/CookSession.kt)
   follows the page, checkmarks, timer and resume rules in the
   [iOS session](../ios/SousChef/Features/Cook/CookSession.swift).

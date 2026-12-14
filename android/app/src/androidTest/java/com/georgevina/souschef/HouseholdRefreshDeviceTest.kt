@@ -26,19 +26,31 @@ class HouseholdRefreshDeviceTest {
     @Test fun lostReplyAndNewDeductionsShowAllThreeAmountsBeforeKeepingTheHouseholdValue() =
         reviewMilk(interrupted = true)
 
-    private fun reviewMilk(interrupted: Boolean) {
+    @Test fun lostPlannedCookVerifiesBothCompletionDatesAndReviewsOnlyTheStock() =
+        reviewMilk(interrupted = true, cook = true)
+
+    private fun reviewMilk(interrupted: Boolean, cook: Boolean = false) {
         val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
         val milk = Food(name = "Whole milk", quantity = 10.toBigDecimal(), unit = "L", place = Place.Fridge)
         var server = CloudRecords.food(milk).copy(tag = newId())
+        val dish = Recipe(title = "Pudding", ingredients = listOf(Ingredient("Whole milk", 1.0, "L")))
+        val plan = PlannedMeal(dish.id, java.time.LocalDate.now())
+        val cooking = if (cook) listOf(CloudRecords.recipe(dish), CloudRecords.meal(plan))
+            .associate { it.id to it.copy(tag = newId()) }.toMutableMap() else mutableMapOf()
         val results = mutableListOf<Boolean>()
         val reviews = mutableListOf<HouseholdReview>()
         var writes = 0
         val gateway = object : CloudGateway {
             override val key = key
-            override fun snapshot() = mapOf(server.id to server)
+            override fun snapshot() = cooking + (server.id to server)
             override fun commit(operations: List<CloudOperation>): Map<String, CloudRecord> {
-                val change = operations.single()
                 assertEquals(1, ++writes)
+                assertEquals(cooking.keys + server.id, operations.map { it.record.id }.toSet())
+                for (op in operations.filter { it.record.id in cooking }) {
+                    assertEquals(cooking.getValue(op.record.id).tag, op.record.tag)
+                    cooking[op.record.id] = op.record.copy(tag = newId())
+                }
+                val change = operations.single { it.record.id == server.id }
                 assertEquals(server.tag, change.record.tag)
                 assertEquals(if (interrupted) setOf("quantity") else setOf("quantity", "unit"), change.keys)
                 assertEquals("9 L", CloudRecords.toFood(change.record).amount)
@@ -53,7 +65,14 @@ class HouseholdRefreshDeviceTest {
                 override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
             }
             val rules = Placement(app.assets)
-            KitchenStore(app, key).use { CloudSync(it, rules).sync(gateway) }
+            KitchenStore(app, key).use { db ->
+                CloudSync(db, rules).sync(gateway)
+                if (cook) {
+                    db.updateSession(CookSession(dish.id, 1.0, mealId = plan.id))
+                    val preview = db.planner.plan(dish.ingredients, db.items(), 1.0)
+                    db.applyPlan(dish, 1.0, preview, true, false, rules)
+                }
+            }
             KitchenSelection(app).select(key)
             val models = ViewModelStore()
             val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
@@ -78,8 +97,10 @@ class HouseholdRefreshDeviceTest {
                         }
                     }) { if (visible) SousChef(kitchen) }
                 }
-                await("10 L")
-                ui.onNodeWithTag("stock-${milk.id}").performTouchInput { swipeRight() }
+                if (!cook) {
+                    await("10 L")
+                    ui.onNodeWithTag("stock-${milk.id}").performTouchInput { swipeRight() }
+                }
                 await("9 L")
                 if (interrupted) {
                     ui.onNodeWithContentDescription("Household sync").performClick()
@@ -116,7 +137,12 @@ class HouseholdRefreshDeviceTest {
                 ui.onNodeWithText("Household · ${owner.amount}").performScrollTo().assertIsDisplayed()
                 if (InstrumentationRegistry.getArguments().getString("captureAmount") == "true") {
                     val image = ui.onRoot().captureToImage().asAndroidBitmap()
-                    java.io.File(host.cacheDir, if (interrupted) "lost-amount-fixture.png" else "amount-fixture.png").outputStream().use {
+                    val name = when {
+                        cook -> "lost-cook-fixture.png"
+                        interrupted -> "lost-amount-fixture.png"
+                        else -> "amount-fixture.png"
+                    }
+                    java.io.File(host.cacheDir, name).outputStream().use {
                         check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
                     }
                 }
@@ -142,6 +168,14 @@ class HouseholdRefreshDeviceTest {
                 assertEquals(0, CloudSync(db, rules).sync(gateway))
                 val amount = if (interrupted) 7 else 9
                 assertEquals(milk.copy(quantity = amount.toBigDecimal(), note = "Opened today"), db.items().single())
+                if (cook) {
+                    val stamp = requireNotNull(db.meals().single().cookedAt)
+                    assertEquals(stamp, db.recipes().single().lastCookedAt)
+                    assertEquals(stamp, cooking.getValue(plan.id).fields["cookedAt"])
+                    assertEquals(stamp, cooking.getValue(dish.id).fields["lastCookedAt"])
+                    assertNull(db.cookSession())
+                    assertEquals(1, writes)
+                }
                 assertTrue(db.amountReviews().isEmpty())
             }
         }

@@ -105,6 +105,9 @@ export async function pixelSessions(port, transfer) {
       "mixed-review",
       "mixed-confirm",
       "mixed-readback",
+      "cook-switch",
+      "cook-review",
+      "cook-readback",
     ]) {
       const {
         value: [socket],
@@ -129,11 +132,26 @@ export async function pixelSessions(port, transfer) {
         "mixed-switch": "Rest 6 minutes.",
         "mixed-confirm": "Rest 7 minutes.",
       }[phase];
-      const recipeWrite = expectedRest !== undefined;
-      const mixedWrite = recipeWrite && phase.startsWith("mixed-");
+      const cookWrite = phase === "cook-switch";
+      const cookReview = phase === "cook-review";
+      const recipeWrite = expectedRest !== undefined || cookWrite;
+      const mixedWrite = recipeWrite && (phase.startsWith("mixed-") || cookWrite);
       const mixedReview = phase === "mixed-review";
       const review = race || phase === "checkout-review" ? "a purchase"
-        : amountReview || mixedReview ? "an amount" : recipeReview ? "recipe changes" : null;
+        : amountReview || mixedReview || cookReview ? "an amount" : recipeReview ? "recipe changes" : null;
+      if (cookReview || phase === "cook-readback") {
+        const stock = rows.get(rice.recordName);
+        const recipe = [...rows.values()].find((row) => row.recordType === "Recipe");
+        assert.equal(stock.fields.quantity.value, cookReview ? 160 : 130);
+        assert.equal(stock.fields.notes.value, "Owner restocked");
+        assert.equal(steps(recipe.fields)[1].text, "Rest 7 minutes.");
+        assert.ok(recipe.fields.lastCookedAt.value > 0);
+        assert.equal(recipe.recordChangeTag, "cook-switch");
+        if (cookReview) {
+          stock.fields.quantity = quantity(130);
+          stock.recordChangeTag = "owner-after-cook";
+        }
+      }
       if (mixedReview || phase === "mixed-readback") {
         const stock = rows.get(rice.recordName);
         const recipe = [...rows.values()].find((row) => row.recordType === "Recipe");
@@ -240,13 +258,19 @@ export async function pixelSessions(port, transfer) {
               assert.equal(operationType, "update");
               assert.equal(old.recordType, "Recipe");
               assert.equal(record.recordChangeTag, old.recordChangeTag);
-              assert.deepEqual(Object.keys(record.fields), ["stepsJSON"]);
-              const [mix, rest] = steps(old.fields);
-              assert.deepEqual(steps(record.fields), [
-                { ...mix, text: "Mix gently." },
-                { ...rest, text: expectedRest },
-              ]);
-              old.fields.stepsJSON = record.fields.stepsJSON;
+              if (cookWrite) {
+                assert.deepEqual(Object.keys(record.fields).sort(), ["lastCookedAt", "updatedAt"]);
+                assert.equal(record.fields.lastCookedAt.type, "TIMESTAMP");
+                assert.deepEqual(record.fields.updatedAt, record.fields.lastCookedAt);
+              } else {
+                assert.deepEqual(Object.keys(record.fields), ["stepsJSON"]);
+                const [mix, rest] = steps(old.fields);
+                assert.deepEqual(steps(record.fields), [
+                  { ...mix, text: "Mix gently." },
+                  { ...rest, text: expectedRest },
+                ]);
+              }
+              old.fields = { ...old.fields, ...record.fields };
               old.recordChangeTag = phase;
               if (!mixedWrite) return { records: [old] };
               const stock = rows.get(rice.recordName);
@@ -254,7 +278,7 @@ export async function pixelSessions(port, transfer) {
               assert.equal(update.operationType, "update");
               assert.equal(update.record.recordChangeTag, stock.recordChangeTag);
               assert.deepEqual(Object.keys(update.record.fields).sort(), ["quantity", "updatedAt"]);
-              assert.equal(update.record.fields.quantity.value, changed ? 220 : 210);
+              assert.equal(update.record.fields.quantity.value, cookWrite ? 160 : changed ? 220 : 210);
               assert.doesNotMatch(JSON.stringify(body), /attemptedAmount|attemptedRecipe/);
               stock.fields = { ...stock.fields, ...update.record.fields };
               stock.recordChangeTag = phase;
@@ -352,7 +376,7 @@ export async function pixelSessions(port, transfer) {
         const fetch = ["recover", "photo-switch", "photo-refresh", "restore"].includes(phase);
         // A changed recipe tag requires a fresh photo check. Updating only
         // the instructions also verifies the photo returned on the receipt.
-        const changedRecipe = recipeReview || mixedReview || phase === "recipe-merge";
+        const changedRecipe = recipeReview || mixedReview || cookReview || phase === "recipe-merge";
         assert.equal(downloads, Number(fetch || changedRecipe) + Number(recipeWrite), phase);
         console.log("Verified", phase, "photo downloads", downloads);
         socket.end("complete\n");

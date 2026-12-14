@@ -1604,9 +1604,12 @@ adb shell am instrument -w -e class com.georgevina.souschef.HouseholdRefreshDevi
 The tests use a disposable kitchen and simulated CloudKit gateway. They
 check explicit sync, interrupted uploads, and an offline stock adjustment
 while the household changes units. They also cover a lost reply followed
-by new deductions on both devices. Add `-e captureAmount true` before the
-runner to save both synthetic reviews in `cache/amount-fixture.png` and
-`cache/lost-amount-fixture.png`. The recipe tests edit one instruction,
+by new deductions on both devices. A planned meal spends one liter
+of milk before losing its upload reply. The phone keeps the completed
+meal while reviewing the milk. Add `-e captureAmount true` before the
+runner to save these synthetic reviews in `cache/amount-fixture.png`,
+`cache/lost-amount-fixture.png` and `cache/lost-cook-fixture.png`.
+The recipe tests edit one instruction,
 reopen the kitchen after a conflict, cancel a decision and save both
 versions. One test loses an upload reply before both cooks edit again.
 A combined test interrupts a milk adjustment and a pita recipe edit in
@@ -1904,6 +1907,11 @@ have changed the same items since then. **Last upload** shows
 what this phone tried to send. Check the actual quantity and choose the
 current device or household amount. If the household changes it again
 before your choice uploads, you may need to review it again.
+
+If you finished cooking before the connection dropped, sync again
+before making another deduction. When iCloud already shows the completed
+meal but the remaining stock has changed, you can review the amount
+without repeating the meal or adding its missing groceries again.
 
 When an interrupted upload includes amounts and recipe ingredients or
 steps, review the amounts first. Recipe changes appear next. You can

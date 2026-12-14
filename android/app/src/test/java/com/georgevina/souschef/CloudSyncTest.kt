@@ -2040,6 +2040,182 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun lostCookReplyAndLaterRefillReviewAbsoluteAmountsAfterRestart() {
+        finishOats(25.0)
+        remote.interrupted = true
+        KitchenStore(app, key).use { db ->
+            assertThrows(IOException::class.java) { CloudSync(db, placement).sync(remote) }
+        }
+        remote.interrupted = false
+        val recipe = CloudRecords.toRecipe(remote.rows.values.single { it.type == CloudType.Recipe })
+        val owner = recipe.copy(notes = "Toast first", updatedAt = recipe.updatedAt + 10)
+        remote.set(CloudRecords.recipe(owner))
+        remote.set(CloudRecords.food(oats.copy(quantity = 120.toBigDecimal(), note = "Refilled")))
+        val review = KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            assertThrows(AmountConflict::class.java) { sync.sync(remote) }
+            assertFalse(sync.awaitingReceipt())
+            assertEquals(1, remote.requests)
+            db.amountReviews().single().also {
+                assertEquals("75 g", it.attempted)
+                assertEquals("75 g", it.mine.amount)
+                assertEquals("120 g", it.theirs.amount)
+                assertEquals("Refilled", it.mine.note)
+            }
+        }
+        KitchenStore(app, key).use { db ->
+            db.resolveAmount(review, keepMine = false)
+            val sync = CloudSync(db, placement)
+            assertEquals(0, sync.sync(remote))
+            assertEquals(0, sync.pending())
+            assertEquals("120 g", db.items().single().amount)
+            assertEquals(owner, db.storedRecipe(recipe.id))
+            assertTrue(db.readableDatabase.consumedLots().isEmpty())
+            assertEquals(1, remote.requests)
+        }
+    }
+
+    @Test fun lostPlannedCookKeepsMealAndOutcomeAndNeverRepeatsItsStockChange() {
+        val breakfast = Recipe(title = "Porridge", ingredients = listOf(
+            Ingredient("Oats", 100.0, "g"), Ingredient("Milk", 1.0, "L")))
+        val meal = PlannedMeal(breakfast.id, date)
+        listOf(CloudRecords.recipe(breakfast), CloudRecords.meal(meal), CloudRecords.food(oats),
+            CloudRecords.food(food)).forEach(remote::set)
+        val original = KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            val baseline = db.readableDatabase.cloudBaseline()
+            db.updateSession(CookSession(breakfast.id, 1.0, mealId = meal.id))
+            val preview = db.planner.plan(breakfast.ingredients, db.items(), 1.0)
+            db.applyPlan(breakfast, 1.0, preview, true, false, placement)
+            assertEquals("9 L", db.items().single().amount)
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            db.save(db.items().single().copy(quantity = 8.toBigDecimal()))
+            baseline
+        }
+        remote.interrupted = false
+        remote.set(CloudRecords.food(food.copy(quantity = 7.toBigDecimal())))
+        val cooked = CloudRecords.toMeal(remote.rows.getValue(meal.id))
+        val whenCooked = requireNotNull(cooked.cookedAt)
+        val outcome = remote.rows.values.single { it.type == CloudType.PantryOutcome }
+        val dish = remote.rows.getValue(breakfast.id)
+        assertEquals(whenCooked, dish.fields["lastCookedAt"])
+        assertFalse(oats.id in remote.rows)
+        val valid = remote.rows.toMap()
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            fun reject(change: () -> Unit) {
+                change()
+                assertEquals("UNCONFIRMED_WRITE", assertThrows(CloudFailure::class.java) { sync.sync(remote) }.code)
+                assertEquals(original, db.readableDatabase.cloudBaseline())
+                assertTrue(sync.awaitingReceipt())
+                assertEquals(setOf(food.id, oats.id), db.readableDatabase.consumedLots())
+                assertTrue(db.amountReviews().isEmpty())
+                assertEquals(1, remote.requests)
+                remote.rows.clear()
+                remote.rows.putAll(valid)
+            }
+            reject { remote.set(CloudRecords.meal(cooked.copy(cookedAt = null))) }
+            reject { remote.set(CloudRecords.meal(cooked.copy(recipeId = newId()))) }
+            reject { remote.set(CloudRecords.meal(cooked.copy(createdAt = meal.createdAt + 10))) }
+            reject { remote.set(dish.copy(fields = dish.fields + ("lastCookedAt" to whenCooked + 1))) }
+            reject { remote.set(dish.copy(fields = dish.fields + ("title" to "New recipe"))) }
+            reject { remote.rows.remove(outcome.id) }
+            reject { remote.set(outcome.copy(fields = outcome.fields + ("outcomeRaw" to "wasted"))) }
+            reject { remote.set(CloudRecords.food(oats.copy(quantity = 300.toBigDecimal()))) }
+            remote.set(CloudRecords.meal(cooked.copy(note = "Shared", updatedAt = whenCooked + 1)))
+            assertThrows(AmountConflict::class.java) { sync.sync(remote) }
+            assertFalse(sync.awaitingReceipt())
+            assertEquals(setOf(food.id), db.readableDatabase.consumedLots())
+            assertFalse(oats.id in db.readableDatabase.cloudBaseline())
+            assertEquals(outcome, db.readableDatabase.cloudBaseline()[outcome.id])
+        }
+        KitchenStore(app, key).use { db ->
+            val review = db.amountReviews().single()
+            assertEquals("9 L", review.attempted)
+            assertEquals("8 L", review.mine.amount)
+            assertEquals("7 L", review.theirs.amount)
+            db.resolveAmount(review, keepMine = true)
+            val sync = CloudSync(db, placement)
+            assertEquals(1, sync.sync(remote))
+            assertEquals(0, sync.sync(remote))
+            assertEquals(2, remote.requests)
+            assertEquals("8 L", CloudRecords.toFood(remote.rows.getValue(food.id)).amount)
+            assertEquals(whenCooked, db.meals().single().cookedAt)
+            assertEquals("Shared", db.meals().single().note)
+            assertEquals(dish, remote.rows.getValue(breakfast.id))
+            assertEquals(outcome, remote.rows.getValue(db.outcomes().single().id))
+            assertNull(db.cookSession())
+            assertTrue(db.readableDatabase.consumedLots().isEmpty())
+        }
+    }
+
+    @Test fun lostOfflineCookWithNewRecipeAndGroceryRequiresMatchingCreations() {
+        val breakfast = Recipe(title = "Porridge", ingredients = listOf(
+            Ingredient("Oats", 30.0, "g"), Ingredient("Bananas", 1.0, "each")))
+        val meal = PlannedMeal(breakfast.id, date)
+        remote.set(CloudRecords.food(oats))
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            sync.sync(remote)
+            db.saveRecipe(breakfast)
+            db.saveMeal(meal)
+            db.updateSession(CookSession(breakfast.id, 1.0, mealId = meal.id))
+            val preview = db.planner.plan(breakfast.ingredients, db.items(), 1.0)
+            assertEquals(1, db.applyPlan(breakfast, 1.0, preview, true, true, placement))
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+        }
+        remote.interrupted = false
+        remote.set(CloudRecords.food(oats.copy(quantity = 40.toBigDecimal())))
+        val valid = remote.rows.toMap()
+        val grocery = valid.values.single { it.type == CloudType.ShoppingItem }
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            for (id in listOf(breakfast.id, meal.id, grocery.id)) {
+                remote.rows.remove(id)
+                assertEquals("UNCONFIRMED_WRITE", assertThrows(CloudFailure::class.java) { sync.sync(remote) }.code)
+                assertTrue(sync.awaitingReceipt())
+                assertEquals(setOf(oats.id), db.readableDatabase.cloudBaseline().keys)
+                remote.rows[id] = valid.getValue(id)
+            }
+            remote.set(grocery.copy(fields = grocery.fields + ("checked" to 1L)))
+            assertEquals("UNCONFIRMED_WRITE", assertThrows(CloudFailure::class.java) { sync.sync(remote) }.code)
+            assertTrue(sync.awaitingReceipt())
+            remote.rows[grocery.id] = grocery
+            assertThrows(AmountConflict::class.java) { sync.sync(remote) }
+            assertFalse(sync.awaitingReceipt())
+            db.resolveAmount(db.amountReviews().single(), keepMine = false)
+            assertEquals(0, sync.sync(remote))
+            assertEquals(1, remote.requests)
+            assertEquals(0, sync.pending())
+            assertEquals("40 g", db.items().single { !it.shopping }.amount)
+            assertEquals(grocery.id, db.items().single { it.shopping }.id)
+            assertEquals(meal.id, db.meals().single().id)
+            assertNotNull(db.meals().single().cookedAt)
+            assertEquals(breakfast.id, db.recipes().single().id)
+        }
+    }
+
+    @Test fun unrelatedNewGroceryOnTheSamePageIsNotACookingReceipt() {
+        finishOats(25.0)
+        KitchenStore(app, key).use { db ->
+            val sync = CloudSync(db, placement)
+            val original = db.readableDatabase.cloudBaseline()
+            db.save(Food(name = "Tea", shopping = true))
+            remote.interrupted = true
+            assertThrows(IOException::class.java) { sync.sync(remote) }
+            remote.interrupted = false
+            remote.set(CloudRecords.food(oats.copy(quantity = 50.toBigDecimal())))
+            assertEquals("UNCONFIRMED_WRITE", assertThrows(CloudFailure::class.java) { sync.sync(remote) }.code)
+            assertEquals(original, db.readableDatabase.cloudBaseline())
+            assertTrue(sync.awaitingReceipt())
+            assertTrue(db.amountReviews().isEmpty())
+            assertEquals(1, remote.requests)
+        }
+    }
+
     @Test fun emptyOfflineLotPreservesRemoteRefillAndItsDateAfterLostReply() {
         finishOats()
         val refill = oats.copy(quantity = "350.125".toBigDecimal(), expires = date.plusDays(18),
