@@ -138,7 +138,13 @@ internal object CloudMerge {
                 else quantity != null && quantity >= 0.0 && remote.string("unit").isNotBlank())
             onAmountConflict()
         }
+        val selectedPackage = base.packageChoice(local, remote)
         for (key in base.fields.keys + local.fields.keys + remote.fields.keys) {
+            if (selectedPackage != null && key in packageFields) {
+                val value = selectedPackage.fields[key]
+                if (value == null) fields.remove(key) else fields[key] = value
+                continue
+            }
             if (holdAmount && (key == "quantity" || key == "unit")) {
                 val value = local.fields[key]
                 if (value == null) fields.remove(key) else fields[key] = value

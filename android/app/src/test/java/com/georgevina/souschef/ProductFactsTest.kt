@@ -34,6 +34,23 @@ class ProductFactsTest {
         }
     }
 
+    @Test fun onlyTheRequestedPackageCanSupplyFactsOrAnImage() {
+        for (file in root.listFiles()!!.filter { it.extension == "json" }) {
+            ProductLookup.product(file.nameWithoutExtension, JSONObject(file.readText()))
+        }
+        val upc = "049000028911"
+        fun response() = JSONObject(File(root, "$upc.json").readText())
+        val facts = ProductLookup.product(upc, response()).facts
+        for (wrong in listOf("49000028911", "00049000028911", "123456789012", "abc$upc")) {
+            assertThrows(ProductMissing::class.java) { ProductLookup.product(upc, response().put("code", wrong)) }
+            val json = response()
+            json.getJSONObject("product").put("code", wrong)
+            assertThrows(ProductMissing::class.java) { ProductLookup.product(upc, json) }
+        }
+        assertNull(ProductLookup.preview(facts, "00049000028911"))
+        assertNull(ProductLookup.preview(facts, "49000028911"))
+    }
+
     @Test fun sameProductsAsIosGivePackChoicesServingsAndDietaryBadges() {
         for (file in root.listFiles()!!.filter { it.extension == "json" }) parse(file.nameWithoutExtension)
         val soda = parse("049000028911")

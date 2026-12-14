@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -179,6 +180,83 @@ class BarcodeCameraDeviceTest {
                 assertEquals(stock.note, saved.note)
                 assertEquals(stock.place, saved.place)
                 assertEquals("1 jar", saved.amount)
+            }
+        }
+    }
+
+    @Test fun typedUpcRestoresTheRightOfflinePackageAndPreservesTheDraft() {
+        val host = ui.activity
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val upc = "049000028911"
+        val saved = Food(name = "Pear jam", brand = "Orchard", unit = "jar", place = Place.Fridge,
+            quantity = java.math.BigDecimal.ZERO, barcode = upc, createdAt = 1,
+            foodFactsJSON = """{"source":"package-scan","nutrition":{"proteinG":3}}""")
+        val other = saved.copy(id = newId(), barcode = "96385074", createdAt = 2, brand = "Tree",
+            foodFactsJSON = null, note = "Separate batch")
+        FixtureApplication(host.application, key).use { app ->
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            context.intelligenceSettings().edit().putBoolean("enabled", false).apply()
+            ProductSettings(context).enabled = false
+            var visible by mutableStateOf(true)
+            KitchenStore(app, key).use { db ->
+                db.save(saved)
+                db.save(other)
+                val state = KitchenState(items = db.items(), placement = Placement(app.assets), selected = key.database)
+                try {
+                    ui.setContent {
+                        CompositionLocalProvider(LocalContext provides context) {
+                            if (visible) MaterialTheme {
+                                FoodEditor(null, false, null, state, java.time.LocalDate.now(), false,
+                                    { visible = false }, { item, _, target ->
+                                        assertEquals(saved.id, target?.id)
+                                        db.saveEdit(item)
+                                        visible = false
+                                    }, {}, {})
+                            }
+                        }
+                    }
+                    ui.onNodeWithText("Quantity").performTextReplacement("2")
+                    ui.onNodeWithText("Quantity").performTextReplacement("1")
+                    ui.onNodeWithText("Notes").performScrollTo().performTextReplacement("For Sunday")
+                    val code = ui.onNodeWithText("Barcode (optional)")
+                    code.performScrollTo().performTextReplacement("0$upc")
+                    ui.onNodeWithText("Look up").assertDoesNotExist()
+                    val use = ui.onNodeWithText("Use saved details for Pear jam").performScrollTo().assertIsDisplayed()
+                    if (androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("captureBarcode") == "true") {
+                        val image = ui.onRoot().captureToImage().asAndroidBitmap()
+                        java.io.File(host.cacheDir, "barcode-fixture.png").outputStream().use {
+                            check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                        }
+                    }
+                    use.performClick()
+                    ui.onNodeWithText("Orchard").assertExists()
+                    code.performTextReplacement("0$upc")
+                    ui.onNodeWithText("Orchard").assertExists()
+                    ui.onNodeWithText("each").assertExists()
+                    ui.onNodeWithText("For Sunday").assertExists()
+                    assertTrue(db.items().all { it.out })
+                    ui.onNodeWithText("Save").performClick()
+                    ui.waitForIdle()
+                    assertFalse(visible)
+                } finally {
+                    ui.runOnIdle { visible = false }
+                    ui.waitForIdle()
+                }
+            }
+            KitchenStore(app, key).use { db ->
+                val rows = db.items()
+                assertEquals(2, rows.size)
+                assertEquals(other, rows.single { it.id == other.id })
+                val row = rows.single { it.id == saved.id }
+                assertEquals("0$upc", row.barcode)
+                assertEquals(saved.foodFactsJSON, row.foodFactsJSON)
+                assertNull(row.nutritionJSON)
+                assertEquals("For Sunday", row.note)
+                assertEquals("each", row.unit)
+                assertEquals(1.0, row.quantity.toDouble(), 0.0)
+                assertEquals(saved.place, row.place)
             }
         }
     }

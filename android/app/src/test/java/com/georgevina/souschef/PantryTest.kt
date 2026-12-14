@@ -123,6 +123,20 @@ class PantryTest {
         assertEquals("0 ml", milk.copy(unit = "ml").adjust(false).amount)
     }
 
+    @Test fun refillsKeepPackageFactsWithTheirBarcode() {
+        val upc = "049000028911"
+        val stocked = empty.copy(barcode = upc, foodFactsJSON = """{"allergens":["milk"]}""")
+        val other = milk.copy(barcode = "96385074")
+        val equivalent = milk.copy(barcode = "0$upc")
+        val picked = RefillMatch.best(listOf(stocked, other.copy(quantity = BigDecimal.ZERO, createdAt = 72)),
+            "Milk", "", equivalent.barcode, "l")!!
+        assertEquals(stocked, picked.target)
+        assertEquals(stocked.foodFactsJSON, picked.apply(equivalent, false).foodFactsJSON)
+        assertEquals(stocked.foodFactsJSON, picked.apply(milk, false).foodFactsJSON)
+        assertNull(picked.apply(other, false).foodFactsJSON)
+        assertNull(Refill(other, true).apply(stocked, false).foodFactsJSON)
+    }
+
     @Test fun shoppingReusesTheNewestEmptyItemAndKeepsItsIdentity() {
         KitchenStore(app).use { db ->
             db.save(empty.copy(id = newId(), createdAt = 25))

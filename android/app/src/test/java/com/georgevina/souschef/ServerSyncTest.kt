@@ -24,6 +24,8 @@ class ServerSyncTest {
     private inner class Api : ServerWriter {
         override val session = this@ServerSyncTest.session
         var expiry: String? = null
+        var barcode: String? = null
+        var facts: JSONObject? = null
         var quantity = 500
         var unit = "g"
         var hide = false
@@ -52,6 +54,7 @@ class ServerSyncTest {
                 "companion:capabilities" -> result.put("version", if (supportsSync) 1 else 0).put("cooking", cooking).put("recipeReview", recipeReview)
                 "inventory:list" -> result.put("items", JSONArray().apply {
                     if (!hide) put(JSONObject().put("id", "stock").put("name", "Oats").put("unit", unit)
+                        .put("barcode", barcode).put("foodFacts", facts)
                         .put("locationId", "pantry").put("expiresOn", expiry).put("quantity", quantity).put("notes", "From server"))
                 })
                 "recipes:list" -> result.put("recipes", JSONArray().apply { bread?.let { put(it) } })
@@ -68,6 +71,32 @@ class ServerSyncTest {
         .put("steps", JSONArray().put(JSONObject().put("id", "rest${suffix.length}").put("text", step)))
         .put("ingredients", JSONArray().put(JSONObject().put("id", "flour${suffix.length}").put("name", "Flour")
             .put("quantity", grams).put("unit", "g").put("mapping", JSONObject().put("inventoryItemLabel", "AP"))))
+
+    @Test fun serverRefreshKeepsPackageFactsOnlyForTheSelectedBarcode() {
+        val api = Api().apply { barcode = "049000028911" }
+        val mirror = ServerMirror(api, home)
+        KitchenStore(app, key).use { db ->
+            mirror.refresh(db, rules)
+            db.save(db.items().single().copy(foodFactsJSON = """{"brand":"Old"}"""))
+            api.barcode = "0049000028911"
+            mirror.refresh(db, rules)
+            assertNotNull(db.items().single().foodFactsJSON)
+            api.barcode = "96385074"
+            mirror.refresh(db, rules)
+            val row = db.items().single()
+            assertEquals(api.barcode, row.barcode)
+            assertNull(row.foodFactsJSON)
+            db.save(row.copy(barcode = "3017620422003"))
+            api.facts = JSONObject().put("brand", "Another")
+            mirror.refresh(db, rules)
+        }
+        KitchenStore(app, key).use { db ->
+            mirror.refresh(db, rules)
+            assertEquals("3017620422003", db.items().single().barcode)
+            assertNull(db.items().single().foodFactsJSON)
+            assertEquals(1, serverChanges(db.serverBase(), db.serverRows()).size)
+        }
+    }
 
     @Test fun legacyRecipeRefreshHoldsCompetingStepsAndPreservesIndependentChanges() {
         val api = Api().apply { bread = bread("Rest") }

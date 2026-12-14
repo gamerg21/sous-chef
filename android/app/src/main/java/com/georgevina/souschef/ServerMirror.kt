@@ -241,9 +241,14 @@ internal class ServerMirror(private val api: ServerReader, private val home: Ser
                         if (!hold && id in reviewing) delete("sync_groups", "action=?", arrayOf("amount:$id"))
                         if (changed) kept.addAll(listOf("quantity", "unit"))
                         // The server does not store all of the phone's metadata.
-                        if (row.type == CloudType.PantryItem && mine.fields["barcode"] == fields["barcode"]) {
-                            kept.add("brand")
-                            if (fields["foodFactsJSON"] == null) kept.add("foodFactsJSON")
+                        if (row.type == CloudType.PantryItem) {
+                            val selectedPackage = before.packageChoice(mine, row)
+                            if (selectedPackage === mine) kept.addAll(packageFields)
+                            else if (selectedPackage === row) kept.removeAll(packageFields)
+                            else {
+                                kept.add("brand")
+                                if (fields["foodFactsJSON"] == null) kept.add("foodFactsJSON")
+                            }
                         }
                         if (row.type == CloudType.Recipe) {
                             recipes.serverLists(before, mine, row, kept, incoming)

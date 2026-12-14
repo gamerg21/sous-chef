@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android offers saved pantry details offline for typed barcodes, keeps deliberate amount edits and checks Open Food Facts results and previews against the requested code. Refills, household sync and companion refreshes keep package facts with their barcode, including equivalent UPC-A and EAN-13 codes. Added product fixture checks, SQLite and editor tests and four paired browser and Pixel phases for concurrent package changes. A separate development CloudKit owner check verified the replacement and cleared label with the iOS mapper, then removed the disposable record. No schema changes.
+
 - Android Settings can opt into a lock screen countdown when the system hides private notification details. The public version is built from the next deadline and omits kitchen, recipe and timer names, identifiers and actions. The switch defaults off. Private finished alerts include the original finish time. Added notification template, rotation, kitchen switching, double text size and Pixel checks, including two silent background deliveries after process exit. No new permission or storage migration.
 
 - Android household invitations can recover when Apple’s acceptance reply is lost. The Chrome page keeps the local copy choice and rechecks the invitation, account and exact shared zone before syncing. The app explains how to check membership if the browser connection closes after sending the code. Added interrupted handoff, mobile browser and paired Pixel tests with simulated Apple responses. No storage or CloudKit schema changes.

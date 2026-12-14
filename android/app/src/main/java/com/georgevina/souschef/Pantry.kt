@@ -94,17 +94,21 @@ internal data class Refill(val target: Food, val strong: Boolean) {
     val defaultOn get() = strong && target.out
 
     fun apply(purchase: Food, chosePlace: Boolean): Food = with(target) {
+        // A name-only refill can be a different package. Keep ingredients
+        // and allergens with the barcode that survives the refill.
+        val differentPackage = barcode.isNotBlank() && purchase.barcode.isNotBlank() &&
+            !ProductLookup.sameCode(barcode, purchase.barcode)
         if (out) copy(quantity = purchase.quantity, unit = purchase.unit, place = purchase.place,
             expires = if (purchase.out) null else purchase.expires, brand = purchase.brand.ifBlank { brand },
             barcode = purchase.barcode.ifBlank { barcode }, category = purchase.category.ifBlank { category },
             note = purchase.note.ifBlank { note }, photo = purchase.photo ?: photo,
-            nutritionJSON = purchase.nutritionJSON ?: nutritionJSON, foodFactsJSON = purchase.foodFactsJSON ?: foodFactsJSON)
+            nutritionJSON = purchase.nutritionJSON ?: nutritionJSON, foodFactsJSON = purchase.foodFactsJSON ?: foodFactsJSON.takeUnless { differentPackage })
         else copy(quantity = (quantity + purchase.quantity).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros(),
             place = if (chosePlace) purchase.place else place, expires = expires ?: purchase.expires,
             brand = brand.ifBlank { purchase.brand }, barcode = barcode.ifBlank { purchase.barcode },
             category = category.ifBlank { purchase.category }, note = note.ifBlank { purchase.note },
             photo = purchase.photo ?: photo, nutritionJSON = nutritionJSON ?: purchase.nutritionJSON,
-            foodFactsJSON = foodFactsJSON ?: purchase.foodFactsJSON)
+            foodFactsJSON = foodFactsJSON ?: purchase.foodFactsJSON.takeUnless { differentPackage })
     }
 }
 
@@ -138,7 +142,7 @@ internal object RefillMatch {
         val pantry = stock.filterNot { it.shopping }
         val words = foodWords(name, brand)
         val code = barcode.trim()
-        fun codeMatch(row: Food) = code.isNotEmpty() && code == row.barcode
+        fun codeMatch(row: Food) = code.isNotEmpty() && ProductLookup.sameCode(code, row.barcode)
         fun preferred(rows: List<Food>) = rows.maxWithOrNull(compareBy<Food> { it.out }
             .thenBy { codeMatch(it) }.thenBy { it.createdAt })
         preferred(pantry.filter { (it.out || canonical(unit) == canonical(it.unit)) &&

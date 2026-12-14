@@ -1730,6 +1730,22 @@ requires a provisioned site and live verification.
   scan. iOS uses the global lookup preference. Neither saves food until
   the cook reviews the draft. The offline path uses a prior product in
   the selected kitchen without requesting a remote image.
+- [The iOS editor](../ios/SousChef/Features/Pantry/PantryItemEditor.swift)
+  applies the latest matching pantry item when adding food. Android also
+  offers this offline choice for a typed barcode in a new draft. It treats
+  UPC-A and its EAN-13 representation as the same package. An explicit
+  amount edit takes precedence even after returning to one each. The
+  Pixel test reopened the matching batch and verified the note, location
+  and package-only nutrition. The other same-name batch stayed unchanged.
+- Android checks returned product identifiers and the preview image path
+  against the requested package. All 15 saved product responses pass.
+  When a refill changes the barcode, Android drops the previous package’s
+  facts if no replacement label is available. This differs from
+  [iOS refill behavior](../ios/SousChef/Domain/Kitchen+Refill.swift).
+  CloudKit and companion merges keep the chosen barcode and package facts
+  together when the household and phone have different products.
+  Equal barcodes still allow an independent label update. Shared nutrition
+  remains a separate field.
 - iOS highlights a recognized product with VisionKit. Android draws the
   decoded line across the bars during confirmation and uses the system
   confirmation haptic on Android 11 and newer. Live decoding uses the

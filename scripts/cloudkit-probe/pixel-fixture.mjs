@@ -113,6 +113,10 @@ export async function pixelSessions(port, transfer) {
       "cook-switch",
       "cook-review",
       "cook-readback",
+      "package-start",
+      "package-update",
+      "package-readback",
+      "package-replace",
     ]) {
       const {
         value: [socket],
@@ -207,7 +211,21 @@ export async function pixelSessions(port, transfer) {
         request.fields.checked.value = 0;
       }
       const stockWrites = { "receipt-switch": 325, confirm: 300, "amount-switch": 275, "amount-confirm": 250 };
-      const stockOnly = Object.hasOwn(stockWrites, phase);
+      const packageUpdate = phase === "package-update";
+      if (phase.startsWith("package-")) {
+        const stock = rows.get(rice.recordName);
+        if (phase !== "package-readback") stock.recordChangeTag = phase;
+        if (packageUpdate) {
+          stock.fields.notes = text("Reseal bag");
+          stock.fields.foodFactsJSON = { type: "BYTES", value: Buffer.from('{"brand":"Old bag"}').toString("base64") };
+        } else if (phase === "package-readback") {
+          assert.equal(stock.fields.barcode.value, "96385074");
+          assert.equal(stock.fields.foodFactsJSON, undefined);
+        } else {
+          stock.fields.barcode = text("049000028911");
+        }
+      }
+      const stockOnly = Object.hasOwn(stockWrites, phase) || packageUpdate;
       const writing = interrupted || phase === "recover" || stockOnly || race || phase === "checkout-keep" || recipeWrite;
       let pages = 0,
         writes = 0,
@@ -331,7 +349,13 @@ export async function pixelSessions(port, transfer) {
               assert.equal(operationType, "update");
               assert.equal(record.recordName, rice.recordName);
               assert.equal(record.recordChangeTag, before.recordChangeTag);
-              assert.equal(record.fields.quantity.value, stockWrites[phase]);
+              if (packageUpdate) {
+                assert.equal(record.fields.barcode.value, "96385074");
+                assert.equal(record.fields.foodFactsJSON.value, null);
+                assert.equal(record.fields.quantity, undefined);
+              } else {
+                assert.equal(record.fields.quantity.value, stockWrites[phase]);
+              }
               assert.equal(record.attemptedAmount, undefined);
               assert.equal(record.fields.attemptedAmount, undefined);
               assert.equal(record.fields.notes, undefined);
@@ -340,6 +364,7 @@ export async function pixelSessions(port, transfer) {
                 fields: { ...before.fields, ...record.fields },
                 recordChangeTag: phase,
               };
+              if (packageUpdate) delete saved.fields.foodFactsJSON;
               rows.set(record.recordName, saved);
               return { records: [saved] };
             }

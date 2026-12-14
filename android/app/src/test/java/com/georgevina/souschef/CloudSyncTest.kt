@@ -581,6 +581,28 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun aReplacementAndItsLabelStayTogetherEvenWhenTheOtherCookUpdatesTheOldLabel() {
+        val before = food.copy(barcode = "049000028911")
+        val oldLabel = """{"brand":"Previous"}"""
+        val newer = before.copy(barcode = "96385074", note = "New package")
+        val relabeled = before.copy(barcode = "0049000028911", foodFactsJSON = oldLabel, category = "Other")
+        fun merge(mine: Food, theirs: Food) = CloudRecords.toFood(requireNotNull(CloudMerge.reconcile(
+            CloudRecords.food(before), CloudRecords.food(mine), CloudRecords.food(theirs))))
+        for (pair in listOf(newer to relabeled, relabeled to newer)) {
+            val result = merge(pair.first, pair.second)
+            assertEquals(newer.barcode, result.barcode)
+            assertNull(result.foodFactsJSON)
+            assertEquals(newer.note, result.note)
+            assertEquals(relabeled.category, result.category)
+        }
+        assertEquals(oldLabel, merge(before.copy(note = "Keep dry"), relabeled).foodFactsJSON)
+        val removed = merge(before.copy(barcode = ""), relabeled)
+        assertEquals("", removed.barcode)
+        assertNull(removed.foodFactsJSON)
+        val replacement = newer.copy(foodFactsJSON = """{"brand":"New"}""")
+        assertEquals(replacement.foodFactsJSON, merge(replacement, relabeled).foodFactsJSON)
+    }
+
     @Test fun everyRecordRoundTripsWithoutEchoOrOverwritingUnmodelledFields() {
         val rows = listOf(CloudRecords.food(food), CloudRecords.food(food.asPurchase().copy(unspecified = true)),
             CloudRecords.recipe(recipe), CloudRecords.meal(PlannedMeal(recipe.id, date, MealSlot.Lunch, 3)),

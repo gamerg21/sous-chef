@@ -41,7 +41,7 @@ internal fun FoodEditor(
     var suggestedNutrition by rememberSaveable { mutableStateOf(false) }
     var preferredPlace by rememberSaveable { mutableStateOf<Place?>(null) }
     val changedProduct = original?.foodFactsJSON != null &&
-        ProductLookup.digits(original.barcode) != ProductLookup.digits(barcode)
+        !ProductLookup.sameCode(original.barcode, barcode)
     val productText = lookupData ?: original?.foodFactsJSON?.takeUnless { changedProduct }
     val facts = remember(productText) { productText.labelObject() }
     var nutrients by rememberSaveable {
@@ -86,11 +86,12 @@ internal fun FoodEditor(
     // Never show a previous product’s ingredients or package as the new
     // barcode’s. Reset only defaults supplied in this draft, keeping user edits.
     fun changeBarcode(next: String) {
-        if (ProductLookup.digits(next) != ProductLookup.digits(barcode) && facts.packageScan &&
+        val different = !ProductLookup.sameCode(next, barcode)
+        if (different && facts.packageScan &&
             original?.nutritionJSON == null && nutrition == scannedFacts) {
             nutrients = emptyMap<Nutrient, Double>().inputs()
         }
-        if (ProductLookup.digits(next) != ProductLookup.digits(barcode) && hasSuggestions) {
+        if (different && hasSuggestions) {
             hasSuggestions = false
             previewCode = null
             lookupData = null
@@ -131,7 +132,7 @@ internal fun FoodEditor(
         preferredPlace = stocked?.place ?: label?.let {
             ProductParser.storage(it.labelText("storageText"), it.tags("categoriesTags"))
         }
-        if (original == null && unit == "each" && Units.parse(amount)?.toDouble() == 1.0) {
+        if (!editedAmount && original == null && unit == "each" && Units.parse(amount)?.toDouble() == 1.0) {
             suggestedAmount = true
             val choices = label?.packageChoices().orEmpty()
             val choice = choices.firstOrNull { it.unit == stocked?.unit } ?: choices.firstOrNull()
@@ -194,6 +195,7 @@ internal fun FoodEditor(
                     onUnit = { editedAmount = true; suggestedAmount = false; unit = it })
                 if (quantity == null) Text(if (shopping) "Use a number greater than zero." else "Enter zero or a positive amount.", color = MaterialTheme.colorScheme.error)
                 if (!shopping && facts != null) PackageControls(facts, quantity?.toDouble(), unit) { value, label ->
+                    editedAmount = true
                     suggestedAmount = false
                     amount = value
                     unit = label
@@ -221,7 +223,11 @@ internal fun FoodEditor(
                 CategoryPicker(category) { suggestedAisle = false; aisle = it }
                 if (!shopping) {
                     PhotoEditor(photo, loading || busy || productLoading, { loading = it }) { photo = it }
-                    BarcodeInput(barcode, busy || loading, ::changeBarcode, { productLoading = it },
+                    val savedProduct = remember(state.items, barcode, hasSuggestions, original) {
+                        if (original == null && !hasSuggestions)
+                            stockedProduct(state.items, ProductLookup.digits(barcode)) else null
+                    }
+                    BarcodeInput(barcode, savedProduct, busy || loading, ::changeBarcode, { productLoading = it },
                         { scanner = true }, ::applyScan)
                     OutlinedButton({ scanLabel = true }, enabled = !loading && !productLoading && !busy) { Text("Scan label") }
                     if (changedProduct) Text("Barcode changed. Check the name, quantity and shared nutrition before saving.",

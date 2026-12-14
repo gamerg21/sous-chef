@@ -111,6 +111,31 @@ class BarcodeScannerFlowTest {
         ui.onNodeWithText("each").assertExists()
     }
 
+    @Test fun savedDetailsRequireAnExplicitChoiceAndLeaveEditedAmountsAlone() {
+        ProductSettings(ui.activity).enabled = false
+        var result: Food? = null
+        ui.setContent {
+            MaterialTheme {
+                FoodEditor(null, false, null, KitchenState(items = listOf(saved)), LocalDate.now(),
+                    false, {}, { item, _, _ -> result = item }, {}, {})
+            }
+        }
+        ui.onNodeWithText("Quantity").performTextReplacement("2")
+        ui.onNodeWithText("Quantity").performTextReplacement("1")
+        ui.onNodeWithText("Barcode (optional)").performTextReplacement(code)
+        ui.onNodeWithText("Look up").assertDoesNotExist()
+        ui.onNodeWithText("Orchard").assertDoesNotExist()
+        ui.onNodeWithText("Save").assertIsNotEnabled()
+        tap("Use saved details for Pear jam")
+        await("Orchard")
+        ui.onNodeWithText("Use saved details for Pear jam").assertDoesNotExist()
+        ui.onNodeWithText("each").assertExists()
+        assertNull(result)
+        ui.onNodeWithText("Save").performClick()
+        assertEquals("each", result!!.unit)
+        assertEquals(saved.foodFactsJSON, result!!.foodFactsJSON)
+    }
+
     @Test fun missingCodeAllowsRetryWithoutOverwritingOrSaving() {
         var calls = 0
         var found: ScannedProduct? = null

@@ -76,6 +76,17 @@ internal data class CloudRecord(
     }
 }
 
+// Resolve a changed package as one pair before merging independent fields.
+// A formatting-only edit (UPC-A vs EAN-13) must not undo a replacement.
+// If both sides picked different new codes, follow the existing local edit rule.
+internal fun CloudRecord.packageChoice(local: CloudRecord, remote: CloudRecord): CloudRecord? {
+    if (type != CloudType.PantryItem ||
+        ProductLookup.sameCode(local.string("barcode"), remote.string("barcode"))) return null
+    return if (ProductLookup.sameCode(local.string("barcode"), string("barcode"))) remote else local
+}
+
+internal val packageFields = setOf("barcode", "foodFactsJSON")
+
 // Only fields represented by Android are sent, and updates patch changed keys.
 // Keep JSON byte order intact so unrelated edits never rewrite a label.
 internal object CloudRecords {

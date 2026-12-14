@@ -21,12 +21,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.*
 
-// UPC-A can come back from an EAN-13 reader with a leading zero. Do not
-// collapse UPC-E, EAN-8 or other independently sized identifiers.
 internal fun stockedProduct(items: List<Food>, digits: String): Food? {
     if (digits.length !in 8..14) return null
-    fun key(code: String) = if (code.length == 13) code.removePrefix("0") else code
-    return items.asSequence().filter { !it.shopping && key(ProductLookup.digits(it.barcode)) == key(digits) }
+    return items.asSequence().filter { !it.shopping && ProductLookup.sameCode(it.barcode, digits) }
         .maxByOrNull { it.createdAt }
 }
 

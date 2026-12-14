@@ -25,6 +25,17 @@ internal object ProductLookup {
         "nutrition_data_per,conservation_conditions,conservation_conditions_en"
 
     fun digits(raw: String) = raw.filter { it in '0'..'9' }
+
+    // A UPC-A scanner can report the equivalent EAN-13 with one extra
+    // zero. Shorter codes and GTIN-14 packages remain distinct.
+    fun sameCode(first: String, second: String): Boolean {
+        fun key(code: String) = if (code.length == 13) code.removePrefix("0") else code
+        val a = digits(first)
+        val b = digits(second)
+        if (a.length !in 8..14 || b.length !in 8..14) return first.trim() == second.trim()
+        return key(a) == key(b)
+    }
+
     fun url(code: String): okhttp3.HttpUrl {
         require(code.matches(Regex("[0-9]{8,14}")))
         return "https://world.openfoodfacts.org/api/v2/product/$code.json".toHttpUrl()
@@ -38,15 +49,24 @@ internal object ProductLookup {
         listOf("imageFrontSmallUrl", "imageFrontUrl").firstNotNullOfOrNull { field ->
             facts.labelText(field)?.takeIf { url ->
                 val id = front.matchEntire(url)?.groupValues?.get(1)?.replace("/", "")
-                id != null && id.trimStart('0') == code.trimStart('0')
+                id != null && sameCode(id, code)
             }
         }
 
     suspend fun lookup(code: String, settings: ProductSettings): Product {
         check(settings.enabled)
-        val json = JSONObject(RecipeWeb.json(url(code)))
+        return product(code, JSONObject(RecipeWeb.json(url(code))))
+    }
+
+    internal fun product(code: String, json: JSONObject): Product {
         if (json.optInt("status") != 1) throw ProductMissing()
-        return json.optJSONObject("product")?.let(ProductParser::parse) ?: throw ProductMissing()
+        val product = json.optJSONObject("product") ?: throw ProductMissing()
+        for (source in listOf(json, product)) {
+            if (source.isNull("code")) continue
+            val returned = source.optString("code")
+            if (returned.any { it !in '0'..'9' } || !sameCode(code, returned)) throw ProductMissing()
+        }
+        return ProductParser.parse(product) ?: throw ProductMissing()
     }
 
     // Only product symbologies. Ignore QR codes, links and unrelated text.

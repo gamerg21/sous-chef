@@ -203,6 +203,12 @@ Uninstalling deletes the local kitchen.
   On a failed lookup, a known code reuses the newest matching pantry
   entry. For unfamiliar products, try **Scan the label** or **Add by hand**.
   The scanner never adds stock automatically.
+- In a new food draft, type a known barcode and tap **Use saved details**
+  to reuse that kitchen’s latest match offline. Typing alone leaves the
+  fields blank or as you entered them. You can keep your own quantity and
+  unit, even if you changed them back to one each. Check the suggested
+  refill before saving. An equivalent UPC-A and a 13-digit code with an
+  extra leading zero match the same package.
 - Camera access is optional. The app requests it when you choose a live
   scan or take a photo. You can always type the digits, use **Scan from
   photo → Choose photo**, or enter the food yourself.
@@ -1237,7 +1243,9 @@ Two different products appear in the same frame. Only the one inside
 the crop should be highlighted and confirmed. The test also checks that
 stopping before a callback discards it and that invalid frames close.
 A separate test uses a temporary kitchen to cancel a refill, rescan,
-save and reopen the same item.
+save and reopen the same item. A typed barcode check uses two out-of-stock
+batches with the same name. It verifies the matching package, quantity,
+location, notes and package nutrition after reopening the kitchen.
 
 For a physical check, use a disposable kitchen, choose **Scan offline**
 and aim at a real package. Check the line at different zoom levels,

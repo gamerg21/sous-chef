@@ -412,6 +412,42 @@ class CloudBridgeDeviceTest {
                     assertTrue(db.readableDatabase.consumedLots().isEmpty())
                 }
             }
+
+            // The owner updates the old package's label while the phone
+            // scans a replacement offline. Repeat with the roles reversed.
+            val upc = "049000028911"
+            val replacement = "96385074"
+            exchange(endpoint) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    assertEquals(0, CloudSync(db, rules).sync(api))
+                    val row = db.items().single { it.name == "Rice" }
+                    assertEquals(upc, row.barcode)
+                    db.saveEdit(row.copy(barcode = replacement))
+                }
+            }
+            for (writes in listOf(1, 0)) exchange(endpoint) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals(writes, sync.sync(api))
+                    assertEquals(0, sync.pending())
+                    val row = db.items().single { it.name == "Rice" }
+                    assertEquals(replacement, row.barcode)
+                    assertNull(row.foodFactsJSON)
+                    assertEquals("Reseal bag", row.note)
+                    if (writes == 0) db.saveEdit(row.copy(foodFactsJSON = """{"brand":"Previous"}"""))
+                }
+            }
+            exchange(endpoint) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals(0, sync.sync(api))
+                    val row = db.items().single { it.name == "Rice" }
+                    assertEquals(upc, row.barcode)
+                    assertNull(row.foodFactsJSON)
+                    assertEquals("130 g", row.amount)
+                    assertEquals(0, sync.pending())
+                }
+            }
         }
     }
 }

@@ -185,7 +185,7 @@ internal fun ProductDetails(facts: JSONObject, lookupCode: String?) {
 }
 
 @Composable
-internal fun BarcodeInput(barcode: String, busy: Boolean, update: (String) -> Unit,
+internal fun BarcodeInput(barcode: String, savedProduct: Food?, busy: Boolean, update: (String) -> Unit,
                           loading: (Boolean) -> Unit, live: () -> Unit, found: (ScannedProduct) -> Unit) {
     val context = LocalContext.current
     val settings = remember { ProductSettings(context) }
@@ -218,6 +218,14 @@ internal fun BarcodeInput(barcode: String, busy: Boolean, update: (String) -> Un
                 }
             }
         }, enabled = free) { Text("Look up") }
+    }
+    if (savedProduct != null) {
+        OutlinedButton({
+            error = null
+            latest(ScannedProduct(code))
+        }, enabled = free, modifier = Modifier.fillMaxWidth()) {
+            Text("Use saved details for ${savedProduct.name}")
+        }
     }
     Text(if (settings.enabled) "Scanning stays on this device. Look up sends only the barcode to Open Food Facts."
         else "Online lookups are off. You can still scan and save a barcode.",

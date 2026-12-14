@@ -1028,7 +1028,7 @@ attached to the browser host, run this from the repository root in Bash.
 )
 ```
 
-Check both the Android result and all 30 browser phases. Repeat with
+Check both the Android result and all 34 browser phases. Repeat with
 `export CLOUDKIT_PIXEL_LOST_ACCEPT=1` before the subshell to simulate
 an empty acceptance receipt in the first phase. The page then checks
 access before continuing. The harness requires exactly one acceptance
@@ -1105,6 +1105,30 @@ request and one lookup of the reviewed zone in that phase. Unset
     upload with the new amount and keeps the household value.
 30. **Cook readback** confirms 130 g, the owner’s note, the original
     cooking time, recipe steps and photo with no further write.
+31. **Package start** gives the rice a barcode. The Pixel saves a
+    different barcode offline.
+32. **Package update** adds a label for the original barcode and changes
+    the owner’s note. The Pixel updates the code and clears the mismatched
+    label in one tagged write. It leaves the quantity and note alone.
+33. **Package readback** verifies the new code, absent label and retained
+    note after reopening the kitchen. The Pixel then edits the label.
+34. **Package replace** restores the first barcode on the owner side.
+    The Pixel keeps the owner’s replacement and 130 g of rice without
+    uploading the offline label for the other package.
+
+Both the normal join and recovery after an empty invitation receipt
+passed all 34 phases on the Pixel. For the recovery run, an in-memory
+SwiftData adapter on the Mac encoded the original package label with the
+iOS models and CloudRecordMapping. The adapter read the Pixel result
+with the same UUID, 130 g, the owner’s note and no old label.
+
+A separate signed owner test verified that the development zone was
+private, contained the test marker and had no guests. It checked the
+generated UUID was unused, saved one rice record with the iOS label,
+then used the replacement code from the Pixel run and cleared the
+label. SwiftData read back the same result from Apple. The owner deleted
+that record and verified its absence. The Mac performed the live writes.
+Guest access and the browser’s Apple responses were simulated.
 
 In a separate local compatibility run, a temporary Mac harness compiled
 `Ingredient` and `RecipeStep` from the [iOS models](../ios/SousChef/Models/Models.swift).
