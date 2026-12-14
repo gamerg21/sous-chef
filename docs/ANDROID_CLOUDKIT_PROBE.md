@@ -489,8 +489,13 @@ still need a live development check with a disposable invitation.
    with `node scripts/cloudkit-bridge/build.mjs development /path/to/new-site`.
    The generator accepts `production` for a separate production build.
    It prepares files only. Keep generated settings out of source control.
-3. Serve the files at the root of the matching host. Apply the response
-   headers in `_headers`, preserve JavaScript module MIME types and serve
+3. Serve the files at the root of the matching host. The generator writes
+   the same response headers to `_headers` and `vercel.json`. The
+   development host is its own Vercel project, `souschef-icloud-dev`,
+   separate from the marketing site. Deploy the generated directory with
+   `vercel deploy --prod` from inside it. DNS stays on Cloudflare as a
+   DNS-only CNAME. Apply the response
+   headers, preserve JavaScript module MIME types and serve
    `/.well-known/assetlinks.json` directly as JSON without redirects.
    Check that only the intended package and certificate have the
    `delegate_permission/common.use_as_origin` relationship. Keep this

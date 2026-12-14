@@ -53,16 +53,43 @@ await writeFile(
     2,
   ) + "\n",
 );
+const headers = [
+  ["Cache-Control", "no-store"],
+  ["X-Content-Type-Options", "nosniff"],
+  ["Referrer-Policy", "no-referrer"],
+  ["Cross-Origin-Opener-Policy", "same-origin-allow-popups"],
+  [
+    "Content-Security-Policy",
+    "default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'; script-src 'self' https://cdn.apple-cloudkit.com; style-src 'self' 'unsafe-inline'; connect-src https://*.apple-cloudkit.com https://*.icloud.com https://*.icloud-content.com; img-src data: https://*.apple-cloudkit.com https://*.icloud.com https://*.icloud-content.com",
+  ],
+];
 await writeFile(
   resolve(target, "_headers"),
-  [
-    "/*",
-    "  Cache-Control: no-store",
-    "  X-Content-Type-Options: nosniff",
-    "  Referrer-Policy: no-referrer",
-    "  Cross-Origin-Opener-Policy: same-origin-allow-popups",
-    "  Content-Security-Policy: default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'; script-src 'self' https://cdn.apple-cloudkit.com; style-src 'self' 'unsafe-inline'; connect-src https://*.apple-cloudkit.com https://*.icloud.com https://*.icloud-content.com; img-src data: https://*.apple-cloudkit.com https://*.icloud.com https://*.icloud-content.com",
-    "",
-  ].join("\n"),
+  ["/*", ...headers.map(([key, value]) => "  " + key + ": " + value), ""].join("\n"),
+);
+// Vercel ignores _headers. Mirror the same headers, keep module and
+// Digital Asset Links types explicit, and avoid redirects that would
+// break Android's origin verification.
+await writeFile(
+  resolve(target, "vercel.json"),
+  JSON.stringify(
+    {
+      cleanUrls: false,
+      trailingSlash: false,
+      headers: [
+        { source: "/(.*)", headers: headers.map(([key, value]) => ({ key, value })) },
+        {
+          source: "/(.*)\\.mjs",
+          headers: [{ key: "Content-Type", value: "text/javascript; charset=utf-8" }],
+        },
+        {
+          source: "/.well-known/assetlinks.json",
+          headers: [{ key: "Content-Type", value: "application/json" }],
+        },
+      ],
+    },
+    null,
+    2,
+  ) + "\n",
 );
 console.log("Prepared static files for " + origin);
