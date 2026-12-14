@@ -30,6 +30,77 @@ class CloudTabTest {
             .put("zone", site.zone).put("shared", shared).put("resume", resume)
             .apply { if (!resume) put("owner", if (shared) "owner" else "me") }
 
+    @Test fun closingThePageInterruptsWaitsAndIgnoresLateSuccess() {
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val sent = java.util.concurrent.CountDownLatch(1)
+            val messages = TabMessages { sent.countDown() }
+            val channel = TabExchange(dev, guest, messages)
+            messages.accept(frame(0, hello(resume = true)))
+            assertEquals(guest, channel.open().key)
+            val result = worker.submit<String> {
+                assertThrows(CloudFailure::class.java) {
+                    channel.request("public/users/caller", JSONObject())
+                }.code
+            }
+            assertTrue(sent.await(2, TimeUnit.SECONDS))
+            messages.accept("sc1:closed")
+            messages.accept(frame(1, JSONObject().put("sequence", 1).put("response", JSONObject())))
+            assertEquals("CHANNEL_CLOSED", result.get(2, TimeUnit.SECONDS))
+            expect("CHANNEL_CLOSED") { messages.receive() }
+            expect("CHANNEL_CLOSED") { messages.send(JSONObject()) }
+            channel.close()
+        } finally {
+            worker.shutdownNow()
+        }
+    }
+
+    @Test fun interruptionDuringAFragmentCannotBecomeAReceiptOrASecondInvitation() {
+        var writes = 0
+        lateinit var sending: TabMessages
+        sending = TabMessages {
+            writes++
+            sending.accept("sc1:closed")
+        }
+        expect("CHANNEL_CLOSED") { sending.send(JSONObject().put("data", "x".repeat(70_000))) }
+        assertEquals(1, writes)
+        lateinit var receiver: TabMessages
+        receiver = TabMessages {
+            assertEquals("ok:0:0", it)
+            receiver.accept("sc1:closed")
+        }
+        receiver.accept("sc1:0:0:0:" + "a".repeat(32_768))
+        expect("CHANNEL_CLOSED") { receiver.receive() }
+        val malformed = TabMessages {}
+        malformed.accept("sc1:closed:success")
+        expect("INVALID_FRAME") { malformed.receive() }
+
+        val invite = requireNotNull(KitchenInvitation.parse("https://souschefkitchen.app/join#caseSensitive_12"))
+        lateinit var wire: TabMessages
+        wire = TabMessages { wire.accept("sc1:closed") }
+        val session = TabExchange(dev, null, wire, invitation = invite)
+        wire.accept(frame(0, JSONObject().put("sequence", 0).put("invitation", true)
+            .put("environment", dev.environment).put("zone", dev.zone).put("account", "me")))
+        expect("JOIN_UNCONFIRMED") { session.open() }
+        assertNull(session.unsentInvitation)
+    }
+
+    @Test fun phoneCancelSendsOneEmptyCloseSignalEvenWhenPostingFails() {
+        var releases = 0
+        val sent = mutableListOf<String>()
+        val wire = TabMessages {
+            sent.add(it)
+            throw CloudFailure("CHANNEL_CLOSED")
+        }
+        val session = TabExchange(dev, guest, wire) { releases++ }
+        session.cancel()
+        session.cancel()
+        session.close()
+        assertEquals(listOf("sc1:closed"), sent)
+        assertEquals(1, releases)
+        expect("CANCELLED") { session.open() }
+    }
+
     @Test fun onlyNormalSessionsCanReportAnOfflineReviewAndFinishOnce() {
         for (kind in HouseholdReview.entries) {
             val sent = mutableListOf<String>()

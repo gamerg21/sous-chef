@@ -138,6 +138,9 @@ internal val KitchenState.householdReview: HouseholdReview? get() = when {
 }
 
 internal interface HouseholdConnection : AutoCloseable {
+    // Explicit cancellation can also notify Chrome. Normal teardown follows a result.
+    fun cancel() = close()
+
     // Available only until the first browser response or explicit cancellation.
     val unsentInvitation: KitchenInvitation? get() = null
     val creating: Boolean get() = false

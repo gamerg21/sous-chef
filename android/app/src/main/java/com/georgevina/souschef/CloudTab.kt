@@ -39,6 +39,9 @@ internal class TabMessages(private val post: (String) -> Unit) {
     companion object {
         private const val FRAME = 32_768
         private const val LIMIT = 8_388_608
+        // This terminal frame can only interrupt a session. It carries no
+        // sequence, action or receipt and cannot confirm or reject a write.
+        private const val CLOSED = "sc1:closed"
     }
 
     @Synchronized fun fail(code: String) {
@@ -48,7 +51,15 @@ internal class TabMessages(private val post: (String) -> Unit) {
         queue.offer("")
     }
 
+    @Synchronized fun cancel() {
+        if (closed) return
+        fail("CANCELLED")
+        // A missing service must never hold up cancellation on the phone.
+        runCatching { post(CLOSED) }
+    }
+
     fun accept(frame: String) {
+        if (frame == CLOSED) return fail("CHANNEL_CLOSED")
         if (!closed && (frame.length > FRAME + 64 || !queue.offer(frame))) fail("INVALID_FRAME")
     }
 
@@ -67,6 +78,7 @@ internal class TabMessages(private val post: (String) -> Unit) {
         var offset = 0
         var part = 0
         while (offset < data.length) {
+            failure?.let { throw CloudFailure(it) }
             val end = minOf(offset + FRAME, data.length)
             val last = end == data.length
             post("sc1:$outbound:$part:${if (last) 1 else 0}:${data.substring(offset, end)}")
@@ -277,7 +289,16 @@ internal class TabExchange(
         }
     }
 
-    override fun close() {
+    override fun cancel() {
+        unsentInvitation = null
+        messages.cancel()
+        close()
+    }
+
+    private var released = false
+    @Synchronized override fun close() {
+        if (released) return
+        released = true
         messages.fail("CANCELLED")
         unsentInvitation = null
         disconnect()
@@ -328,7 +349,11 @@ internal class CloudTab(context: Context, current: HouseholdKey?, leaving: Boole
         }
 
         override fun onNavigationEvent(navigationEvent: Int, extras: Bundle?) {
-            if (messages.closed || !verified || requested || navigationEvent != NAVIGATION_FINISHED) return
+            if (messages.closed || !verified || requested) return
+            // Switching to the Apple sign-in window can hide a live tab.
+            // A failed initial navigation, however, cannot open a channel.
+            if (navigationEvent == NAVIGATION_FAILED) return messages.fail("SITE_UNAVAILABLE")
+            if (navigationEvent != NAVIGATION_FINISHED) return
             requested = true
             if (session?.requestPostMessageChannel(origin, origin, Bundle()) != true) messages.fail("CHANNEL_CLOSED")
         }
@@ -355,6 +380,8 @@ internal class CloudTab(context: Context, current: HouseholdKey?, leaving: Boole
         }
 
         override fun onServiceDisconnected(name: ComponentName) { messages.fail("CHANNEL_CLOSED") }
+        override fun onBindingDied(name: ComponentName) { messages.fail("CHANNEL_CLOSED") }
+        override fun onNullBinding(name: ComponentName) { messages.fail("BROWSER_UNAVAILABLE") }
     }
 
     fun start(): HouseholdConnection {

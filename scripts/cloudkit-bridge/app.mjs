@@ -45,7 +45,11 @@ async function stop(text, reason) {
     el("back").href = `intent://household/return#Intent;scheme=souschef;package=${site.appId};end`;
     el("return").hidden = false;
   }
-  if (reason && channel && !transferring) {
+  if (reason && channel && transferring) {
+    // A completed exchange can report a failed sync. Its final reply has
+    // already closed the conversation and must not trigger a second frame.
+    if (["CANCELLED", "AUTHENTICATION_REQUIRED", "TIMEOUT"].includes(reason)) channel.interrupt();
+  } else if (reason && channel) {
     try {
       await channel.post({ sequence: 0, error: reason });
     } catch {
@@ -71,7 +75,9 @@ function pair(event) {
     location.hash
   )
     return;
-  channel = openPort(event, site);
+  channel = openPort(event, site, () => {
+    void stop("Connection closed on your phone. Return to Sous Chef to check your kitchen.");
+  });
   if (!channel) return;
   window.removeEventListener("message", pair);
   el("setup").hidden = el("cancel").hidden = false;
@@ -228,12 +234,14 @@ action("connect", async () => {
   });
   container = ck.getDefaultContainer();
   const identity = await container.setUpAuth();
+  if (done) return;
   if (!identity) {
     status("Sign in with Apple to continue.");
     await container.whenUserSignsIn();
   }
   if (done) return;
   account = (await container.fetchCurrentUserIdentity())?.userRecordName;
+  if (done) return;
   if (!account) throw new Error("MISSING_IDENTITY");
   container.whenUserSignsOut().then(() => {
     el("delivery").replaceChildren();
@@ -398,6 +406,7 @@ async function transfer(target, reviewLocal) {
     personal,
     creating ? () => !done : undefined,
     ["owner", "remove"].includes(channel.mode) ? { mode: channel.mode, active: () => !done } : undefined,
+    () => !done,
   );
   if (exit?.review) {
     const label = { purchase: "a purchase", amount: "an amount", recipe: "recipe changes" }[exit.review];

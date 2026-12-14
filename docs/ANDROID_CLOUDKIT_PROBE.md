@@ -72,6 +72,21 @@ opens `souschef://household/return` with no account, invitation, kitchen
 or result. The app ignores any data added to the link. Closing the tab
 also returns to the app.
 
+A paired page can send `sc1:closed` during a transfer on `pagehide`.
+**Cancel sync** on the phone also sends this signal to the page.
+It carries no result or identity. It ends the current exchange and wakes
+a waiting reader, including one waiting for a fragment acknowledgement.
+A hidden tab alone does nothing, since Apple sign-in may temporarily
+cover Chrome. If the browser exits without delivering a signal, the
+timeout and manual cancellation still work.
+
+The page checks the connection again before submitting a record batch
+or leaving a household. A write already sent to Apple may succeed after
+cancellation. Android keeps its outstanding receipt in SQLite, ignores
+late messages from that session and checks the next complete snapshot
+before sending anything again. A close signal never authorizes a second
+invitation acceptance, household removal or a switch of kitchens.
+
 SQLite schema 17 adds a single confirmation timestamp in each kitchen
 database. Only a successful household exchange or completed personal
 restore records the phone’s time, in the same transaction that retires
@@ -1028,7 +1043,7 @@ attached to the browser host, run this from the repository root in Bash.
 )
 ```
 
-Check both the Android result and all 34 browser phases. Repeat with
+Check both the Android result and all 37 browser phases. Repeat with
 `export CLOUDKIT_PIXEL_LOST_ACCEPT=1` before the subshell to simulate
 an empty acceptance receipt in the first phase. The page then checks
 access before continuing. The harness requires exactly one acceptance
@@ -1115,9 +1130,24 @@ request and one lookup of the reviewed zone in that phase. Unset
 34. **Package replace** restores the first barcode on the owner side.
     The Pixel keeps the owner’s replacement and 130 g of rice without
     uploading the offline label for the other package.
+35. **Phone cancel** starts with an offline change to 115 g. The Pixel
+    cancels after the handshake. The page closes without fetching a zone
+    or submitting a write. SQLite keeps the pending edit.
+36. **Close write** applies the edit on the simulated Apple service.
+    Before returning its response, the browser fixture dispatches
+    `pagehide`. The Pixel receives the interruption and keeps its last
+    confirmation time and outstanding receipt.
+37. **Close confirm** opens a new session. The Pixel verifies 115 g, the
+    owner's note, the barcode and the recipe photo. It clears the
+    outstanding receipt without repeating the write.
 
 Both the normal join and recovery after an empty invitation receipt
-passed all 34 phases on the Pixel. For the recovery run, an in-memory
+passed all 37 phases on the Pixel. A separate local page in an actual
+Chrome Custom Tab on the Pixel sent a `pagehide` beacon on Back. The
+beacon confirms the browser event only. A verified hosted origin is
+still needed to check native message delivery during dismissal.
+
+In the earlier 34-phase recovery run, an in-memory
 SwiftData adapter on the Mac encoded the original package label with the
 iOS models and CloudRecordMapping. The adapter read the Pixel result
 with the same UUID, 130 g, the owner’s note and no old label.

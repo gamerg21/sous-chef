@@ -218,6 +218,7 @@ export async function exchange(
   personal = false,
   setupActive,
   ownerSession,
+  active = () => true,
 ) {
   if (!["production", "development"].includes(environment)) throw new Error("INVALID_ENVIRONMENT");
   const production = environment === "production";
@@ -289,8 +290,13 @@ export async function exchange(
   }
   let marked = production;
   let complete = false;
+  function requireActive() {
+    if (!active()) throw new Error("CANCELLED");
+  }
   async function checkCaller() {
+    requireActive();
     const user = await container.fetchCurrentUserIdentity();
+    requireActive();
     if (user?.userRecordName !== account) throw new Error("ACCOUNT_CHANGED");
     return { userRecordName: account };
   }
@@ -396,6 +402,7 @@ export async function exchange(
     await checkCaller();
     const batch = db.newRecordsBatch({ zoneID, atomic: true });
     batch.delete({ recordName, recordType, recordChangeTag });
+    requireActive();
     const result = check(await batch.commit());
     if (result.records?.length !== 1) throw new Error("LEAVE_UNCONFIRMED");
     const receipt = check(result.records[0]);
@@ -658,6 +665,9 @@ export async function exchange(
       photos.prepare(record);
       batch[operationType](record);
     }
+    // A page can close while the last identity check is in flight.
+    // Once submitted, only a fresh snapshot can settle a missing reply.
+    requireActive();
     let result;
     try {
       result = await batch.commit();
@@ -724,6 +734,7 @@ export async function exchange(
   let sequence = 0;
   let lastError = false;
   while (!next.done) {
+    requireActive();
     if (next.sequence !== ++sequence) throw new Error("INVALID_SEQUENCE");
     let answer;
     try {

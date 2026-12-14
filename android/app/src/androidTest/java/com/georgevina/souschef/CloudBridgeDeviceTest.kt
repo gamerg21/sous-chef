@@ -21,7 +21,7 @@ class CloudBridgeDeviceTest {
     private val key = HouseholdKey("test-guest", "test-owner", TEST_ZONE, true, "development")
 
     private fun exchange(port: Int, first: Boolean = false, interrupted: Boolean = false,
-                         review: HouseholdReview? = null, run: (CloudGateway) -> Unit) {
+                         review: HouseholdReview? = null, cancel: Boolean = false, run: (CloudGateway) -> Unit) {
         Socket().use { socket ->
             socket.connect(InetSocketAddress("127.0.0.1", port), 5000)
             socket.soTimeout = 30000
@@ -53,6 +53,7 @@ class CloudBridgeDeviceTest {
                 }
                 val gateway = session.open()
                 assertEquals(key, gateway.key)
+                if (cancel) session.cancel()
                 run(gateway)
                 if (review != null) session.finishReview(review) else session.finish(!interrupted)
                 send("finished")
@@ -446,6 +447,41 @@ class CloudBridgeDeviceTest {
                     assertNull(row.foodFactsJSON)
                     assertEquals("130 g", row.amount)
                     assertEquals(0, sync.pending())
+                    db.saveEdit(row.copy(quantity = 115.toBigDecimal()))
+                }
+            }
+            // The phone closes before the snapshot. A new session then
+            // loses the browser after the server applies the edit.
+            exchange(endpoint, cancel = true) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertEquals("CANCELLED", assertThrows(CloudFailure::class.java) { sync.sync(api) }.code)
+                    assertEquals(1, sync.pending())
+                    assertFalse(sync.awaitingReceipt())
+                }
+            }
+            exchange(endpoint, interrupted = true) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    val last = requireNotNull(sync.lastConfirmed())
+                    assertEquals("CHANNEL_CLOSED", assertThrows(CloudFailure::class.java) { sync.sync(api) }.code)
+                    assertTrue(sync.awaitingReceipt())
+                    assertEquals(last, sync.lastConfirmed())
+                    assertEquals("115 g", db.items().single { it.name == "Rice" }.amount)
+                }
+            }
+            exchange(endpoint) { api ->
+                KitchenStore(fixture, key).use { db ->
+                    val sync = CloudSync(db, rules)
+                    assertTrue(sync.awaitingReceipt())
+                    assertEquals(0, sync.sync(api))
+                    assertFalse(sync.awaitingReceipt())
+                    assertEquals(0, sync.pending())
+                    val row = db.items().single { it.name == "Rice" }
+                    assertEquals("115 g", row.amount)
+                    assertEquals("Reseal bag", row.note)
+                    assertEquals(upc, row.barcode)
+                    assertArrayEquals(bytes, db.photos.read(requireNotNull(recipe.photo)))
                 }
             }
         }

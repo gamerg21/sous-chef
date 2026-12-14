@@ -48,6 +48,58 @@ test("discard malformed frames, bad receipts, replays and oversized messages", a
   }
 });
 
+test("a closing page signals Android once without waiting for the interrupted reply", async () => {
+  const { port1, port2 } = new MessageChannel();
+  const page = messages(port1);
+  const frames = [];
+  port2.onmessage = ({ data }) => frames.push(data);
+  const closed = new Promise((resolve) => port2.once("close", resolve));
+  const request = page.post({ data: "x".repeat(45000) });
+  page.interrupt();
+  page.interrupt();
+  await assert.rejects(request, /CHANNEL_CLOSED/);
+  await closed;
+  assert.equal(frames.length, 2);
+  assert.match(frames[0], /^sc1:0:0:0:/);
+  assert.equal(frames[1], "sc1:closed");
+  await assert.rejects(page.post({ done: true }), /CHANNEL_CLOSED/);
+});
+
+test("a phone cancellation ends an idle or busy page and cannot become a result", async () => {
+  for (const busy of [false, true]) {
+    const { port1, port2 } = new MessageChannel();
+    let calls = 0;
+    const stopped = Promise.withResolvers();
+    const page = messages(port1, () => { calls++; stopped.resolve(); });
+    const pending = busy ? page.post({ sequence: 0 }) : null;
+    port2.postMessage("sc1:closed");
+    port2.postMessage("sc1:closed");
+    port2.postMessage("sc1:0:0:1:e30=");
+    if (pending) await assert.rejects(pending, /CHANNEL_CLOSED/);
+    await stopped.promise;
+    await assert.rejects(page.post({ sequence: 1 }), /CHANNEL_CLOSED/);
+    assert.equal(calls, 1);
+    port2.close();
+  }
+});
+
+test("a broken port ends an idle review before it can submit a change", async () => {
+  for (const event of ["messageerror", "unsolicited"]) {
+    const sent = [];
+    let closed = 0;
+    let stopped = 0;
+    const port = { postMessage: (frame) => sent.push(frame), close: () => closed++ };
+    const page = messages(port, () => stopped++);
+    if (event === "messageerror") port.onmessageerror();
+    else port.onmessage({ data: "sc1:0:0:1:e30=" });
+    page.close();
+    await assert.rejects(page.post({ action: "confirm" }), /CHANNEL_CLOSED/);
+    assert.deepEqual(sent, ["sc1:closed"]);
+    assert.equal(stopped, 1);
+    assert.equal(closed, 1);
+  }
+});
+
 test("closing an in-flight operation unblocks the receiver", async () => {
   const { port1, port2 } = new MessageChannel();
   const pair = messages(port1);

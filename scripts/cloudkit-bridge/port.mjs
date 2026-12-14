@@ -4,8 +4,9 @@
 const frame = 32768;
 const limit = 8388608;
 const protocol = "souschef.cloudkit.1";
+const closedFrame = "sc1:closed";
 
-export function openPort(event, site) {
+export function openPort(event, site, onDisconnect) {
   if (
     (event.origin !== site.origin && event.origin !== site.origin + "/") ||
     event.ports?.length !== 1 ||
@@ -36,23 +37,46 @@ export function openPort(event, site) {
     ].includes(config.mode)
   )
     return null;
-  return { mode: config.mode, ...messages(event.ports[0]) };
+  return { mode: config.mode, ...messages(event.ports[0], onDisconnect) };
 }
 
-export function messages(port) {
+export function messages(port, onDisconnect = () => {}) {
   let incoming = 0,
     outgoing = 0,
     waiting,
     closed = false;
   function close() {
+    if (closed) return;
     closed = true;
     port.close();
     waiting?.reject(new Error("CHANNEL_CLOSED"));
     waiting = undefined;
   }
-  port.onmessageerror = close;
+  // No round trip during pagehide. Interrupt a pending fragment or
+  // request without manufacturing an Apple response or acknowledging it.
+  function interrupt() {
+    if (closed) return;
+    try {
+      port.postMessage(closedFrame);
+    } catch {
+      // The peer may have disconnected first.
+    }
+    close();
+  }
+  function lost() {
+    if (closed) return;
+    interrupt();
+    onDisconnect();
+  }
+  port.onmessageerror = lost;
   port.onmessage = (event) => {
-    if (!waiting || typeof event.data !== "string" || event.data.length > frame + 64) return close();
+    if (closed) return;
+    if (event.data === closedFrame) {
+      close();
+      onDisconnect();
+      return;
+    }
+    if (!waiting || typeof event.data !== "string" || event.data.length > frame + 64) return lost();
     const waiter = waiting;
     waiting = undefined;
     waiter.resolve(event.data);
@@ -60,7 +84,7 @@ export function messages(port) {
   function next(send) {
     return new Promise((resolve, reject) => {
       if (closed || waiting) return reject(new Error("CHANNEL_CLOSED"));
-      const timer = setTimeout(close, 120000);
+      const timer = setTimeout(lost, 120000);
       waiting = {
         resolve: (value) => {
           clearTimeout(timer);
@@ -74,7 +98,7 @@ export function messages(port) {
       try {
         port.postMessage(send);
       } catch {
-        close();
+        lost();
       }
     });
   }
@@ -115,5 +139,5 @@ export function messages(port) {
     const result = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(result));
   }
-  return { post, close };
+  return { post, close, interrupt };
 }

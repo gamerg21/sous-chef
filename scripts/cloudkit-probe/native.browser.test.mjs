@@ -785,7 +785,14 @@ async function transfer(
           },
         });
       case "shared/records/modify":
-        if (pixel) return route.fulfill({ headers, json: pixel.modify(body, zoneID, photo) });
+        if (pixel) {
+          const json = pixel.modify(body, zoneID, photo);
+          // Commit first. Let the real port deliver the page shutdown, then
+          // release the delayed Apple reply after the session has ended.
+          if (pixel.closeAfterWrite)
+            await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+          return route.fulfill({ headers, json });
+        }
         if (variant === "mixed-receipt")
           return route.fulfill({
             headers,

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Android and the CloudKit page now signal interruptions in either direction. Closing the page can release a waiting sync, and cancelling on Android stops the page before a pending submission. Unconfirmed writes stay in the SQLite journal for the next sync. Added paired Pixel checks for cancellation, lost replies and readback without a duplicate write.
+
 - Android Shopping keeps the keyboard ready for repeated entry, tracks the submitted row through tab changes and preserves new typing during a save. Shopping and recipe parsing follow iOS package, size, serving and preparation rules. Pixel tests cover retry, offline duplicates and lost checkout receipts. A separate Mac-backed development CloudKit run verified the merge, checkmark and atomic move into the pantry.
 
 - Android Pantry adds local name suggestions, a quantity stepper, per-batch refill choices and storage explanations. The editor merges independent household edits in SQLite, compares overlapping values and rechecks decisions before saving. Stock transitions review quantity, unit and expiry together. Protected batch changes still require a reload. Added tests for stale decisions, expiration outcomes, rotation, double text size and offline Pixel edits with simulated household refreshes. A live CloudKit development run through the Mac owner verified three Pixel edits, a second change during review, iOS model readback and cleanup. No storage migration.

@@ -1695,7 +1695,9 @@ adb shell am instrument -w -e class com.georgevina.souschef.HouseholdRefreshDevi
 ```
 
 The tests use a disposable kitchen and simulated CloudKit gateway. They
-check explicit sync, interrupted uploads, and an offline stock adjustment
+check tab closure, manual retry, cancelling from the phone and reopening
+SQLite with the original pending edit. They also check explicit sync,
+interrupted uploads and an offline stock adjustment
 while the household changes units. They also cover a lost reply followed
 by new deductions on both devices. A planned meal spends one liter
 of milk before losing its upload reply. The phone keeps the completed
@@ -1920,7 +1922,13 @@ kitchen open. Production sync is disabled by default. Use the USB option
 below for the separate development test.
 
 After a paired session ends, tap **Return to Sous Chef** or close the
-Chrome tab. If sync pauses for a purchase, an amount or recipe changes,
+Chrome tab. Switching apps during sign-in keeps the session open. Closing
+Chrome mid-transfer can interrupt it. If the phone still says **Syncing…**,
+tap it and choose **Cancel sync**. For **Verify sync**, choose **Sync with
+iCloud** again. Sous Chef checks what arrived before sending pending edits.
+You don't need to enter the same grocery or purchase again.
+
+If sync pauses for a purchase, an amount or recipe changes,
 choose **Review now** to open **Sync and Storage**. **Later** keeps your
 edits on this phone. Tap the review button at the top of the kitchen
 to return to that decision. Resolve the differences, then sync again.

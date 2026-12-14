@@ -1233,7 +1233,7 @@ class Kitchen internal constructor(
     internal val photos get() = store.photos
     internal val currentHousehold get() = store.household
     fun useLocal() = exchange(null)
-    fun cancelSync() { connection?.close() }
+    fun cancelSync() { connection?.cancel() }
 
     internal fun dismissHouseholdNotice() {
         mutable.value = mutable.value.copy(householdNotice = null)
@@ -1576,7 +1576,7 @@ class Kitchen internal constructor(
     override fun onCleared() {
         preparedExport?.close()
         discardBackup()
-        connection?.close()
+        connection?.cancel()
         if (manageJobs) ServerJobs.detach(this) { store.close() } else store.close()
     }
 }

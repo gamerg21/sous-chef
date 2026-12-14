@@ -106,6 +106,14 @@ requires a provisioned site and live verification.
   Chromium ran the built page and Apple SDK. The test used a loopback
   relay and simulated Apple responses. Hosted Chrome and live iCloud
   participation still require separate verification.
+- In the [Pixel sync dialog](../android/app/src/androidTest/java/com/georgevina/souschef/HouseholdRefreshDeviceTest.kt),
+  leaving and resuming the activity kept one sync in progress. A browser
+  close and a separate phone cancellation both left the original edit
+  pending after SQLite reopened. The [paired test](ANDROID_CLOUDKIT_PROBE.md#paired-pixel-and-browser-check)
+  also interrupted the browser after a simulated write. The next session
+  confirmed the amount without uploading twice. Back in a physical Chrome
+  Custom Tab fired the expected page event on a local test page. Delivery
+  from the hosted site to the app still needs verification.
 - The browser checks the signed-in account across page and photo reads
   and before returning write receipts. Simulated account changes during
   the first page and after a save stopped the paired Pixel transfer.

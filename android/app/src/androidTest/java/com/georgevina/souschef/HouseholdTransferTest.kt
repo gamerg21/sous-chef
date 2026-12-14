@@ -203,7 +203,11 @@ class HouseholdTransferTest {
                             assertEquals(offline.id, item.getString("recordName"))
                             rows.put(item.put("recordChangeTag", "v3"))
                             writes++
-                            phone.fail("CHANNEL_CLOSED")
+                            // Close before the saved record reaches Android. A late
+                            // success from this port must not settle the journal.
+                            phone.accept("sc1:closed")
+                            peer.send(JSONObject().put("sequence", command.getInt("sequence"))
+                                .put("response", JSONObject().put("records", JSONArray().put(item))))
                             break
                         }
                         else -> error("Unexpected request $path")
@@ -221,6 +225,8 @@ class HouseholdTransferTest {
                         assertEquals(1, sync.pending())
                         val failure = assertThrows(CloudFailure::class.java) { sync.sync(api) }
                         assertEquals("CHANNEL_CLOSED", failure.code)
+                        assertTrue(sync.awaitingReceipt())
+                        assertEquals(offline.name, db.items().single { it.shopping }.name)
                     } else {
                         assertEquals(0, sync.sync(api))
                         assertEquals(0, sync.pending())

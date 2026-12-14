@@ -21,6 +21,70 @@ import org.junit.runner.RunWith
 class HouseholdRefreshDeviceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun closingChromeAndCancellingOnThePhoneKeepPendingEditsForManualRetry() {
+        val host = ui.activity
+        val key = HouseholdKey(newId(), newId(), TEST_ZONE, true, "development")
+        val models = ViewModelStore()
+        val row = Food(name = "Offline peaches", shopping = true)
+        val frames = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val sessions = mutableListOf<TabMessages>()
+        FixtureApplication(host.application, key).use { app ->
+            KitchenStore(app, key).use { it.save(row) }
+            KitchenSelection(app).select(key)
+            val context = object : ContextWrapper(host) {
+                override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(name, mode)
+            }
+            val kitchen = ui.runOnIdle { app.open(models).also { it.setup.complete() } }
+            var visible by mutableStateOf(true)
+            fun await(label: String) = ui.waitUntil(8_000) {
+                ui.waitForIdle()
+                !kitchen.state.value.busy && ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+            }
+            fun connect() {
+                ui.onNodeWithText("Sync with iCloud").performScrollTo().performClick()
+                ui.onNodeWithText("Cancel sync").performScrollTo().assertIsEnabled()
+            }
+            try {
+                ui.setContent {
+                    CompositionLocalProvider(LocalContext provides context, LocalCloudConnection provides { _, requested ->
+                        assertEquals(key, requested)
+                        val wire = TabMessages { frames.add(it) }
+                        sessions.add(wire)
+                        TabExchange(CloudSite.Development, key, wire)
+                    }) { if (visible) SousChef(kitchen) }
+                }
+                await("1 pending")
+                ui.onNodeWithContentDescription("Household sync").performClick()
+                connect()
+                ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+                ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+                ui.waitForIdle()
+                assertTrue(kitchen.state.value.syncing)
+                assertEquals(1, sessions.size)
+                sessions.single().accept("sc1:closed")
+                await(syncMessage(CloudFailure("CHANNEL_CLOSED")))
+                assertTrue(frames.isEmpty())
+                connect()
+                assertEquals(2, sessions.size)
+                sessions.first().accept("sc1:closed")
+                ui.onNodeWithText("Cancel sync").performClick()
+                await("Sync cancelled.")
+                assertEquals(listOf("sc1:closed"), frames)
+                assertTrue(sessions.all { it.closed })
+                assertEquals(1, kitchen.state.value.pending)
+                assertNull(kitchen.state.value.cloudSyncedAt)
+                assertEquals(key.database, kitchen.state.value.selected)
+            } finally {
+                ui.runOnIdle { kitchen.cancelSync(); visible = false }
+                ui.runOnIdle { models.clear() }
+            }
+            KitchenStore(app, key).use { db ->
+                assertEquals(row, db.items().single())
+                assertEquals(1, CloudSync(db, Placement(app.assets)).pending())
+            }
+        }
+    }
+
     @Test fun offlineSwipeAndRemoteUnitChangeRequireExplicitReviewBeforeUpload() = reviewMilk(interrupted = false)
 
     @Test fun lostReplyAndNewDeductionsShowAllThreeAmountsBeforeKeepingTheHouseholdValue() =

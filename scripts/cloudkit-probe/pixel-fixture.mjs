@@ -7,7 +7,8 @@ import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { marker } from "./probe.mjs";
 
-async function relay(page, origin, socket, first, interrupted, review, lostAcceptance) {
+async function relay(page, origin, socket, phase, interrupted, review, lostAcceptance) {
+  const first = phase === "join";
   const lines = createInterface({ input: socket, crlfDelay: Infinity })[Symbol.asyncIterator]();
   const start = (await lines.next()).value;
   assert.deepEqual(JSON.parse(start), {
@@ -44,7 +45,10 @@ async function relay(page, origin, socket, first, interrupted, review, lostAccep
     }
   }
   await Promise.all([pump(), signIn()]);
-  const expected = review ? "Sync paused. Review " + review : interrupted ? "Sync didn’t finish" : "Kitchen synced";
+  const expected = phase === "phone-cancel" ? "Connection closed on your phone"
+    : phase === "close-write" ? "Connection closed. Start again from Household."
+    : review ? "Sync paused. Review " + review
+    : interrupted ? "Sync didn’t finish" : "Kitchen synced";
   await page.getByText(expected).waitFor();
   const back = page.getByRole("link", { name: "Return to Sous Chef" });
   await back.waitFor();
@@ -117,6 +121,9 @@ export async function pixelSessions(port, transfer) {
       "package-update",
       "package-readback",
       "package-replace",
+      "phone-cancel",
+      "close-write",
+      "close-confirm",
     ]) {
       const {
         value: [socket],
@@ -210,7 +217,7 @@ export async function pixelSessions(port, transfer) {
         request.fields.unit = text("box");
         request.fields.checked.value = 0;
       }
-      const stockWrites = { "receipt-switch": 325, confirm: 300, "amount-switch": 275, "amount-confirm": 250 };
+      const stockWrites = { "receipt-switch": 325, confirm: 300, "amount-switch": 275, "amount-confirm": 250, "close-write": 115 };
       const packageUpdate = phase === "package-update";
       if (phase.startsWith("package-")) {
         const stock = rows.get(rice.recordName);
@@ -237,7 +244,8 @@ export async function pixelSessions(port, transfer) {
           first: phase === "join",
           lostAcceptance,
           run: (page, origin) =>
-            relay(page, origin, socket, phase === "join", interrupted || changed, review, lostAcceptance),
+            relay(page, origin, socket, phase, interrupted || changed, review, lostAcceptance),
+          closeAfterWrite: phase === "close-write",
           switched: () =>
             (phase === "page-switch" && pages > 0) ||
             ((stockOnly || recipeWrite) && changed && writes > 0) ||
@@ -400,7 +408,7 @@ export async function pixelSessions(port, transfer) {
             return { records: saved };
           },
         });
-        assert.equal(pages, phase === "page-switch" ? 1 : race ? 4 : 2);
+        assert.equal(pages, phase === "phone-cancel" ? 0 : phase === "page-switch" ? 1 : race ? 4 : 2);
         assert.equal(writes, Number(writing));
         assert.equal(uploads, Number(writing && !stockOnly && !checkout && !recipeWrite));
         // Always verify write receipts. No GET for unchanged photos on

@@ -59,6 +59,41 @@ const modify = {
   },
 };
 
+test("closing during identity verification prevents a queued write or leave", async () => {
+  for (const leaving of [false, true]) {
+    const writes = [];
+    const api = container([fixture, item], writes);
+    let active = true;
+    let interrupt = false;
+    let checks = 0;
+    api.fetchCurrentUserIdentity = async () => {
+      if (interrupt && (!leaving || ++checks === 2)) active = false;
+      return { userRecordName: "guest" };
+    };
+    api.sharedCloudDatabase.fetchRecords = async () => ({
+      records: [{ recordName: "cloudkit.zoneshare", recordType: "cloudkit.share", recordChangeTag: "v1" }],
+    });
+    const leave = { path: "shared/household/leave", body: { zoneID } };
+    const commands = leaving ? [leave] : [fetchZone, modify];
+    const replies = [];
+    const post = async (reply) => {
+      replies.push(reply);
+      const command = commands[reply.sequence];
+      if (!command) return { done: true, success: false };
+      interrupt = command !== fetchZone;
+      return { sequence: reply.sequence + 1, ...command };
+    };
+    await assert.rejects(
+      exchange(api, leaving ? "resume" : zoneID, post, "development", "guest", leaving,
+        false, undefined, undefined, () => active),
+      /CHECK_PHONE/,
+    );
+    assert.equal(active, false);
+    assert.equal(replies.at(-1).error, "CANCELLED");
+    assert.deepEqual(writes, []);
+  }
+});
+
 test("reviews require a verified complete snapshot and never represent a successful sync", async () => {
   const run = (receipt, records = [fixture], commands = [fetchZone]) => {
     const api = container(records, []);
